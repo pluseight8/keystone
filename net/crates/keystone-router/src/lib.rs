@@ -11,7 +11,9 @@ pub mod scheduler;
 pub mod table;
 
 pub use metrics::{PathMetrics, PercentileStats};
-pub use scheduler::{FairScheduler, QueueClass, QueueDropReason, QueuedItem, SchedulerConfig, SchedulerStats};
+pub use scheduler::{
+    FairScheduler, QueueClass, QueueDropReason, QueuedItem, SchedulerConfig, SchedulerStats,
+};
 pub use table::{
     FlowChangeAction, PathCandidate, PathDecision, PathKind, RouteEvent, RouteRequirement,
     RouterConfig, RoutingEngine,

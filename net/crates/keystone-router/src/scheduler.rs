@@ -298,17 +298,25 @@ impl<T> FairScheduler<T> {
         let quantum = self.cfg.drr_quantum_bytes.max(1);
         // Skip empty rounds in one pass. Each complete round would add exactly one
         // quantum to every peer that has yet to accumulate a whole packet.
-        let skip = self.transit_peers.values().map(|q| {
-            let missing = q.items[0].size_bytes.saturating_sub(q.deficit);
-            missing.div_ceil(quantum).saturating_sub(1)
-        }).min().unwrap_or(0);
+        let skip = self
+            .transit_peers
+            .values()
+            .map(|q| {
+                let missing = q.items[0].size_bytes.saturating_sub(q.deficit);
+                missing.div_ceil(quantum).saturating_sub(1)
+            })
+            .min()
+            .unwrap_or(0);
         if skip > 0 {
             for queue in self.transit_peers.values_mut() {
                 queue.deficit = queue.deficit.saturating_add(skip.saturating_mul(quantum));
             }
         }
         loop {
-            let id = self.transit_rr_order.pop_front().expect("non-empty transit queue");
+            let id = self
+                .transit_rr_order
+                .pop_front()
+                .expect("non-empty transit queue");
             let queue = self.transit_peers.get_mut(&id).expect("scheduled peer");
             if !queue.continuing_turn {
                 queue.deficit = queue.deficit.saturating_add(quantum);
@@ -353,7 +361,10 @@ mod tests {
 
     #[test]
     fn drr_prevents_flooding_peer_from_starving_honest_peer_and_own_wins() {
-        let config = SchedulerConfig { drr_quantum_bytes: 1000, ..Default::default() };
+        let config = SchedulerConfig {
+            drr_quantum_bytes: 1000,
+            ..Default::default()
+        };
         let mut sched = FairScheduler::new(config, true);
         let bully = NodeIdentity::from_seed([1; 32]).unwrap().node_id();
         let honest = NodeIdentity::from_seed([2; 32]).unwrap().node_id();
@@ -374,7 +385,10 @@ mod tests {
                 bully_accepted += 1;
             }
         }
-        assert!(bully_accepted <= 65, "per-peer transit cap must stop flood (got {bully_accepted})");
+        assert!(
+            bully_accepted <= 65,
+            "per-peer transit cap must stop flood (got {bully_accepted})"
+        );
 
         // Honest peer still gets admitted cleanly!
         for i in 0..5 {
@@ -409,25 +423,50 @@ mod tests {
                 honest_seen += 1;
             }
         }
-        assert_eq!(honest_seen, 5, "honest peer must receive fair share via DRR");
+        assert_eq!(
+            honest_seen, 5,
+            "honest peer must receive fair share via DRR"
+        );
     }
 
     #[test]
     fn rejected_sizes_leave_no_peer_slot_and_control_burst_yields_to_transit() {
-        let config = SchedulerConfig { max_per_peer_transit_bytes: 32, max_transit_peers: 1,
-            control_burst_limit: 2, drr_quantum_bytes: 1, ..Default::default() };
+        let config = SchedulerConfig {
+            max_per_peer_transit_bytes: 32,
+            max_transit_peers: 1,
+            control_burst_limit: 2,
+            drr_quantum_bytes: 1,
+            ..Default::default()
+        };
         let mut sched = FairScheduler::new(config, true);
         let item = |class, id, size_bytes| QueuedItem {
-            class, peer_id: NodeId([id; 32]), size_bytes, payload: (),
+            class,
+            peer_id: NodeId([id; 32]),
+            size_bytes,
+            payload: (),
         };
-        assert_eq!(sched.enqueue(item(QueueClass::Transit, 1, 0)), Err(QueueDropReason::InvalidSize));
-        assert_eq!(sched.enqueue(item(QueueClass::Transit, 1, 33)), Err(QueueDropReason::TransitPeerQueueFull));
+        assert_eq!(
+            sched.enqueue(item(QueueClass::Transit, 1, 0)),
+            Err(QueueDropReason::InvalidSize)
+        );
+        assert_eq!(
+            sched.enqueue(item(QueueClass::Transit, 1, 33)),
+            Err(QueueDropReason::TransitPeerQueueFull)
+        );
         sched.enqueue(item(QueueClass::Transit, 2, 32)).unwrap();
         for _ in 0..3 {
             sched.enqueue(item(QueueClass::Control, 1, 3)).unwrap();
         }
         let classes: Vec<_> = (0..4).map(|_| sched.dequeue().unwrap().class).collect();
-        assert_eq!(classes, [QueueClass::Control, QueueClass::Control, QueueClass::Transit, QueueClass::Control]);
+        assert_eq!(
+            classes,
+            [
+                QueueClass::Control,
+                QueueClass::Control,
+                QueueClass::Transit,
+                QueueClass::Control
+            ]
+        );
         assert!(sched.dequeue().is_none());
     }
 

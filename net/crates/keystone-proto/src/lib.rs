@@ -140,10 +140,13 @@ pub type Result<T> = std::result::Result<T, ProtoError>;
 /// Decode one complete Postcard value within the enclosing protocol's byte budget.
 pub(crate) fn decode_record<'a, T: Deserialize<'a>>(bytes: &'a [u8], max: usize) -> Result<T> {
     if bytes.len() > max {
-        return Err(ProtoError::FrameTooLarge { size: bytes.len(), max });
+        return Err(ProtoError::FrameTooLarge {
+            size: bytes.len(),
+            max,
+        });
     }
-    let (value, rest) = postcard::take_from_bytes(bytes)
-        .map_err(|e| ProtoError::Malformed(e.to_string()))?;
+    let (value, rest) =
+        postcard::take_from_bytes(bytes).map_err(|e| ProtoError::Malformed(e.to_string()))?;
     if !rest.is_empty() {
         return Err(ProtoError::Malformed("trailing bytes in record".into()));
     }

@@ -7,11 +7,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::ip_link::IpLink;
 use anyhow::{anyhow, bail, Context, Result};
 use keystone_policy::{
-    AccountingSnapshot, AssistPauseReason, EffectivePolicy, EgressDecision, EgressGuard,
-    EgressProtocol, NetworkPolicyConfig, ResourceProfile, SettingConflict, SocketClass,
-    ServiceAdmission, ServiceBudget, ServiceEvent, TrafficBucket, TrafficLedger, UnderlayState, validate_settings,
+    validate_settings, AccountingSnapshot, AssistPauseReason, EffectivePolicy, EgressDecision,
+    EgressGuard, EgressProtocol, NetworkPolicyConfig, ResourceProfile, ServiceAdmission,
+    ServiceBudget, ServiceEvent, SettingConflict, SocketClass, TrafficBucket, TrafficLedger,
+    UnderlayState,
 };
 use keystone_proto::identity::{NodeId, NodeIdentity};
 use keystone_proto::session::{
@@ -27,7 +29,6 @@ use keystone_router::{
     QueuedItem, RouteEvent, RouteRequirement, RouterConfig, RoutingEngine, SchedulerConfig,
     SchedulerStats,
 };
-use crate::ip_link::IpLink;
 use keystone_transport::{
     dial_with_fallback, FaultProfile, NeighborLink, QuicListener, TlsTcpListener, TransportError,
 };
@@ -37,7 +38,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{mpsc, oneshot, Mutex};
 
-use crate::exit_observation::{positive_reply, ExitConnectivity, ExitObservation, ProtectionScope, SelectedPath};
+use crate::exit_observation::{
+    positive_reply, ExitConnectivity, ExitObservation, ProtectionScope, SelectedPath,
+};
 
 /// Known contact / bootstrap entry (supports manual peer addition + multiple independent sources).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -215,17 +218,31 @@ struct TransitBudget {
 
 impl TransitBudget {
     fn new() -> Self {
-        Self { last: Instant::now(), credit: None }
+        Self {
+            last: Instant::now(),
+            credit: None,
+        }
     }
 
     // One second of burst credit. Keep fractional bytes as byte-nanoseconds.
     fn admit(&mut self, now: Instant, rate: u64, bytes: usize) -> bool {
         let ceiling = u128::from(rate) * 1_000_000_000;
-        let refill = now.duration_since(self.last).as_nanos().saturating_mul(rate.into());
-        let credit = self.credit.unwrap_or(ceiling).saturating_add(refill).min(ceiling);
+        let refill = now
+            .duration_since(self.last)
+            .as_nanos()
+            .saturating_mul(rate.into());
+        let credit = self
+            .credit
+            .unwrap_or(ceiling)
+            .saturating_add(refill)
+            .min(ceiling);
         self.last = now;
         let cost = bytes as u128 * 1_000_000_000;
-        self.credit = Some(if credit >= cost { credit - cost } else { credit });
+        self.credit = Some(if credit >= cost {
+            credit - cost
+        } else {
+            credit
+        });
         credit >= cost
     }
 }
@@ -250,7 +267,8 @@ struct NodeInner {
     exit_dns_upstream: Option<SocketAddr>,
     neighbors: Mutex<HashMap<NodeId, NeighborEntry>>,
     e2e_sessions: Mutex<HashMap<NodeId, E2eSession>>,
-    pending_handshakes: Mutex<HashMap<[u8; 16], (E2eHandshakeInitiator, oneshot::Sender<Result<()>>)>>,
+    pending_handshakes:
+        Mutex<HashMap<[u8; 16], (E2eHandshakeInitiator, oneshot::Sender<Result<()>>)>>,
     pending_responders: Mutex<HashMap<(NodeId, [u8; 16]), PendingResponder>>,
     pending_probes: Mutex<HashMap<PeerRequest, PendingProbe>>,
     pending_tcp_opens: Mutex<HashMap<PeerRequest, oneshot::Sender<Result<(), String>>>>,
@@ -302,15 +320,27 @@ pub struct ExitTcpStreamHandle {
 
 impl ExitTcpStreamHandle {
     pub async fn write(&mut self, data: &[u8]) -> Result<()> {
-        if data.is_empty() { return Ok(()); }
-        if !self.node.inner.client_tcp_flows.lock().await.contains_key(&(self.exit_id, self.flow_id)) {
+        if data.is_empty() {
+            return Ok(());
+        }
+        if !self
+            .node
+            .inner
+            .client_tcp_flows
+            .lock()
+            .await
+            .contains_key(&(self.exit_id, self.flow_id))
+        {
             bail!("exit TCP flow is no longer active");
         }
         let seq = self.seq;
-        let next = seq.checked_add(1).ok_or_else(|| anyhow!("flow sequence exhausted"))?;
+        let next = seq
+            .checked_add(1)
+            .ok_or_else(|| anyhow!("flow sequence exhausted"))?;
         // Reserve before awaiting: cancellation may leave the send outcome unknown.
         self.seq = next;
-        let result = self.node
+        let result = self
+            .node
             .send_e2e_message(
                 self.exit_id,
                 E2eInnerMessage::ExitTcpData {
@@ -322,7 +352,12 @@ impl ExitTcpStreamHandle {
             )
             .await;
         if result.is_err() {
-            self.node.inner.client_tcp_flows.lock().await.remove(&(self.exit_id, self.flow_id));
+            self.node
+                .inner
+                .client_tcp_flows
+                .lock()
+                .await
+                .remove(&(self.exit_id, self.flow_id));
         }
         result
     }
@@ -330,7 +365,12 @@ impl ExitTcpStreamHandle {
     pub async fn read(&mut self) -> Result<Option<Vec<u8>>> {
         let result = tokio::time::timeout(Duration::from_secs(125), self.rx.recv()).await;
         if result.is_err() {
-            self.node.inner.client_tcp_flows.lock().await.remove(&(self.exit_id, self.flow_id));
+            self.node
+                .inner
+                .client_tcp_flows
+                .lock()
+                .await
+                .remove(&(self.exit_id, self.flow_id));
             bail!("exit TCP read timed out, outcome unknown");
         }
         match result? {
@@ -376,28 +416,51 @@ pub struct KeystoneNode {
 
 impl KeystoneNode {
     pub async fn start(identity: NodeIdentity, mut cfg: NodeConfig) -> Result<Self> {
-        if cfg.exit_denied_prefixes.len() > 64 { bail!("at most 64 local exit exclusions"); }
-        if cfg.ip_link.as_ref().is_some_and(|link| link.is_internet() && link.gateway) {
-            if !cfg.policy.roles.exit { bail!("the IP gateway needs explicit exit permission"); }
+        if cfg.exit_denied_prefixes.len() > 64 {
+            bail!("at most 64 local exit exclusions");
+        }
+        if cfg
+            .ip_link
+            .as_ref()
+            .is_some_and(|link| link.is_internet() && link.gateway)
+        {
+            if !cfg.policy.roles.exit {
+                bail!("the IP gateway needs explicit exit permission");
+            }
             if cfg.ledger_path.is_none() && cfg.exit_testbed_allowlist.is_empty() {
                 bail!("the Internet IP gateway needs a persistent traffic ledger");
             }
         }
-        if cfg.policy.roles.exit && cfg.policy.exit_policy.is_none() { bail!("exit requires an explicit policy"); }
+        if cfg.policy.roles.exit && cfg.policy.exit_policy.is_none() {
+            bail!("exit requires an explicit policy");
+        }
         cfg.router.low_latency_mode = cfg.policy.low_latency_mode;
-        if cfg.static_contacts.len() > 32 || cfg.static_contacts.iter().any(|c| c.node_id.is_none() || (c.quic_addr.is_none() && c.tls_tcp_addr.is_none())) {
-            bail!("provide at most 32 contacts, each with a pinned NodeId and at least one endpoint");
+        if cfg.static_contacts.len() > 32
+            || cfg
+                .static_contacts
+                .iter()
+                .any(|c| c.node_id.is_none() || (c.quic_addr.is_none() && c.tls_tcp_addr.is_none()))
+        {
+            bail!(
+                "provide at most 32 contacts, each with a pinned NodeId and at least one endpoint"
+            );
         }
         let identity = Arc::new(identity);
         let faults = FaultProfile::none();
 
         let quic_listener = match QuicListener::bind(&identity, cfg.bind_quic, faults.clone()) {
             Ok(listener) => Some(listener),
-            Err(keystone_transport::TransportError::Io(error)) if error.kind() == std::io::ErrorKind::Unsupported
-                || (cfg!(windows) && error.raw_os_error() == Some(10045)) => None,
+            Err(keystone_transport::TransportError::Io(error))
+                if error.kind() == std::io::ErrorKind::Unsupported
+                    || (cfg!(windows) && error.raw_os_error() == Some(10045)) =>
+            {
+                None
+            }
             Err(error) => return Err(error).context("bind QUIC neighbor transport"),
         };
-        let tls_listener = TlsTcpListener::bind(&identity, cfg.bind_tls_tcp, faults.clone()).await.context("bind TLS neighbor transport")?;
+        let tls_listener = TlsTcpListener::bind(&identity, cfg.bind_tls_tcp, faults.clone())
+            .await
+            .context("bind TLS neighbor transport")?;
         let quic_addr = quic_listener.as_ref().map(QuicListener::local_addr);
         let tls_tcp_addr = tls_listener.local_addr();
 
@@ -413,16 +476,24 @@ impl KeystoneNode {
                 .exit_policy
                 .clone()
                 .unwrap_or_else(ExitPolicySummary::default);
-            Some(EgressGuard::new(ep).with_denied_prefixes(cfg.exit_denied_prefixes.clone()).with_testbed_allowlist(cfg.exit_testbed_allowlist.clone()))
+            Some(
+                EgressGuard::new(ep)
+                    .with_denied_prefixes(cfg.exit_denied_prefixes.clone())
+                    .with_testbed_allowlist(cfg.exit_testbed_allowlist.clone()),
+            )
         } else {
             None
         };
 
-        let eff = cfg
-            .policy
-            .evaluate(&cfg.initial_underlay, ledger.daily_transit_total(), ledger.monthly_transit_total());
+        let eff = cfg.policy.evaluate(
+            &cfg.initial_underlay,
+            ledger.daily_transit_total(),
+            ledger.monthly_transit_total(),
+        );
         let mut scheduler_config = cfg.scheduler.clone();
-        scheduler_config.max_transit_queue_bytes = scheduler_config.max_transit_queue_bytes.min(cfg.policy.max_transit_queue_bytes);
+        scheduler_config.max_transit_queue_bytes = scheduler_config
+            .max_transit_queue_bytes
+            .min(cfg.policy.max_transit_queue_bytes);
         let scheduler = FairScheduler::new(scheduler_config, eff.transit.allowed);
 
         let (peer_tx, peer_rx) = mpsc::channel(128);
@@ -512,10 +583,13 @@ impl KeystoneNode {
 
         let node_q = node.clone();
         let quic_task = tokio::spawn(async move {
-            let Some(listener) = quic_listener else { return };
+            let Some(listener) = quic_listener else {
+                return;
+            };
             let mut revision = node_q.inner.passive_revision.subscribe();
             while !node_q.inner.shutdown.load(Ordering::Acquire) {
-                let accepting = listener.accept_if(SocketClass::Transit, |remote| node_q.admit_passive(remote));
+                let accepting =
+                    listener.accept_if(SocketClass::Transit, |remote| node_q.admit_passive(remote));
                 tokio::select! {
                     biased;
                     _ = revision.changed() => continue,
@@ -529,7 +603,8 @@ impl KeystoneNode {
         let tls_task = tokio::spawn(async move {
             let mut revision = node_t.inner.passive_revision.subscribe();
             while !node_t.inner.shutdown.load(Ordering::Acquire) {
-                let accepting = tls_listener.accept_if(SocketClass::Transit, |remote| node_t.admit_passive(remote));
+                let accepting = tls_listener
+                    .accept_if(SocketClass::Transit, |remote| node_t.admit_passive(remote));
                 tokio::select! {
                     biased;
                     _ = revision.changed() => continue,
@@ -546,21 +621,30 @@ impl KeystoneNode {
                 // Leave enough time to lose one publication before the 300-second expiry.
                 tokio::time::sleep(Duration::from_secs(120)).await;
                 if publisher.should_publish_periodically().await
-                    && !publisher.inner.neighbors.lock().await.is_empty() {
+                    && !publisher.inner.neighbors.lock().await.is_empty()
+                {
                     let _ = publisher.broadcast_announcement().await;
                 }
             }
         });
         let contacts_node = node.clone();
         let bootstrap = tokio::spawn(async move { contacts_node.maintain_static_contacts().await });
-        node.inner.listener_tasks.lock().await.extend([quic_task, tls_task, maintenance, refresh, bootstrap]);
+        node.inner.listener_tasks.lock().await.extend([
+            quic_task,
+            tls_task,
+            maintenance,
+            refresh,
+            bootstrap,
+        ]);
         Ok(node)
     }
 
     async fn maintain_static_contacts(&self) {
         let mut contacts = HashMap::<NodeId, Vec<StaticContact>>::new();
         for contact in self.inner.static_contacts.lock().await.clone() {
-            if let Some(id) = contact.node_id { contacts.entry(id).or_default().push(contact); }
+            if let Some(id) = contact.node_id {
+                contacts.entry(id).or_default().push(contact);
+            }
         }
         let dials = Arc::new(tokio::sync::Semaphore::new(4));
         let mut tasks = tokio::task::JoinSet::new();
@@ -572,7 +656,12 @@ impl KeystoneNode {
         while tasks.join_next().await.is_some() {}
     }
 
-    async fn maintain_static_contact(&self, id: NodeId, contacts: &[StaticContact], dials: &tokio::sync::Semaphore) {
+    async fn maintain_static_contact(
+        &self,
+        id: NodeId,
+        contacts: &[StaticContact],
+        dials: &tokio::sync::Semaphore,
+    ) {
         let mut revisions = self.inner.neighbor_revision.subscribe();
         let mut delay = Duration::from_secs(2);
         let mut retry = false;
@@ -582,19 +671,39 @@ impl KeystoneNode {
                 // reader's retirement wakes the task, with fresh retry state.
                 delay = Duration::from_secs(2);
                 retry = false;
-                if revisions.changed().await.is_err() { return; }
+                if revisions.changed().await.is_err() {
+                    return;
+                }
                 continue;
             }
 
-            if retry { self.record_service(ServiceEvent::BootstrapRetry).await; }
+            if retry {
+                self.record_service(ServiceEvent::BootstrapRetry).await;
+            }
             for contact in contacts {
-                let Ok(_slot) = dials.acquire().await else { return };
-                if self.has_neighbor(id).await { break; }
-                let connect = self.connect_neighbor(Some(id), contact.quic_addr, contact.tls_tcp_addr, SocketClass::Own);
-                if matches!(tokio::time::timeout(Duration::from_secs(5), connect).await, Ok(Ok(_))) { break; }
+                let Ok(_slot) = dials.acquire().await else {
+                    return;
+                };
+                if self.has_neighbor(id).await {
+                    break;
+                }
+                let connect = self.connect_neighbor(
+                    Some(id),
+                    contact.quic_addr,
+                    contact.tls_tcp_addr,
+                    SocketClass::Own,
+                );
+                if matches!(
+                    tokio::time::timeout(Duration::from_secs(5), connect).await,
+                    Ok(Ok(_))
+                ) {
+                    break;
+                }
             }
 
-            if self.has_neighbor(id).await { continue; }
+            if self.has_neighbor(id).await {
+                continue;
+            }
             retry = true;
             tokio::time::sleep(delay).await;
             delay = (delay * 2).min(Duration::from_secs(120));
@@ -602,11 +711,17 @@ impl KeystoneNode {
     }
 
     fn announce_neighbor_change(&self) {
-        self.inner.neighbor_revision.send_modify(|rev| *rev = rev.wrapping_add(1));
-        if self.internet_client().is_some() { self.inner.ip_maintenance_wakeup.notify_one(); }
+        self.inner
+            .neighbor_revision
+            .send_modify(|rev| *rev = rev.wrapping_add(1));
+        if self.internet_client().is_some() {
+            self.inner.ip_maintenance_wakeup.notify_one();
+        }
     }
 
-    pub fn has_persistent_usage(&self) -> bool { self.inner.persistent_usage }
+    pub fn has_persistent_usage(&self) -> bool {
+        self.inner.persistent_usage
+    }
 
     pub fn node_id(&self) -> NodeId {
         self.inner.identity.node_id()
@@ -614,7 +729,8 @@ impl KeystoneNode {
 
     /// Legacy accessor for loopback fixtures. Port zero denotes an unavailable UDP endpoint.
     pub fn quic_addr(&self) -> SocketAddr {
-        self.quic_endpoint().unwrap_or_else(|| SocketAddr::new(self.tls_tcp_addr().ip(), 0))
+        self.quic_endpoint()
+            .unwrap_or_else(|| SocketAddr::new(self.tls_tcp_addr().ip(), 0))
     }
 
     pub fn quic_endpoint(&self) -> Option<SocketAddr> {
@@ -631,7 +747,9 @@ impl KeystoneNode {
 
     pub async fn shutdown(&self) {
         self.inner.shutdown.store(true, Ordering::Release);
-        self.inner.exit_revision.send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+        self.inner
+            .exit_revision
+            .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
         let tasks = std::mem::take(&mut *self.inner.listener_tasks.lock().await);
         for task in tasks {
             task.abort();
@@ -671,15 +789,21 @@ impl KeystoneNode {
         let changed = {
             let mut current = self.inner.underlay.lock().await;
             let changed = current.is_cost_sensitive() != new_state.is_cost_sensitive()
-                || current.interface_id != new_state.interface_id || current.link_type != new_state.link_type;
+                || current.interface_id != new_state.interface_id
+                || current.link_type != new_state.link_type;
             *current = new_state;
             changed
         };
-        if changed { self.passive_policy_changed(); }
+        if changed {
+            self.passive_policy_changed();
+        }
         self.apply_assistance_policy().await;
         let after = self.effective_policy().await;
-        let assistance_changed = (before.exit_allowed, before.transit.allowed) != (after.exit_allowed, after.transit.allowed);
-        if assistance_changed && !changed { self.passive_policy_changed(); }
+        let assistance_changed = (before.exit_allowed, before.transit.allowed)
+            != (after.exit_allowed, after.transit.allowed);
+        if assistance_changed && !changed {
+            self.passive_policy_changed();
+        }
         drop(dispatch);
         if assistance_changed {
             let _ = self.broadcast_announcement().await;
@@ -687,7 +811,9 @@ impl KeystoneNode {
     }
 
     fn passive_policy_changed(&self) {
-        self.inner.passive_revision.send_modify(|rev| *rev = rev.wrapping_add(1));
+        self.inner
+            .passive_revision
+            .send_modify(|rev| *rev = rev.wrapping_add(1));
     }
 
     // Caller holds transit_gate. The transport queue belongs to the neighbor link,
@@ -704,18 +830,26 @@ impl KeystoneNode {
             if let Some(link) = self.inner.ip_link.as_ref().filter(|link| link.gateway) {
                 link.clear_flows();
             }
-            self.inner.exit_revision.send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+            self.inner
+                .exit_revision
+                .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
             self.inner.exit_tcp_flows.lock().await.clear();
         }
         let restrict_passive = eff.active_profile == ResourceProfile::Economy
-            && !eff.transit.allowed && !eff.exit_allowed;
-        let private_pins = if restrict_passive { self.private_inbound_pins().await } else { Vec::new() };
+            && !eff.transit.allowed
+            && !eff.exit_allowed;
+        let private_pins = if restrict_passive {
+            self.private_inbound_pins().await
+        } else {
+            Vec::new()
+        };
         if eff.transit.tear_down_existing_transit || !eff.exit_allowed || restrict_passive {
             let mut neighbors = self.inner.neighbors.lock().await;
             let mut router = self.inner.router.lock().await;
             let previous = neighbors.len();
             neighbors.retain(|id, entry| {
-                if (eff.transit.tear_down_existing_transit && entry.socket_class == SocketClass::Transit)
+                if (eff.transit.tear_down_existing_transit
+                    && entry.socket_class == SocketClass::Transit)
                     || (!eff.exit_allowed && entry.used_by_ip_exit)
                     || (restrict_passive && !entry.outbound && !private_pins.contains(id))
                 {
@@ -725,7 +859,9 @@ impl KeystoneNode {
                 }
                 true
             });
-            if neighbors.len() != previous { self.announce_neighbor_change(); }
+            if neighbors.len() != previous {
+                self.announce_neighbor_change();
+            }
         }
     }
 
@@ -735,17 +871,29 @@ impl KeystoneNode {
             let mut policy = self.inner.policy.lock().await;
             let previous_exit_policy = policy.exit_policy.clone();
             update_fn(&mut policy);
-            self.inner.router.lock().await.set_low_latency_mode(policy.low_latency_mode);
+            self.inner
+                .router
+                .lock()
+                .await
+                .set_low_latency_mode(policy.low_latency_mode);
             if previous_exit_policy != policy.exit_policy {
                 if let Some(link) = self.inner.ip_link.as_ref().filter(|link| link.gateway) {
                     link.clear_flows();
                 }
-                self.inner.exit_revision.send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+                self.inner
+                    .exit_revision
+                    .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
                 self.inner.exit_tcp_flows.lock().await.clear();
             }
-            *self.inner.egress_guard.lock().await = policy.exit_policy.clone()
+            *self.inner.egress_guard.lock().await = policy
+                .exit_policy
+                .clone()
                 .filter(|_| policy.roles.exit)
-                .map(|ep| EgressGuard::new(ep).with_denied_prefixes(self.inner.exit_denied_prefixes.clone()).with_testbed_allowlist(self.inner.exit_testbed_allowlist.clone()));
+                .map(|ep| {
+                    EgressGuard::new(ep)
+                        .with_denied_prefixes(self.inner.exit_denied_prefixes.clone())
+                        .with_testbed_allowlist(self.inner.exit_testbed_allowlist.clone())
+                });
         }
         self.passive_policy_changed();
         self.apply_assistance_policy().await;
@@ -766,7 +914,9 @@ impl KeystoneNode {
             | Capabilities::NAT64
             | Capabilities::KEY_ROTATION
             | Capabilities::E2E_PROBE;
-        if self.quic_endpoint().is_some() { cap_bits |= Capabilities::QUIC_DATAGRAM; }
+        if self.quic_endpoint().is_some() {
+            cap_bits |= Capabilities::QUIC_DATAGRAM;
+        }
         if let Some(link) = self.inner.ip_link.as_ref() {
             if !link.gateway || eff.exit_allowed {
                 cap_bits |= link.capability();
@@ -797,9 +947,17 @@ impl KeystoneNode {
 
         let mut transports = Vec::new();
         if let Some(addr) = self.quic_endpoint() {
-            transports.push(TransportEndpoint { kind: TransportKind::QuicDatagram, addr: addr.to_string(), mtu: DEFAULT_SAFE_MTU });
+            transports.push(TransportEndpoint {
+                kind: TransportKind::QuicDatagram,
+                addr: addr.to_string(),
+                mtu: DEFAULT_SAFE_MTU,
+            });
         }
-        transports.push(TransportEndpoint { kind: TransportKind::TlsTcp, addr: self.tls_tcp_addr().to_string(), mtu: DEFAULT_SAFE_MTU });
+        transports.push(TransportEndpoint {
+            kind: TransportKind::TlsTcp,
+            addr: self.tls_tcp_addr().to_string(),
+            mtu: DEFAULT_SAFE_MTU,
+        });
         let body = NodeAnnouncementBody {
             version: ProtocolVersion::CURRENT,
             node_id: self.node_id(),
@@ -810,11 +968,7 @@ impl KeystoneNode {
             capabilities: Capabilities::new(cap_bits),
             roles,
             transports,
-            exit_policy: if roles.exit {
-                policy.exit_policy
-            } else {
-                None
-            },
+            exit_policy: if roles.exit { policy.exit_policy } else { None },
             advertised_capacity_hint_kbps: None,
         };
         Ok(NodeAnnouncement::sign(&self.inner.identity, body)?)
@@ -824,32 +978,63 @@ impl KeystoneNode {
         let effective = self.effective_policy().await;
         if effective.active_profile == ResourceProfile::Economy {
             let has_private_peers = self.personal_inbound_pin().is_some()
-                || !self.inner.policy.lock().await.allowed_own_device_peers.is_empty();
+                || !self
+                    .inner
+                    .policy
+                    .lock()
+                    .await
+                    .allowed_own_device_peers
+                    .is_empty();
             let known_address = self.inner.static_contacts.lock().await.iter().any(|entry| {
-                [entry.quic_addr, entry.tls_tcp_addr].into_iter().flatten().any(|addr| addr.ip() == remote.ip())
+                [entry.quic_addr, entry.tls_tcp_addr]
+                    .into_iter()
+                    .flatten()
+                    .any(|addr| addr.ip() == remote.ip())
             });
-            if !effective.transit.allowed && !effective.exit_allowed && !has_private_peers && !known_address {
+            if !effective.transit.allowed
+                && !effective.exit_allowed
+                && !has_private_peers
+                && !known_address
+            {
                 self.record_service(ServiceEvent::PassiveRefused).await;
                 return false;
             }
-            if !self.take_service_credit(ServiceAdmission::PassiveHandshake, 1).await {
+            if !self
+                .take_service_credit(ServiceAdmission::PassiveHandshake, 1)
+                .await
+            {
                 self.record_service(ServiceEvent::PassiveRefused).await;
                 return false;
             }
         }
-        self.record_service(ServiceEvent::PassiveHandshakeStarted).await;
+        self.record_service(ServiceEvent::PassiveHandshakeStarted)
+            .await;
         true
     }
 
     fn personal_inbound_pin(&self) -> Option<NodeId> {
-        self.inner.ip_link.as_ref().filter(|link| !link.gateway && !link.is_internet()).map(|link| link.peer)
+        self.inner
+            .ip_link
+            .as_ref()
+            .filter(|link| !link.gateway && !link.is_internet())
+            .map(|link| link.peer)
     }
 
     async fn private_inbound_pins(&self) -> Vec<NodeId> {
-        let pins = self.inner.policy.lock().await.allowed_own_device_peers.iter()
-            .filter_map(|id| NodeId::from_hex(id).ok()).collect::<Vec<_>>();
+        let pins = self
+            .inner
+            .policy
+            .lock()
+            .await
+            .allowed_own_device_peers
+            .iter()
+            .filter_map(|id| NodeId::from_hex(id).ok())
+            .collect::<Vec<_>>();
         let contacts = self.inner.static_contacts.lock().await;
-        pins.into_iter().chain(self.personal_inbound_pin()).chain(contacts.iter().filter_map(|entry| entry.node_id)).collect()
+        pins.into_iter()
+            .chain(self.personal_inbound_pin())
+            .chain(contacts.iter().filter_map(|entry| entry.node_id))
+            .collect()
     }
 
     async fn passive_peer_is_own(&self, peer: NodeId) -> bool {
@@ -877,7 +1062,10 @@ impl KeystoneNode {
         }
     }
 
-    async fn begin_neighbor_dial(&self, class: SocketClass) -> Result<tokio::sync::OwnedSemaphorePermit> {
+    async fn begin_neighbor_dial(
+        &self,
+        class: SocketClass,
+    ) -> Result<tokio::sync::OwnedSemaphorePermit> {
         let effective = self.effective_policy().await;
         if class == SocketClass::Transit && !effective.transit.allowed {
             bail!("transit is not permitted");
@@ -887,7 +1075,8 @@ impl KeystoneNode {
             bail!("node neighbor establishment concurrency exhausted");
         };
         if effective.active_profile == ResourceProfile::Economy
-            && !self.take_service_credit(ServiceAdmission::Dial, 1).await {
+            && !self.take_service_credit(ServiceAdmission::Dial, 1).await
+        {
             bail!("Economy transport establishment budget exhausted");
         }
         self.record_service(ServiceEvent::DialStarted).await;
@@ -922,44 +1111,76 @@ impl KeystoneNode {
             _ = policy.changed(), if socket_class == SocketClass::Transit => Err(anyhow!("transit policy changed")),
             result = connecting => result,
         };
-        if result.is_err() { self.record_service(ServiceEvent::DialFailed).await; }
+        if result.is_err() {
+            self.record_service(ServiceEvent::DialFailed).await;
+        }
         result
     }
 
     /// Authenticate a TCP socket that the OS adapter has connected on a selected underlay.
     pub async fn connect_neighbor_tls_stream(
-        &self, expected: NodeId, stream: TcpStream, remote: SocketAddr, socket_class: SocketClass,
+        &self,
+        expected: NodeId,
+        stream: TcpStream,
+        remote: SocketAddr,
+        socket_class: SocketClass,
     ) -> Result<(NodeId, TransportKind)> {
         let mut policy = self.inner.passive_revision.subscribe();
         let _slot = self.begin_neighbor_dial(socket_class).await?;
         let connecting = async {
             let link = keystone_transport::tls_tcp::TlsTcpLink::from_connected_stream(
-                &self.inner.identity, Some(expected), stream, remote, socket_class, self.inner.faults.clone(),
-            ).await?;
-            self.finish_outbound(NeighborLink::TlsTcp(link), socket_class).await
+                &self.inner.identity,
+                Some(expected),
+                stream,
+                remote,
+                socket_class,
+                self.inner.faults.clone(),
+            )
+            .await?;
+            self.finish_outbound(NeighborLink::TlsTcp(link), socket_class)
+                .await
         };
         let result = tokio::select! {
             biased;
             _ = policy.changed(), if socket_class == SocketClass::Transit => Err(anyhow!("transit policy changed")),
             result = connecting => result,
         };
-        if result.is_err() { self.record_service(ServiceEvent::DialFailed).await; }
+        if result.is_err() {
+            self.record_service(ServiceEvent::DialFailed).await;
+        }
         result
     }
 
-    async fn finish_outbound(&self, link: NeighborLink, class: SocketClass) -> Result<(NodeId, TransportKind)> {
+    async fn finish_outbound(
+        &self,
+        link: NeighborLink,
+        class: SocketClass,
+    ) -> Result<(NodeId, TransportKind)> {
         let result = self.register_outbound_link(link.clone(), class).await;
-        if result.is_err() { link.close("outbound_admission_failed"); }
+        if result.is_err() {
+            link.close("outbound_admission_failed");
+        }
         result
     }
 
-    async fn register_outbound_link(&self, link: NeighborLink, socket_class: SocketClass) -> Result<(NodeId, TransportKind)> {
+    async fn register_outbound_link(
+        &self,
+        link: NeighborLink,
+        socket_class: SocketClass,
+    ) -> Result<(NodeId, TransportKind)> {
         let peer_id = link.peer_id();
         let kind = link.kind();
 
         // Exchange authenticated NeighborHello (strictly ordered before any data/gossip frames)
         let hello = self.make_hello(socket_class == SocketClass::Transit)?;
-        self.send_service(&link, &WireFrame::Hello(hello), false, TrafficBucket::SessionSetup, ServiceAdmission::Essential).await?;
+        self.send_service(
+            &link,
+            &WireFrame::Hello(hello),
+            false,
+            TrafficBucket::SessionSetup,
+            ServiceAdmission::Essential,
+        )
+        .await?;
 
         let (peer_frame, recv_bytes) =
             tokio::time::timeout(Duration::from_secs(3), link.recv_frame()).await??;
@@ -979,9 +1200,12 @@ impl KeystoneNode {
             }
         }
 
-        self.register_link(peer_id, link.clone(), socket_class, true).await?;
+        self.register_link(peer_id, link.clone(), socket_class, true)
+            .await?;
 
-        let _ = self.announce_on_link(&link, ServiceAdmission::Essential).await;
+        let _ = self
+            .announce_on_link(&link, ServiceAdmission::Essential)
+            .await;
         Ok((peer_id, kind))
     }
 
@@ -1008,8 +1232,11 @@ impl KeystoneNode {
         let local_roles = self.inner.policy.lock().await.roles;
         let eff = self.effective_policy().await;
         let is_own_peer = self.passive_peer_is_own(peer_id).await;
-        if eff.active_profile == ResourceProfile::Economy && !is_own_peer
-            && !eff.transit.allowed && !eff.exit_allowed {
+        if eff.active_profile == ResourceProfile::Economy
+            && !is_own_peer
+            && !eff.transit.allowed
+            && !eff.exit_allowed
+        {
             bail!("unsolicited passive peer on a cost-sensitive network");
         }
 
@@ -1037,19 +1264,37 @@ impl KeystoneNode {
 
         // Reply with our NeighborHello first, register link, then send signed Announcement
         let our_hello = self.make_hello(socket_class == SocketClass::Transit)?;
-        self.send_service(&link, &WireFrame::Hello(our_hello), false, TrafficBucket::SessionSetup, ServiceAdmission::Background).await?;
-        self.register_link(peer_id, link.clone(), socket_class, false).await?;
-        let _ = self.announce_on_link(&link, ServiceAdmission::Background).await;
+        self.send_service(
+            &link,
+            &WireFrame::Hello(our_hello),
+            false,
+            TrafficBucket::SessionSetup,
+            ServiceAdmission::Background,
+        )
+        .await?;
+        self.register_link(peer_id, link.clone(), socket_class, false)
+            .await?;
+        let _ = self
+            .announce_on_link(&link, ServiceAdmission::Background)
+            .await;
         Ok(())
     }
 
-    async fn register_link(&self, peer_id: NodeId, link: NeighborLink, socket_class: SocketClass, outbound: bool) -> Result<()> {
+    async fn register_link(
+        &self,
+        peer_id: NodeId,
+        link: NeighborLink,
+        socket_class: SocketClass,
+        outbound: bool,
+    ) -> Result<()> {
         let _policy_guard = self.inner.transit_gate.lock().await;
         let effective = self.effective_policy().await;
         if self.inner.shutdown.load(Ordering::Acquire)
             || (socket_class == SocketClass::Transit && !effective.transit.allowed)
-            || (!outbound && effective.active_profile == ResourceProfile::Economy
-                && !effective.transit.allowed && !effective.exit_allowed
+            || (!outbound
+                && effective.active_profile == ResourceProfile::Economy
+                && !effective.transit.allowed
+                && !effective.exit_allowed
                 && !self.passive_peer_is_own(peer_id).await)
         {
             link.close("admission_disabled");
@@ -1074,7 +1319,17 @@ impl KeystoneNode {
                 bail!("neighbor admission limit reached");
             }
             router.add_candidate(PathCandidate::direct(peer_id, link.kind()));
-            if let Some(old) = neighbors.insert(peer_id, NeighborEntry { link_id, outbound, used_by_ip_exit: false, link: link.clone(), socket_class, _retire: retire }) {
+            if let Some(old) = neighbors.insert(
+                peer_id,
+                NeighborEntry {
+                    link_id,
+                    outbound,
+                    used_by_ip_exit: false,
+                    link: link.clone(),
+                    socket_class,
+                    _retire: retire,
+                },
+            ) {
                 old.link.close("replaced_neighbor");
             }
         }
@@ -1084,8 +1339,12 @@ impl KeystoneNode {
         tokio::spawn(async move {
             let receive = async {
                 while !node.inner.shutdown.load(Ordering::Acquire) {
-                    let Ok((frame, bytes)) = link.recv_frame().await else { break };
-                    let _ = node.handle_neighbor_frame(peer_id, link_id, frame, bytes).await;
+                    let Ok((frame, bytes)) = link.recv_frame().await else {
+                        break;
+                    };
+                    let _ = node
+                        .handle_neighbor_frame(peer_id, link_id, frame, bytes)
+                        .await;
                 }
             };
             tokio::select! {
@@ -1117,20 +1376,38 @@ impl KeystoneNode {
     /// Register a candidate path (direct or via 1..=MAX_PATH_HOPS relays).
     pub async fn add_path_candidate(&self, candidate: PathCandidate) -> bool {
         let live = self.inner.neighbors.lock().await;
-        let Some(first) = candidate.first_hop().and_then(|id| live.get(&id)) else { return false };
-        if first.link.kind() != candidate.transport { return false; }
+        let Some(first) = candidate.first_hop().and_then(|id| live.get(&id)) else {
+            return false;
+        };
+        if first.link.kind() != candidate.transport {
+            return false;
+        }
         self.inner.router.lock().await.add_candidate(candidate)
     }
 
     async fn path_link_id(&self, path: &PathCandidate) -> Option<u64> {
         let first = path.first_hop()?;
-        self.inner.neighbors.lock().await.get(&first)
-            .filter(|e| e.link.kind() == path.transport).map(|e| e.link_id)
+        self.inner
+            .neighbors
+            .lock()
+            .await
+            .get(&first)
+            .filter(|e| e.link.kind() == path.transport)
+            .map(|e| e.link_id)
     }
 
-    async fn record_path_measurement(&self, path: &PathCandidate, expected_link: u64, rtt: Option<(f64, bool)>) -> Result<()> {
+    async fn record_path_measurement(
+        &self,
+        path: &PathCandidate,
+        expected_link: u64,
+        rtt: Option<(f64, bool)>,
+    ) -> Result<()> {
         let live = self.inner.neighbors.lock().await;
-        if !path.first_hop().and_then(|id| live.get(&id)).is_some_and(|e| e.link_id == expected_link && e.link.kind() == path.transport) {
+        if !path
+            .first_hop()
+            .and_then(|id| live.get(&id))
+            .is_some_and(|e| e.link_id == expected_link && e.link.kind() == path.transport)
+        {
             bail!("first hop changed during measurement");
         }
         let mut router = self.inner.router.lock().await;
@@ -1150,16 +1427,27 @@ impl KeystoneNode {
     }
 
     async fn announce_on_link(&self, link: &NeighborLink, class: ServiceAdmission) -> Result<()> {
-        self.send_service(link, &WireFrame::Announce {
-            hop_limit: 2,
-            announcement: self.build_signed_announcement().await?,
-        }, false, TrafficBucket::Announcement, class).await
+        self.send_service(
+            link,
+            &WireFrame::Announce {
+                hop_limit: 2,
+                announcement: self.build_signed_announcement().await?,
+            },
+            false,
+            TrafficBucket::Announcement,
+            class,
+        )
+        .await
     }
 
     /// Broadcast our announcement to all live neighbors.
     pub async fn broadcast_announcement(&self) -> Result<()> {
         let ann = self.build_signed_announcement().await?;
-        self.inner.router.lock().await.ingest_announcement(ann.clone(), now_secs())?;
+        self.inner
+            .router
+            .lock()
+            .await
+            .ingest_announcement(ann.clone(), now_secs())?;
         let frame = WireFrame::Announce {
             hop_limit: 2,
             announcement: ann,
@@ -1173,20 +1461,30 @@ impl KeystoneNode {
             .map(|e| e.link.clone())
             .collect();
         for link in links {
-            let _ = self.send_service(&link, &frame, false, TrafficBucket::Announcement, ServiceAdmission::Background).await;
+            let _ = self
+                .send_service(
+                    &link,
+                    &frame,
+                    false,
+                    TrafficBucket::Announcement,
+                    ServiceAdmission::Background,
+                )
+                .await;
         }
         Ok(())
     }
 
     /// Establish an authenticated End-to-End session to `target` over `path`
     /// (verifies `target`'s Ed25519 `NodeId` inside the handshake; relays cannot MITM).
-    pub async fn establish_e2e_session(
-        &self,
-        target: NodeId,
-        path: &PathCandidate,
-    ) -> Result<()> {
-        let first_link = self.path_link_id(path).await.ok_or_else(|| anyhow!("handshake first hop unavailable"))?;
-        if path.target != target || path.has_loop(self.node_id()) || path.hops.len() > MAX_PATH_HOPS + 1 {
+    pub async fn establish_e2e_session(&self, target: NodeId, path: &PathCandidate) -> Result<()> {
+        let first_link = self
+            .path_link_id(path)
+            .await
+            .ok_or_else(|| anyhow!("handshake first hop unavailable"))?;
+        if path.target != target
+            || path.has_loop(self.node_id())
+            || path.hops.len() > MAX_PATH_HOPS + 1
+        {
             bail!("invalid handshake route");
         }
         let caps = Capabilities::new(
@@ -1207,20 +1505,29 @@ impl KeystoneNode {
         {
             let mut pending = self.inner.pending_handshakes.lock().await;
             pending.retain(|_, (_, waiter)| !waiter.is_closed());
-            if pending.len() >= MAX_PENDING { bail!("handshake capacity reached"); }
+            if pending.len() >= MAX_PENDING {
+                bail!("handshake capacity reached");
+            }
             pending.insert(session_id, (initiator, tx));
         }
-        if let Err(e) = self.send_relay_packet(
-            target,
-            path,
-            session_id,
-            TrafficClass::Control,
-            env_bytes,
-            TrafficBucket::SessionSetup,
-            false,
-            Some(first_link),
-        ).await {
-            self.inner.pending_handshakes.lock().await.remove(&session_id);
+        if let Err(e) = self
+            .send_relay_packet(
+                target,
+                path,
+                session_id,
+                TrafficClass::Control,
+                env_bytes,
+                TrafficBucket::SessionSetup,
+                false,
+                Some(first_link),
+            )
+            .await
+        {
+            self.inner
+                .pending_handshakes
+                .lock()
+                .await
+                .remove(&session_id);
             return Err(e);
         }
 
@@ -1231,16 +1538,23 @@ impl KeystoneNode {
                 // possession to the responder before the caller starts using the session.
                 if let Err(error) = self.probe_path(target, path).await {
                     let mut sessions = self.inner.e2e_sessions.lock().await;
-                    if sessions.get(&target).is_some_and(|session| session.session_id == session_id) {
+                    if sessions
+                        .get(&target)
+                        .is_some_and(|session| session.session_id == session_id)
+                    {
                         sessions.remove(&target);
                     }
                     return Err(error.context("confirming the E2E handshake"));
                 }
                 Ok(())
-            },
+            }
             Ok(Err(_)) => bail!("handshake waiter dropped"),
             Err(_) => {
-                self.inner.pending_handshakes.lock().await.remove(&session_id);
+                self.inner
+                    .pending_handshakes
+                    .lock()
+                    .await
+                    .remove(&session_id);
                 bail!("E2E handshake timed out");
             }
         }
@@ -1251,9 +1565,21 @@ impl KeystoneNode {
         self.probe_candidate(target, path, false).await
     }
 
-    async fn probe_candidate(&self, target: NodeId, path: &PathCandidate, backup: bool) -> Result<f64> {
-        let bucket = if backup { TrafficBucket::BackupProbe } else { TrafficBucket::PathMaintenance };
-        let first_link = self.path_link_id(path).await.ok_or_else(|| anyhow!("probe first hop unavailable or transport changed"))?;
+    async fn probe_candidate(
+        &self,
+        target: NodeId,
+        path: &PathCandidate,
+        backup: bool,
+    ) -> Result<f64> {
+        let bucket = if backup {
+            TrafficBucket::BackupProbe
+        } else {
+            TrafficBucket::PathMaintenance
+        };
+        let first_link = self
+            .path_link_id(path)
+            .await
+            .ok_or_else(|| anyhow!("probe first hop unavailable or transport changed"))?;
         let probe_id = self.inner.next_probe_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         let sent_ms = now_ms();
@@ -1273,8 +1599,17 @@ impl KeystoneNode {
         {
             let mut pending = self.inner.pending_probes.lock().await;
             pending.retain(|_, p| !p.tx.is_closed());
-            if pending.len() >= MAX_PENDING { bail!("probe capacity reached"); }
-            pending.insert((target, probe_id), PendingProbe { sent_at: Instant::now(), bucket, tx });
+            if pending.len() >= MAX_PENDING {
+                bail!("probe capacity reached");
+            }
+            pending.insert(
+                (target, probe_id),
+                PendingProbe {
+                    sent_at: Instant::now(),
+                    bucket,
+                    tx,
+                },
+            );
         }
         let send_res = self
             .send_relay_packet(
@@ -1289,7 +1624,11 @@ impl KeystoneNode {
             )
             .await;
         if let Err(e) = send_res {
-            self.inner.pending_probes.lock().await.remove(&(target, probe_id));
+            self.inner
+                .pending_probes
+                .lock()
+                .await
+                .remove(&(target, probe_id));
             if e.downcast_ref::<ServiceCreditExhausted>().is_none() {
                 let _ = self.record_path_measurement(path, first_link, None).await;
             }
@@ -1298,11 +1637,16 @@ impl KeystoneNode {
 
         match tokio::time::timeout(Duration::from_millis(800), rx).await {
             Ok(Ok(rtt_ms)) => {
-                self.record_path_measurement(path, first_link, Some((rtt_ms, false))).await?;
+                self.record_path_measurement(path, first_link, Some((rtt_ms, false)))
+                    .await?;
                 Ok(rtt_ms)
             }
             _ => {
-                self.inner.pending_probes.lock().await.remove(&(target, probe_id));
+                self.inner
+                    .pending_probes
+                    .lock()
+                    .await
+                    .remove(&(target, probe_id));
                 let _ = self.record_path_measurement(path, first_link, None).await;
                 bail!("E2E probe timed out on path {path:?}");
             }
@@ -1312,7 +1656,8 @@ impl KeystoneNode {
     /// Discover and activate the negotiated internet profile through authenticated initial neighbors.
     pub async fn prepare_ip_exit(&self) -> Result<PathDecision> {
         let _prepare = self.inner.ip_prepare_gate.lock().await;
-        let (peer, addresses) = self.internet_client()
+        let (peer, addresses) = self
+            .internet_client()
             .ok_or_else(|| anyhow!("Internet IP client disabled"))?;
         let req = RouteRequirement {
             require_exit: true,
@@ -1336,34 +1681,74 @@ impl KeystoneNode {
         self.prepare_exit_paths(exit, req, false).await
     }
 
-    async fn prepare_exit_paths(&self, exit: NodeId, req: &RouteRequirement, internet: bool) -> Result<PathDecision> {
-        if !req.require_exit { bail!("exit role is required"); }
-        let mut neighbors = self.inner.neighbors.lock().await.iter()
-            .map(|(id, entry)| (*id, entry.link.clone())).collect::<Vec<_>>();
+    async fn prepare_exit_paths(
+        &self,
+        exit: NodeId,
+        req: &RouteRequirement,
+        internet: bool,
+    ) -> Result<PathDecision> {
+        if !req.require_exit {
+            bail!("exit role is required");
+        }
+        let mut neighbors = self
+            .inner
+            .neighbors
+            .lock()
+            .await
+            .iter()
+            .map(|(id, entry)| (*id, entry.link.clone()))
+            .collect::<Vec<_>>();
         neighbors.sort_by_key(|(id, _)| ((*id != exit), id.to_hex()));
         let mut query_id = [0; 16];
-        SystemRandom::new().fill(&mut query_id).map_err(|_| anyhow!("rng failed"))?;
+        SystemRandom::new()
+            .fill(&mut query_id)
+            .map_err(|_| anyhow!("rng failed"))?;
         neighbors.truncate(4);
         let deadline = Instant::now() + Duration::from_millis(450);
         {
             let mut searches = self.inner.pending_searches.lock().await;
             searches.retain(|_, (_, expiry, _)| *expiry > Instant::now());
-            if searches.len() >= 4 { bail!("concurrent route search limit reached"); }
-            searches.insert(query_id, (exit, deadline, neighbors.iter().map(|(id, _)| *id).collect()));
+            if searches.len() >= 4 {
+                bail!("concurrent route search limit reached");
+            }
+            searches.insert(
+                query_id,
+                (
+                    exit,
+                    deadline,
+                    neighbors.iter().map(|(id, _)| *id).collect(),
+                ),
+            );
         }
-        let request = WireFrame::RouteFind { query_id, origin: self.node_id(), target: exit,
-            hop_limit: 1, visited: vec![self.node_id()] };
+        let request = WireFrame::RouteFind {
+            query_id,
+            origin: self.node_id(),
+            target: exit,
+            hop_limit: 1,
+            visited: vec![self.node_id()],
+        };
         for (_, link) in neighbors {
-            let _ = tokio::time::timeout_at(deadline.into(), self.send_service(
-                &link, &request, false, TrafficBucket::PathMaintenance, ServiceAdmission::Essential,
-            )).await;
+            let _ = tokio::time::timeout_at(
+                deadline.into(),
+                self.send_service(
+                    &link,
+                    &request,
+                    false,
+                    TrafficBucket::PathMaintenance,
+                    ServiceAdmission::Essential,
+                ),
+            )
+            .await;
         }
         tokio::time::sleep_until(deadline.into()).await;
         self.inner.pending_searches.lock().await.remove(&query_id);
         let mut candidates = {
             let router = self.inner.router.lock().await;
-            if internet && !router.get_announcement(&exit).is_some_and(|a|
-                a.body.capabilities.contains(Capabilities::EXIT_IP_TUN)) {
+            if internet
+                && !router
+                    .get_announcement(&exit)
+                    .is_some_and(|a| a.body.capabilities.contains(Capabilities::EXIT_IP_TUN))
+            {
                 Vec::new()
             } else {
                 router.eligible_candidates(exit, req, now_secs())
@@ -1373,13 +1758,24 @@ impl KeystoneNode {
         candidates.truncate(2);
         let mut reachable = false;
         for (index, candidate) in candidates.iter().enumerate() {
-            let session_ok = if internet { self.has_ip_session(exit).await }
-                else { self.inner.e2e_sessions.lock().await.contains_key(&exit) };
-            if !session_ok && self.establish_e2e_session(exit, candidate).await.is_err() { continue; }
-            reachable |= self.probe_candidate(exit, candidate, index > 0).await.is_ok();
+            let session_ok = if internet {
+                self.has_ip_session(exit).await
+            } else {
+                self.inner.e2e_sessions.lock().await.contains_key(&exit)
+            };
+            if !session_ok && self.establish_e2e_session(exit, candidate).await.is_err() {
+                continue;
+            }
+            reachable |= self
+                .probe_candidate(exit, candidate, index > 0)
+                .await
+                .is_ok();
         }
         if internet && !reachable && !self.ip_exit_active().await {
-            if let Some(first) = candidates.first().filter(|_| !self.inner.shutdown.load(Ordering::Acquire)) {
+            if let Some(first) = candidates
+                .first()
+                .filter(|_| !self.inner.shutdown.load(Ordering::Acquire))
+            {
                 // A restarted exit may advertise the same key but no longer have this session.
                 // Authenticate a fresh session to the same pinned ID before attempting any data.
                 if self.establish_e2e_session(exit, first).await.is_ok() {
@@ -1419,19 +1815,37 @@ impl KeystoneNode {
         let decision = if authenticated {
             let neighbors = self.inner.neighbors.lock().await;
             let mut router = self.inner.router.lock().await;
-            let profile_matches = internet.is_none_or(|(_, addresses)|
-                router.get_announcement(&exit_id).is_some_and(|ann|
-                    ann.body.capabilities.contains(Capabilities::EXIT_IP_TUN) &&
-                    ann.body.exit_policy.as_ref().is_some_and(|ep|
-                        ep.allow_tcp && ep.allow_udp &&
-                        addresses.iter().all(|ip| if ip.is_ipv4() { ep.allow_ipv4 } else { ep.allow_ipv6 }))));
-            profile_matches.then(|| router.select_path(exit_id, req, now_secs(), now_ms())).flatten().and_then(|d| {
-                let first = neighbors.get(&d.primary.first_hop()?)?;
-                (first.link.kind() == d.primary.transport).then_some((d, first.link_id))
-            })
-        } else { None };
+            let profile_matches = internet.is_none_or(|(_, addresses)| {
+                router.get_announcement(&exit_id).is_some_and(|ann| {
+                    ann.body.capabilities.contains(Capabilities::EXIT_IP_TUN)
+                        && ann.body.exit_policy.as_ref().is_some_and(|ep| {
+                            ep.allow_tcp
+                                && ep.allow_udp
+                                && addresses.iter().all(|ip| {
+                                    if ip.is_ipv4() {
+                                        ep.allow_ipv4
+                                    } else {
+                                        ep.allow_ipv6
+                                    }
+                                })
+                        })
+                })
+            });
+            profile_matches
+                .then(|| router.select_path(exit_id, req, now_secs(), now_ms()))
+                .flatten()
+                .and_then(|d| {
+                    let first = neighbors.get(&d.primary.first_hop()?)?;
+                    (first.link.kind() == d.primary.transport).then_some((d, first.link_id))
+                })
+        } else {
+            None
+        };
         let Some((decision, first_link)) = decision else {
-            *self.inner.connection_state.lock().await = NodeConnectionState::ProtectedTrafficStopped { reason: "no verified route to selected exit".into() };
+            *self.inner.connection_state.lock().await =
+                NodeConnectionState::ProtectedTrafficStopped {
+                    reason: "no verified route to selected exit".into(),
+                };
             self.inner.active_exit.lock().await.take();
             bail!("no eligible authenticated path to exit {exit_id}");
         };
@@ -1439,18 +1853,31 @@ impl KeystoneNode {
         {
             let ended = {
                 let mut flows = self.inner.client_tcp_flows.lock().await;
-                let keys = flows.keys().copied().filter(|(peer, _)| peer == old_exit).collect::<Vec<_>>();
+                let keys = flows
+                    .keys()
+                    .copied()
+                    .filter(|(peer, _)| peer == old_exit)
+                    .collect::<Vec<_>>();
                 for key in &keys {
                     if let Some(flow) = flows.remove(key) {
-                        let _ = flow.tx.try_send(Err(format!("exit switched from {old_exit} to {new_exit}")));
+                        let _ = flow
+                            .tx
+                            .try_send(Err(format!("exit switched from {old_exit} to {new_exit}")));
                     }
                 }
                 keys
             };
             for (_, flow_id) in ended {
-                let _ = self.send_e2e_message(*old_exit, E2eInnerMessage::ExitTcpClose {
-                    flow_id, reason: "client_closed".into()
-                }, TrafficClass::Control).await;
+                let _ = self
+                    .send_e2e_message(
+                        *old_exit,
+                        E2eInnerMessage::ExitTcpClose {
+                            flow_id,
+                            reason: "client_closed".into(),
+                        },
+                        TrafficClass::Control,
+                    )
+                    .await;
             }
         }
         let mut candidates = vec![decision.primary.clone()];
@@ -1458,16 +1885,32 @@ impl KeystoneNode {
         let mut watch = self.inner.path_watch.lock().await;
         if let Some((old_target, _, previous)) = &*watch {
             if *old_target == exit_id && candidates.len() < 2 {
-                if let Some(backup) = previous.iter().find(|p| !candidates.contains(p)) { candidates.push(backup.clone()); }
+                if let Some(backup) = previous.iter().find(|p| !candidates.contains(p)) {
+                    candidates.push(backup.clone());
+                }
             }
         }
         *watch = Some((exit_id, req.clone(), candidates));
         drop(watch);
-        let session = self.inner.e2e_sessions.lock().await.get(&exit_id).map(|s| s.session_id);
+        let session = self
+            .inner
+            .e2e_sessions
+            .lock()
+            .await
+            .get(&exit_id)
+            .map(|s| s.session_id);
         if let Some((session, first_hop)) = session.zip(decision.primary.first_hop()) {
-            self.inner.exit_observation.lock().await.selected(SelectedPath { exit: exit_id, session, first_hop }, now_ms());
+            self.inner.exit_observation.lock().await.selected(
+                SelectedPath {
+                    exit: exit_id,
+                    session,
+                    first_hop,
+                },
+                now_ms(),
+            );
         }
-        *self.inner.active_exit.lock().await = Some((exit_id, decision.primary.clone(), first_link));
+        *self.inner.active_exit.lock().await =
+            Some((exit_id, decision.primary.clone(), first_link));
         *self.inner.connection_state.lock().await = NodeConnectionState::Connected {
             active_exit: Some(exit_id.to_hex()),
             transport: decision.primary.transport,
@@ -1477,8 +1920,18 @@ impl KeystoneNode {
     }
 
     async fn refresh_ip_path(&self) {
-        let Some(link) = self.inner.ip_link.as_ref() else { return };
-        if !self.inner.e2e_sessions.lock().await.contains_key(&link.peer) { return; }
+        let Some(link) = self.inner.ip_link.as_ref() else {
+            return;
+        };
+        if !self
+            .inner
+            .e2e_sessions
+            .lock()
+            .await
+            .contains_key(&link.peer)
+        {
+            return;
+        }
         let req = RouteRequirement {
             allow_udp_transport: !self.inner.faults.block_udp.load(Ordering::Relaxed),
             ..Default::default()
@@ -1488,8 +1941,11 @@ impl KeystoneNode {
             let mut candidates = router.eligible_candidates(link.peer, &req, now_secs());
             candidates.sort_by_key(|path| (path.extra_hops(), path.first_hop()));
             candidates.truncate(2);
-            candidates.retain(|p| router.metrics_for(p).is_none_or(|m|
-                now_ms().saturating_sub(m.last_success_ms()) >= 45_000));
+            candidates.retain(|p| {
+                router
+                    .metrics_for(p)
+                    .is_none_or(|m| now_ms().saturating_sub(m.last_success_ms()) >= 45_000)
+            });
             candidates
         };
         for (index, path) in paths.into_iter().enumerate() {
@@ -1523,7 +1979,8 @@ impl KeystoneNode {
             let Some((target, req, paths)) = watched else {
                 drop(selection);
                 if self.internet_client().is_some() {
-                    self.recover_ip_exit(&mut next_discovery, &mut retry_secs).await;
+                    self.recover_ip_exit(&mut next_discovery, &mut retry_secs)
+                        .await;
                 } else {
                     self.refresh_ip_path().await;
                 }
@@ -1531,17 +1988,41 @@ impl KeystoneNode {
             };
             let mut primary_ok = false;
             for (index, mut path) in paths.into_iter().enumerate() {
-                if index > 0 && primary_ok && economy { break; }
-                let Some(first) = path.first_hop() else { continue };
-                let Some(kind) = self.inner.neighbors.lock().await.get(&first).map(|e| e.link.kind()) else { continue };
-                if kind == TransportKind::QuicDatagram && !req.allow_udp_transport { continue; }
+                if index > 0 && primary_ok && economy {
+                    break;
+                }
+                let Some(first) = path.first_hop() else {
+                    continue;
+                };
+                let Some(kind) = self
+                    .inner
+                    .neighbors
+                    .lock()
+                    .await
+                    .get(&first)
+                    .map(|e| e.link.kind())
+                else {
+                    continue;
+                };
+                if kind == TransportKind::QuicDatagram && !req.allow_udp_transport {
+                    continue;
+                }
                 path.transport = kind;
-                if !self.add_path_candidate(path.clone()).await ||
-                    !self.inner.router.lock().await.eligible_candidates(target, &req, now_secs()).contains(&path) {
+                if !self.add_path_candidate(path.clone()).await
+                    || !self
+                        .inner
+                        .router
+                        .lock()
+                        .await
+                        .eligible_candidates(target, &req, now_secs())
+                        .contains(&path)
+                {
                     continue;
                 }
                 let ok = self.probe_candidate(target, &path, index > 0).await.is_ok();
-                if index == 0 { primary_ok = ok; }
+                if index == 0 {
+                    primary_ok = ok;
+                }
             }
             let selected = self.activate_exit(target, &req).await.is_ok();
             drop(selection);
@@ -1552,13 +2033,16 @@ impl KeystoneNode {
                 // path promptly rather than making applications wait another 30s.
                 confirm_loss = internet && !primary_ok;
             } else if internet {
-                self.recover_ip_exit(&mut next_discovery, &mut retry_secs).await;
+                self.recover_ip_exit(&mut next_discovery, &mut retry_secs)
+                    .await;
             }
         }
     }
 
     async fn recover_ip_exit(&self, next_discovery: &mut Instant, retry_secs: &mut u64) {
-        if Instant::now() < *next_discovery || self.inner.neighbors.lock().await.is_empty() { return; }
+        if Instant::now() < *next_discovery || self.inner.neighbors.lock().await.is_empty() {
+            return;
+        }
         if self.prepare_ip_exit().await.is_ok() {
             *retry_secs = 2;
         } else {
@@ -1580,30 +2064,56 @@ impl KeystoneNode {
         {
             let mut pending = self.inner.pending_tcp_opens.lock().await;
             pending.retain(|_, sender| !sender.is_closed());
-            if pending.len() >= MAX_PENDING { bail!("client request capacity reached"); }
+            if pending.len() >= MAX_PENDING {
+                bail!("client request capacity reached");
+            }
             pending.insert((exit_id, flow_id), ack_tx);
         }
         {
             let mut pending = self.inner.client_tcp_flows.lock().await;
             pending.retain(|_, flow| !flow.tx.is_closed());
-            if pending.len() >= MAX_PENDING { bail!("client request capacity reached"); }
-            pending.insert((exit_id, flow_id), ClientTcpFlow { tx: data_tx, next_rx: 0 });
+            if pending.len() >= MAX_PENDING {
+                bail!("client request capacity reached");
+            }
+            pending.insert(
+                (exit_id, flow_id),
+                ClientTcpFlow {
+                    tx: data_tx,
+                    next_rx: 0,
+                },
+            );
         }
 
-        let measured = self.inner.active_exit.lock().await.clone().filter(|(id, _, _)| *id == exit_id);
+        let measured = self
+            .inner
+            .active_exit
+            .lock()
+            .await
+            .clone()
+            .filter(|(id, _, _)| *id == exit_id);
         let started = Instant::now();
-        if let Err(e) = self.send_e2e_message(
-            exit_id,
-            E2eInnerMessage::ExitOpenTcp {
-                flow_id,
-                target: target.to_string(),
-                port,
-            },
-            TrafficClass::Interactive,
-        )
-        .await {
-            self.inner.pending_tcp_opens.lock().await.remove(&(exit_id, flow_id));
-            self.inner.client_tcp_flows.lock().await.remove(&(exit_id, flow_id));
+        if let Err(e) = self
+            .send_e2e_message(
+                exit_id,
+                E2eInnerMessage::ExitOpenTcp {
+                    flow_id,
+                    target: target.to_string(),
+                    port,
+                },
+                TrafficClass::Interactive,
+            )
+            .await
+        {
+            self.inner
+                .pending_tcp_opens
+                .lock()
+                .await
+                .remove(&(exit_id, flow_id));
+            self.inner
+                .client_tcp_flows
+                .lock()
+                .await
+                .remove(&(exit_id, flow_id));
             return Err(e);
         }
 
@@ -1612,7 +2122,9 @@ impl KeystoneNode {
                 // Record real data-plane observation!
                 if let Some((_, path, generation)) = measured {
                     let rtt = started.elapsed().as_secs_f64() * 1000.0;
-                    let _ = self.record_path_measurement(&path, generation, Some((rtt, true))).await;
+                    let _ = self
+                        .record_path_measurement(&path, generation, Some((rtt, true)))
+                        .await;
                 }
                 Ok(ExitTcpStreamHandle {
                     flow_id,
@@ -1623,12 +2135,24 @@ impl KeystoneNode {
                 })
             }
             Ok(Ok(Err(reason))) => {
-                self.inner.client_tcp_flows.lock().await.remove(&(exit_id, flow_id));
+                self.inner
+                    .client_tcp_flows
+                    .lock()
+                    .await
+                    .remove(&(exit_id, flow_id));
                 bail!("exit rejected TCP open: {reason}");
             }
             _ => {
-                self.inner.pending_tcp_opens.lock().await.remove(&(exit_id, flow_id));
-                self.inner.client_tcp_flows.lock().await.remove(&(exit_id, flow_id));
+                self.inner
+                    .pending_tcp_opens
+                    .lock()
+                    .await
+                    .remove(&(exit_id, flow_id));
+                self.inner
+                    .client_tcp_flows
+                    .lock()
+                    .await
+                    .remove(&(exit_id, flow_id));
                 bail!("exit TCP open timed out");
             }
         }
@@ -1647,37 +2171,53 @@ impl KeystoneNode {
         {
             let mut pending = self.inner.client_udp_waiters.lock().await;
             pending.retain(|_, sender| !sender.is_closed());
-            if pending.len() >= MAX_PENDING { bail!("client request capacity reached"); }
+            if pending.len() >= MAX_PENDING {
+                bail!("client request capacity reached");
+            }
             pending.insert((exit_id, flow_id), tx);
         }
 
-        if let Err(e) = self.send_e2e_message(
-            exit_id,
-            E2eInnerMessage::ExitUdpDatagram {
-                flow_id,
-                target: target.to_string(),
-                port,
-                data: payload.to_vec(),
-            },
-            TrafficClass::Interactive,
-        )
-        .await {
-            self.inner.client_udp_waiters.lock().await.remove(&(exit_id, flow_id));
+        if let Err(e) = self
+            .send_e2e_message(
+                exit_id,
+                E2eInnerMessage::ExitUdpDatagram {
+                    flow_id,
+                    target: target.to_string(),
+                    port,
+                    data: payload.to_vec(),
+                },
+                TrafficClass::Interactive,
+            )
+            .await
+        {
+            self.inner
+                .client_udp_waiters
+                .lock()
+                .await
+                .remove(&(exit_id, flow_id));
             return Err(e);
         }
 
         match tokio::time::timeout(Duration::from_secs(3), rx).await {
             Ok(Ok(reply)) => Ok(reply),
             _ => {
-                self.inner.client_udp_waiters.lock().await.remove(&(exit_id, flow_id));
+                self.inner
+                    .client_udp_waiters
+                    .lock()
+                    .await
+                    .remove(&(exit_id, flow_id));
                 bail!("exit UDP datagram reply timed out");
             }
         }
     }
 
     fn new_exit_flow_id(&self, peer: NodeId) -> Result<u64> {
-        let n = self.inner.next_flow_id.fetch_update(Ordering::Relaxed, Ordering::Relaxed,
-            |n| (n <= u64::MAX / 2).then(|| n + 1))
+        let n = self
+            .inner
+            .next_flow_id
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n <= u64::MAX / 2).then(|| n + 1)
+            })
             .map_err(|_| anyhow!("exit flow IDs exhausted"))?;
         Ok((n << 1) | u64::from(self.node_id() > peer))
     }
@@ -1689,20 +2229,28 @@ impl KeystoneNode {
         {
             let mut pending = self.inner.client_dns_waiters.lock().await;
             pending.retain(|_, sender| !sender.is_closed());
-            if pending.len() >= MAX_PENDING { bail!("client request capacity reached"); }
+            if pending.len() >= MAX_PENDING {
+                bail!("client request capacity reached");
+            }
             pending.insert((exit_id, req_id), tx);
         }
 
-        if let Err(e) = self.send_e2e_message(
-            exit_id,
-            E2eInnerMessage::ExitDnsQuery {
-                req_id,
-                wire_query: wire_query.to_vec(),
-            },
-            TrafficClass::Interactive,
-        )
-        .await {
-            self.inner.client_dns_waiters.lock().await.remove(&(exit_id, req_id));
+        if let Err(e) = self
+            .send_e2e_message(
+                exit_id,
+                E2eInnerMessage::ExitDnsQuery {
+                    req_id,
+                    wire_query: wire_query.to_vec(),
+                },
+                TrafficClass::Interactive,
+            )
+            .await
+        {
+            self.inner
+                .client_dns_waiters
+                .lock()
+                .await
+                .remove(&(exit_id, req_id));
             return Err(e);
         }
 
@@ -1710,7 +2258,11 @@ impl KeystoneNode {
             Ok(Ok(Ok(resp))) => Ok(resp),
             Ok(Ok(Err(e))) => bail!("exit DNS error: {e}"),
             _ => {
-                self.inner.client_dns_waiters.lock().await.remove(&(exit_id, req_id));
+                self.inner
+                    .client_dns_waiters
+                    .lock()
+                    .await
+                    .remove(&(exit_id, req_id));
                 bail!("exit DNS query timed out");
             }
         }
@@ -1740,21 +2292,35 @@ impl KeystoneNode {
 
     async fn ip_capability_for(&self, peer: NodeId) -> u32 {
         match self.inner.ip_link.as_ref() {
-            Some(link) if link.peer == peer && (!link.gateway || self.effective_policy().await.exit_allowed) =>
-                link.capability(),
+            Some(link)
+                if link.peer == peer
+                    && (!link.gateway || self.effective_policy().await.exit_allowed) =>
+            {
+                link.capability()
+            }
             _ => 0,
         }
     }
 
     pub async fn has_ip_session(&self, peer: NodeId) -> bool {
-        let Some(link) = self.inner.ip_link.as_ref().filter(|link| link.peer == peer) else { return false; };
+        let Some(link) = self.inner.ip_link.as_ref().filter(|link| link.peer == peer) else {
+            return false;
+        };
         self.current_ip_session(link).await.is_ok()
     }
 
     async fn current_ip_session(&self, link: &IpLink) -> Result<[u8; 16]> {
-        self.inner.e2e_sessions.lock().await.get(&link.peer).filter(|session|
-            session.remote_id == link.peer && session.negotiated_capabilities.contains(link.capability()))
-            .map(|session| session.session_id).ok_or_else(|| anyhow!("peer did not negotiate the configured IP profile"))
+        self.inner
+            .e2e_sessions
+            .lock()
+            .await
+            .get(&link.peer)
+            .filter(|session| {
+                session.remote_id == link.peer
+                    && session.negotiated_capabilities.contains(link.capability())
+            })
+            .map(|session| session.session_id)
+            .ok_or_else(|| anyhow!("peer did not negotiate the configured IP profile"))
     }
 
     pub async fn has_neighbor(&self, peer: NodeId) -> bool {
@@ -1771,46 +2337,81 @@ impl KeystoneNode {
         }
         drop(neighbors);
         let mut active = self.inner.active_exit.lock().await;
-        if active.as_ref().is_some_and(|(_, p, _)| p.first_hop() == Some(peer)) {
+        if active
+            .as_ref()
+            .is_some_and(|(_, p, _)| p.first_hop() == Some(peer))
+        {
             active.take();
-            *self.inner.connection_state.lock().await = NodeConnectionState::ProtectedTrafficStopped {
-                reason: "selected underlay disconnected".into(),
-            };
+            *self.inner.connection_state.lock().await =
+                NodeConnectionState::ProtectedTrafficStopped {
+                    reason: "selected underlay disconnected".into(),
+                };
         }
     }
 
     pub async fn ip_exit_active(&self) -> bool {
-        let Some(link) = self.inner.ip_link.as_ref().filter(|link| link.internet_client_addresses().is_some()) else {
+        let Some(link) = self
+            .inner
+            .ip_link
+            .as_ref()
+            .filter(|link| link.internet_client_addresses().is_some())
+        else {
             return false;
         };
         let active = self.inner.active_exit.lock().await.clone();
-        let Some((peer, path, generation)) = active else { return false; };
-        peer == link.peer && self.path_link_id(&path).await == Some(generation) && self.has_ip_session(peer).await
+        let Some((peer, path, generation)) = active else {
+            return false;
+        };
+        peer == link.peer
+            && self.path_link_id(&path).await == Some(generation)
+            && self.has_ip_session(peer).await
     }
 
     /// Recheck role and the exact egress socket when an IP gateway is installed.
     pub(crate) async fn check_ip_policy(&self, packet: &[u8], incoming: bool) -> Result<()> {
-        let link = self.inner.ip_link.as_ref().ok_or_else(|| anyhow!("IP interface disabled"))?;
+        let link = self
+            .inner
+            .ip_link
+            .as_ref()
+            .ok_or_else(|| anyhow!("IP interface disabled"))?;
         if link.gateway {
             let (proto, socket) = link.service_socket(packet, incoming)?;
             let eff = self.effective_policy().await;
             let guards = self.inner.egress_guard.lock().await;
-            if !eff.exit_allowed || !guards.as_ref().is_some_and(|guard|
-                guard.check_target(proto, socket) == EgressDecision::Allowed &&
-                    (!link.is_internet() || socket.port() != 53 || guard.policy().allow_dns)
-            ) { bail!("IP gateway policy denied socket"); }
+            if !eff.exit_allowed
+                || !guards.as_ref().is_some_and(|guard| {
+                    guard.check_target(proto, socket) == EgressDecision::Allowed
+                        && (!link.is_internet() || socket.port() != 53 || guard.policy().allow_dns)
+                })
+            {
+                bail!("IP gateway policy denied socket");
+            }
         }
         Ok(())
     }
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    pub(crate) async fn write_ip_to_tun<T>(&self, packet: &[u8], write: impl FnOnce() -> T) -> Result<T> {
-        let link = self.inner.ip_link.as_ref().ok_or_else(|| anyhow!("IP interface disabled"))?;
+    pub(crate) async fn write_ip_to_tun<T>(
+        &self,
+        packet: &[u8],
+        write: impl FnOnce() -> T,
+    ) -> Result<T> {
+        let link = self
+            .inner
+            .ip_link
+            .as_ref()
+            .ok_or_else(|| anyhow!("IP interface disabled"))?;
         // Never hold the gate while waiting for kernel readiness. The write closure is nonblocking.
-        let _gate = if link.gateway { Some(self.inner.transit_gate.lock().await) } else { None };
+        let _gate = if link.gateway {
+            Some(self.inner.transit_gate.lock().await)
+        } else {
+            None
+        };
         self.check_ip_policy(packet, true).await?;
         if link.is_internet() {
-            if !link.gateway && !self.ip_exit_active().await { bail!("protected path is unavailable"); }
+            if !link.gateway && !self.ip_exit_active().await {
+                bail!("protected path is unavailable");
+            }
             let (_, flow) = link.inspect(packet, true)?;
             link.check_flow(flow, self.current_ip_session(link).await?)?;
         }
@@ -1819,7 +2420,11 @@ impl KeystoneNode {
 
     /// Send a kernel packet only to the peer explicitly assigned this interface.
     pub async fn send_ip_packet(&self, packet: Vec<u8>) -> Result<()> {
-        let link = self.inner.ip_link.as_ref().ok_or_else(|| anyhow!("IP interface disabled"))?;
+        let link = self
+            .inner
+            .ip_link
+            .as_ref()
+            .ok_or_else(|| anyhow!("IP interface disabled"))?;
         self.check_ip_policy(&packet, false).await?;
         let (ip_version, flow) = link.inspect(&packet, false)?;
         if link.is_internet() {
@@ -1829,24 +2434,57 @@ impl KeystoneNode {
                 let session_id = self.current_ip_session(link).await?;
                 link.observe_reply(flow, session_id, &packet)?;
                 self.reserve_exit_io(packet.len(), 0, &mut gate).await?;
-                let via = self.inner.return_neighbors.lock().await.get(&link.peer).copied()
+                let via = self
+                    .inner
+                    .return_neighbors
+                    .lock()
+                    .await
+                    .get(&link.peer)
+                    .copied()
                     .ok_or_else(|| anyhow!("no authenticated reverse path"))?;
-                let ciphertext = self.seal_return(link.peer, session_id,
-                    &E2eInnerMessage::ExitIpReply { ip_version, packet }).await?;
+                let ciphertext = self
+                    .seal_return(
+                        link.peer,
+                        session_id,
+                        &E2eInnerMessage::ExitIpReply { ip_version, packet },
+                    )
+                    .await?;
                 // This generation can have a queued foreign reply when the OS changes cost.
                 // Keep its stricter classification until it closes.
                 if let Some(neighbor) = self.inner.neighbors.lock().await.get_mut(&via) {
                     neighbor.used_by_ip_exit = true;
                 }
-                return tokio::time::timeout(Duration::from_millis(250),
-                    self.send_return_packet(via, link.peer, session_id, TrafficClass::Interactive, ciphertext, true, TrafficBucket::OwnApp))
-                    .await?;
+                return tokio::time::timeout(
+                    Duration::from_millis(250),
+                    self.send_return_packet(
+                        via,
+                        link.peer,
+                        session_id,
+                        TrafficClass::Interactive,
+                        ciphertext,
+                        true,
+                        TrafficBucket::OwnApp,
+                    ),
+                )
+                .await?;
             }
-            return self.send_e2e_message(link.peer, E2eInnerMessage::ExitIpRequest { ip_version, packet },
-                TrafficClass::Interactive).await;
+            return self
+                .send_e2e_message(
+                    link.peer,
+                    E2eInnerMessage::ExitIpRequest { ip_version, packet },
+                    TrafficClass::Interactive,
+                )
+                .await;
         }
-        if link.gateway { self.admit_exit_io(packet.len(), 0).await?; }
-        self.send_e2e_message(link.peer, E2eInnerMessage::IpPacket { ip_version, packet }, TrafficClass::Interactive).await
+        if link.gateway {
+            self.admit_exit_io(packet.len(), 0).await?;
+        }
+        self.send_e2e_message(
+            link.peer,
+            E2eInnerMessage::IpPacket { ip_version, packet },
+            TrafficClass::Interactive,
+        )
+        .await
     }
 
     /// Encrypt and transmit an `E2eInnerMessage` along the active path to `target`.
@@ -1857,10 +2495,20 @@ impl KeystoneNode {
         traffic_class: TrafficClass,
     ) -> Result<()> {
         let (path, expected_link) = match &msg {
-            E2eInnerMessage::ExitOpenTcp { .. } | E2eInnerMessage::ExitTcpData { .. } |
-            E2eInnerMessage::ExitTcpClose { .. } | E2eInnerMessage::ExitTcpFinish { .. } | E2eInnerMessage::ExitUdpDatagram { .. } |
-            E2eInnerMessage::ExitDnsQuery { .. } | E2eInnerMessage::ExitIpRequest { .. } => self.inner.active_exit.lock().await.as_ref()
-                .filter(|(exit, _, _)| *exit == target).map(|(_, p, generation)| (p.clone(), Some(*generation)))
+            E2eInnerMessage::ExitOpenTcp { .. }
+            | E2eInnerMessage::ExitTcpData { .. }
+            | E2eInnerMessage::ExitTcpClose { .. }
+            | E2eInnerMessage::ExitTcpFinish { .. }
+            | E2eInnerMessage::ExitUdpDatagram { .. }
+            | E2eInnerMessage::ExitDnsQuery { .. }
+            | E2eInnerMessage::ExitIpRequest { .. } => self
+                .inner
+                .active_exit
+                .lock()
+                .await
+                .as_ref()
+                .filter(|(exit, _, _)| *exit == target)
+                .map(|(_, p, generation)| (p.clone(), Some(*generation)))
                 .ok_or_else(|| anyhow!("requested exit is not active"))?,
             _ => (self.resolve_path_for(target).await?, None),
         };
@@ -1879,18 +2527,35 @@ impl KeystoneNode {
                 .get_mut(&target)
                 .ok_or_else(|| anyhow!("no E2E session established with {target}"))?;
             if let E2eInnerMessage::IpPacket { ip_version, packet } = &msg {
-                let link = self.inner.ip_link.as_ref().ok_or_else(|| anyhow!("IP interface disabled"))?;
-                if !sess.negotiated_capabilities.contains(Capabilities::RAW_IP_TUN)
-                    || link.is_internet() || link.peer != target || link.check(packet, false)? != *ip_version {
+                let link = self
+                    .inner
+                    .ip_link
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("IP interface disabled"))?;
+                if !sess
+                    .negotiated_capabilities
+                    .contains(Capabilities::RAW_IP_TUN)
+                    || link.is_internet()
+                    || link.peer != target
+                    || link.check(packet, false)? != *ip_version
+                {
                     bail!("IP packet outside negotiated assignment");
                 }
             }
             if let E2eInnerMessage::ExitIpRequest { ip_version, packet } = &msg {
-                let link = self.inner.ip_link.as_ref().filter(|link| link.internet_client_addresses().is_some())
+                let link = self
+                    .inner
+                    .ip_link
+                    .as_ref()
+                    .filter(|link| link.internet_client_addresses().is_some())
                     .ok_or_else(|| anyhow!("Internet IP client disabled"))?;
                 let (version, flow) = link.inspect(packet, false)?;
-                if !sess.negotiated_capabilities.contains(Capabilities::EXIT_IP_TUN)
-                    || link.peer != target || version != *ip_version {
+                if !sess
+                    .negotiated_capabilities
+                    .contains(Capabilities::EXIT_IP_TUN)
+                    || link.peer != target
+                    || version != *ip_version
+                {
                     bail!("packet outside the negotiated Internet exit");
                 }
                 link.admit_request(flow, sess.session_id, usize::MAX, packet)?;
@@ -1930,12 +2595,12 @@ impl KeystoneNode {
             allow_udp_transport: !self.inner.faults.block_udp.load(Ordering::Relaxed),
             ..Default::default()
         };
-        if let Some(d) = self
-            .inner
-            .router
-            .lock()
-            .await
-            .select_path(target, &req, now_secs(), now_ms())
+        if let Some(d) =
+            self.inner
+                .router
+                .lock()
+                .await
+                .select_path(target, &req, now_secs(), now_ms())
         {
             return Ok(d.primary);
         }
@@ -1981,13 +2646,21 @@ impl KeystoneNode {
             .lock()
             .await
             .get(&first_hop)
-            .filter(|e| e.link.kind() == path.transport && expected_link.is_none_or(|id| id == e.link_id))
+            .filter(|e| {
+                e.link.kind() == path.transport && expected_link.is_none_or(|id| id == e.link_id)
+            })
             .map(|e| e.link.clone())
             .ok_or_else(|| anyhow!("first hop {first_hop} not connected"))?;
 
         if bucket != TrafficBucket::OwnApp {
-            let admission = if bucket == TrafficBucket::BackupProbe { ServiceAdmission::Background } else { ServiceAdmission::Essential };
-            return self.send_service(&link, &frame, prefer_datagram, bucket, admission).await;
+            let admission = if bucket == TrafficBucket::BackupProbe {
+                ServiceAdmission::Background
+            } else {
+                ServiceAdmission::Essential
+            };
+            return self
+                .send_service(&link, &frame, prefer_datagram, bucket, admission)
+                .await;
         }
         let wire_len = link.send_frame(&frame, prefer_datagram).await?;
         self.record_bytes(bucket, 0, wire_len as u64).await;
@@ -2001,7 +2674,14 @@ impl KeystoneNode {
         frame: WireFrame,
         wire_bytes: usize,
     ) -> Result<()> {
-        if !self.inner.neighbors.lock().await.get(&from_neighbor).is_some_and(|e| e.link_id == source_link) {
+        if !self
+            .inner
+            .neighbors
+            .lock()
+            .await
+            .get(&from_neighbor)
+            .is_some_and(|e| e.link_id == source_link)
+        {
             return Ok(());
         }
         match frame {
@@ -2025,8 +2705,10 @@ impl KeystoneNode {
                     .lock()
                     .await
                     .ingest_announcement(announcement.clone(), now_secs());
-                if inserted.is_ok() && self.internet_client().is_some_and(|(pin, _)|
-                    pin == announcement.body.node_id)
+                if inserted.is_ok()
+                    && self
+                        .internet_client()
+                        .is_some_and(|(pin, _)| pin == announcement.body.node_id)
                 {
                     self.inner.ip_maintenance_wakeup.notify_one();
                 }
@@ -2048,7 +2730,15 @@ impl KeystoneNode {
                             .map(|(id, e)| (*id, e.link.clone()))
                             .collect();
                         for (_, link) in links {
-                            let _ = self.send_service(&link, &fwd, false, TrafficBucket::Announcement, ServiceAdmission::Background).await;
+                            let _ = self
+                                .send_service(
+                                    &link,
+                                    &fwd,
+                                    false,
+                                    TrafficBucket::Announcement,
+                                    ServiceAdmission::Background,
+                                )
+                                .await;
                         }
                     }
                 }
@@ -2084,8 +2774,14 @@ impl KeystoneNode {
                     .get(&from_neighbor)
                     .map(|e| e.link.clone())
                 {
-                    self.send_service(&link, &WireFrame::PeerExchangeResp { peers }, false,
-                        TrafficBucket::Overhead, ServiceAdmission::Background).await?;
+                    self.send_service(
+                        &link,
+                        &WireFrame::PeerExchangeResp { peers },
+                        false,
+                        TrafficBucket::Overhead,
+                        ServiceAdmission::Background,
+                    )
+                    .await?;
                 }
             }
             WireFrame::PeerExchangeResp { .. } => {
@@ -2103,10 +2799,17 @@ impl KeystoneNode {
                     .get(&from_neighbor)
                     .map(|e| e.link.clone())
                 {
-                    self.send_service(&link, &WireFrame::KeepaliveAck {
-                        seq,
-                        echo_timestamp_ms: timestamp_ms,
-                    }, true, TrafficBucket::Overhead, ServiceAdmission::Background).await?;
+                    self.send_service(
+                        &link,
+                        &WireFrame::KeepaliveAck {
+                            seq,
+                            echo_timestamp_ms: timestamp_ms,
+                        },
+                        true,
+                        TrafficBucket::Overhead,
+                        ServiceAdmission::Background,
+                    )
+                    .await?;
                 }
             }
             WireFrame::KeepaliveAck { .. } => {
@@ -2158,13 +2861,20 @@ impl KeystoneNode {
                         .get(&from_neighbor)
                         .map(|e| e.link.clone())
                     {
-                        self.send_service(&link, &WireFrame::RouteFound {
-                            query_id,
-                            origin,
-                            target,
-                            path,
-                            target_announcement: target_ann,
-                        }, false, TrafficBucket::PathMaintenance, ServiceAdmission::Background).await?;
+                        self.send_service(
+                            &link,
+                            &WireFrame::RouteFound {
+                                query_id,
+                                origin,
+                                target,
+                                path,
+                                target_announcement: target_ann,
+                            },
+                            false,
+                            TrafficBucket::PathMaintenance,
+                            ServiceAdmission::Background,
+                        )
+                        .await?;
                     }
                 }
             }
@@ -2177,12 +2887,27 @@ impl KeystoneNode {
             } => {
                 self.record_bytes(TrafficBucket::PathMaintenance, wire_bytes as u64, 0)
                     .await;
-                let solicited = self.inner.pending_searches.lock().await.get(&query_id).is_some_and(|(wanted, deadline, queried)| {
-                    *wanted == target && *deadline > Instant::now() && queried.contains(&from_neighbor)
-                });
-                if !solicited || origin != self.node_id() || !(2..=3).contains(&path.len())
-                    || path.first() != Some(&origin) || path.get(1) != Some(&from_neighbor)
-                    || path.last() != Some(&target) || target_announcement.as_ref().is_some_and(|a| a.body.node_id != target) {
+                let solicited = self
+                    .inner
+                    .pending_searches
+                    .lock()
+                    .await
+                    .get(&query_id)
+                    .is_some_and(|(wanted, deadline, queried)| {
+                        *wanted == target
+                            && *deadline > Instant::now()
+                            && queried.contains(&from_neighbor)
+                    });
+                if !solicited
+                    || origin != self.node_id()
+                    || !(2..=3).contains(&path.len())
+                    || path.first() != Some(&origin)
+                    || path.get(1) != Some(&from_neighbor)
+                    || path.last() != Some(&target)
+                    || target_announcement
+                        .as_ref()
+                        .is_some_and(|a| a.body.node_id != target)
+                {
                     return Ok(());
                 }
                 if let Some(ann) = target_announcement {
@@ -2197,7 +2922,10 @@ impl KeystoneNode {
                     let remaining = path[pos + 1..].to_vec();
                     if !remaining.is_empty() && remaining.last() == Some(&target) {
                         let live = self.inner.neighbors.lock().await;
-                        let Some(entry) = live.get(&remaining[0]).filter(|entry| entry.link_id == source_link) else {
+                        let Some(entry) = live
+                            .get(&remaining[0])
+                            .filter(|entry| entry.link_id == source_link)
+                        else {
                             return Ok(());
                         };
                         let kind = entry.link.kind();
@@ -2226,8 +2954,13 @@ impl KeystoneNode {
             } => {
                 if dst == self.node_id() {
                     // Destination reached: record as OwnApp / Overhead and decrypt E2E!
-                    let delivered = self.handle_e2e_delivery(from_neighbor, src, session_id, ciphertext).await;
-                    let bucket = delivered.as_ref().copied().unwrap_or(TrafficBucket::Overhead);
+                    let delivered = self
+                        .handle_e2e_delivery(from_neighbor, src, session_id, ciphertext)
+                        .await;
+                    let bucket = delivered
+                        .as_ref()
+                        .copied()
+                        .unwrap_or(TrafficBucket::Overhead);
                     self.record_bytes(bucket, wire_bytes as u64, 0).await;
                     delivered?;
                 } else {
@@ -2316,38 +3049,67 @@ impl KeystoneNode {
 
         // A queue slot belongs to the authenticated incoming link. Each item carries
         // its own destination because another link's receive task may drain this item.
-        let Some(destination_link) = self.inner.neighbors.lock().await.get(&next_hop).map(|entry| entry.link_id) else {
+        let Some(destination_link) = self
+            .inner
+            .neighbors
+            .lock()
+            .await
+            .get(&next_hop)
+            .map(|entry| entry.link_id)
+        else {
             return Ok(());
         };
         let work = RelayWork {
-            frame: fwd_frame, next_hop, destination_link, source_link,
+            frame: fwd_frame,
+            next_hop,
+            destination_link,
+            source_link,
             prefer_datagram: traffic_class == TrafficClass::Bulk,
         };
         {
             let mut sched = self.inner.scheduler.lock().await;
-            if sched.enqueue(QueuedItem {
-                class: QueueClass::Transit, peer_id: from_neighbor,
-                size_bytes: rx_wire_bytes, payload: work,
-            }).is_err() {
-                self.inner.relay_blocked_policy.fetch_add(1, Ordering::Relaxed);
+            if sched
+                .enqueue(QueuedItem {
+                    class: QueueClass::Transit,
+                    peer_id: from_neighbor,
+                    size_bytes: rx_wire_bytes,
+                    payload: work,
+                })
+                .is_err()
+            {
+                self.inner
+                    .relay_blocked_policy
+                    .fetch_add(1, Ordering::Relaxed);
                 return Ok(());
             }
         }
         let mut budget = self.inner.transit_gate.lock().await;
-        let Some(item) = self.inner.scheduler.lock().await.dequeue() else { return Ok(()) };
+        let Some(item) = self.inner.scheduler.lock().await.dequeue() else {
+            return Ok(());
+        };
         let eff = self.effective_policy().await;
         if !eff.transit.allowed || self.inner.shutdown.load(Ordering::Acquire) {
-            self.inner.relay_blocked_policy.fetch_add(1, Ordering::Relaxed);
+            self.inner
+                .relay_blocked_policy
+                .fetch_add(1, Ordering::Relaxed);
             return Ok(());
         }
         let work = item.payload;
         let link = {
             let mut neighbors = self.inner.neighbors.lock().await;
-            let Some(source) = neighbors.get_mut(&item.peer_id) else { return Ok(()) };
-            if source.link_id != work.source_link { return Ok(()) }
+            let Some(source) = neighbors.get_mut(&item.peer_id) else {
+                return Ok(());
+            };
+            if source.link_id != work.source_link {
+                return Ok(());
+            }
             source.socket_class = SocketClass::Transit;
-            let Some(next) = neighbors.get_mut(&work.next_hop) else { return Ok(()) };
-            if next.link_id != work.destination_link { return Ok(()) }
+            let Some(next) = neighbors.get_mut(&work.next_hop) else {
+                return Ok(());
+            };
+            if next.link_id != work.destination_link {
+                return Ok(());
+            }
             next.socket_class = SocketClass::Transit;
             next.link.clone()
         };
@@ -2355,20 +3117,32 @@ impl KeystoneNode {
         // Four bytes cover either reliable framing prefix. QUIC DATAGRAM has no prefix.
         // Debit before handing a frame to transport, even if the process dies immediately.
         let max_tx = work.frame.encode()?.len() + 4;
-        let within_rate = budget.admit(Instant::now(), eff.transit.effective_rate_bps,
-            item.size_bytes.saturating_add(max_tx));
+        let within_rate = budget.admit(
+            Instant::now(),
+            eff.transit.effective_rate_bps,
+            item.size_bytes.saturating_add(max_tx),
+        );
         let policy = self.inner.policy.lock().await.clone();
         let metered = self.inner.underlay.lock().await.is_cost_sensitive();
         let within_quota = self.inner.ledger.lock().await.reserve_transit(
-            item.size_bytes as u64, if within_rate { max_tx as u64 } else { 0 },
-            metered, now_secs(), policy.daily_transit_quota_bytes, policy.monthly_transit_quota_bytes,
+            item.size_bytes as u64,
+            if within_rate { max_tx as u64 } else { 0 },
+            metered,
+            now_secs(),
+            policy.daily_transit_quota_bytes,
+            policy.monthly_transit_quota_bytes,
         )?;
         if !within_rate || !within_quota {
-            self.inner.relay_blocked_policy.fetch_add(1, Ordering::Relaxed);
+            self.inner
+                .relay_blocked_policy
+                .fetch_add(1, Ordering::Relaxed);
         } else {
             // A backpressured neighbor cannot hold up an underlay notification indefinitely.
-            let sent = tokio::time::timeout(Duration::from_millis(250),
-                link.send_frame(&work.frame, work.prefer_datagram)).await;
+            let sent = tokio::time::timeout(
+                Duration::from_millis(250),
+                link.send_frame(&work.frame, work.prefer_datagram),
+            )
+            .await;
             if matches!(sent, Ok(Ok(bytes)) if bytes > 0) {
                 self.inner.relay_forwarded.fetch_add(1, Ordering::Relaxed);
             }
@@ -2395,22 +3169,31 @@ impl KeystoneNode {
                 let advertised = self.build_signed_announcement().await?.body.capabilities;
                 let local_caps = Capabilities::new(
                     (advertised.bits() & !(Capabilities::RAW_IP_TUN | Capabilities::EXIT_IP_TUN))
-                    | self.ip_capability_for(src).await,
+                        | self.ip_capability_for(src).await,
                 );
                 let (session, resp) =
                     respond_e2e_handshake(&self.inner.identity, local_caps, &init)?;
                 {
                     let sessions = self.inner.e2e_sessions.lock().await;
-                    if sessions.get(&src).is_some_and(|s| s.session_id == session_id)
+                    if sessions
+                        .get(&src)
+                        .is_some_and(|s| s.session_id == session_id)
                         || (sessions.len() >= MAX_SESSIONS && !sessions.contains_key(&src))
                     {
                         bail!("duplicate handshake or session capacity reached");
                     }
                     let mut pending = self.inner.pending_responders.lock().await;
                     let now = Instant::now();
-                    pending.retain(|_, entry| now.duration_since(entry.created) < RESPONDER_PROOF_TIMEOUT);
+                    pending.retain(|_, entry| {
+                        now.duration_since(entry.created) < RESPONDER_PROOF_TIMEOUT
+                    });
                     if pending.len() >= MAX_PENDING
-                        || pending.keys().filter(|(peer, _)| *peer == src).take(2).count() == 2
+                        || pending
+                            .keys()
+                            .filter(|(peer, _)| *peer == src)
+                            .take(2)
+                            .count()
+                            == 2
                     {
                         bail!("responder proof capacity reached");
                     }
@@ -2422,11 +3205,25 @@ impl KeystoneNode {
                         seen.pop_front();
                     }
                     seen.push_back((src, session_id));
-                    pending.insert((src, session_id), PendingResponder { session, created: now });
+                    pending.insert(
+                        (src, session_id),
+                        PendingResponder {
+                            session,
+                            created: now,
+                        },
+                    );
                 }
                 let resp_bytes = E2eEnvelope::HandshakeResp(resp).encode()?;
-                self.send_return_packet(via_neighbor, src, session_id, TrafficClass::Control, resp_bytes, false, TrafficBucket::SessionSetup)
-                    .await?;
+                self.send_return_packet(
+                    via_neighbor,
+                    src,
+                    session_id,
+                    TrafficClass::Control,
+                    resp_bytes,
+                    false,
+                    TrafficBucket::SessionSetup,
+                )
+                .await?;
             }
             E2eEnvelope::HandshakeResp(resp) => {
                 if resp.responder_id != src || resp.session_id != session_id {
@@ -2439,7 +3236,9 @@ impl KeystoneNode {
                     };
                     // A relay's invalid response must not consume the real waiter.
                     let session = initiator.try_finish(&resp)?;
-                    let (_, tx) = pending.remove(&resp.session_id).expect("pending initiator held");
+                    let (_, tx) = pending
+                        .remove(&resp.session_id)
+                        .expect("pending initiator held");
                     (session, tx)
                 };
                 let mut sessions = self.inner.e2e_sessions.lock().await;
@@ -2449,13 +3248,20 @@ impl KeystoneNode {
                     return Ok(TrafficBucket::SessionSetup);
                 }
                 sessions.insert(peer, session);
-                self.inner.pending_responders.lock().await.retain(|(candidate, _), _| *candidate != peer);
+                self.inner
+                    .pending_responders
+                    .lock()
+                    .await
+                    .retain(|(candidate, _), _| *candidate != peer);
                 let _ = tx.send(Ok(()));
             }
             E2eEnvelope::Data { .. } => {
                 let inner_msg = {
                     let mut sessions = self.inner.e2e_sessions.lock().await;
-                    if let Some(session) = sessions.get_mut(&src).filter(|s| s.session_id == session_id) {
+                    if let Some(session) = sessions
+                        .get_mut(&src)
+                        .filter(|s| s.session_id == session_id)
+                    {
                         session.open(&env)?
                     } else {
                         if sessions.len() >= MAX_SESSIONS && !sessions.contains_key(&src) {
@@ -2463,7 +3269,8 @@ impl KeystoneNode {
                         }
                         let mut pending = self.inner.pending_responders.lock().await;
                         let key = (src, session_id);
-                        let responder = pending.get_mut(&key)
+                        let responder = pending
+                            .get_mut(&key)
                             .filter(|entry| entry.created.elapsed() < RESPONDER_PROOF_TIMEOUT)
                             .ok_or_else(|| anyhow!("data session mismatch"))?;
                         let message = responder.session.open(&env)?;
@@ -2475,13 +3282,23 @@ impl KeystoneNode {
                         message
                     }
                 };
-                self.inner.return_neighbors.lock().await.insert(src, via_neighbor);
+                self.inner
+                    .return_neighbors
+                    .lock()
+                    .await
+                    .insert(src, via_neighbor);
                 let specific = match &inner_msg {
-                    E2eInnerMessage::ProbeResp { probe_id, .. } => self.inner.pending_probes.lock().await
-                        .get(&(src, *probe_id)).map_or(TrafficBucket::PathMaintenance, |probe| probe.bucket),
+                    E2eInnerMessage::ProbeResp { probe_id, .. } => self
+                        .inner
+                        .pending_probes
+                        .lock()
+                        .await
+                        .get(&(src, *probe_id))
+                        .map_or(TrafficBucket::PathMaintenance, |probe| probe.bucket),
                     other => local_message_bucket(other),
                 };
-                self.handle_e2e_inner(via_neighbor, src, session_id, inner_msg).await?;
+                self.handle_e2e_inner(via_neighbor, src, session_id, inner_msg)
+                    .await?;
                 return Ok(specific);
             }
         }
@@ -2512,7 +3329,13 @@ impl KeystoneNode {
                 .await?;
             }
             E2eInnerMessage::ProbeResp { probe_id, .. } => {
-                if let Some(p) = self.inner.pending_probes.lock().await.remove(&(src, probe_id)) {
+                if let Some(p) = self
+                    .inner
+                    .pending_probes
+                    .lock()
+                    .await
+                    .remove(&(src, probe_id))
+                {
                     let rtt = p.sent_at.elapsed().as_secs_f64() * 1000.0;
                     let _ = p.tx.send(rtt);
                 }
@@ -2538,15 +3361,31 @@ impl KeystoneNode {
                 target,
                 port,
             } => {
-                if !owns_flow(src, self.node_id(), flow_id) { bail!("invalid TCP flow owner"); }
-                self.while_exit_permitted(self.handle_exit_open_tcp(via_neighbor, src, session_id, flow_id, target, port)).await?;
+                if !owns_flow(src, self.node_id(), flow_id) {
+                    bail!("invalid TCP flow owner");
+                }
+                self.while_exit_permitted(self.handle_exit_open_tcp(
+                    via_neighbor,
+                    src,
+                    session_id,
+                    flow_id,
+                    target,
+                    port,
+                ))
+                .await?;
             }
             E2eInnerMessage::ExitOpenAck {
                 flow_id,
                 ok,
                 reason,
             } => {
-                if let Some(tx) = self.inner.pending_tcp_opens.lock().await.remove(&(src, flow_id)) {
+                if let Some(tx) = self
+                    .inner
+                    .pending_tcp_opens
+                    .lock()
+                    .await
+                    .remove(&(src, flow_id))
+                {
                     let _ = tx.send(if ok { Ok(()) } else { Err(reason) });
                 }
             }
@@ -2555,11 +3394,16 @@ impl KeystoneNode {
                 if owns_flow(self.node_id(), src, flow_id) {
                     let mut flows = self.inner.client_tcp_flows.lock().await;
                     if let Some(flow) = flows.get_mut(&key) {
-                        if seq == flow.next_rx && seq < u64::MAX && !data.is_empty()
-                            && flow.tx.try_send(Ok(data)).is_ok() {
+                        if seq == flow.next_rx
+                            && seq < u64::MAX
+                            && !data.is_empty()
+                            && flow.tx.try_send(Ok(data)).is_ok()
+                        {
                             flow.next_rx += 1;
                         } else {
-                            let _ = flow.tx.try_send(Err("TCP sequence gap or receive queue full".into()));
+                            let _ = flow
+                                .tx
+                                .try_send(Err("TCP sequence gap or receive queue full".into()));
                             flows.remove(&key);
                         }
                     }
@@ -2567,8 +3411,14 @@ impl KeystoneNode {
                     let mut flows = self.inner.exit_tcp_flows.lock().await;
                     let key = (src, session_id, flow_id);
                     if let Some(flow) = flows.get_mut(&key) {
-                        if seq == flow.next_rx && seq < u64::MAX && !data.is_empty()
-                            && flow.tx_to_upstream.as_ref().is_some_and(|tx| tx.try_send(data).is_ok()) {
+                        if seq == flow.next_rx
+                            && seq < u64::MAX
+                            && !data.is_empty()
+                            && flow
+                                .tx_to_upstream
+                                .as_ref()
+                                .is_some_and(|tx| tx.try_send(data).is_ok())
+                        {
                             flow.next_rx += 1;
                         } else {
                             // Dropping _stop terminates the upstream task before any later record can be written.
@@ -2580,18 +3430,37 @@ impl KeystoneNode {
             E2eInnerMessage::ExitTcpClose { flow_id, reason } => {
                 // A close without a final sequence is always a reset.
                 if owns_flow(self.node_id(), src, flow_id) {
-                    if let Some(flow) = self.inner.client_tcp_flows.lock().await.remove(&(src, flow_id)) {
+                    if let Some(flow) = self
+                        .inner
+                        .client_tcp_flows
+                        .lock()
+                        .await
+                        .remove(&(src, flow_id))
+                    {
                         let _ = flow.tx.try_send(Err(reason));
                     }
                 } else {
-                    self.inner.exit_tcp_flows.lock().await.remove(&(src, session_id, flow_id));
+                    self.inner
+                        .exit_tcp_flows
+                        .lock()
+                        .await
+                        .remove(&(src, session_id, flow_id));
                 }
             }
             E2eInnerMessage::ExitTcpFinish { flow_id, next_seq } => {
                 if owns_flow(self.node_id(), src, flow_id) {
-                    if let Some(flow) = self.inner.client_tcp_flows.lock().await.remove(&(src, flow_id)) {
-                        let end = if flow.next_rx == next_seq { Ok(Vec::new()) }
-                            else { Err("TCP stream ended with missing data".into()) };
+                    if let Some(flow) = self
+                        .inner
+                        .client_tcp_flows
+                        .lock()
+                        .await
+                        .remove(&(src, flow_id))
+                    {
+                        let end = if flow.next_rx == next_seq {
+                            Ok(Vec::new())
+                        } else {
+                            Err("TCP stream ended with missing data".into())
+                        };
                         let _ = flow.tx.try_send(end);
                     }
                 } else {
@@ -2601,21 +3470,52 @@ impl KeystoneNode {
                         if flow.next_rx == next_seq {
                             // All accepted records drain before the upstream writer sees EOF.
                             flow.tx_to_upstream.take();
-                        } else { flows.remove(&key); }
+                        } else {
+                            flows.remove(&key);
+                        }
                     }
                 }
             }
-            E2eInnerMessage::ExitUdpDatagram { flow_id, target, port, data } => {
-                if !owns_flow(src, self.node_id(), flow_id) { bail!("invalid UDP request owner"); }
-                self.while_exit_permitted(self.handle_exit_udp(via_neighbor, src, session_id, flow_id, target, port, data)).await?;
+            E2eInnerMessage::ExitUdpDatagram {
+                flow_id,
+                target,
+                port,
+                data,
+            } => {
+                if !owns_flow(src, self.node_id(), flow_id) {
+                    bail!("invalid UDP request owner");
+                }
+                self.while_exit_permitted(self.handle_exit_udp(
+                    via_neighbor,
+                    src,
+                    session_id,
+                    flow_id,
+                    target,
+                    port,
+                    data,
+                ))
+                .await?;
             }
             E2eInnerMessage::ExitUdpReply { flow_id, data } => {
-                if let Some(waiter) = self.inner.client_udp_waiters.lock().await.remove(&(src, flow_id)) {
+                if let Some(waiter) = self
+                    .inner
+                    .client_udp_waiters
+                    .lock()
+                    .await
+                    .remove(&(src, flow_id))
+                {
                     let _ = waiter.send(data);
                 }
             }
             E2eInnerMessage::ExitDnsQuery { req_id, wire_query } => {
-                self.while_exit_permitted(self.handle_exit_dns(via_neighbor, src, session_id, req_id, wire_query)).await?;
+                self.while_exit_permitted(self.handle_exit_dns(
+                    via_neighbor,
+                    src,
+                    session_id,
+                    req_id,
+                    wire_query,
+                ))
+                .await?;
             }
             E2eInnerMessage::ExitDnsResponse {
                 req_id,
@@ -2623,28 +3523,51 @@ impl KeystoneNode {
                 wire_response,
                 error,
             } => {
-                if let Some(waiter) = self.inner.client_dns_waiters.lock().await.remove(&(src, req_id)) {
+                if let Some(waiter) = self
+                    .inner
+                    .client_dns_waiters
+                    .lock()
+                    .await
+                    .remove(&(src, req_id))
+                {
                     let _ = waiter.send(if ok { Ok(wire_response) } else { Err(error) });
                 }
             }
             E2eInnerMessage::IpPacket { ip_version, packet } => {
                 self.check_ip_policy(&packet, true).await?;
-                if !self.inner.e2e_sessions.lock().await.get(&src)
-                    .is_some_and(|s| s.negotiated_capabilities.contains(Capabilities::RAW_IP_TUN)) {
+                if !self
+                    .inner
+                    .e2e_sessions
+                    .lock()
+                    .await
+                    .get(&src)
+                    .is_some_and(|s| s.negotiated_capabilities.contains(Capabilities::RAW_IP_TUN))
+                {
                     bail!("peer did not negotiate IP");
                 }
-                let link = self.inner.ip_link.as_ref().ok_or_else(|| anyhow!("IP interface disabled"))?;
-                if link.is_internet() || src != link.peer || link.check(&packet, true)? != ip_version {
+                let link = self
+                    .inner
+                    .ip_link
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("IP interface disabled"))?;
+                if link.is_internet()
+                    || src != link.peer
+                    || link.check(&packet, true)? != ip_version
+                {
                     bail!("IP packet outside assigned peer link");
                 }
-                if link.gateway { self.admit_exit_io(0, packet.len()).await?; }
+                if link.gateway {
+                    self.admit_exit_io(0, packet.len()).await?;
+                }
                 link.deliver(src, ip_version, packet)?;
             }
             E2eInnerMessage::ExitIpRequest { ip_version, packet } => {
-                self.receive_internet_ip(src, session_id, ip_version, packet, true).await?;
+                self.receive_internet_ip(src, session_id, ip_version, packet, true)
+                    .await?;
             }
             E2eInnerMessage::ExitIpReply { ip_version, packet } => {
-                self.receive_internet_ip(src, session_id, ip_version, packet, false).await?;
+                self.receive_internet_ip(src, session_id, ip_version, packet, false)
+                    .await?;
             }
             E2eInnerMessage::RekeyNotice { .. } => {}
         }
@@ -2652,29 +3575,54 @@ impl KeystoneNode {
     }
 
     async fn receive_internet_ip(
-        &self, src: NodeId, session_id: [u8; 16], version: u8, packet: Vec<u8>, request: bool,
+        &self,
+        src: NodeId,
+        session_id: [u8; 16],
+        version: u8,
+        packet: Vec<u8>,
+        request: bool,
     ) -> Result<()> {
-        let link = self.inner.ip_link.as_ref().filter(|link|
-            link.is_internet() && link.gateway == request && link.peer == src)
+        let link = self
+            .inner
+            .ip_link
+            .as_ref()
+            .filter(|link| link.is_internet() && link.gateway == request && link.peer == src)
             .ok_or_else(|| anyhow!("unexpected Internet IP peer or direction"))?;
-        if self.current_ip_session(link).await? != session_id { bail!("stale Internet IP session"); }
+        if self.current_ip_session(link).await? != session_id {
+            bail!("stale Internet IP session");
+        }
         let (actual_version, flow) = link.inspect(&packet, true)?;
-        if actual_version != version { bail!("IP version mismatch"); }
+        if actual_version != version {
+            bail!("IP version mismatch");
+        }
         if request {
             let mut gate = self.inner.transit_gate.lock().await;
             self.check_ip_policy(&packet, true).await?;
             self.reserve_exit_io(0, packet.len(), &mut gate).await?;
-            let limit = self.inner.policy.lock().await.exit_policy.as_ref()
+            let limit = self
+                .inner
+                .policy
+                .lock()
+                .await
+                .exit_policy
+                .as_ref()
                 .map_or(0, |p| p.max_concurrent_flows as usize);
             link.admit_request(flow, session_id, limit, &packet)?;
             return link.deliver(src, version, packet);
         }
-        if !self.ip_exit_active().await { bail!("protected path is unavailable"); }
+        if !self.ip_exit_active().await {
+            bail!("protected path is unavailable");
+        }
         link.observe_reply(flow, session_id, &packet)?;
         let successful = positive_reply(&packet, version);
         link.deliver(src, version, packet)?;
         if successful {
-            self.inner.exit_observation.lock().await.received(src, session_id, Instant::now(), now_ms());
+            self.inner.exit_observation.lock().await.received(
+                src,
+                session_id,
+                Instant::now(),
+                now_ms(),
+            );
         }
         Ok(())
     }
@@ -2687,21 +3635,41 @@ impl KeystoneNode {
         self.reserve_exit_io(rx, tx, &mut budget).await
     }
 
-    async fn reserve_exit_io(&self, rx: usize, tx: usize, budget: &mut TransitBudget) -> Result<()> {
+    async fn reserve_exit_io(
+        &self,
+        rx: usize,
+        tx: usize,
+        budget: &mut TransitBudget,
+    ) -> Result<()> {
         let eff = self.effective_policy().await;
-        if !eff.exit_allowed { bail!("exit paused"); }
+        if !eff.exit_allowed {
+            bail!("exit paused");
+        }
         let policy = self.inner.policy.lock().await.clone();
-        let exit = policy.exit_policy.as_ref().ok_or_else(|| anyhow!("exit policy absent"))?;
+        let exit = policy
+            .exit_policy
+            .as_ref()
+            .ok_or_else(|| anyhow!("exit policy absent"))?;
         let rate = eff.exit_rate_bytes_per_sec.min(exit.max_bandwidth_bps / 8);
         let admitted = budget.admit(Instant::now(), rate, rx.saturating_add(tx));
         let within_quota = self.inner.ledger.lock().await.reserve_transit(
-            rx as u64, if admitted { tx as u64 } else { 0 }, false, now_secs(),
-            policy.daily_transit_quota_bytes, policy.monthly_transit_quota_bytes)?;
-        if !within_quota || !admitted { bail!("exit bandwidth or byte allowance exhausted"); }
+            rx as u64,
+            if admitted { tx as u64 } else { 0 },
+            false,
+            now_secs(),
+            policy.daily_transit_quota_bytes,
+            policy.monthly_transit_quota_bytes,
+        )?;
+        if !within_quota || !admitted {
+            bail!("exit bandwidth or byte allowance exhausted");
+        }
         Ok(())
     }
 
-    async fn while_exit_permitted(&self, operation: impl std::future::Future<Output = Result<()>>) -> Result<()> {
+    async fn while_exit_permitted(
+        &self,
+        operation: impl std::future::Future<Output = Result<()>>,
+    ) -> Result<()> {
         let mut policy_change = self.inner.exit_revision.subscribe();
         tokio::select! {
             biased;
@@ -2739,14 +3707,27 @@ impl KeystoneNode {
             return Ok(());
         };
 
-        if !self.inner.exit_testbed_allowlist.is_empty() && target.parse::<std::net::IpAddr>().is_err() {
+        if !self.inner.exit_testbed_allowlist.is_empty()
+            && target.parse::<std::net::IpAddr>().is_err()
+        {
             self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
-            return self.send_e2e_return(via_neighbor, client_id, session_id, E2eInnerMessage::ExitOpenAck {
-                flow_id, ok: false, reason: "isolated exit requires an exact numeric target".into()
-            }, TrafficClass::Control).await;
+            return self
+                .send_e2e_return(
+                    via_neighbor,
+                    client_id,
+                    session_id,
+                    E2eInnerMessage::ExitOpenAck {
+                        flow_id,
+                        ok: false,
+                        reason: "isolated exit requires an exact numeric target".into(),
+                    },
+                    TrafficClass::Control,
+                )
+                .await;
         }
         // Resolve target and check EVERY resolved IP against EgressGuard (blocks DNS rebinding + LAN/loopback!)
-        let resolved: Vec<SocketAddr> = match tokio::net::lookup_host((target.as_str(), port)).await {
+        let resolved: Vec<SocketAddr> = match tokio::net::lookup_host((target.as_str(), port)).await
+        {
             Ok(iter) => iter.collect(),
             Err(e) => {
                 self.send_e2e_return(
@@ -2797,45 +3778,73 @@ impl KeystoneNode {
         };
 
         let slot = self.inner.exit_slots.clone().try_acquire_owned();
-        if slot.is_err() || MAX_PENDING - self.inner.exit_slots.available_permits() > guard.policy().max_concurrent_flows as usize
-            || self.inner.exit_tcp_flows.lock().await.contains_key(&(client_id, session_id, flow_id)) {
+        if slot.is_err()
+            || MAX_PENDING - self.inner.exit_slots.available_permits()
+                > guard.policy().max_concurrent_flows as usize
+            || self
+                .inner
+                .exit_tcp_flows
+                .lock()
+                .await
+                .contains_key(&(client_id, session_id, flow_id))
+        {
             self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
-            self.send_e2e_return(via_neighbor, client_id, session_id, E2eInnerMessage::ExitOpenAck {
-                flow_id, ok: false, reason: "exit flow limit reached or duplicate flow".into()
-            }, TrafficClass::Control).await?;
+            self.send_e2e_return(
+                via_neighbor,
+                client_id,
+                session_id,
+                E2eInnerMessage::ExitOpenAck {
+                    flow_id,
+                    ok: false,
+                    reason: "exit flow limit reached or duplicate flow".into(),
+                },
+                TrafficClass::Control,
+            )
+            .await?;
             return Ok(());
         }
         let slot = slot?;
-        let stream = match tokio::time::timeout(Duration::from_secs(3), TcpStream::connect(dest_addr))
-            .await
-        {
-            Ok(Ok(s)) => s,
-            _ => {
-                self.send_e2e_return(
-                    via_neighbor,
-                    client_id,
-                    session_id,
-                    E2eInnerMessage::ExitOpenAck {
-                        flow_id,
-                        ok: false,
-                        reason: format!("upstream connect failed for {dest_addr}"),
-                    },
-                    TrafficClass::Control,
-                )
-                .await?;
-                return Ok(());
-            }
-        };
+        let stream =
+            match tokio::time::timeout(Duration::from_secs(3), TcpStream::connect(dest_addr)).await
+            {
+                Ok(Ok(s)) => s,
+                _ => {
+                    self.send_e2e_return(
+                        via_neighbor,
+                        client_id,
+                        session_id,
+                        E2eInnerMessage::ExitOpenAck {
+                            flow_id,
+                            ok: false,
+                            reason: format!("upstream connect failed for {dest_addr}"),
+                        },
+                        TrafficClass::Control,
+                    )
+                    .await?;
+                    return Ok(());
+                }
+            };
 
         let (mut r_half, mut w_half) = stream.into_split();
         let (tx_up, mut rx_up) = mpsc::channel::<Vec<u8>>(64);
         let (stop, closed) = oneshot::channel();
         {
             let _gate = self.inner.transit_gate.lock().await;
-            if !self.effective_policy().await.exit_allowed { bail!("exit permission revoked"); }
+            if !self.effective_policy().await.exit_allowed {
+                bail!("exit permission revoked");
+            }
             let mut flows = self.inner.exit_tcp_flows.lock().await;
-            if flows.contains_key(&(client_id, session_id, flow_id)) { bail!("duplicate flow"); }
-            flows.insert((client_id, session_id, flow_id), ActiveExitFlow { tx_to_upstream: Some(tx_up), next_rx: 0, _stop: stop });
+            if flows.contains_key(&(client_id, session_id, flow_id)) {
+                bail!("duplicate flow");
+            }
+            flows.insert(
+                (client_id, session_id, flow_id),
+                ActiveExitFlow {
+                    tx_to_upstream: Some(tx_up),
+                    next_rx: 0,
+                    _stop: stop,
+                },
+            );
         }
         self.inner.exit_flows_opened.fetch_add(1, Ordering::Relaxed);
 
@@ -2878,14 +3887,43 @@ impl KeystoneNode {
             };
             drop(r_half);
             drop(w_half);
-            if remove_entry { node.inner.exit_tcp_flows.lock().await.remove(&(client_id, session_id, flow_id)); }
-            let _ = node.send_e2e_return_best(via_neighbor, client_id, session_id, finish, TrafficClass::Control).await;
+            if remove_entry {
+                node.inner
+                    .exit_tcp_flows
+                    .lock()
+                    .await
+                    .remove(&(client_id, session_id, flow_id));
+            }
+            let _ = node
+                .send_e2e_return_best(
+                    via_neighbor,
+                    client_id,
+                    session_id,
+                    finish,
+                    TrafficClass::Control,
+                )
+                .await;
         });
 
-        if let Err(e) = self.send_e2e_return(via_neighbor, client_id, session_id, E2eInnerMessage::ExitOpenAck {
-            flow_id, ok: true, reason: "ok".into()
-        }, TrafficClass::Control).await {
-            self.inner.exit_tcp_flows.lock().await.remove(&(client_id, session_id, flow_id));
+        if let Err(e) = self
+            .send_e2e_return(
+                via_neighbor,
+                client_id,
+                session_id,
+                E2eInnerMessage::ExitOpenAck {
+                    flow_id,
+                    ok: true,
+                    reason: "ok".into(),
+                },
+                TrafficClass::Control,
+            )
+            .await
+        {
+            self.inner
+                .exit_tcp_flows
+                .lock()
+                .await
+                .remove(&(client_id, session_id, flow_id));
             return Err(e);
         }
 
@@ -2910,11 +3948,15 @@ impl KeystoneNode {
             return Ok(());
         };
         let _slot = self.inner.exit_slots.clone().try_acquire_owned()?;
-        if MAX_PENDING - self.inner.exit_slots.available_permits() > guard.policy().max_concurrent_flows as usize {
+        if MAX_PENDING - self.inner.exit_slots.available_permits()
+            > guard.policy().max_concurrent_flows as usize
+        {
             self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
             return Ok(());
         }
-        if !self.inner.exit_testbed_allowlist.is_empty() && target.parse::<std::net::IpAddr>().is_err() {
+        if !self.inner.exit_testbed_allowlist.is_empty()
+            && target.parse::<std::net::IpAddr>().is_err()
+        {
             self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
             return Ok(());
         }
@@ -2922,7 +3964,10 @@ impl KeystoneNode {
             .await?
             .next()
             .ok_or_else(|| anyhow!("UDP target did not resolve"))?;
-        if !matches!(guard.check_target(EgressProtocol::Udp, dest), EgressDecision::Allowed) {
+        if !matches!(
+            guard.check_target(EgressProtocol::Udp, dest),
+            EgressDecision::Allowed
+        ) {
             self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
             return Ok(());
         }
@@ -2986,7 +4031,9 @@ impl KeystoneNode {
         };
 
         let _slot = self.inner.exit_slots.clone().try_acquire_owned()?;
-        if MAX_PENDING - self.inner.exit_slots.available_permits() > guard.policy().max_concurrent_flows as usize {
+        if MAX_PENDING - self.inner.exit_slots.available_permits()
+            > guard.policy().max_concurrent_flows as usize
+        {
             self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
             return Ok(());
         }
@@ -3006,7 +4053,10 @@ impl KeystoneNode {
             .await?;
             return Ok(());
         };
-        if !matches!(guard.check_target(EgressProtocol::Dns, upstream), EgressDecision::Allowed) {
+        if !matches!(
+            guard.check_target(EgressProtocol::Dns, upstream),
+            EgressDecision::Allowed
+        ) {
             self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
             self.send_e2e_return(
                 via_neighbor,
@@ -3024,7 +4074,11 @@ impl KeystoneNode {
             return Ok(());
         }
 
-        let bind_addr = if upstream.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+        let bind_addr = if upstream.is_ipv6() {
+            "[::]:0"
+        } else {
+            "0.0.0.0:0"
+        };
         let sock = UdpSocket::bind(bind_addr).await?;
         sock.connect(upstream).await?;
         self.admit_exit_io(0, wire_query.len()).await?;
@@ -3076,8 +4130,16 @@ impl KeystoneNode {
     ) -> Result<()> {
         let env_bytes = self.seal_return(dst, session_id, &msg).await?;
         let bucket = local_message_bucket(&msg);
-        self.send_return_packet(via_neighbor, dst, session_id, traffic_class, env_bytes, false, bucket)
-            .await
+        self.send_return_packet(
+            via_neighbor,
+            dst,
+            session_id,
+            traffic_class,
+            env_bytes,
+            false,
+            bucket,
+        )
+        .await
     }
 
     /// Return path helper: tries `preferred_neighbor` first, and if that relay died mid-flow,
@@ -3100,14 +4162,37 @@ impl KeystoneNode {
                 | E2eInnerMessage::ProbeResp { .. }
         );
         let env_bytes = self.seal_return(dst, session_id, &msg).await?;
-        let via = self.inner.return_neighbors.lock().await.get(&dst).copied().unwrap_or(preferred_neighbor);
+        let via = self
+            .inner
+            .return_neighbors
+            .lock()
+            .await
+            .get(&dst)
+            .copied()
+            .unwrap_or(preferred_neighbor);
         let bucket = local_message_bucket(&msg);
-        self.send_return_packet(via, dst, session_id, traffic_class, env_bytes, prefer_dg, bucket).await
+        self.send_return_packet(
+            via,
+            dst,
+            session_id,
+            traffic_class,
+            env_bytes,
+            prefer_dg,
+            bucket,
+        )
+        .await
     }
 
-    async fn seal_return(&self, dst: NodeId, session_id: [u8; 16], msg: &E2eInnerMessage) -> Result<Vec<u8>> {
+    async fn seal_return(
+        &self,
+        dst: NodeId,
+        session_id: [u8; 16],
+        msg: &E2eInnerMessage,
+    ) -> Result<Vec<u8>> {
         let mut sessions = self.inner.e2e_sessions.lock().await;
-        let session = sessions.get_mut(&dst).filter(|s| s.session_id == session_id)
+        let session = sessions
+            .get_mut(&dst)
+            .filter(|s| s.session_id == session_id)
             .ok_or_else(|| anyhow!("original E2E session ended for {dst}"))?;
         Ok(session.seal(msg)?.encode()?)
     }
@@ -3147,7 +4232,15 @@ impl KeystoneNode {
             ciphertext,
         };
         if bucket != TrafficBucket::OwnApp {
-            return self.send_service(&link, &frame, prefer_dg, bucket, ServiceAdmission::Background).await;
+            return self
+                .send_service(
+                    &link,
+                    &frame,
+                    prefer_dg,
+                    bucket,
+                    ServiceAdmission::Background,
+                )
+                .await;
         }
         let wire_len = link.send_frame(&frame, prefer_dg).await?;
         self.record_bytes(bucket, 0, wire_len as u64).await;
@@ -3160,7 +4253,13 @@ impl KeystoneNode {
             .fill(&mut nonce)
             .map_err(|_| anyhow!("rng failed"))?;
         let caps = Capabilities::new(
-            Capabilities::PARTICIPANT | Capabilities::TLS_TCP | if self.quic_endpoint().is_some() { Capabilities::QUIC_DATAGRAM } else { 0 },
+            Capabilities::PARTICIPANT
+                | Capabilities::TLS_TCP
+                | if self.quic_endpoint().is_some() {
+                    Capabilities::QUIC_DATAGRAM
+                } else {
+                    0
+                },
         );
         let roles = RoleFlags::PARTICIPANT_ONLY;
         Ok(NeighborHello::sign(
@@ -3174,18 +4273,33 @@ impl KeystoneNode {
     }
 
     async fn record_service(&self, event: ServiceEvent) {
-        self.inner.ledger.lock().await.record_service(event, now_secs());
+        self.inner
+            .ledger
+            .lock()
+            .await
+            .record_service(event, now_secs());
     }
 
     async fn take_service_credit(&self, class: ServiceAdmission, cost: u64) -> bool {
-        let admitted = self.inner.service_budget.lock().await.admit(Instant::now(), class, cost);
-        if !admitted { self.record_service(ServiceEvent::BudgetDenied).await; }
+        let admitted = self
+            .inner
+            .service_budget
+            .lock()
+            .await
+            .admit(Instant::now(), class, cost);
+        if !admitted {
+            self.record_service(ServiceEvent::BudgetDenied).await;
+        }
         admitted
     }
 
     async fn send_service(
-        &self, link: &NeighborLink, frame: &WireFrame, datagram: bool,
-        bucket: TrafficBucket, class: ServiceAdmission,
+        &self,
+        link: &NeighborLink,
+        frame: &WireFrame,
+        datagram: bool,
+        bucket: TrafficBucket,
+        class: ServiceAdmission,
     ) -> Result<()> {
         let economy = self.effective_policy().await.active_profile == ResourceProfile::Economy;
         if economy {
@@ -3196,9 +4310,12 @@ impl KeystoneNode {
             if !self.take_service_credit(class, cost).await {
                 return Err(ServiceCreditExhausted.into());
             }
-            self.record_service(ServiceEvent::ControlTxReserved(cost)).await;
+            self.record_service(ServiceEvent::ControlTxReserved(cost))
+                .await;
         }
-        let wire = tokio::time::timeout(Duration::from_millis(250), link.send_frame(frame, datagram)).await??;
+        let wire =
+            tokio::time::timeout(Duration::from_millis(250), link.send_frame(frame, datagram))
+                .await??;
         self.record_bytes(bucket, 0, wire as u64).await;
         Ok(())
     }
@@ -3248,25 +4365,42 @@ impl KeystoneNode {
             }
         };
         let route_history = self.inner.router.lock().await.history();
-        let has_peers = !neighbors.is_empty() || !self.inner.static_contacts.lock().await.is_empty();
+        let has_peers =
+            !neighbors.is_empty() || !self.inner.static_contacts.lock().await.is_empty();
         let setting_conflicts = validate_settings(&policy, &underlay, has_peers);
         let mut connection_state = self.inner.connection_state.lock().await.clone();
         let pinned_exit = self.internet_client().map(|(pin, _)| pin);
         let selected_exit = if pinned_exit.is_some() {
             pinned_exit
         } else {
-            self.inner.path_watch.lock().await.as_ref().map(|(pin, _, _)| *pin)
+            self.inner
+                .path_watch
+                .lock()
+                .await
+                .as_ref()
+                .map(|(pin, _, _)| *pin)
         };
         let path_live = if pinned_exit.is_some() {
             self.ip_exit_active().await
         } else {
-            active_exit_first_hop.is_some() && matches!(connection_state, NodeConnectionState::Connected { .. })
+            active_exit_first_hop.is_some()
+                && matches!(connection_state, NodeConnectionState::Connected { .. })
         };
         let mut exit_connectivity = self.inner.exit_observation.lock().await.view(
-            !neighbors.is_empty(), selected_exit, path_live, pinned_exit.is_some(), Instant::now(),
+            !neighbors.is_empty(),
+            selected_exit,
+            path_live,
+            pinned_exit.is_some(),
+            Instant::now(),
         );
         if let Some(selected) = selected_exit.filter(|_| path_live) {
-            exit_connectivity.key_epoch = self.inner.e2e_sessions.lock().await.get(&selected).map(E2eSession::epoch);
+            exit_connectivity.key_epoch = self
+                .inner
+                .e2e_sessions
+                .lock()
+                .await
+                .get(&selected)
+                .map(E2eSession::epoch);
         }
         let protection_mode = match self.inner.ip_link.as_ref() {
             Some(link) if link.internet_client_addresses().is_some() => {
@@ -3317,7 +4451,9 @@ impl KeystoneNode {
 
 fn local_message_bucket(msg: &E2eInnerMessage) -> TrafficBucket {
     match msg {
-        E2eInnerMessage::ProbeReq { .. } | E2eInnerMessage::ProbeResp { .. } => TrafficBucket::PathMaintenance,
+        E2eInnerMessage::ProbeReq { .. } | E2eInnerMessage::ProbeResp { .. } => {
+            TrafficBucket::PathMaintenance
+        }
         E2eInnerMessage::RekeyNotice { .. } => TrafficBucket::Overhead,
         // TCP setup and DNS proxy records are requested by an application, even
         // when they use the control queue for ordering or low latency.
@@ -3353,7 +4489,12 @@ mod exit_flow_tests {
 
     #[tokio::test]
     async fn reordered_records_and_truncated_finish_reset_tcp_in_both_directions() {
-        let local = KeystoneNode::start(NodeIdentity::generate().unwrap(), NodeConfig::test_participant("flow-test")).await.unwrap();
+        let local = KeystoneNode::start(
+            NodeIdentity::generate().unwrap(),
+            NodeConfig::test_participant("flow-test"),
+        )
+        .await
+        .unwrap();
         let peer = NodeIdentity::generate().unwrap().node_id();
         let id = local.new_exit_flow_id(peer).unwrap();
         let remote_id = id ^ 1;
@@ -3361,21 +4502,62 @@ mod exit_flow_tests {
         let remote_key = (peer, [1; 16], remote_id);
         let (out, mut from_client) = mpsc::channel(8);
         let (stop, closed) = oneshot::channel();
-        local.inner.exit_tcp_flows.lock().await.insert(remote_key,
-            ActiveExitFlow { tx_to_upstream: Some(out), next_rx: 0, _stop: stop });
+        local.inner.exit_tcp_flows.lock().await.insert(
+            remote_key,
+            ActiveExitFlow {
+                tx_to_upstream: Some(out),
+                next_rx: 0,
+                _stop: stop,
+            },
+        );
         let (tx, mut received) = mpsc::channel(4);
-        local.inner.client_tcp_flows.lock().await.insert(key, ClientTcpFlow { tx, next_rx: 0 });
-        let record = |flow_id, seq| E2eInnerMessage::ExitTcpData { flow_id, seq, data: vec![42] };
-        local.handle_e2e_inner(peer, peer, [2; 16], record(remote_id, 0)).await.unwrap();
-        assert!(matches!(from_client.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
-        local.handle_e2e_inner(peer, peer, [1; 16], record(remote_id, 0)).await.unwrap();
-        local.handle_e2e_inner(peer, peer, [1; 16], record(remote_id, 2)).await.unwrap();
+        local
+            .inner
+            .client_tcp_flows
+            .lock()
+            .await
+            .insert(key, ClientTcpFlow { tx, next_rx: 0 });
+        let record = |flow_id, seq| E2eInnerMessage::ExitTcpData {
+            flow_id,
+            seq,
+            data: vec![42],
+        };
+        local
+            .handle_e2e_inner(peer, peer, [2; 16], record(remote_id, 0))
+            .await
+            .unwrap();
+        assert!(matches!(
+            from_client.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+        local
+            .handle_e2e_inner(peer, peer, [1; 16], record(remote_id, 0))
+            .await
+            .unwrap();
+        local
+            .handle_e2e_inner(peer, peer, [1; 16], record(remote_id, 2))
+            .await
+            .unwrap();
         assert_eq!(from_client.recv().await, Some(vec![42]));
         assert_eq!(from_client.recv().await, None);
         assert!(closed.await.is_err());
         assert!(local.inner.client_tcp_flows.lock().await.contains_key(&key));
-        local.handle_e2e_inner(peer, peer, [1; 16], record(id, 0)).await.unwrap();
-        local.handle_e2e_inner(peer, peer, [1; 16], E2eInnerMessage::ExitTcpFinish { flow_id: id, next_seq: 2 }).await.unwrap();
+        local
+            .handle_e2e_inner(peer, peer, [1; 16], record(id, 0))
+            .await
+            .unwrap();
+        local
+            .handle_e2e_inner(
+                peer,
+                peer,
+                [1; 16],
+                E2eInnerMessage::ExitTcpFinish {
+                    flow_id: id,
+                    next_seq: 2,
+                },
+            )
+            .await
+            .unwrap();
         assert_eq!(received.recv().await, Some(Ok(vec![42])));
         assert!(received.recv().await.unwrap().is_err());
         local.shutdown().await;
@@ -3386,20 +4568,50 @@ mod exit_flow_tests {
         let mut cfg = NodeConfig::test_participant("exit-with-expired-waiter");
         cfg.policy.roles = RoleFlags::EXIT_NODE;
         cfg.policy.exit_policy = Some(ExitPolicySummary::default());
-        let local = KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg).await.unwrap();
+        let local = KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg)
+            .await
+            .unwrap();
         let peer = NodeIdentity::generate().unwrap().node_id();
         let other = NodeIdentity::generate().unwrap().node_id();
         let id = local.new_exit_flow_id(peer).unwrap();
-        let reply = E2eInnerMessage::ExitUdpReply { flow_id: id, data: vec![9] };
+        let reply = E2eInnerMessage::ExitUdpReply {
+            flow_id: id,
+            data: vec![9],
+        };
         let (tx, rx) = oneshot::channel();
-        local.inner.client_udp_waiters.lock().await.insert((peer, id), tx);
-        local.handle_e2e_inner(other, other, [1; 16], reply.clone()).await.unwrap();
-        assert!(local.inner.client_udp_waiters.lock().await.contains_key(&(peer, id)));
-        local.handle_e2e_inner(peer, peer, [1; 16], reply.clone()).await.unwrap();
+        local
+            .inner
+            .client_udp_waiters
+            .lock()
+            .await
+            .insert((peer, id), tx);
+        local
+            .handle_e2e_inner(other, other, [1; 16], reply.clone())
+            .await
+            .unwrap();
+        assert!(local
+            .inner
+            .client_udp_waiters
+            .lock()
+            .await
+            .contains_key(&(peer, id)));
+        local
+            .handle_e2e_inner(peer, peer, [1; 16], reply.clone())
+            .await
+            .unwrap();
         assert_eq!(rx.await.unwrap(), vec![9]);
-        local.handle_e2e_inner(peer, peer, [1; 16], reply).await.unwrap();
+        local
+            .handle_e2e_inner(peer, peer, [1; 16], reply)
+            .await
+            .unwrap();
         let snapshot = local.snapshot().await;
-        assert_eq!((snapshot.exit_flows_opened, snapshot.exit_flows_denied_egress), (0, 0));
+        assert_eq!(
+            (
+                snapshot.exit_flows_opened,
+                snapshot.exit_flows_denied_egress
+            ),
+            (0, 0)
+        );
         local.shutdown().await;
     }
 }
@@ -3416,17 +4628,44 @@ mod neighbor_lifetime_tests {
         let target = other.node_id();
         let mut a = NodeConfig::test_participant("idle assigned client");
         a.initial_underlay = UnderlayState::unknown(); // No background tick during this fixture.
-        a.ip_link = Some(IpLink::new(target, vec![IpPair {
-            local: "192.0.2.1".parse().unwrap(), remote: "192.0.2.2".parse().unwrap(),
-        }]).unwrap().0);
+        a.ip_link = Some(
+            IpLink::new(
+                target,
+                vec![IpPair {
+                    local: "192.0.2.1".parse().unwrap(),
+                    remote: "192.0.2.2".parse().unwrap(),
+                }],
+            )
+            .unwrap()
+            .0,
+        );
         let mut b = NodeConfig::test_participant("assigned peer");
-        b.ip_link = Some(IpLink::new(local.node_id(), vec![IpPair {
-            local: "192.0.2.2".parse().unwrap(), remote: "192.0.2.1".parse().unwrap(),
-        }]).unwrap().0);
+        b.ip_link = Some(
+            IpLink::new(
+                local.node_id(),
+                vec![IpPair {
+                    local: "192.0.2.2".parse().unwrap(),
+                    remote: "192.0.2.1".parse().unwrap(),
+                }],
+            )
+            .unwrap()
+            .0,
+        );
         let client = KeystoneNode::start(local, a).await.unwrap();
         let peer = KeystoneNode::start(other, b).await.unwrap();
-        client.connect_neighbor(Some(target), None, Some(peer.tls_tcp_addr()), SocketClass::Own).await.unwrap();
-        client.ingest_announcement(peer.build_signed_announcement().await.unwrap()).await.unwrap();
+        client
+            .connect_neighbor(
+                Some(target),
+                None,
+                Some(peer.tls_tcp_addr()),
+                SocketClass::Own,
+            )
+            .await
+            .unwrap();
+        client
+            .ingest_announcement(peer.build_signed_announcement().await.unwrap())
+            .await
+            .unwrap();
         let path = PathCandidate::direct(target, TransportKind::TlsTcp);
         client.establish_e2e_session(target, &path).await.unwrap();
 
@@ -3435,13 +4674,21 @@ mod neighbor_lifetime_tests {
         {
             let mut router = client.inner.router.lock().await;
             router.record_e2e_rtt(&path, 4.0, false, stale);
-            assert!(router.select_path(target, &req, now_secs(), now_ms()).is_none());
+            assert!(router
+                .select_path(target, &req, now_secs(), now_ms())
+                .is_none());
         }
         client.refresh_ip_path().await;
         {
             let mut router = client.inner.router.lock().await;
             assert!(router.metrics_for(&path).unwrap().last_success_ms() > stale);
-            assert_eq!(router.select_path(target, &req, now_secs(), now_ms()).unwrap().primary, path);
+            assert_eq!(
+                router
+                    .select_path(target, &req, now_secs(), now_ms())
+                    .unwrap()
+                    .primary,
+                path
+            );
         }
 
         client.shutdown().await;
@@ -3450,27 +4697,85 @@ mod neighbor_lifetime_tests {
 
     #[tokio::test]
     async fn delayed_reader_cannot_advertise_or_measure_after_replacement() {
-        let local = KeystoneNode::start(NodeIdentity::generate().unwrap(), NodeConfig::test_participant("local")).await.unwrap();
-        let other = KeystoneNode::start(NodeIdentity::generate().unwrap(), NodeConfig::test_participant("other")).await.unwrap();
+        let local = KeystoneNode::start(
+            NodeIdentity::generate().unwrap(),
+            NodeConfig::test_participant("local"),
+        )
+        .await
+        .unwrap();
+        let other = KeystoneNode::start(
+            NodeIdentity::generate().unwrap(),
+            NodeConfig::test_participant("other"),
+        )
+        .await
+        .unwrap();
         let peer = other.node_id();
         let path = PathCandidate::direct(peer, TransportKind::TlsTcp);
-        local.connect_neighbor(Some(peer), None, Some(other.tls_tcp_addr()), SocketClass::Own).await.unwrap();
+        local
+            .connect_neighbor(
+                Some(peer),
+                None,
+                Some(other.tls_tcp_addr()),
+                SocketClass::Own,
+            )
+            .await
+            .unwrap();
         let retired = local.path_link_id(&path).await.unwrap();
-        local.connect_neighbor(Some(peer), None, Some(other.tls_tcp_addr()), SocketClass::Own).await.unwrap();
+        local
+            .connect_neighbor(
+                Some(peer),
+                None,
+                Some(other.tls_tcp_addr()),
+                SocketClass::Own,
+            )
+            .await
+            .unwrap();
         let current = local.path_link_id(&path).await.unwrap();
         assert_ne!(retired, current);
 
         // Model a decoded, valid announcement and measurement racing with replacement.
         let announcement = other.build_signed_announcement().await.unwrap();
         let seq = announcement.body.seq_no;
-        let frame = WireFrame::Announce { hop_limit: 0, announcement };
+        let frame = WireFrame::Announce {
+            hop_limit: 0,
+            announcement,
+        };
         let size = frame.encode().unwrap().len();
-        local.handle_neighbor_frame(peer, retired, frame.clone(), size).await.unwrap();
-        assert!(local.inner.router.lock().await.get_announcement(&peer).is_none_or(|a| a.body.seq_no < seq));
-        assert!(local.record_path_measurement(&path, retired, Some((50.0, false))).await.is_err());
-        assert!(local.record_path_measurement(&path, retired, None).await.is_err());
-        local.handle_neighbor_frame(peer, current, frame, size).await.unwrap();
-        assert_eq!(local.inner.router.lock().await.get_announcement(&peer).unwrap().body.seq_no, seq);
+        local
+            .handle_neighbor_frame(peer, retired, frame.clone(), size)
+            .await
+            .unwrap();
+        assert!(local
+            .inner
+            .router
+            .lock()
+            .await
+            .get_announcement(&peer)
+            .is_none_or(|a| a.body.seq_no < seq));
+        assert!(local
+            .record_path_measurement(&path, retired, Some((50.0, false)))
+            .await
+            .is_err());
+        assert!(local
+            .record_path_measurement(&path, retired, None)
+            .await
+            .is_err());
+        local
+            .handle_neighbor_frame(peer, current, frame, size)
+            .await
+            .unwrap();
+        assert_eq!(
+            local
+                .inner
+                .router
+                .lock()
+                .await
+                .get_announcement(&peer)
+                .unwrap()
+                .body
+                .seq_no,
+            seq
+        );
 
         local.establish_e2e_session(peer, &path).await.unwrap();
         local.probe_path(peer, &path).await.unwrap();

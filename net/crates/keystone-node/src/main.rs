@@ -1,8 +1,8 @@
 //! `keystone-net` CLI binary: keygen, test-vectors, standalone node, and isolated E2E demo testbed.
 
+mod cli_invite;
 #[cfg(target_os = "linux")]
 mod cli_ip;
-mod cli_invite;
 mod cli_state;
 
 use std::{net::SocketAddr, path::PathBuf};
@@ -19,7 +19,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 #[derive(Parser)]
-#[command(name = "keystone-net", about = "Keystone Network Protocol (KNP v1) node & testbed CLI")]
+#[command(
+    name = "keystone-net",
+    about = "Keystone Network Protocol (KNP v1) node & testbed CLI"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -131,16 +134,31 @@ async fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&v)?);
         }
         #[cfg(target_os = "linux")]
-        Cmd::Peer { state_dir, peer_id, pair, bind_quic, bind_tls_tcp } => {
+        Cmd::Peer {
+            state_dir,
+            peer_id,
+            pair,
+            bind_quic,
+            bind_tls_tcp,
+        } => {
             use keystone_node::ip_link::{drive_linux_tun, IpLink, IpPair};
             use std::{fs::File, os::fd::AsFd};
             let fd = File::from(std::io::stdin().as_fd().try_clone_to_owned()?);
-            ensure!(rustix::fs::fcntl_getfl(&fd)?.contains(rustix::fs::OFlags::NONBLOCK),
-                "stdin must be a nonblocking Linux TUN file descriptor");
-            let pairs = pair.into_iter().map(|p| {
-                let (local, remote) = p.split_once(',').context("expected LOCAL_IP,REMOTE_IP")?;
-                Ok(IpPair { local: local.parse()?, remote: remote.parse()? })
-            }).collect::<Result<Vec<_>>>()?;
+            ensure!(
+                rustix::fs::fcntl_getfl(&fd)?.contains(rustix::fs::OFlags::NONBLOCK),
+                "stdin must be a nonblocking Linux TUN file descriptor"
+            );
+            let pairs = pair
+                .into_iter()
+                .map(|p| {
+                    let (local, remote) =
+                        p.split_once(',').context("expected LOCAL_IP,REMOTE_IP")?;
+                    Ok(IpPair {
+                        local: local.parse()?,
+                        remote: remote.parse()?,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
             let (link, rx) = IpLink::new(NodeId::from_hex(&peer_id)?, pairs)?;
             let id = cli_state::identity(&state_dir)?;
             let mut cfg = NodeConfig::test_participant("assigned-peer");
@@ -149,7 +167,10 @@ async fn main() -> Result<()> {
             cfg.initial_underlay = UnderlayState::unknown();
             cfg.ip_link = Some(link);
             let node = KeystoneNode::start(id, cfg).await?;
-            println!("{}", serde_json::json!({"node_id": node.node_id().to_hex(), "quic": node.quic_endpoint(), "tls": node.tls_tcp_addr()}));
+            println!(
+                "{}",
+                serde_json::json!({"node_id": node.node_id().to_hex(), "quic": node.quic_endpoint(), "tls": node.tls_tcp_addr()})
+            );
             let result = tokio::select! {
                 result = drive_linux_tun(node.clone(), fd, rx) => result,
                 signal = tokio::signal::ctrl_c() => Ok(signal?),
@@ -161,9 +182,23 @@ async fn main() -> Result<()> {
         Cmd::IpClient(args) => cli_ip::client(args).await?,
         #[cfg(target_os = "linux")]
         Cmd::IpGateway(args) => cli_ip::gateway(args).await?,
-        Cmd::Forward { mut contact, invite, exit_id, destination, local_port, state_dir } => {
+        Cmd::Forward {
+            mut contact,
+            invite,
+            exit_id,
+            destination,
+            local_port,
+            state_dir,
+        } => {
             contact.extend(invite);
-            run_forward(contact, NodeId::from_hex(&exit_id)?, destination, local_port, state_dir).await?;
+            run_forward(
+                contact,
+                NodeId::from_hex(&exit_id)?,
+                destination,
+                local_port,
+                state_dir,
+            )
+            .await?;
         }
         Cmd::DemoTestbed => {
             run_demo_testbed().await?;
@@ -188,11 +223,17 @@ async fn main() -> Result<()> {
             cfg.initial_underlay = UnderlayState::unknown();
             cfg.ledger_path = state_dir.as_ref().map(|dir| dir.join("usage.json"));
             contact.extend(invite);
-            ensure!(contact.len() <= 8, "at most eight pinned bootstrap contacts");
+            ensure!(
+                contact.len() <= 8,
+                "at most eight pinned bootstrap contacts"
+            );
             cfg.static_contacts = contact;
             cfg.exit_dns_upstream = dns_upstream;
             cfg.exit_denied_prefixes = deny_prefix;
-            ensure!(!relay && !exit || state_dir.is_some(), "assistance requires --state-dir for persistent usage limits");
+            ensure!(
+                !relay && !exit || state_dir.is_some(),
+                "assistance requires --state-dir for persistent usage limits"
+            );
             if let Some(path) = exit_policy {
                 cfg.policy.exit_policy = Some(serde_json::from_slice(&std::fs::read(path)?)?);
             }
@@ -203,7 +244,10 @@ async fn main() -> Result<()> {
                 relay,
                 exit,
             };
-            ensure!(!exit || cfg.policy.exit_policy.is_some(), "--exit requires an explicit --exit-policy");
+            ensure!(
+                !exit || cfg.policy.exit_policy.is_some(),
+                "--exit requires an explicit --exit-policy"
+            );
             let node = KeystoneNode::start(id, cfg).await?;
             if let Some(path) = write_invite {
                 cli_invite::save(&path, &node.build_signed_announcement().await?)?;
@@ -236,39 +280,77 @@ fn local_identity(dir: Option<&PathBuf>) -> Result<NodeIdentity> {
 
 fn contact(value: &str) -> Result<StaticContact> {
     let (id, addresses) = value.split_once('@').context("expected ID@QUIC,TLS")?;
-    let (quic, tls) = addresses.split_once(',').context("expected both address slots")?;
+    let (quic, tls) = addresses
+        .split_once(',')
+        .context("expected both address slots")?;
     let parse = |s: &str| -> Result<Option<SocketAddr>> {
-        if s == "-" { return Ok(None); }
+        if s == "-" {
+            return Ok(None);
+        }
         let addr: SocketAddr = s.parse()?;
-        ensure!(addr.port() != 0 && !addr.ip().is_unspecified() && !addr.ip().is_multicast(), "invalid dial address");
+        ensure!(
+            addr.port() != 0 && !addr.ip().is_unspecified() && !addr.ip().is_multicast(),
+            "invalid dial address"
+        );
         Ok(Some(addr))
     };
     let (quic_addr, tls_tcp_addr) = (parse(quic)?, parse(tls)?);
-    ensure!(quic_addr.is_some() || tls_tcp_addr.is_some(), "missing contact address");
-    Ok(StaticContact { node_id: Some(NodeId::from_hex(id)?), quic_addr, tls_tcp_addr, label: String::new() })
+    ensure!(
+        quic_addr.is_some() || tls_tcp_addr.is_some(),
+        "missing contact address"
+    );
+    Ok(StaticContact {
+        node_id: Some(NodeId::from_hex(id)?),
+        quic_addr,
+        tls_tcp_addr,
+        label: String::new(),
+    })
 }
 
-async fn run_forward(contacts: Vec<StaticContact>, exit: NodeId, destination: SocketAddr, local_port: u16, dir: Option<PathBuf>) -> Result<()> {
-    ensure!(contacts.len() <= 8, "at most eight pinned bootstrap contacts");
+async fn run_forward(
+    contacts: Vec<StaticContact>,
+    exit: NodeId,
+    destination: SocketAddr,
+    local_port: u16,
+    dir: Option<PathBuf>,
+) -> Result<()> {
+    ensure!(
+        contacts.len() <= 8,
+        "at most eight pinned bootstrap contacts"
+    );
     let mut cfg = NodeConfig::test_participant("tcp-forward");
     cfg.initial_underlay = UnderlayState::unknown();
     let node = KeystoneNode::start(local_identity(dir.as_ref())?, cfg).await?;
     let transfer = async {
         let mut connected = false;
         for c in contacts {
-            connected |= node.connect_neighbor(c.node_id, c.quic_addr, c.tls_tcp_addr, keystone_policy::SocketClass::Own).await.is_ok();
+            connected |= node
+                .connect_neighbor(
+                    c.node_id,
+                    c.quic_addr,
+                    c.tls_tcp_addr,
+                    keystone_policy::SocketClass::Own,
+                )
+                .await
+                .is_ok();
         }
         ensure!(connected, "no authenticated bootstrap contact");
         let req = RouteRequirement {
-            require_exit: true, require_tcp: true, require_ipv6: destination.is_ipv6(),
-            target_port: Some(destination.port()), allow_udp_transport: true, ..Default::default()
+            require_exit: true,
+            require_tcp: true,
+            require_ipv6: destination.is_ipv6(),
+            target_port: Some(destination.port()),
+            allow_udp_transport: true,
+            ..Default::default()
         };
         node.prepare_exit(exit, &req).await?;
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, local_port)).await?;
         println!("{}", listener.local_addr()?);
         let (mut local, _) = listener.accept().await?;
         drop(listener);
-        let mut remote = node.open_exit_tcp(exit, &destination.ip().to_string(), destination.port()).await?;
+        let mut remote = node
+            .open_exit_tcp(exit, &destination.ip().to_string(), destination.port())
+            .await?;
         let mut buf = [0; 4096];
         loop {
             tokio::select! {
@@ -299,7 +381,9 @@ async fn run_demo_testbed() -> Result<()> {
     let svc_addr = svc.local_addr()?;
     tokio::spawn(async move {
         loop {
-            let Ok((mut s, _)) = svc.accept().await else { break };
+            let Ok((mut s, _)) = svc.accept().await else {
+                break;
+            };
             tokio::spawn(async move {
                 let mut buf = [0u8; 1024];
                 if let Ok(n) = s.read(&mut buf).await {
@@ -382,21 +466,15 @@ async fn run_demo_testbed() -> Result<()> {
         .ingest_announcement(exit_node.build_signed_announcement().await?)
         .await?;
 
-    let path1 = PathCandidate::relayed(
-        vec![relay1.node_id()],
-        exit_node.node_id(),
-        transport1,
-    );
-    let path2 = PathCandidate::relayed(
-        vec![relay2.node_id()],
-        exit_node.node_id(),
-        transport2,
-    );
+    let path1 = PathCandidate::relayed(vec![relay1.node_id()], exit_node.node_id(), transport1);
+    let path2 = PathCandidate::relayed(vec![relay2.node_id()], exit_node.node_id(), transport2);
     client.add_path_candidate(path1.clone()).await;
     client.add_path_candidate(path2.clone()).await;
 
     // E2E handshake through Relay-1 to Exit
-    client.establish_e2e_session(exit_node.node_id(), &path1).await?;
+    client
+        .establish_e2e_session(exit_node.node_id(), &path1)
+        .await?;
     let rtt1 = client.probe_path(exit_node.node_id(), &path1).await?;
     let rtt2 = client.probe_path(exit_node.node_id(), &path2).await?;
     let req = RouteRequirement {
@@ -405,11 +483,17 @@ async fn run_demo_testbed() -> Result<()> {
         allow_udp_transport: true,
         ..Default::default()
     };
-    let decision1 = client.select_and_activate_exit(exit_node.node_id(), &req).await?;
+    let decision1 = client
+        .select_and_activate_exit(exit_node.node_id(), &req)
+        .await?;
 
     // Send real TCP payload via Relay-1 -> Exit -> Test Service
     let mut stream1 = client
-        .open_exit_tcp(exit_node.node_id(), &svc_addr.ip().to_string(), svc_addr.port())
+        .open_exit_tcp(
+            exit_node.node_id(),
+            &svc_addr.ip().to_string(),
+            svc_addr.port(),
+        )
         .await?;
     stream1.write(b"hello-via-relay-1").await?;
     let reply1 = String::from_utf8_lossy(&stream1.read().await?.unwrap_or_default()).to_string();
@@ -419,17 +503,25 @@ async fn run_demo_testbed() -> Result<()> {
     relay1.shutdown().await;
     let _ = client.probe_path(exit_node.node_id(), &path1).await;
     let _ = client.probe_path(exit_node.node_id(), &path1).await;
-    let decision2 = client.select_and_activate_exit(exit_node.node_id(), &req).await?;
+    let decision2 = client
+        .select_and_activate_exit(exit_node.node_id(), &req)
+        .await?;
 
     let mut stream2 = client
-        .open_exit_tcp(exit_node.node_id(), &svc_addr.ip().to_string(), svc_addr.port())
+        .open_exit_tcp(
+            exit_node.node_id(),
+            &svc_addr.ip().to_string(),
+            svc_addr.port(),
+        )
         .await?;
     stream2.write(b"hello-after-failover-to-relay-2").await?;
     let reply2 = String::from_utf8_lossy(&stream2.read().await?.unwrap_or_default()).to_string();
     stream2.close().await?;
 
     // Test metered switch on Relay-2: verify transit shuts off immediately!
-    relay2.set_underlay_state(UnderlayState::cellular_metered()).await;
+    relay2
+        .set_underlay_state(UnderlayState::cellular_metered())
+        .await;
     let snap_r2 = relay2.snapshot().await;
 
     println!(

@@ -51,8 +51,7 @@ pub struct UpdateTrustPolicy {
 
 impl SignedUpdateManifest {
     pub fn sign_with(body: UpdateManifestBody, signers: &[(&str, &NodeIdentity)]) -> Result<Self> {
-        let raw = postcard::to_allocvec(&body)
-            .map_err(|e| ProtoError::Malformed(e.to_string()))?;
+        let raw = postcard::to_allocvec(&body).map_err(|e| ProtoError::Malformed(e.to_string()))?;
         let signatures = signers
             .iter()
             .map(|(key_id, id)| ReleaseSignature {
@@ -65,10 +64,14 @@ impl SignedUpdateManifest {
 
     pub fn verify(&self, policy: &UpdateTrustPolicy, now_secs: u64) -> Result<()> {
         if policy.min_signatures == 0 || policy.min_signatures > policy.trusted_keys.len() {
-            return Err(ProtoError::UpdateVerificationFailed("invalid signature threshold".into()));
+            return Err(ProtoError::UpdateVerificationFailed(
+                "invalid signature threshold".into(),
+            ));
         }
         if self.body.issued_at_secs > now_secs {
-            return Err(ProtoError::UpdateVerificationFailed("manifest not yet valid".into()));
+            return Err(ProtoError::UpdateVerificationFailed(
+                "manifest not yet valid".into(),
+            ));
         }
         if self.body.version_code <= policy.current_version_code {
             return Err(ProtoError::UpdateVerificationFailed(format!(
@@ -76,14 +79,15 @@ impl SignedUpdateManifest {
                 self.body.version_code, policy.current_version_code
             )));
         }
-        if now_secs >= self.body.expires_at_secs || self.body.expires_at_secs <= self.body.issued_at_secs
+        if now_secs >= self.body.expires_at_secs
+            || self.body.expires_at_secs <= self.body.issued_at_secs
         {
             return Err(ProtoError::UpdateVerificationFailed(
                 "update manifest expired".into(),
             ));
         }
-        let raw = postcard::to_allocvec(&self.body)
-            .map_err(|e| ProtoError::Malformed(e.to_string()))?;
+        let raw =
+            postcard::to_allocvec(&self.body).map_err(|e| ProtoError::Malformed(e.to_string()))?;
 
         let mut valid_signers = Vec::new();
         for sig in &self.signatures {
@@ -171,7 +175,9 @@ mod tests {
         assert!(m_ok.verify(&empty_threshold, 2000).is_err());
         let mut aliased = policy.clone();
         aliased.trusted_keys[1].1 = k1.public_key();
-        let duplicate = SignedUpdateManifest::sign_with(body.clone(), &[("rel-1", &k1), ("rel-2", &k1)]).unwrap();
+        let duplicate =
+            SignedUpdateManifest::sign_with(body.clone(), &[("rel-1", &k1), ("rel-2", &k1)])
+                .unwrap();
         assert!(duplicate.verify(&aliased, 2000).is_err());
 
         // Rollback version_code <= 10 fails even with valid signatures

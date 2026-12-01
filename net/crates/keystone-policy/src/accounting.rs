@@ -142,7 +142,8 @@ impl AccountingSnapshot {
 }
 
 fn calendar_month(epoch_secs: u64) -> u64 {
-    let date = i64::try_from(epoch_secs).ok()
+    let date = i64::try_from(epoch_secs)
+        .ok()
         .and_then(|secs| time::OffsetDateTime::from_unix_timestamp(secs).ok());
     date.map_or(u64::MAX, |d| d.year() as u64 * 12 + d.month() as u64 - 1)
 }
@@ -165,18 +166,30 @@ impl TrafficLedger {
 
     pub fn open(path: impl AsRef<Path>, now_secs: u64) -> Result<Self, AccountingError> {
         let path = path.as_ref().to_path_buf();
-        let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
         fs::create_dir_all(parent)?;
         let mut lock_name = path.as_os_str().to_os_string();
         lock_name.push(".lock");
-        let lock = fs::File::options().create(true).truncate(false).read(true).write(true).open(lock_name)?;
+        let lock = fs::File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(lock_name)?;
         lock.try_lock().map_err(std::io::Error::from)?;
         let mut snapshot = match fs::File::open(&path) {
             Ok(file) => {
                 let mut raw = Vec::new();
                 file.take(16_385).read_to_end(&mut raw)?;
                 if raw.len() > 16_384 {
-                    return Err(std::io::Error::new(ErrorKind::InvalidData, "traffic ledger exceeds 16 KiB").into());
+                    return Err(std::io::Error::new(
+                        ErrorKind::InvalidData,
+                        "traffic ledger exceeds 16 KiB",
+                    )
+                    .into());
                 }
                 serde_json::from_slice(&raw)?
             }
@@ -202,10 +215,16 @@ impl TrafficLedger {
         self.snapshot.roll_window(now_secs);
         match bucket {
             TrafficBucket::OwnApp => {
-                self.snapshot.daily_own_app.rx_bytes =
-                    self.snapshot.daily_own_app.rx_bytes.saturating_add(rx_bytes);
-                self.snapshot.daily_own_app.tx_bytes =
-                    self.snapshot.daily_own_app.tx_bytes.saturating_add(tx_bytes);
+                self.snapshot.daily_own_app.rx_bytes = self
+                    .snapshot
+                    .daily_own_app
+                    .rx_bytes
+                    .saturating_add(rx_bytes);
+                self.snapshot.daily_own_app.tx_bytes = self
+                    .snapshot
+                    .daily_own_app
+                    .tx_bytes
+                    .saturating_add(tx_bytes);
                 self.snapshot.monthly_own_app.rx_bytes = self
                     .snapshot
                     .monthly_own_app
@@ -218,10 +237,16 @@ impl TrafficLedger {
                     .saturating_add(tx_bytes);
             }
             TrafficBucket::Transit => {
-                self.snapshot.daily_transit.rx_bytes =
-                    self.snapshot.daily_transit.rx_bytes.saturating_add(rx_bytes);
-                self.snapshot.daily_transit.tx_bytes =
-                    self.snapshot.daily_transit.tx_bytes.saturating_add(tx_bytes);
+                self.snapshot.daily_transit.rx_bytes = self
+                    .snapshot
+                    .daily_transit
+                    .rx_bytes
+                    .saturating_add(rx_bytes);
+                self.snapshot.daily_transit.tx_bytes = self
+                    .snapshot
+                    .daily_transit
+                    .tx_bytes
+                    .saturating_add(tx_bytes);
                 self.snapshot.monthly_transit.rx_bytes = self
                     .snapshot
                     .monthly_transit
@@ -239,9 +264,15 @@ impl TrafficLedger {
                         .saturating_add(rx_bytes.saturating_add(tx_bytes));
                 }
             }
-            TrafficBucket::Overhead | TrafficBucket::PathMaintenance | TrafficBucket::Announcement
-            | TrafficBucket::SessionSetup | TrafficBucket::BackupProbe => {
-                if matches!(bucket, TrafficBucket::PathMaintenance | TrafficBucket::BackupProbe) {
+            TrafficBucket::Overhead
+            | TrafficBucket::PathMaintenance
+            | TrafficBucket::Announcement
+            | TrafficBucket::SessionSetup
+            | TrafficBucket::BackupProbe => {
+                if matches!(
+                    bucket,
+                    TrafficBucket::PathMaintenance | TrafficBucket::BackupProbe
+                ) {
                     for counter in [
                         &mut self.snapshot.daily_path_maintenance,
                         &mut self.snapshot.monthly_path_maintenance,
@@ -250,7 +281,10 @@ impl TrafficLedger {
                         counter.tx_bytes = counter.tx_bytes.saturating_add(tx_bytes);
                     }
                 }
-                for activity in [&mut self.snapshot.daily_service, &mut self.snapshot.monthly_service] {
+                for activity in [
+                    &mut self.snapshot.daily_service,
+                    &mut self.snapshot.monthly_service,
+                ] {
                     let specific = match bucket {
                         TrafficBucket::Announcement => &mut activity.announcements,
                         TrafficBucket::SessionSetup => &mut activity.session_setup,
@@ -286,7 +320,10 @@ impl TrafficLedger {
 
     pub fn record_service(&mut self, event: ServiceEvent, now_secs: u64) {
         self.snapshot.roll_window(now_secs);
-        for activity in [&mut self.snapshot.daily_service, &mut self.snapshot.monthly_service] {
+        for activity in [
+            &mut self.snapshot.daily_service,
+            &mut self.snapshot.monthly_service,
+        ] {
             let counter = match event {
                 ServiceEvent::DialStarted => &mut activity.dial_groups_started,
                 ServiceEvent::DialFailed => &mut activity.dial_groups_failed,
@@ -296,8 +333,9 @@ impl TrafficLedger {
                 ServiceEvent::PassiveFailed => &mut activity.inbound_failed_after_admission,
                 ServiceEvent::BudgetDenied => &mut activity.budget_denials,
                 ServiceEvent::ControlTxReserved(bytes) => {
-                    activity.economy_control_tx_reserved_bytes =
-                        activity.economy_control_tx_reserved_bytes.saturating_add(bytes);
+                    activity.economy_control_tx_reserved_bytes = activity
+                        .economy_control_tx_reserved_bytes
+                        .saturating_add(bytes);
                     continue;
                 }
             };
@@ -324,7 +362,9 @@ impl TrafficLedger {
         let allowed = [
             (daily_limit, self.daily_transit_total()),
             (monthly_limit, self.monthly_transit_total()),
-        ].iter().all(|(limit, used)| limit.is_none_or(|cap| *used <= cap && tx <= cap - *used));
+        ]
+        .iter()
+        .all(|(limit, used)| limit.is_none_or(|cap| *used <= cap && tx <= cap - *used));
         if allowed {
             self.record(TrafficBucket::Transit, 0, tx, metered, now);
         }
@@ -356,7 +396,10 @@ impl TrafficLedger {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
         let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
         let data = serde_json::to_vec(&self.snapshot)?;
         tmp.write_all(&data)?;
@@ -379,8 +422,12 @@ mod tests {
         let file = dir.path().join("ledger");
         let mut ledger = TrafficLedger::open(&file, 42).unwrap();
         assert!(TrafficLedger::open(&file, 42).is_err());
-        assert!(ledger.reserve_transit(10, 4, false, 42, Some(21), None).unwrap());
-        assert!(!ledger.reserve_transit(4, 4, false, 42, Some(21), None).unwrap());
+        assert!(ledger
+            .reserve_transit(10, 4, false, 42, Some(21), None)
+            .unwrap());
+        assert!(!ledger
+            .reserve_transit(4, 4, false, 42, Some(21), None)
+            .unwrap());
         ledger.close().unwrap();
         let after = TrafficLedger::open(&file, 41).unwrap();
         assert_eq!(after.daily_transit_total(), 18);
@@ -429,8 +476,20 @@ mod tests {
         assert_eq!(reopened.snapshot().daily_path_maintenance.total(), 38);
         assert_eq!(reopened.snapshot().daily_service.backup_probes.total(), 14);
         assert_eq!(reopened.snapshot().daily_service.announcements.total(), 8);
-        assert_eq!(reopened.snapshot().daily_service.inbound_refused_before_handshake, 1);
-        assert_eq!(reopened.snapshot().monthly_service.economy_control_tx_reserved_bytes, 22);
+        assert_eq!(
+            reopened
+                .snapshot()
+                .daily_service
+                .inbound_refused_before_handshake,
+            1
+        );
+        assert_eq!(
+            reopened
+                .snapshot()
+                .monthly_service
+                .economy_control_tx_reserved_bytes,
+            22
+        );
         assert_eq!(reopened.snapshot().metered_transit_bytes, 0);
     }
 }

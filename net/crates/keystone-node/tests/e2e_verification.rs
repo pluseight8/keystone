@@ -95,7 +95,9 @@ async fn e2e_multi_hop_tcp_udp_dns_ipv6_and_blind_relay_proof() {
             let a = l.local_addr().unwrap();
             tokio::spawn(async move {
                 loop {
-                    let Ok((mut s, _)) = l.accept().await else { break };
+                    let Ok((mut s, _)) = l.accept().await else {
+                        break;
+                    };
                     tokio::spawn(async move {
                         let mut b = [0u8; 1024];
                         if let Ok(n) = s.read(&mut b).await {
@@ -175,7 +177,10 @@ async fn e2e_multi_hop_tcp_udp_dns_ipv6_and_blind_relay_proof() {
         .establish_e2e_session(exit_node.node_id(), &path1)
         .await
         .unwrap();
-    let rtt = client.probe_path(exit_node.node_id(), &path1).await.unwrap();
+    let rtt = client
+        .probe_path(exit_node.node_id(), &path1)
+        .await
+        .unwrap();
     assert!(rtt >= 0.0 && rtt < 500.0);
 
     let req = RouteRequirement {
@@ -287,7 +292,10 @@ async fn e2e_failover_on_relay_death_and_sabotaging_relay() {
     let relay2 = KeystoneNode::start(NodeIdentity::from_seed([0xA4; 32]).unwrap(), r2_cfg)
         .await
         .unwrap();
-    relay2.faults().added_latency_ms.store(20, Ordering::Relaxed);
+    relay2
+        .faults()
+        .added_latency_ms
+        .store(20, Ordering::Relaxed);
 
     let mut client_cfg = NodeConfig::test_participant("client");
     client_cfg.router.switch_cooldown_ms = 0; // allow immediate optimization test
@@ -324,20 +332,34 @@ async fn e2e_failover_on_relay_death_and_sabotaging_relay() {
         .prepare_exit(exit_node.node_id(), &req)
         .await
         .unwrap();
-    assert_eq!(d1.primary.first_hop(), Some(relay1.node_id()), "lower-RTT relay should be primary");
+    assert_eq!(
+        d1.primary.first_hop(),
+        Some(relay1.node_id()),
+        "lower-RTT relay should be primary"
+    );
 
     relay1.faults().blackout.store(true, Ordering::Relaxed);
     // Only the node's background supervisor probes and re-selects while the application waits.
     tokio::time::timeout(Duration::from_secs(12), async {
         loop {
             let recent = client.snapshot().await.route_history;
-            if recent.iter().filter(|e| e.event_kind == "PATH_SWITCH").count() >= 2 {
+            if recent
+                .iter()
+                .filter(|e| e.event_kind == "PATH_SWITCH")
+                .count()
+                >= 2
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-    }).await.expect("automatic failover to verified standby");
-    assert!(d1.backups.iter().any(|p| p.first_hop() == Some(relay2.node_id())));
+    })
+    .await
+    .expect("automatic failover to verified standby");
+    assert!(d1
+        .backups
+        .iter()
+        .any(|p| p.first_hop() == Some(relay2.node_id())));
 
     // Same E2E session works seamlessly over relay-2!
     let mut s = client
@@ -349,7 +371,10 @@ async fn e2e_failover_on_relay_death_and_sabotaging_relay() {
         .await
         .unwrap();
     s.write(b"survived-relay-sabotage").await.unwrap();
-    assert_eq!(s.read().await.unwrap().unwrap(), b"SVC:survived-relay-sabotage");
+    assert_eq!(
+        s.read().await.unwrap().unwrap(),
+        b"SVC:survived-relay-sabotage"
+    );
     s.close().await.unwrap();
 
     // Now kill relay-2 as well -> total partition must fail closed (never leak direct!)
@@ -464,7 +489,10 @@ async fn e2e_udp_blocked_automatic_tls_tcp_fallback() {
         .await
         .unwrap();
     s.write(b"over-tls-tcp-fallback").await.unwrap();
-    assert_eq!(s.read().await.unwrap().unwrap(), b"SVC:over-tls-tcp-fallback");
+    assert_eq!(
+        s.read().await.unwrap().unwrap(),
+        b"SVC:over-tls-tcp-fallback"
+    );
     s.close().await.unwrap();
 
     client.shutdown().await;
@@ -486,7 +514,10 @@ async fn e2e_wifi_to_cellular_to_wifi_and_metered_transit_firewall() {
 
     let mut r_cfg = NodeConfig::test_participant("mobile-relay");
     let client_identity = NodeIdentity::from_seed([0xC4; 32]).unwrap();
-    r_cfg.policy.allowed_own_device_peers.push(client_identity.node_id().to_hex());
+    r_cfg
+        .policy
+        .allowed_own_device_peers
+        .push(client_identity.node_id().to_hex());
     r_cfg.policy.roles = RoleFlags::RELAY_NODE;
     r_cfg.policy.preferred_profile = ResourceProfile::MaxAssist;
     r_cfg.policy.daily_transit_quota_bytes = None;
@@ -495,12 +526,9 @@ async fn e2e_wifi_to_cellular_to_wifi_and_metered_transit_firewall() {
         .await
         .unwrap();
 
-    let client = KeystoneNode::start(
-        client_identity,
-        NodeConfig::test_participant("client-m"),
-    )
-    .await
-    .unwrap();
+    let client = KeystoneNode::start(client_identity, NodeConfig::test_participant("client-m"))
+        .await
+        .unwrap();
 
     relay
         .connect_neighbor(
@@ -530,11 +558,7 @@ async fn e2e_wifi_to_cellular_to_wifi_and_metered_transit_firewall() {
         .await
         .unwrap();
 
-    let path = PathCandidate::relayed(
-        vec![relay.node_id()],
-        exit_node.node_id(),
-        client_transport,
-    );
+    let path = PathCandidate::relayed(vec![relay.node_id()], exit_node.node_id(), client_transport);
     client.add_path_candidate(path.clone()).await;
     client
         .establish_e2e_session(exit_node.node_id(), &path)
@@ -543,7 +567,9 @@ async fn e2e_wifi_to_cellular_to_wifi_and_metered_transit_firewall() {
     assert!(client.probe_path(exit_node.node_id(), &path).await.is_ok());
 
     // Transition 1: Wi-Fi -> Cellular (metered)!
-    relay.set_underlay_state(UnderlayState::cellular_metered()).await;
+    relay
+        .set_underlay_state(UnderlayState::cellular_metered())
+        .await;
     let snap_cell = relay.snapshot().await;
     assert_eq!(snap_cell.active_profile, ResourceProfile::Economy);
     assert!(!snap_cell.assist_allowed);
@@ -562,15 +588,41 @@ async fn e2e_wifi_to_cellular_to_wifi_and_metered_transit_firewall() {
 
     // Both endpoints can establish new own-device TLS links while the relay is on
     // cellular. Even with both links live, a forwarded session packet must be denied.
-    relay.connect_neighbor(Some(exit_node.node_id()), None, Some(exit_node.tls_tcp_addr()), SocketClass::Own).await.unwrap();
-    client.connect_neighbor(Some(relay.node_id()), None, Some(relay.tls_tcp_addr()), SocketClass::Own).await.unwrap();
-    let replacement = PathCandidate::relayed(vec![relay.node_id()], exit_node.node_id(), TransportKind::TlsTcp);
+    relay
+        .connect_neighbor(
+            Some(exit_node.node_id()),
+            None,
+            Some(exit_node.tls_tcp_addr()),
+            SocketClass::Own,
+        )
+        .await
+        .unwrap();
+    client
+        .connect_neighbor(
+            Some(relay.node_id()),
+            None,
+            Some(relay.tls_tcp_addr()),
+            SocketClass::Own,
+        )
+        .await
+        .unwrap();
+    let replacement = PathCandidate::relayed(
+        vec![relay.node_id()],
+        exit_node.node_id(),
+        TransportKind::TlsTcp,
+    );
     let before = relay.snapshot().await;
-    assert!(client.probe_path(exit_node.node_id(), &replacement).await.is_err());
+    assert!(client
+        .probe_path(exit_node.node_id(), &replacement)
+        .await
+        .is_err());
     let after = relay.snapshot().await;
     assert_eq!(after.neighbors.len(), 2);
     assert!(after.relay_packets_blocked_policy > before.relay_packets_blocked_policy);
-    assert_eq!(after.relay_packets_forwarded, before.relay_packets_forwarded);
+    assert_eq!(
+        after.relay_packets_forwarded,
+        before.relay_packets_forwarded
+    );
     assert_eq!(after.accounting.metered_transit_bytes, 0);
 
     // Transition 2: Cellular -> Metered Wi-Fi Hotspot (still forbidden!)
@@ -612,9 +664,12 @@ async fn e2e_quota_exhaustion_persists_across_restart() {
         cfg
     };
 
-    let relay = KeystoneNode::start(NodeIdentity::from_seed([0xA7; 32]).unwrap(), make_relay_cfg())
-        .await
-        .unwrap();
+    let relay = KeystoneNode::start(
+        NodeIdentity::from_seed([0xA7; 32]).unwrap(),
+        make_relay_cfg(),
+    )
+    .await
+    .unwrap();
     let client = KeystoneNode::start(
         NodeIdentity::from_seed([0xC5; 32]).unwrap(),
         NodeConfig::test_participant("client-q"),
@@ -640,14 +695,12 @@ async fn e2e_quota_exhaustion_persists_across_restart() {
         )
         .await
         .unwrap();
-    let path = PathCandidate::relayed(
-        vec![relay.node_id()],
-        exit_node.node_id(),
-        client_transport,
-    );
+    let path = PathCandidate::relayed(vec![relay.node_id()], exit_node.node_id(), client_transport);
     client.add_path_candidate(path.clone()).await;
     // The handshake reaches the relay, but its outbound reservation exceeds the limit.
-    let _ = client.establish_e2e_session(exit_node.node_id(), &path).await;
+    let _ = client
+        .establish_e2e_session(exit_node.node_id(), &path)
+        .await;
     let _ = client.probe_path(exit_node.node_id(), &path).await;
 
     let snap_before = relay.snapshot().await;
@@ -659,10 +712,12 @@ async fn e2e_quota_exhaustion_persists_across_restart() {
     relay.shutdown().await;
 
     // Restart relay from disk -> quota limit MUST still be enforced!
-    let restarted =
-        KeystoneNode::start(NodeIdentity::from_seed([0xA7; 32]).unwrap(), make_relay_cfg())
-            .await
-            .unwrap();
+    let restarted = KeystoneNode::start(
+        NodeIdentity::from_seed([0xA7; 32]).unwrap(),
+        make_relay_cfg(),
+    )
+    .await
+    .unwrap();
     let snap_after = restarted.snapshot().await;
     assert!(!snap_after.assist_allowed);
     assert_eq!(
@@ -672,7 +727,10 @@ async fn e2e_quota_exhaustion_persists_across_restart() {
     assert_eq!(snap_before.relay_packets_forwarded, 0);
     assert_eq!(snap_before.accounting.daily_transit.tx_bytes, 0);
     assert!(snap_before.accounting.daily_transit.rx_bytes > 1);
-    assert_eq!(snap_after.accounting.daily_transit, snap_before.accounting.daily_transit);
+    assert_eq!(
+        snap_after.accounting.daily_transit,
+        snap_before.accounting.daily_transit
+    );
 
     client.shutdown().await;
     restarted.shutdown().await;
@@ -741,19 +799,20 @@ async fn e2e_honest_exit_switch_resets_tcp_and_egress_guard_blocks_lan() {
         ("64:ff9b::127.0.0.1", 80),
     ] {
         assert!(
-            client.open_exit_tcp(exit1.node_id(), host, port).await.is_err(),
+            client
+                .open_exit_tcp(exit1.node_id(), host, port)
+                .await
+                .is_err(),
             "exit must isolate private destination {host}:{port}"
         );
     }
     assert!(exit1.snapshot().await.exit_flows_denied_egress >= 5);
 
     // Verify PeerData ACL: unauthorized client cannot access exit1's local home service
-    assert!(
-        client
-            .send_peer_data(exit1.node_id(), 1, b"unauthorized-probe")
-            .await
-            .is_ok()
-    );
+    assert!(client
+        .send_peer_data(exit1.node_id(), 1, b"unauthorized-probe")
+        .await
+        .is_ok());
     tokio::time::sleep(Duration::from_millis(30)).await;
     // exit1's peer inbox must remain empty because client is NOT in allowed_own_device_peers!
     assert!(
@@ -764,11 +823,7 @@ async fn e2e_honest_exit_switch_resets_tcp_and_egress_guard_blocks_lan() {
 
     // Open active TCP stream on Exit-1, then switch to Exit-2 -> honest reset!
     let mut s1 = client
-        .open_exit_tcp(
-            exit1.node_id(),
-            &svc_addr.ip().to_string(),
-            svc_addr.port(),
-        )
+        .open_exit_tcp(exit1.node_id(), &svc_addr.ip().to_string(), svc_addr.port())
         .await
         .unwrap();
     let d2 = client
@@ -784,15 +839,14 @@ async fn e2e_honest_exit_switch_resets_tcp_and_egress_guard_blocks_lan() {
 
     // New flow on Exit-2 works cleanly!
     let mut s2 = client
-        .open_exit_tcp(
-            exit2.node_id(),
-            &svc_addr.ip().to_string(),
-            svc_addr.port(),
-        )
+        .open_exit_tcp(exit2.node_id(), &svc_addr.ip().to_string(), svc_addr.port())
         .await
         .unwrap();
     s2.write(b"fresh-flow-on-exit2").await.unwrap();
-    assert_eq!(s2.read().await.unwrap().unwrap(), b"SVC:fresh-flow-on-exit2");
+    assert_eq!(
+        s2.read().await.unwrap().unwrap(),
+        b"SVC:fresh-flow-on-exit2"
+    );
     s2.close().await.unwrap();
 
     client.shutdown().await;
@@ -852,11 +906,7 @@ async fn e2e_control_api_auth_and_latency_under_load_measurement() {
         .await
         .unwrap();
 
-    let path = PathCandidate::relayed(
-        vec![relay.node_id()],
-        exit_node.node_id(),
-        client_transport,
-    );
+    let path = PathCandidate::relayed(vec![relay.node_id()], exit_node.node_id(), client_transport);
     client.add_path_candidate(path.clone()).await;
     client
         .establish_e2e_session(exit_node.node_id(), &path)
@@ -907,13 +957,22 @@ async fn e2e_control_api_auth_and_latency_under_load_measurement() {
         "ISOLATED_LOOPBACK_LOAD_BENCH: ok={}/25 lost={} samples={} min={:.2}ms p50={:.2}ms p95={:.2}ms p99={:.2}ms jitter={:.2}ms total_elapsed={:.1}ms",
         probe_ok, probe_lost, rtt.count, rtt.min_ms, rtt.p50_ms, rtt.p95_ms, rtt.p99_ms, rtt.jitter_ms, elapsed_ms
     );
-    assert!(probe_ok >= 20, "expected >=20/25 interactive probes to succeed under load (got {probe_ok})");
+    assert!(
+        probe_ok >= 20,
+        "expected >=20/25 interactive probes to succeed under load (got {probe_ok})"
+    );
 
     // Verify local control server rejects unauthenticated request and serves authenticated snapshot
     let ctrl = start_control_server(client.clone(), 0).await.unwrap();
     let mut unauth = TcpStream::connect(ctrl.addr).await.unwrap();
     unauth
-        .write_all(format!("GET /api/status HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", ctrl.addr).as_bytes())
+        .write_all(
+            format!(
+                "GET /api/status HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+                ctrl.addr
+            )
+            .as_bytes(),
+        )
         .await
         .unwrap();
     let mut unauth_resp = String::new();
@@ -947,41 +1006,107 @@ async fn replacing_first_hop_invalidates_old_path_and_preserves_transport_policy
     cfg.policy.roles = RoleFlags::EXIT_NODE;
     cfg.policy.exit_policy = Some(ExitPolicySummary::default());
     cfg.exit_testbed_allowlist = vec![service];
-    let exit = KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg).await.unwrap();
+    let exit = KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg)
+        .await
+        .unwrap();
     let mut cfg = NodeConfig::test_participant("client");
     cfg.initial_underlay = UnderlayState::unknown(); // No background probe in this short test.
-    let client = KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg).await.unwrap();
+    let client = KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg)
+        .await
+        .unwrap();
     let peer = exit.node_id();
     let destination = service.ip().to_string();
     let tls = PathCandidate::direct(peer, TransportKind::TlsTcp);
     let quic = PathCandidate::direct(peer, TransportKind::QuicDatagram);
-    let tls_only = RouteRequirement { require_exit: true, require_tcp: true, allow_udp_transport: false, ..Default::default() };
+    let tls_only = RouteRequirement {
+        require_exit: true,
+        require_tcp: true,
+        allow_udp_transport: false,
+        ..Default::default()
+    };
 
-    client.connect_neighbor(Some(peer), None, Some(exit.tls_tcp_addr()), SocketClass::Own).await.unwrap();
-    assert_eq!(client.prepare_exit(peer, &tls_only).await.unwrap().primary, tls);
-    client.connect_neighbor(Some(peer), None, Some(exit.tls_tcp_addr()), SocketClass::Own).await.unwrap();
-    assert!(client.open_exit_tcp(peer, &destination, service.port()).await.is_err());
-    assert!(client.select_and_activate_exit(peer, &tls_only).await.is_err());
+    client
+        .connect_neighbor(
+            Some(peer),
+            None,
+            Some(exit.tls_tcp_addr()),
+            SocketClass::Own,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        client.prepare_exit(peer, &tls_only).await.unwrap().primary,
+        tls
+    );
+    client
+        .connect_neighbor(
+            Some(peer),
+            None,
+            Some(exit.tls_tcp_addr()),
+            SocketClass::Own,
+        )
+        .await
+        .unwrap();
+    assert!(client
+        .open_exit_tcp(peer, &destination, service.port())
+        .await
+        .is_err());
+    assert!(client
+        .select_and_activate_exit(peer, &tls_only)
+        .await
+        .is_err());
     assert!(!client.add_path_candidate(quic.clone()).await);
     assert!(client.probe_path(peer, &quic).await.is_err());
     client.probe_path(peer, &tls).await.unwrap();
-    assert_eq!(client.select_and_activate_exit(peer, &tls_only).await.unwrap().primary, tls);
+    assert_eq!(
+        client
+            .select_and_activate_exit(peer, &tls_only)
+            .await
+            .unwrap()
+            .primary,
+        tls
+    );
 
     if let Some(udp) = exit.quic_endpoint() {
-        let (_, chosen) = client.connect_neighbor(Some(peer), Some(udp), None, SocketClass::Own).await.unwrap();
+        let (_, chosen) = client
+            .connect_neighbor(Some(peer), Some(udp), None, SocketClass::Own)
+            .await
+            .unwrap();
         assert_eq!(chosen, TransportKind::QuicDatagram);
-        assert!(client.open_exit_tcp(peer, &destination, service.port()).await.is_err());
+        assert!(client
+            .open_exit_tcp(peer, &destination, service.port())
+            .await
+            .is_err());
         assert!(!client.add_path_candidate(tls.clone()).await);
         assert!(client.probe_path(peer, &tls).await.is_err());
         client.probe_path(peer, &quic).await.unwrap();
-        assert!(client.select_and_activate_exit(peer, &tls_only).await.is_err());
-        let approved = RouteRequirement { allow_udp_transport: true, ..tls_only };
-        assert_eq!(client.select_and_activate_exit(peer, &approved).await.unwrap().primary, quic);
+        assert!(client
+            .select_and_activate_exit(peer, &tls_only)
+            .await
+            .is_err());
+        let approved = RouteRequirement {
+            allow_udp_transport: true,
+            ..tls_only
+        };
+        assert_eq!(
+            client
+                .select_and_activate_exit(peer, &approved)
+                .await
+                .unwrap()
+                .primary,
+            quic
+        );
     }
     assert_eq!(hits.load(Ordering::Relaxed), 0);
-    let mut stream = client.open_exit_tcp(peer, &destination, service.port()).await.unwrap();
+    let mut stream = client
+        .open_exit_tcp(peer, &destination, service.port())
+        .await
+        .unwrap();
     stream.write(b"validated replacement").await.unwrap();
-    assert_eq!(stream.read().await.unwrap().unwrap(), b"SVC:validated replacement");
+    assert_eq!(
+        stream.read().await.unwrap().unwrap(),
+        b"SVC:validated replacement"
+    );
     assert_eq!(hits.load(Ordering::Relaxed), 1);
     stream.close().await.unwrap();
     client.shutdown().await;
@@ -993,24 +1118,61 @@ async fn background_recovery_preserves_a_failed_stricter_exit_selection() {
     let (service, hits) = spawn_tcp_echo("127.0.0.1:0").await;
     let mut cfg = NodeConfig::test_participant("exit-without-nat64");
     cfg.policy.roles = RoleFlags::EXIT_NODE;
-    cfg.policy.exit_policy = Some(ExitPolicySummary { allow_nat64: false, ..Default::default() });
+    cfg.policy.exit_policy = Some(ExitPolicySummary {
+        allow_nat64: false,
+        ..Default::default()
+    });
     cfg.exit_testbed_allowlist = vec![service];
-    let exit = KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg).await.unwrap();
-    let client = KeystoneNode::start(NodeIdentity::generate().unwrap(), NodeConfig::test_participant("client")).await.unwrap();
+    let exit = KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg)
+        .await
+        .unwrap();
+    let client = KeystoneNode::start(
+        NodeIdentity::generate().unwrap(),
+        NodeConfig::test_participant("client"),
+    )
+    .await
+    .unwrap();
     let peer = exit.node_id();
-    client.connect_neighbor(Some(peer), None, Some(exit.tls_tcp_addr()), SocketClass::Own).await.unwrap();
-    let basic = RouteRequirement { require_exit: true, require_tcp: true, ..Default::default() };
+    client
+        .connect_neighbor(
+            Some(peer),
+            None,
+            Some(exit.tls_tcp_addr()),
+            SocketClass::Own,
+        )
+        .await
+        .unwrap();
+    let basic = RouteRequirement {
+        require_exit: true,
+        require_tcp: true,
+        ..Default::default()
+    };
     client.prepare_exit(peer, &basic).await.unwrap();
-    let stricter = RouteRequirement { require_nat64: true, ..basic.clone() };
-    assert!(client.select_and_activate_exit(peer, &stricter).await.is_err());
+    let stricter = RouteRequirement {
+        require_nat64: true,
+        ..basic.clone()
+    };
+    assert!(client
+        .select_and_activate_exit(peer, &stricter)
+        .await
+        .is_err());
     // Let the real Normal-profile two-second monitor run with its previously measured route.
     tokio::time::sleep(Duration::from_millis(2500)).await;
-    assert!(client.open_exit_tcp(peer, &service.ip().to_string(), service.port()).await.is_err());
+    assert!(client
+        .open_exit_tcp(peer, &service.ip().to_string(), service.port())
+        .await
+        .is_err());
     assert_eq!(hits.load(Ordering::Relaxed), 0);
     client.select_and_activate_exit(peer, &basic).await.unwrap();
-    let mut stream = client.open_exit_tcp(peer, &service.ip().to_string(), service.port()).await.unwrap();
+    let mut stream = client
+        .open_exit_tcp(peer, &service.ip().to_string(), service.port())
+        .await
+        .unwrap();
     stream.write(b"operator-approved").await.unwrap();
-    assert_eq!(stream.read().await.unwrap().unwrap(), b"SVC:operator-approved");
+    assert_eq!(
+        stream.read().await.unwrap().unwrap(),
+        b"SVC:operator-approved"
+    );
     stream.close().await.unwrap();
     client.shutdown().await;
     exit.shutdown().await;
@@ -1020,15 +1182,40 @@ async fn background_recovery_preserves_a_failed_stricter_exit_selection() {
 async fn concurrent_contacts_respect_cap_and_keep_existing_peer() {
     let mut config = NodeConfig::test_participant("two-neighbor-hub");
     config.router.max_neighbors = 2;
-    let hub = KeystoneNode::start(NodeIdentity::generate().unwrap(), config).await.unwrap();
-    let anchor = KeystoneNode::start(NodeIdentity::generate().unwrap(), NodeConfig::test_participant("anchor")).await.unwrap();
-    let (_, transport) = anchor.connect_neighbor(Some(hub.node_id()), None, Some(hub.tls_tcp_addr()), SocketClass::Own).await.unwrap();
+    let hub = KeystoneNode::start(NodeIdentity::generate().unwrap(), config)
+        .await
+        .unwrap();
+    let anchor = KeystoneNode::start(
+        NodeIdentity::generate().unwrap(),
+        NodeConfig::test_participant("anchor"),
+    )
+    .await
+    .unwrap();
+    let (_, transport) = anchor
+        .connect_neighbor(
+            Some(hub.node_id()),
+            None,
+            Some(hub.tls_tcp_addr()),
+            SocketClass::Own,
+        )
+        .await
+        .unwrap();
     let path = PathCandidate::direct(hub.node_id(), transport);
-    anchor.establish_e2e_session(hub.node_id(), &path).await.unwrap();
+    anchor
+        .establish_e2e_session(hub.node_id(), &path)
+        .await
+        .unwrap();
 
     let mut peers = Vec::new();
     for _ in 0..6 {
-        peers.push(KeystoneNode::start(NodeIdentity::generate().unwrap(), NodeConfig::test_participant("contact")).await.unwrap());
+        peers.push(
+            KeystoneNode::start(
+                NodeIdentity::generate().unwrap(),
+                NodeConfig::test_participant("contact"),
+            )
+            .await
+            .unwrap(),
+        );
     }
     let barrier = Arc::new(tokio::sync::Barrier::new(peers.len()));
     let mut attempts = tokio::task::JoinSet::new();
@@ -1038,24 +1225,46 @@ async fn concurrent_contacts_respect_cap_and_keep_existing_peer() {
         let hub = hub.clone();
         attempts.spawn(async move {
             barrier.wait().await;
-            let _ = peer.connect_neighbor(Some(hub.node_id()), None, Some(hub.tls_tcp_addr()), SocketClass::Own).await;
+            let _ = peer
+                .connect_neighbor(
+                    Some(hub.node_id()),
+                    None,
+                    Some(hub.tls_tcp_addr()),
+                    SocketClass::Own,
+                )
+                .await;
         });
     }
     tokio::time::timeout(Duration::from_secs(8), async {
-        while let Some(done) = attempts.join_next().await { done.unwrap(); }
+        while let Some(done) = attempts.join_next().await {
+            done.unwrap();
+        }
         loop {
             let neighbors = hub.snapshot().await.neighbors;
             assert!(neighbors.len() <= 2);
             if neighbors.len() == 2 {
                 assert!(neighbors.contains(&anchor.node_id().to_hex()));
-                assert_eq!(peers.iter().filter(|p| neighbors.contains(&p.node_id().to_hex())).count(), 1);
+                assert_eq!(
+                    peers
+                        .iter()
+                        .filter(|p| neighbors.contains(&p.node_id().to_hex()))
+                        .count(),
+                    1
+                );
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    }).await.expect("admission completed");
-    anchor.probe_path(hub.node_id(), &path).await.expect("established session remains reachable at capacity");
-    for peer in peers { peer.shutdown().await; }
+    })
+    .await
+    .expect("admission completed");
+    anchor
+        .probe_path(hub.node_id(), &path)
+        .await
+        .expect("established session remains reachable at capacity");
+    for peer in peers {
+        peer.shutdown().await;
+    }
     anchor.shutdown().await;
     hub.shutdown().await;
 }
@@ -1070,13 +1279,22 @@ async fn bootstrap_source_loss_and_restart_deliver_through_remaining_pinned_cont
             while node.snapshot().await.neighbors.len() != count {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-        }).await.expect("pinned neighbors connected");
+        })
+        .await
+        .expect("pinned neighbors connected");
     }
 
     async fn round_trip(client: &KeystoneNode, target: NodeId, service: SocketAddr, value: &[u8]) {
-        let mut flow = client.open_exit_tcp(target, &service.ip().to_string(), service.port()).await.unwrap();
+        let mut flow = client
+            .open_exit_tcp(target, &service.ip().to_string(), service.port())
+            .await
+            .unwrap();
         flow.write(value).await.unwrap();
-        let reply = tokio::time::timeout(Duration::from_secs(4), flow.read()).await.unwrap().unwrap().unwrap();
+        let reply = tokio::time::timeout(Duration::from_secs(4), flow.read())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
         assert_eq!(reply, [b"SVC:".as_slice(), value].concat());
         flow.close().await.unwrap();
     }
@@ -1086,36 +1304,71 @@ async fn bootstrap_source_loss_and_restart_deliver_through_remaining_pinned_cont
     exit_config.policy.roles = RoleFlags::EXIT_NODE;
     exit_config.policy.exit_policy = Some(ExitPolicySummary::default());
     exit_config.exit_testbed_allowlist = vec![service];
-    let exit = KeystoneNode::start(NodeIdentity::generate().unwrap(), exit_config).await.unwrap();
+    let exit = KeystoneNode::start(NodeIdentity::generate().unwrap(), exit_config)
+        .await
+        .unwrap();
 
     let mut relay_config = NodeConfig::test_participant("bootstrap-relay");
     relay_config.policy.roles = RoleFlags::RELAY_NODE;
-    let a = KeystoneNode::start(NodeIdentity::generate().unwrap(), relay_config.clone()).await.unwrap();
-    let b = KeystoneNode::start(NodeIdentity::generate().unwrap(), relay_config).await.unwrap();
+    let a = KeystoneNode::start(NodeIdentity::generate().unwrap(), relay_config.clone())
+        .await
+        .unwrap();
+    let b = KeystoneNode::start(NodeIdentity::generate().unwrap(), relay_config)
+        .await
+        .unwrap();
     let mut config = NodeConfig::test_participant("bootstrap-client");
     for relay in [&a, &b] {
-        relay.connect_neighbor(Some(exit.node_id()), None, Some(exit.tls_tcp_addr()), SocketClass::Transit).await.unwrap();
-        config.static_contacts.push(StaticContact { node_id: Some(relay.node_id()), quic_addr: None,
-            tls_tcp_addr: Some(relay.tls_tcp_addr()), label: "operator-provided".into() });
+        relay
+            .connect_neighbor(
+                Some(exit.node_id()),
+                None,
+                Some(exit.tls_tcp_addr()),
+                SocketClass::Transit,
+            )
+            .await
+            .unwrap();
+        config.static_contacts.push(StaticContact {
+            node_id: Some(relay.node_id()),
+            quic_addr: None,
+            tls_tcp_addr: Some(relay.tls_tcp_addr()),
+            label: "operator-provided".into(),
+        });
     }
     b.faults().added_latency_ms.store(25, Ordering::Relaxed);
     let identity = NodeIdentity::generate().unwrap();
     let seed = identity.export_seed();
     let client = KeystoneNode::start(identity, config.clone()).await.unwrap();
     wait_for_neighbors(&client, 2).await;
-    let req = RouteRequirement { require_exit: true, require_tcp: true, ..Default::default() };
+    let req = RouteRequirement {
+        require_exit: true,
+        require_tcp: true,
+        ..Default::default()
+    };
     let initial = client.prepare_exit(exit.node_id(), &req).await.unwrap();
     assert_eq!(initial.primary.first_hop(), Some(a.node_id()));
-    assert!(initial.backups.iter().any(|p| p.first_hop() == Some(b.node_id())));
+    assert!(initial
+        .backups
+        .iter()
+        .any(|p| p.first_hop() == Some(b.node_id())));
     round_trip(&client, exit.node_id(), service, b"before-source-loss").await;
 
     // Source A really shuts down. Let the supervisor activate the already connected standby.
     a.shutdown().await;
     tokio::time::timeout(Duration::from_secs(10), async {
-        while client.snapshot().await.route_history.iter().filter(|e| e.event_kind == "PATH_SWITCH").count() < 2 {
+        while client
+            .snapshot()
+            .await
+            .route_history
+            .iter()
+            .filter(|e| e.event_kind == "PATH_SWITCH")
+            .count()
+            < 2
+        {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-    }).await.expect("supervisor switched paths");
+    })
+    .await
+    .expect("supervisor switched paths");
     let before = b.snapshot().await.relay_packets_forwarded;
     round_trip(&client, exit.node_id(), service, b"after-source-loss").await;
     assert!(b.snapshot().await.relay_packets_forwarded > before);
@@ -1123,7 +1376,9 @@ async fn bootstrap_source_loss_and_restart_deliver_through_remaining_pinned_cont
 
     // Simulate a fresh runtime with only the locally supplied pin list and the same seed.
     // Discovery state and measurements are not copied from the original client.
-    let restarted = KeystoneNode::start(NodeIdentity::from_seed(seed).unwrap(), config).await.unwrap();
+    let restarted = KeystoneNode::start(NodeIdentity::from_seed(seed).unwrap(), config)
+        .await
+        .unwrap();
     assert_eq!(restarted.node_id(), client.node_id());
     wait_for_neighbors(&restarted, 1).await;
     let restored = restarted.prepare_exit(exit.node_id(), &req).await.unwrap();
@@ -1138,32 +1393,60 @@ async fn bootstrap_source_loss_and_restart_deliver_through_remaining_pinned_cont
 #[tokio::test]
 async fn pinned_bootstrap_survives_an_unavailable_source_and_node_releases_ports() {
     use keystone_node::node::StaticContact;
-    let seed = KeystoneNode::start(NodeIdentity::generate().unwrap(), NodeConfig::test_participant("live-seed")).await.unwrap();
+    let seed = KeystoneNode::start(
+        NodeIdentity::generate().unwrap(),
+        NodeConfig::test_participant("live-seed"),
+    )
+    .await
+    .unwrap();
     let dead = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let absent = dead.local_addr().unwrap();
     drop(dead);
     let mut cfg = NodeConfig::test_participant("bootstrap-client");
     cfg.static_contacts = vec![
-        StaticContact { node_id: Some(NodeIdentity::generate().unwrap().node_id()), quic_addr: None, tls_tcp_addr: Some(absent), label: "offline".into() },
-        StaticContact { node_id: Some(seed.node_id()), quic_addr: seed.quic_endpoint(), tls_tcp_addr: Some(seed.tls_tcp_addr()), label: "manual".into() },
+        StaticContact {
+            node_id: Some(NodeIdentity::generate().unwrap().node_id()),
+            quic_addr: None,
+            tls_tcp_addr: Some(absent),
+            label: "offline".into(),
+        },
+        StaticContact {
+            node_id: Some(seed.node_id()),
+            quic_addr: seed.quic_endpoint(),
+            tls_tcp_addr: Some(seed.tls_tcp_addr()),
+            label: "manual".into(),
+        },
     ];
-    let client = KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg).await.unwrap();
+    let client = KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg)
+        .await
+        .unwrap();
     tokio::time::timeout(Duration::from_secs(5), async {
-        while !client.snapshot().await.neighbors.contains(&seed.node_id().to_hex()) {
+        while !client
+            .snapshot()
+            .await
+            .neighbors
+            .contains(&seed.node_id().to_hex())
+        {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     let tcp = client.tls_tcp_addr();
     let udp = client.quic_endpoint();
     client.shutdown().await;
     let _tcp = TcpListener::bind(tcp).await.expect("TLS listener released");
     if let Some(udp) = udp {
         tokio::time::timeout(Duration::from_secs(2), async {
-        loop {
-            if UdpSocket::bind(udp).await.is_ok() { break; }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        }).await.expect("QUIC listener released");
+            loop {
+                if UdpSocket::bind(udp).await.is_ok() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("QUIC listener released");
     }
     seed.shutdown().await;
 }
@@ -1175,16 +1458,53 @@ async fn revoking_exit_ends_an_established_upstream() {
     cfg.policy.roles = RoleFlags::EXIT_NODE;
     cfg.policy.exit_policy = Some(ExitPolicySummary::default());
     cfg.exit_testbed_allowlist = vec![service];
-    let exit = KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg).await.unwrap();
-    let client = KeystoneNode::start(NodeIdentity::generate().unwrap(), NodeConfig::test_participant("client")).await.unwrap();
-    client.connect_neighbor(Some(exit.node_id()), None, Some(exit.tls_tcp_addr()), SocketClass::Own).await.unwrap();
-    client.prepare_exit(exit.node_id(), &RouteRequirement { require_exit: true, require_tcp: true, ..Default::default() }).await.unwrap();
-    let mut flow = client.open_exit_tcp(exit.node_id(), &service.ip().to_string(), service.port()).await.unwrap();
+    let exit = KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg)
+        .await
+        .unwrap();
+    let client = KeystoneNode::start(
+        NodeIdentity::generate().unwrap(),
+        NodeConfig::test_participant("client"),
+    )
+    .await
+    .unwrap();
+    client
+        .connect_neighbor(
+            Some(exit.node_id()),
+            None,
+            Some(exit.tls_tcp_addr()),
+            SocketClass::Own,
+        )
+        .await
+        .unwrap();
+    client
+        .prepare_exit(
+            exit.node_id(),
+            &RouteRequirement {
+                require_exit: true,
+                require_tcp: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let mut flow = client
+        .open_exit_tcp(exit.node_id(), &service.ip().to_string(), service.port())
+        .await
+        .unwrap();
     flow.write(b"before revocation").await.unwrap();
-    assert_eq!(flow.read().await.unwrap().unwrap(), b"SVC:before revocation");
+    assert_eq!(
+        flow.read().await.unwrap().unwrap(),
+        b"SVC:before revocation"
+    );
     exit.update_policy(|p| p.roles.exit = false).await;
-    assert!(tokio::time::timeout(Duration::from_secs(3), flow.read()).await.unwrap().is_err());
-    assert!(client.open_exit_tcp(exit.node_id(), &service.ip().to_string(), service.port()).await.is_err());
+    assert!(tokio::time::timeout(Duration::from_secs(3), flow.read())
+        .await
+        .unwrap()
+        .is_err());
+    assert!(client
+        .open_exit_tcp(exit.node_id(), &service.ip().to_string(), service.port())
+        .await
+        .is_err());
     client.shutdown().await;
     exit.shutdown().await;
 }

@@ -136,7 +136,9 @@ impl PathMetrics {
         self.observed_goodput_bps
     }
 
-    pub fn last_success_ms(&self) -> u64 { self.last_success_ms }
+    pub fn last_success_ms(&self) -> u64 {
+        self.last_success_ms
+    }
 
     pub fn last_updated_ms(&self) -> u64 {
         self.last_updated_ms
@@ -196,7 +198,10 @@ mod tests {
         }
         let s_clean = clean.quality_score(true, 0).unwrap();
         let s_spiky = spiky.quality_score(true, 0).unwrap();
-        assert!(s_clean < s_spiky, "clean={s_clean} should beat spiky={s_spiky}");
+        assert!(
+            s_clean < s_spiky,
+            "clean={s_clean} should beat spiky={s_spiky}"
+        );
         let p = spiky.percentiles().unwrap();
         assert!(p.p95_ms >= 180.0);
     }

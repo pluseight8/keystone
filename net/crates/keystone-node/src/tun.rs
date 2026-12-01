@@ -41,8 +41,12 @@ pub fn parse_ip_header(packet: &[u8]) -> Option<ParsedIpHeader> {
                 return None;
             }
             let protocol = packet[9];
-            let src = IpAddr::V4(Ipv4Addr::new(packet[12], packet[13], packet[14], packet[15]));
-            let dst = IpAddr::V4(Ipv4Addr::new(packet[16], packet[17], packet[18], packet[19]));
+            let src = IpAddr::V4(Ipv4Addr::new(
+                packet[12], packet[13], packet[14], packet[15],
+            ));
+            let dst = IpAddr::V4(Ipv4Addr::new(
+                packet[16], packet[17], packet[18], packet[19],
+            ));
             Some(ParsedIpHeader {
                 version: 4,
                 src,

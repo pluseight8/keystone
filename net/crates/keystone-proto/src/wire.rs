@@ -154,8 +154,7 @@ impl NodeAnnouncement {
             });
         }
         Self::validate_bounds(&body)?;
-        let raw = postcard::to_allocvec(&body)
-            .map_err(|e| ProtoError::Malformed(e.to_string()))?;
+        let raw = postcard::to_allocvec(&body).map_err(|e| ProtoError::Malformed(e.to_string()))?;
         if raw.len() > MAX_ANNOUNCEMENT_BYTES {
             return Err(ProtoError::FrameTooLarge {
                 size: raw.len(),
@@ -226,8 +225,8 @@ impl NodeAnnouncement {
         }
         let mut sig_arr = [0u8; 64];
         sig_arr.copy_from_slice(&self.signature);
-        let raw = postcard::to_allocvec(&self.body)
-            .map_err(|e| ProtoError::Malformed(e.to_string()))?;
+        let raw =
+            postcard::to_allocvec(&self.body).map_err(|e| ProtoError::Malformed(e.to_string()))?;
         if raw.len() > MAX_ANNOUNCEMENT_BYTES {
             return Err(ProtoError::FrameTooLarge {
                 size: raw.len(),
@@ -299,12 +298,12 @@ impl NeighborHello {
     }
 
     pub fn verify(&self, now_secs: u64) -> Result<ProtocolVersion> {
-        let negotiated = ProtocolVersion::CURRENT
-            .negotiated(self.version)
-            .ok_or(ProtoError::IncompatibleVersion {
+        let negotiated = ProtocolVersion::CURRENT.negotiated(self.version).ok_or(
+            ProtoError::IncompatibleVersion {
                 local: ProtocolVersion::CURRENT,
                 remote: self.version,
-            })?;
+            },
+        )?;
         if self.timestamp_secs.abs_diff(now_secs) > MAX_CLOCK_SKEW_SECS {
             return Err(ProtoError::Expired);
         }

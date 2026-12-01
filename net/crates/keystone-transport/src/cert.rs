@@ -43,8 +43,11 @@ impl NodeTlsMaterial {
         )
         .map_err(|e| TransportError::Tls(format!("rcgen keypair: {e}")))?;
 
-        let mut params = CertificateParams::new(vec![format!("{}.keystone.invalid", identity.node_id().short_hex())])
-            .map_err(|e| TransportError::Tls(format!("rcgen params: {e}")))?;
+        let mut params = CertificateParams::new(vec![format!(
+            "{}.keystone.invalid",
+            identity.node_id().short_hex()
+        )])
+        .map_err(|e| TransportError::Tls(format!("rcgen params: {e}")))?;
         params.distinguished_name.push(
             rcgen::DnType::CommonName,
             format!("keystone:{}", identity.node_id().to_hex()),
@@ -81,12 +84,16 @@ fn ed25519_seed_to_pkcs8_v1(seed: &[u8; 32]) -> Vec<u8> {
 /// Extract the 32-byte Ed25519 public key from a DER-encoded X.509 certificate's
 /// SubjectPublicKeyInfo (OID 1.3.101.112 = `06 03 2b 65 70`) and verify the
 /// certificate's own Ed25519 signature over TBSCertificate.
-pub fn extract_and_verify_ed25519_cert(cert: &CertificateDer<'_>) -> std::result::Result<[u8; 32], TlsError> {
+pub fn extract_and_verify_ed25519_cert(
+    cert: &CertificateDer<'_>,
+) -> std::result::Result<[u8; 32], TlsError> {
     let der = cert.as_ref();
     // Minimal strict DER parsing of X.509 Certificate ::= SEQUENCE { tbsCertificate, signatureAlgorithm, signatureValue }
     let (cert_body, rest) = read_der_tlv(der, 0x30)?;
     if !rest.is_empty() {
-        return Err(TlsError::InvalidCertificate(rustls::CertificateError::BadEncoding));
+        return Err(TlsError::InvalidCertificate(
+            rustls::CertificateError::BadEncoding,
+        ));
     }
     let (tbs_end, _) = read_der_tlv_with_outer(cert_body, 0x30)?;
     let tbs_raw = &cert_body[..tbs_end];
@@ -94,12 +101,16 @@ pub fn extract_and_verify_ed25519_cert(cert: &CertificateDer<'_>) -> std::result
     let (sig_alg, after_alg) = read_der_tlv(after_tbs, 0x30)?;
     let (sig_bits, trailing) = read_der_tlv(after_alg, 0x03)?;
     if !trailing.is_empty() || sig_bits.len() != 65 || sig_bits[0] != 0x00 {
-        return Err(TlsError::InvalidCertificate(rustls::CertificateError::BadSignature));
+        return Err(TlsError::InvalidCertificate(
+            rustls::CertificateError::BadSignature,
+        ));
     }
     // Verify signatureAlgorithm OID is Ed25519 (06 03 2b 65 70)
     const ED25519_OID: &[u8] = &[0x06, 0x03, 0x2b, 0x65, 0x70];
     if sig_alg != ED25519_OID {
-        return Err(TlsError::InvalidCertificate(rustls::CertificateError::BadEncoding));
+        return Err(TlsError::InvalidCertificate(
+            rustls::CertificateError::BadEncoding,
+        ));
     }
     let cert_sig = &sig_bits[1..65];
 
@@ -110,9 +121,13 @@ pub fn extract_and_verify_ed25519_cert(cert: &CertificateDer<'_>) -> std::result
     let parsed = webpki::EndEntityCert::try_from(cert)
         .map_err(|_| TlsError::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
     let spki = parsed.subject_public_key_info();
-    let pubkey: [u8; 32] = spki.as_ref().strip_prefix(SPKI_PREFIX)
+    let pubkey: [u8; 32] = spki
+        .as_ref()
+        .strip_prefix(SPKI_PREFIX)
         .and_then(|bytes| bytes.try_into().ok())
-        .ok_or(TlsError::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
+        .ok_or(TlsError::InvalidCertificate(
+            rustls::CertificateError::BadEncoding,
+        ))?;
 
     // Verify self-signature over TBSCertificate
     let verifier = signature::UnparsedPublicKey::new(&signature::ED25519, &pubkey);
@@ -133,16 +148,23 @@ fn read_der_tlv(input: &[u8], expected_tag: u8) -> std::result::Result<(&[u8], &
     Ok((&input[content_start..end], &input[end..]))
 }
 
-fn read_der_tlv_with_outer(input: &[u8], expected_tag: u8) -> std::result::Result<(usize, usize), TlsError> {
+fn read_der_tlv_with_outer(
+    input: &[u8],
+    expected_tag: u8,
+) -> std::result::Result<(usize, usize), TlsError> {
     if input.len() < 2 || input[0] != expected_tag {
-        return Err(TlsError::InvalidCertificate(rustls::CertificateError::BadEncoding));
+        return Err(TlsError::InvalidCertificate(
+            rustls::CertificateError::BadEncoding,
+        ));
     }
     let (len, content_start) = if input[1] & 0x80 == 0 {
         (input[1] as usize, 2usize)
     } else {
         let n = (input[1] & 0x7f) as usize;
         if n == 0 || n > 4 || input.len() < 2 + n {
-            return Err(TlsError::InvalidCertificate(rustls::CertificateError::BadEncoding));
+            return Err(TlsError::InvalidCertificate(
+                rustls::CertificateError::BadEncoding,
+            ));
         }
         let mut l = 0usize;
         for &b in &input[2..2 + n] {
@@ -152,9 +174,13 @@ fn read_der_tlv_with_outer(input: &[u8], expected_tag: u8) -> std::result::Resul
     };
     let end = content_start
         .checked_add(len)
-        .ok_or(TlsError::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
+        .ok_or(TlsError::InvalidCertificate(
+            rustls::CertificateError::BadEncoding,
+        ))?;
     if end > input.len() {
-        return Err(TlsError::InvalidCertificate(rustls::CertificateError::BadEncoding));
+        return Err(TlsError::InvalidCertificate(
+            rustls::CertificateError::BadEncoding,
+        ));
     }
     Ok((end, content_start))
 }

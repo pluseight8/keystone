@@ -15,7 +15,9 @@ use quinn::{ClientConfig, Connection, Endpoint, ServerConfig, TransportConfig, V
 use rustls::pki_types::CertificateDer;
 use tokio::sync::mpsc;
 
-use crate::cert::{build_client_tls_config, build_server_tls_config, node_id_from_cert, NodeTlsMaterial};
+use crate::cert::{
+    build_client_tls_config, build_server_tls_config, node_id_from_cert, NodeTlsMaterial,
+};
 use crate::{FaultProfile, Result, TransportError};
 
 fn make_transport_config() -> Arc<TransportConfig> {
@@ -202,7 +204,11 @@ impl QuicLink {
     }
 
     pub async fn send_frame(&self, frame: &WireFrame, prefer_datagram: bool) -> Result<usize> {
-        if self.faults.block_udp.load(std::sync::atomic::Ordering::Relaxed) {
+        if self
+            .faults
+            .block_udp
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
             return Err(TransportError::FaultBlocked("UDP/QUIC blocked"));
         }
         self.faults.maybe_delay().await;
@@ -278,7 +284,8 @@ impl QuicListener {
     }
 
     pub async fn accept(&self, socket_class: SocketClass) -> Result<QuicLink> {
-        self.accept_if(socket_class, |_| std::future::ready(true)).await
+        self.accept_if(socket_class, |_| std::future::ready(true))
+            .await
     }
 
     pub async fn accept_if<F>(
@@ -291,7 +298,11 @@ impl QuicListener {
     {
         loop {
             let incoming = self.endpoint.accept().await.ok_or(TransportError::Closed)?;
-            if self.faults.block_udp.load(std::sync::atomic::Ordering::Relaxed) {
+            if self
+                .faults
+                .block_udp
+                .load(std::sync::atomic::Ordering::Relaxed)
+            {
                 incoming.refuse();
                 continue;
             }
@@ -300,7 +311,8 @@ impl QuicListener {
                 incoming.ignore();
                 return Err(TransportError::PolicyRejected);
             }
-            let conn = tokio::time::timeout(Duration::from_secs(3), incoming.into_future()).await
+            let conn = tokio::time::timeout(Duration::from_secs(3), incoming.into_future())
+                .await
                 .map_err(|_| TransportError::Timeout)?
                 .map_err(|e| TransportError::Quic(e.to_string()))?;
             let peer_id = peer_id_from_quic_conn(&conn)?;

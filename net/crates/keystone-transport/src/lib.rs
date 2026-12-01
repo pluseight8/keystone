@@ -183,12 +183,19 @@ pub async fn dial_with_fallback(
     }
 
     if let Some(taddr) = tls_tcp_addr {
-        let link = tokio::time::timeout(Duration::from_secs(4), TlsTcpLink::connect(identity, expected_peer, taddr, socket_class, faults)).await.map_err(|_| TransportError::Timeout)??;
+        let link = tokio::time::timeout(
+            Duration::from_secs(4),
+            TlsTcpLink::connect(identity, expected_peer, taddr, socket_class, faults),
+        )
+        .await
+        .map_err(|_| TransportError::Timeout)??;
         return Ok(NeighborLink::TlsTcp(link));
     }
 
     if faults.block_udp.load(Ordering::Relaxed) {
-        Err(TransportError::FaultBlocked("UDP blocked and no TLS/TCP fallback endpoint"))
+        Err(TransportError::FaultBlocked(
+            "UDP blocked and no TLS/TCP fallback endpoint",
+        ))
     } else {
         Err(TransportError::Timeout)
     }

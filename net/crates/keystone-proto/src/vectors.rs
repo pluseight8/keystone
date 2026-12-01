@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::identity::NodeIdentity;
-use crate::session::{derive_epoch_keys, E2eSession, E2eInnerMessage};
+use crate::session::{derive_epoch_keys, E2eInnerMessage, E2eSession};
 use crate::wire::{
     NodeAnnouncement, NodeAnnouncementBody, RoleFlags, TransportEndpoint, TransportKind,
 };
@@ -69,12 +69,28 @@ pub fn generate_test_vectors() -> Result<ProtocolTestVectors> {
 
     let session_id = [0x33; 16];
     let responder = NodeIdentity::from_seed([0x22; 32])?;
-    let mut session = E2eSession::from_keys(session_id, id.node_id(), responder.node_id(),
-        ProtocolVersion::CURRENT, Capabilities::new(Capabilities::E2E_PROBE),
-        true, k_i2r, k_r2i, rekey)?;
-    let probe = session.seal(&E2eInnerMessage::ProbeReq { probe_id: 7, sent_ms: 300, pad_bytes: 0 })?;
+    let mut session = E2eSession::from_keys(
+        session_id,
+        id.node_id(),
+        responder.node_id(),
+        ProtocolVersion::CURRENT,
+        Capabilities::new(Capabilities::E2E_PROBE),
+        true,
+        k_i2r,
+        k_r2i,
+        rekey,
+    )?;
+    let probe = session.seal(&E2eInnerMessage::ProbeReq {
+        probe_id: 7,
+        sent_ms: 300,
+        pad_bytes: 0,
+    })?;
     Ok(ProtocolTestVectors {
-        protocol_version: format!("{}.{}", ProtocolVersion::CURRENT.major, ProtocolVersion::CURRENT.minor),
+        protocol_version: format!(
+            "{}.{}",
+            ProtocolVersion::CURRENT.major,
+            ProtocolVersion::CURRENT.minor
+        ),
         seed_hex: hex::encode(seed),
         ed25519_public_key_hex: hex::encode(id.public_key()),
         node_id_hex: id.node_id().to_hex(),
@@ -97,9 +113,8 @@ mod tests {
     #[test]
     fn test_vectors_are_deterministic_and_self_consistent() {
         let v1 = generate_test_vectors().unwrap();
-        let frozen: ProtocolTestVectors = serde_json::from_str(include_str!(
-            "../../../conformance/v1.json"
-        )).unwrap();
+        let frozen: ProtocolTestVectors =
+            serde_json::from_str(include_str!("../../../conformance/v1.json")).unwrap();
         assert_eq!(v1, frozen);
         assert_eq!(v1.node_id_hex.len(), 64);
         assert_eq!(v1.ed25519_public_key_hex.len(), 64);

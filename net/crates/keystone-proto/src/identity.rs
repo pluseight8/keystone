@@ -41,7 +41,8 @@ impl NodeId {
     }
 
     pub fn from_hex(s: &str) -> Result<Self> {
-        let bytes = hex::decode(s).map_err(|_| ProtoError::Malformed("invalid node_id hex".into()))?;
+        let bytes =
+            hex::decode(s).map_err(|_| ProtoError::Malformed("invalid node_id hex".into()))?;
         if bytes.len() != 32 {
             return Err(ProtoError::Malformed("node_id must be 32 bytes".into()));
         }

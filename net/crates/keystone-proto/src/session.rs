@@ -149,26 +149,50 @@ pub enum E2eInnerMessage {
         new_epoch: u32,
     },
     /// Response only. A late datagram with no waiter is discarded.
-    ExitUdpReply { flow_id: u64, data: Vec<u8> },
+    ExitUdpReply {
+        flow_id: u64,
+        data: Vec<u8>,
+    },
     /// Clean end after exactly next_seq data records in this direction.
-    ExitTcpFinish { flow_id: u64, next_seq: u64 },
+    ExitTcpFinish {
+        flow_id: u64,
+        next_seq: u64,
+    },
     /// A client packet from its assigned inner address to an Internet destination.
-    ExitIpRequest { ip_version: u8, packet: Vec<u8> },
+    ExitIpRequest {
+        ip_version: u8,
+        packet: Vec<u8>,
+    },
     /// A reply to an admitted request or a validated packet-too-big notification.
-    ExitIpReply { ip_version: u8, packet: Vec<u8> },
+    ExitIpReply {
+        ip_version: u8,
+        packet: Vec<u8>,
+    },
 }
 
 impl E2eInnerMessage {
     fn check_profile(&self, caps: Capabilities) -> Result<()> {
-        if matches!(self, Self::ExitOpenTcp { .. } | Self::ExitOpenAck { .. }
-            | Self::ExitTcpData { .. } | Self::ExitTcpClose { .. } | Self::ExitTcpFinish { .. }
-            | Self::ExitUdpDatagram { .. } | Self::ExitUdpReply { .. })
-            && !caps.contains(Capabilities::EXIT_FLOW_V2) {
-            return Err(ProtoError::BoundViolated("negotiated exit flow profile required"));
+        if matches!(
+            self,
+            Self::ExitOpenTcp { .. }
+                | Self::ExitOpenAck { .. }
+                | Self::ExitTcpData { .. }
+                | Self::ExitTcpClose { .. }
+                | Self::ExitTcpFinish { .. }
+                | Self::ExitUdpDatagram { .. }
+                | Self::ExitUdpReply { .. }
+        ) && !caps.contains(Capabilities::EXIT_FLOW_V2)
+        {
+            return Err(ProtoError::BoundViolated(
+                "negotiated exit flow profile required",
+            ));
         }
         if matches!(self, Self::ExitIpRequest { .. } | Self::ExitIpReply { .. })
-            && !caps.contains(Capabilities::EXIT_IP_TUN) {
-            return Err(ProtoError::BoundViolated("negotiated IP exit profile required"));
+            && !caps.contains(Capabilities::EXIT_IP_TUN)
+        {
+            return Err(ProtoError::BoundViolated(
+                "negotiated IP exit profile required",
+            ));
         }
         Ok(())
     }
@@ -266,8 +290,8 @@ impl E2eHandshakeInitiator {
         rng.fill(&mut nonce)
             .map_err(|_| ProtoError::CryptoFailure)?;
 
-        let ephemeral = EphemeralPrivateKey::generate(&X25519, &rng)
-            .map_err(|_| ProtoError::CryptoFailure)?;
+        let ephemeral =
+            EphemeralPrivateKey::generate(&X25519, &rng).map_err(|_| ProtoError::CryptoFailure)?;
         let eph_pub_bytes = ephemeral
             .compute_public_key()
             .map_err(|_| ProtoError::CryptoFailure)?;
@@ -286,7 +310,9 @@ impl E2eHandshakeInitiator {
             signature: Vec::new(),
         };
         let transcript = init_transcript(&init_msg)?;
-        init_msg.signature = identity.sign_domain(HANDSHAKE_INIT_DOMAIN, &transcript).to_vec();
+        init_msg.signature = identity
+            .sign_domain(HANDSHAKE_INIT_DOMAIN, &transcript)
+            .to_vec();
 
         Ok((
             Self {
@@ -381,12 +407,12 @@ pub fn respond_e2e_handshake(
             actual: init.target_id.to_hex(),
         });
     }
-    let negotiated_version = ProtocolVersion::CURRENT
-        .negotiated(init.version)
-        .ok_or(ProtoError::IncompatibleVersion {
+    let negotiated_version = ProtocolVersion::CURRENT.negotiated(init.version).ok_or(
+        ProtoError::IncompatibleVersion {
             local: ProtocolVersion::CURRENT,
             remote: init.version,
-        })?;
+        },
+    )?;
     if init.signature.len() != 64 {
         return Err(ProtoError::InvalidSignature);
     }
@@ -434,12 +460,11 @@ pub fn respond_e2e_handshake(
     salt[..16].copy_from_slice(&init.initiator_nonce);
     salt[16..].copy_from_slice(&resp.responder_nonce);
 
-    let (k_i2r, k_r2i, rekey_secret) = agreement::agree_ephemeral(
-        ephemeral,
-        &peer_eph,
-        |shared_secret| derive_epoch_keys(shared_secret, &salt, &full_transcript, 0),
-    )
-    .map_err(|_| ProtoError::CryptoFailure)??;
+    let (k_i2r, k_r2i, rekey_secret) =
+        agreement::agree_ephemeral(ephemeral, &peer_eph, |shared_secret| {
+            derive_epoch_keys(shared_secret, &salt, &full_transcript, 0)
+        })
+        .map_err(|_| ProtoError::CryptoFailure)??;
 
     let session = E2eSession::from_keys(
         init.session_id,
@@ -470,10 +495,12 @@ impl E2eSession {
         rekey_secret: [u8; 32],
     ) -> Result<Self> {
         let send_key = LessSafeKey::new(
-            UnboundKey::new(&CHACHA20_POLY1305, &send_raw).map_err(|_| ProtoError::CryptoFailure)?,
+            UnboundKey::new(&CHACHA20_POLY1305, &send_raw)
+                .map_err(|_| ProtoError::CryptoFailure)?,
         );
         let recv_key = LessSafeKey::new(
-            UnboundKey::new(&CHACHA20_POLY1305, &recv_raw).map_err(|_| ProtoError::CryptoFailure)?,
+            UnboundKey::new(&CHACHA20_POLY1305, &recv_raw)
+                .map_err(|_| ProtoError::CryptoFailure)?,
         );
         send_raw.zeroize();
         recv_raw.zeroize();
@@ -556,7 +583,9 @@ impl E2eSession {
     /// Encrypt and authenticate an inner message for the remote participant.
     pub fn seal(&mut self, msg: &E2eInnerMessage) -> Result<E2eEnvelope> {
         msg.check_profile(self.negotiated_capabilities)?;
-        let epoch_aged = self.negotiated_capabilities.contains(Capabilities::KEY_ROTATION)
+        let epoch_aged = self
+            .negotiated_capabilities
+            .contains(Capabilities::KEY_ROTATION)
             && self.epoch_started_at.elapsed() >= REKEY_AFTER_AGE;
         if self.send_counter >= self.rekey_after_packets || epoch_aged {
             self.rotate_keys()?;
@@ -621,7 +650,8 @@ impl E2eSession {
             return Err(ProtoError::DecryptionFailed);
         };
         let mut buf = ciphertext.clone();
-        let plaintext = keys.recv_key
+        let plaintext = keys
+            .recv_key
             .open_in_place(make_nonce(epoch, counter), Aad::from(&aad), &mut buf)
             .map_err(|_| ProtoError::DecryptionFailed)?;
         if !keys.replay.check_and_record(counter) {
@@ -730,14 +760,25 @@ mod tests {
         let local = NodeIdentity::from_seed([0xC1; 32]).unwrap();
         let other = NodeIdentity::from_seed([0xD2; 32]).unwrap();
         let caps = Capabilities::new(Capabilities::KEY_ROTATION);
-        let (initiator, init) = E2eHandshakeInitiator::start(&local, other.node_id(), caps).unwrap();
+        let (initiator, init) =
+            E2eHandshakeInitiator::start(&local, other.node_id(), caps).unwrap();
         let (mut receiver, response) = respond_e2e_handshake(&other, caps, &init).unwrap();
         let mut sender = initiator.finish(&response).unwrap();
         sender.epoch_started_at -= REKEY_AFTER_AGE;
-        let message = E2eInnerMessage::PeerData { channel_id: 1, data: vec![42] };
+        let message = E2eInnerMessage::PeerData {
+            channel_id: 1,
+            data: vec![42],
+        };
         let record = sender.seal(&message).unwrap();
         assert_eq!(sender.epoch(), 1);
-        assert!(matches!(record, E2eEnvelope::Data { epoch: 1, counter: 0, .. }));
+        assert!(matches!(
+            record,
+            E2eEnvelope::Data {
+                epoch: 1,
+                counter: 0,
+                ..
+            }
+        ));
         assert_eq!(receiver.open(&record).unwrap(), message);
         assert_eq!(receiver.epoch(), 1);
     }
@@ -788,7 +829,10 @@ mod tests {
         if let E2eEnvelope::Data { epoch, .. } = &mut different_epoch {
             *epoch += 1;
         }
-        assert_eq!(exit_sess.open(&different_epoch), Err(ProtoError::DecryptionFailed));
+        assert_eq!(
+            exit_sess.open(&different_epoch),
+            Err(ProtoError::DecryptionFailed)
+        );
         assert_eq!(exit_sess.epoch(), 0);
 
         // Authentic packet decrypts cleanly
@@ -830,15 +874,28 @@ mod tests {
         let server = NodeIdentity::from_seed([2; 32]).unwrap();
         let legacy = Capabilities::new(Capabilities::EXIT_UDP | Capabilities::EXIT_TCP);
         let offered = Capabilities::new(legacy.bits() | Capabilities::EXIT_FLOW_V2);
-        let (state, init) = E2eHandshakeInitiator::start(&client, server.node_id(), offered).unwrap();
+        let (state, init) =
+            E2eHandshakeInitiator::start(&client, server.node_id(), offered).unwrap();
         let (mut responder, reply) = respond_e2e_handshake(&server, legacy, &init).unwrap();
         let mut initiator = state.finish(&reply).unwrap();
         let request = E2eInnerMessage::ExitUdpDatagram {
-            flow_id: 7, target: "x".into(), port: 1, data: vec![],
+            flow_id: 7,
+            target: "x".into(),
+            port: 1,
+            data: vec![],
         };
-        let reply = E2eInnerMessage::ExitUdpReply { flow_id: 7, data: vec![42] };
-        let finish = E2eInnerMessage::ExitTcpFinish { flow_id: 7, next_seq: 2 };
-        assert_eq!(postcard::to_allocvec(&request).unwrap(), [6, 7, 1, b'x', 1, 0]);
+        let reply = E2eInnerMessage::ExitUdpReply {
+            flow_id: 7,
+            data: vec![42],
+        };
+        let finish = E2eInnerMessage::ExitTcpFinish {
+            flow_id: 7,
+            next_seq: 2,
+        };
+        assert_eq!(
+            postcard::to_allocvec(&request).unwrap(),
+            [6, 7, 1, b'x', 1, 0]
+        );
         assert_eq!(postcard::to_allocvec(&reply).unwrap(), [12, 7, 1, 42]);
         assert_eq!(postcard::to_allocvec(&finish).unwrap(), [13, 7, 2]);
         assert!(initiator.seal(&request).is_err());
@@ -847,8 +904,15 @@ mod tests {
         initiator.negotiated_capabilities = offered;
         let bytes = initiator.seal(&request).unwrap();
         assert!(responder.open(&bytes).is_err());
-        let plain = E2eInnerMessage::ProbeReq { probe_id: 1, sent_ms: 2, pad_bytes: 0 };
-        assert_eq!(responder.open(&initiator.seal(&plain).unwrap()).unwrap(), plain);
+        let plain = E2eInnerMessage::ProbeReq {
+            probe_id: 1,
+            sent_ms: 2,
+            pad_bytes: 0,
+        };
+        assert_eq!(
+            responder.open(&initiator.seal(&plain).unwrap()).unwrap(),
+            plain
+        );
     }
 
     #[test]

@@ -138,10 +138,7 @@ pub enum FlowChangeAction {
     /// Same exit, possibly new intermediate relay or underlay — E2E session & TCP continue seamlessly!
     KeepFlowsAlive,
     /// Exit changed — active TCP flows MUST be cleanly reset (never pretend TCP survives exit IP change).
-    ResetActiveTcpFlows {
-        old_exit: NodeId,
-        new_exit: NodeId,
-    },
+    ResetActiveTcpFlows { old_exit: NodeId, new_exit: NodeId },
 }
 
 #[derive(Debug, Clone)]
@@ -227,8 +224,10 @@ impl RoutingEngine {
             paths.retain(|candidate| candidate.first_hop() != Some(peer));
             !paths.is_empty()
         });
-        self.active_primary.retain(|_, chosen| chosen.primary.first_hop() != Some(peer));
-        self.metrics.retain(|candidate, _| candidate.first_hop() != Some(peer));
+        self.active_primary
+            .retain(|_, chosen| chosen.primary.first_hop() != Some(peer));
+        self.metrics
+            .retain(|candidate, _| candidate.first_hop() != Some(peer));
     }
 
     pub fn neighbors(&self) -> Vec<NodeId> {
@@ -262,7 +261,8 @@ impl RoutingEngine {
                 self.announcements.remove(&evict_id);
                 self.candidates.remove(&evict_id);
                 self.active_primary.remove(&evict_id);
-                self.metrics.retain(|candidate, _| candidate.target != evict_id);
+                self.metrics
+                    .retain(|candidate, _| candidate.target != evict_id);
             }
         }
         self.announcements.insert(node_id, ann);
@@ -323,19 +323,26 @@ impl RoutingEngine {
         now_ms: u64,
     ) {
         if rtt_ms.is_finite() && rtt_ms >= 0.0 && self.knows_candidate(candidate) {
-            self.metrics.entry(candidate.clone()).or_default()
+            self.metrics
+                .entry(candidate.clone())
+                .or_default()
                 .record_rtt(rtt_ms, from_real_traffic, now_ms);
         }
     }
 
     pub fn record_e2e_failure(&mut self, candidate: &PathCandidate, now_ms: u64) {
         if self.knows_candidate(candidate) {
-            self.metrics.entry(candidate.clone()).or_default().record_failure(now_ms);
+            self.metrics
+                .entry(candidate.clone())
+                .or_default()
+                .record_failure(now_ms);
         }
     }
 
     fn knows_candidate(&self, candidate: &PathCandidate) -> bool {
-        self.candidates.get(&candidate.target).is_some_and(|paths| paths.contains(candidate))
+        self.candidates
+            .get(&candidate.target)
+            .is_some_and(|paths| paths.contains(candidate))
     }
 
     pub fn metrics_for(&self, candidate: &PathCandidate) -> Option<&PathMetrics> {
@@ -345,9 +352,16 @@ impl RoutingEngine {
     /// Policy-compatible candidates for end-to-end handshakes/probes, direct first.
     /// The caller sets its own request/time budget. These paths are unverified until
     /// an authenticated exchange succeeds.
-    pub fn eligible_candidates(&self, target: NodeId, req: &RouteRequirement, now_secs: u64) -> Vec<PathCandidate> {
+    pub fn eligible_candidates(
+        &self,
+        target: NodeId,
+        req: &RouteRequirement,
+        now_secs: u64,
+    ) -> Vec<PathCandidate> {
         // Stage 1 & 2: Target must have a verified, non-expired, policy-compatible announcement.
-        let Some(ann) = self.announcements.get(&target) else { return Vec::new() };
+        let Some(ann) = self.announcements.get(&target) else {
+            return Vec::new();
+        };
         if !announcement_current(ann, now_secs) {
             return Vec::new();
         }
@@ -359,7 +373,9 @@ impl RoutingEngine {
             {
                 return Vec::new();
             }
-            let Some(ep) = ann.body.exit_policy.as_ref() else { return Vec::new() };
+            let Some(ep) = ann.body.exit_policy.as_ref() else {
+                return Vec::new();
+            };
             if !exit_policy_matches(ep, req) {
                 return Vec::new();
             }
@@ -367,7 +383,9 @@ impl RoutingEngine {
 
         // Stage 3: Filter candidates by reachability (first hop must be live neighbor),
         // relay role authorization (intermediate hops must advertise `relay`), and transport policy.
-        let Some(raw_candidates) = self.candidates.get(&target) else { return Vec::new() };
+        let Some(raw_candidates) = self.candidates.get(&target) else {
+            return Vec::new();
+        };
         let mut eligible: Vec<PathCandidate> = Vec::new();
         for c in raw_candidates {
             if c.has_loop(self.local_id) || c.extra_hops() > self.cfg.max_hops {
@@ -408,15 +426,22 @@ impl RoutingEngine {
         now_ms: u64,
     ) -> Option<PathDecision> {
         let mut eligible = self.eligible_candidates(target, req, now_secs);
-        eligible.retain(|c| self.metrics.get(c).is_some_and(|metrics| {
-            metrics.consecutive_failures() < self.cfg.failover_consecutive_failures.max(1)
-                && now_ms.saturating_sub(metrics.last_success_ms()) <= self.cfg.measurement_stale_ms
-                && metrics.quality_score(self.cfg.low_latency_mode, c.extra_hops()).is_some()
-        }));
+        eligible.retain(|c| {
+            self.metrics.get(c).is_some_and(|metrics| {
+                metrics.consecutive_failures() < self.cfg.failover_consecutive_failures.max(1)
+                    && now_ms.saturating_sub(metrics.last_success_ms())
+                        <= self.cfg.measurement_stale_ms
+                    && metrics
+                        .quality_score(self.cfg.low_latency_mode, c.extra_hops())
+                        .is_some()
+            })
+        });
         // Probes and authenticated handshakes may visit unmeasured candidates.
         // Application traffic must use a recently verified end-to-end path.
         let score_of = |c: &PathCandidate| {
-            self.metrics[c].quality_score(self.cfg.low_latency_mode, c.extra_hops()).unwrap()
+            self.metrics[c]
+                .quality_score(self.cfg.low_latency_mode, c.extra_hops())
+                .unwrap()
         };
         eligible.sort_by(|a, b| score_of(a).total_cmp(&score_of(b)));
         let best = eligible.first()?.clone();
@@ -487,7 +512,9 @@ impl RoutingEngine {
                         timestamp_ms: now_ms,
                         target,
                         event_kind: "EXIT_SWITCH".into(),
-                        detail: format!("exit changed {old_exit} -> {target}; resetting active TCP flows"),
+                        detail: format!(
+                            "exit changed {old_exit} -> {target}; resetting active TCP flows"
+                        ),
                     });
                     FlowChangeAction::ResetActiveTcpFlows {
                         old_exit,
@@ -532,7 +559,8 @@ impl RoutingEngine {
 
 // Signatures and fixed structural bounds are checked once on ingestion.
 fn announcement_current(ann: &NodeAnnouncement, now: u64) -> bool {
-    now < ann.body.expires_at_secs && ann.body.issued_at_secs <= now.saturating_add(MAX_CLOCK_SKEW_SECS)
+    now < ann.body.expires_at_secs
+        && ann.body.issued_at_secs <= now.saturating_add(MAX_CLOCK_SKEW_SECS)
 }
 
 fn exit_policy_matches(ep: &ExitPolicySummary, req: &RouteRequirement) -> bool {
@@ -564,7 +592,7 @@ mod tests {
     use super::*;
     use keystone_proto::identity::NodeIdentity;
     use keystone_proto::wire::{NodeAnnouncementBody, RoleFlags, TransportEndpoint};
-    use keystone_proto::{DEFAULT_SAFE_MTU, ProtocolVersion};
+    use keystone_proto::{ProtocolVersion, DEFAULT_SAFE_MTU};
 
     fn make_ann(
         id: &NodeIdentity,
@@ -573,7 +601,8 @@ mod tests {
         exit_policy: Option<ExitPolicySummary>,
         fake_hint_kbps: Option<u32>,
     ) -> NodeAnnouncement {
-        let mut caps = Capabilities::PARTICIPANT | Capabilities::QUIC_DATAGRAM | Capabilities::TLS_TCP;
+        let mut caps =
+            Capabilities::PARTICIPANT | Capabilities::QUIC_DATAGRAM | Capabilities::TLS_TCP;
         if roles.relay {
             caps |= Capabilities::RELAY;
         }
@@ -616,20 +645,40 @@ mod tests {
 
         // Relay1 falsely advertises huge capacity, Relay2 advertises nothing.
         router
-            .ingest_announcement(make_ann(&relay1, 1, RoleFlags::RELAY_NODE, None, Some(10_000_000)), 1100)
-            .unwrap();
-        router
-            .ingest_announcement(make_ann(&relay2, 1, RoleFlags::RELAY_NODE, None, None), 1100)
+            .ingest_announcement(
+                make_ann(&relay1, 1, RoleFlags::RELAY_NODE, None, Some(10_000_000)),
+                1100,
+            )
             .unwrap();
         router
             .ingest_announcement(
-                make_ann(&exit, 1, RoleFlags::EXIT_NODE, Some(ExitPolicySummary::default()), None),
+                make_ann(&relay2, 1, RoleFlags::RELAY_NODE, None, None),
+                1100,
+            )
+            .unwrap();
+        router
+            .ingest_announcement(
+                make_ann(
+                    &exit,
+                    1,
+                    RoleFlags::EXIT_NODE,
+                    Some(ExitPolicySummary::default()),
+                    None,
+                ),
                 1100,
             )
             .unwrap();
 
-        let p1 = PathCandidate::relayed(vec![relay1.node_id()], exit.node_id(), TransportKind::QuicDatagram);
-        let p2 = PathCandidate::relayed(vec![relay2.node_id()], exit.node_id(), TransportKind::QuicDatagram);
+        let p1 = PathCandidate::relayed(
+            vec![relay1.node_id()],
+            exit.node_id(),
+            TransportKind::QuicDatagram,
+        );
+        let p2 = PathCandidate::relayed(
+            vec![relay2.node_id()],
+            exit.node_id(),
+            TransportKind::QuicDatagram,
+        );
         router.add_candidate(p1.clone());
         router.add_candidate(p2.clone());
 
@@ -644,20 +693,26 @@ mod tests {
             ..Default::default()
         };
 
-        let d1 = router.select_path(exit.node_id(), &req, 1100, 10_000).unwrap();
+        let d1 = router
+            .select_path(exit.node_id(), &req, 1100, 10_000)
+            .unwrap();
         assert_eq!(d1.primary, p1);
         assert_eq!(d1.backups, vec![p2.clone()]);
 
         // Small improvement on p2 (48ms vs 50ms) does NOT flap due to hysteresis!
         router.record_e2e_rtt(&p2, 48.0, true, 30_000);
-        let d2 = router.select_path(exit.node_id(), &req, 1100, 30_000).unwrap();
+        let d2 = router
+            .select_path(exit.node_id(), &req, 1100, 30_000)
+            .unwrap();
         assert_eq!(d2.primary, p1);
         assert!(!d2.switched);
 
         // Confirmed failure on p1 -> IMMEDIATE fast failover to p2 even inside cooldown!
         router.record_e2e_failure(&p1, 31_000);
         router.record_e2e_failure(&p1, 31_100);
-        let d3 = router.select_path(exit.node_id(), &req, 1100, 31_200).unwrap();
+        let d3 = router
+            .select_path(exit.node_id(), &req, 1100, 31_200)
+            .unwrap();
         assert_eq!(d3.primary, p2);
         assert!(d3.switched);
         // Same exit -> TCP flows stay alive!
@@ -670,18 +725,31 @@ mod tests {
         let other = NodeIdentity::from_seed([2; 32]).unwrap();
         let path = PathCandidate::direct(other.node_id(), TransportKind::QuicDatagram);
         let mut router = RoutingEngine::new(local.node_id(), RouterConfig::default());
-        let req = RouteRequirement { allow_udp_transport: true, ..Default::default() };
+        let req = RouteRequirement {
+            allow_udp_transport: true,
+            ..Default::default()
+        };
         assert!(!router.add_candidate(path.clone()));
         router.record_e2e_rtt(&path, 8.0, false, 1);
         assert!(router.metrics_for(&path).is_none());
         assert!(router.register_neighbor(other.node_id()));
-        router.ingest_announcement(make_ann(&other, 1, RoleFlags::PARTICIPANT_ONLY, None, None), 1100).unwrap();
+        router
+            .ingest_announcement(
+                make_ann(&other, 1, RoleFlags::PARTICIPANT_ONLY, None, None),
+                1100,
+            )
+            .unwrap();
         assert!(router.add_candidate(path.clone()));
-        assert_eq!(router.eligible_candidates(other.node_id(), &req, 1100), [path.clone()]);
+        assert_eq!(
+            router.eligible_candidates(other.node_id(), &req, 1100),
+            [path.clone()]
+        );
         assert!(router.select_path(other.node_id(), &req, 1100, 1).is_none());
         router.record_e2e_rtt(&path, 8.0, false, 2);
         assert!(router.select_path(other.node_id(), &req, 1100, 2).is_some());
-        assert!(router.select_path(other.node_id(), &req, 1100, 100_000).is_none());
+        assert!(router
+            .select_path(other.node_id(), &req, 1100, 100_000)
+            .is_none());
         router.record_e2e_failure(&path, 3);
         router.record_e2e_failure(&path, 4);
         assert!(router.select_path(other.node_id(), &req, 1100, 5).is_none());
@@ -690,7 +758,9 @@ mod tests {
         router.remove_neighbor(other.node_id());
         router.register_neighbor(other.node_id());
         assert!(router.metrics_for(&path).is_none());
-        assert!(router.eligible_candidates(other.node_id(), &req, 1100).is_empty());
+        assert!(router
+            .eligible_candidates(other.node_id(), &req, 1100)
+            .is_empty());
         assert!(router.add_candidate(path.clone()));
         assert!(router.select_path(other.node_id(), &req, 1100, 8).is_none());
     }
@@ -706,18 +776,36 @@ mod tests {
         router.register_neighbor(exit2.node_id());
         router
             .ingest_announcement(
-                make_ann(&exit1, 1, RoleFlags::EXIT_NODE, Some(ExitPolicySummary::default()), None),
+                make_ann(
+                    &exit1,
+                    1,
+                    RoleFlags::EXIT_NODE,
+                    Some(ExitPolicySummary::default()),
+                    None,
+                ),
                 1100,
             )
             .unwrap();
         router
             .ingest_announcement(
-                make_ann(&exit2, 1, RoleFlags::EXIT_NODE, Some(ExitPolicySummary::default()), None),
+                make_ann(
+                    &exit2,
+                    1,
+                    RoleFlags::EXIT_NODE,
+                    Some(ExitPolicySummary::default()),
+                    None,
+                ),
                 1100,
             )
             .unwrap();
-        router.add_candidate(PathCandidate::direct(exit1.node_id(), TransportKind::QuicDatagram));
-        router.add_candidate(PathCandidate::direct(exit2.node_id(), TransportKind::QuicDatagram));
+        router.add_candidate(PathCandidate::direct(
+            exit1.node_id(),
+            TransportKind::QuicDatagram,
+        ));
+        router.add_candidate(PathCandidate::direct(
+            exit2.node_id(),
+            TransportKind::QuicDatagram,
+        ));
 
         let req = RouteRequirement {
             require_exit: true,
@@ -725,15 +813,21 @@ mod tests {
             allow_udp_transport: true,
             ..Default::default()
         };
-        assert!(router.select_path(exit1.node_id(), &req, 1100, 1000).is_none());
+        assert!(router
+            .select_path(exit1.node_id(), &req, 1100, 1000)
+            .is_none());
         for exit in [&exit1, &exit2] {
             let path = PathCandidate::direct(exit.node_id(), TransportKind::QuicDatagram);
             router.record_e2e_rtt(&path, 4.0, false, 1000);
         }
-        let d1 = router.select_path(exit1.node_id(), &req, 1100, 1000).unwrap();
+        let d1 = router
+            .select_path(exit1.node_id(), &req, 1100, 1000)
+            .unwrap();
         assert_eq!(d1.flow_action, FlowChangeAction::KeepFlowsAlive);
 
-        let d2 = router.select_path(exit2.node_id(), &req, 1100, 2000).unwrap();
+        let d2 = router
+            .select_path(exit2.node_id(), &req, 1100, 2000)
+            .unwrap();
         assert_eq!(
             d2.flow_action,
             FlowChangeAction::ResetActiveTcpFlows {

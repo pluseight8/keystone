@@ -24,29 +24,56 @@ fn dpapi(input: &mut [u8], protect: bool) -> Result<Zeroizing<Vec<u8>>> {
     // with LocalAlloc. NULL optional arguments select the non-interactive user scope.
     let ok = unsafe {
         if protect {
-            CryptProtectData(&source, null(), null(), null(), null(), CRYPTPROTECT_UI_FORBIDDEN, &mut result)
+            CryptProtectData(
+                &source,
+                null(),
+                null(),
+                null(),
+                null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut result,
+            )
         } else {
-            CryptUnprotectData(&source, null_mut(), null(), null(), null(), CRYPTPROTECT_UI_FORBIDDEN, &mut result)
+            CryptUnprotectData(
+                &source,
+                null_mut(),
+                null(),
+                null(),
+                null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut result,
+            )
         }
     };
-    if ok == 0 { return Err(Error::last_os_error()).context("Windows DPAPI failed"); }
+    if ok == 0 {
+        return Err(Error::last_os_error()).context("Windows DPAPI failed");
+    }
     ensure!(!result.pbData.is_null(), "DPAPI returned no data");
     // A successful call grants exclusive access to cbData initialized bytes.
     // Copy the result into zeroizing storage and erase the OS copy before releasing it.
     let bytes = unsafe { std::slice::from_raw_parts_mut(result.pbData, result.cbData as usize) };
     let value = Zeroizing::new(bytes.to_vec());
     bytes.zeroize();
-    unsafe { LocalFree(result.pbData.cast()); }
+    unsafe {
+        LocalFree(result.pbData.cast());
+    }
     ensure!(value.len() <= MAX_BLOB, "unexpected DPAPI output size");
     Ok(value)
 }
 
 fn load(file: File) -> Result<NodeIdentity> {
     let mut encrypted = Vec::new();
-    file.take((MAX_BLOB + 1) as u64).read_to_end(&mut encrypted)?;
-    ensure!(!encrypted.is_empty() && encrypted.len() <= MAX_BLOB, "invalid DPAPI identity file");
+    file.take((MAX_BLOB + 1) as u64)
+        .read_to_end(&mut encrypted)?;
+    ensure!(
+        !encrypted.is_empty() && encrypted.len() <= MAX_BLOB,
+        "invalid DPAPI identity file"
+    );
     let seed = dpapi(&mut encrypted, false)?;
-    let seed: &[u8; 32] = seed.as_slice().try_into().context("invalid identity seed length")?;
+    let seed: &[u8; 32] = seed
+        .as_slice()
+        .try_into()
+        .context("invalid identity seed length")?;
     Ok(NodeIdentity::from_seed(*seed)?)
 }
 

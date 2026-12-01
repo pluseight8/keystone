@@ -283,7 +283,8 @@ impl TlsTcpLink {
         faults: Arc<FaultProfile>,
     ) -> Result<Self> {
         let stream = TcpStream::connect(addr).await?;
-        Self::from_connected_stream(identity, expected_peer, stream, addr, socket_class, faults).await
+        Self::from_connected_stream(identity, expected_peer, stream, addr, socket_class, faults)
+            .await
     }
 
     /// The caller configured and connected this socket, for example to bind
@@ -304,8 +305,8 @@ impl TlsTcpLink {
         let sni_str = expected_peer
             .map(|id| format!("{}.keystone.invalid", id.short_hex()))
             .unwrap_or_else(|| "peer.keystone.invalid".into());
-        let server_name = ServerName::try_from(sni_str)
-            .map_err(|e| TransportError::Tls(e.to_string()))?;
+        let server_name =
+            ServerName::try_from(sni_str).map_err(|e| TransportError::Tls(e.to_string()))?;
 
         let _ = stream.set_nodelay(true);
         let conn = ClientConnection::new(cfg, server_name)
@@ -315,7 +316,8 @@ impl TlsTcpLink {
             conn: Connection::Client(conn),
         };
         tokio::time::timeout(std::time::Duration::from_secs(3), tls.drive_handshake())
-            .await.map_err(|_| TransportError::Timeout)??;
+            .await
+            .map_err(|_| TransportError::Timeout)??;
         let peer_id = tls.peer_node_id()?;
         if let Some(exp) = expected_peer {
             if peer_id != exp {
@@ -399,7 +401,8 @@ impl TlsTcpListener {
     }
 
     pub async fn accept(&self, socket_class: SocketClass) -> Result<TlsTcpLink> {
-        self.accept_if(socket_class, |_| std::future::ready(true)).await
+        self.accept_if(socket_class, |_| std::future::ready(true))
+            .await
     }
 
     pub async fn accept_if<F>(
@@ -422,7 +425,8 @@ impl TlsTcpListener {
             conn: Connection::Server(conn),
         };
         tokio::time::timeout(std::time::Duration::from_secs(3), tls.drive_handshake())
-            .await.map_err(|_| TransportError::Timeout)??;
+            .await
+            .map_err(|_| TransportError::Timeout)??;
         let peer_id = tls.peer_node_id()?;
         Ok(TlsTcpLink::spawn_io(
             tls,
@@ -447,10 +451,19 @@ mod tests {
         let client_id = NodeIdentity::from_seed([0x20; 32]).unwrap();
         let server_faults = FaultProfile::none();
 
-        let q_listener = QuicListener::bind(&server_id, "127.0.0.1:0".parse().unwrap(), server_faults.clone()).unwrap();
-        let t_listener = TlsTcpListener::bind(&server_id, "127.0.0.1:0".parse().unwrap(), server_faults.clone())
-            .await
-            .unwrap();
+        let q_listener = QuicListener::bind(
+            &server_id,
+            "127.0.0.1:0".parse().unwrap(),
+            server_faults.clone(),
+        )
+        .unwrap();
+        let t_listener = TlsTcpListener::bind(
+            &server_id,
+            "127.0.0.1:0".parse().unwrap(),
+            server_faults.clone(),
+        )
+        .await
+        .unwrap();
         let q_addr = q_listener.local_addr();
         let t_addr = t_listener.local_addr();
 
@@ -490,7 +503,9 @@ mod tests {
 
         // 2. UDP blocked -> automatically falls back to TLS 1.3 over TCP!
         let blocked_udp = FaultProfile::none();
-        blocked_udp.block_udp.store(true, std::sync::atomic::Ordering::Relaxed);
+        blocked_udp
+            .block_udp
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         let c2 = dial_with_fallback(
             &client_id,
             Some(server_id.node_id()),
@@ -516,9 +531,13 @@ mod tests {
         let wrong_expected = NodeIdentity::from_seed([0x32; 32]).unwrap();
         let client_id = NodeIdentity::from_seed([0x33; 32]).unwrap();
 
-        let t_listener = TlsTcpListener::bind(&server_id, "127.0.0.1:0".parse().unwrap(), FaultProfile::none())
-            .await
-            .unwrap();
+        let t_listener = TlsTcpListener::bind(
+            &server_id,
+            "127.0.0.1:0".parse().unwrap(),
+            FaultProfile::none(),
+        )
+        .await
+        .unwrap();
         let t_addr = t_listener.local_addr();
         tokio::spawn(async move {
             let _ = t_listener.accept(SocketClass::Own).await;
@@ -532,6 +551,9 @@ mod tests {
             FaultProfile::none(),
         )
         .await;
-        assert!(res.is_err(), "wrong peer identity must be rejected in TLS handshake");
+        assert!(
+            res.is_err(),
+            "wrong peer identity must be rejected in TLS handshake"
+        );
     }
 }

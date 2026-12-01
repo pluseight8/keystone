@@ -266,8 +266,10 @@ impl NetworkPolicyConfig {
         } else {
             TransitDecision::blocked(AssistPauseReason::RoleDisabled)
         };
-        let exit_allowed = self.roles.exit && self.exit_policy.is_some()
-            && assistance.allowed && !underlay.is_cost_sensitive();
+        let exit_allowed = self.roles.exit
+            && self.exit_policy.is_some()
+            && assistance.allowed
+            && !underlay.is_cost_sensitive();
 
         match active_profile {
             ResourceProfile::Economy => EffectivePolicy {
@@ -334,9 +336,10 @@ impl NetworkPolicyConfig {
         {
             return TransitDecision::blocked(AssistPauseReason::MeteredOrCellularLink);
         }
-        if !self.transit_allowed_interfaces.iter().any(|i| {
-            i == &underlay.interface_id || (i == "*" && !underlay.is_cost_sensitive())
-        })
+        if !self
+            .transit_allowed_interfaces
+            .iter()
+            .any(|i| i == &underlay.interface_id || (i == "*" && !underlay.is_cost_sensitive()))
         {
             return TransitDecision::blocked(AssistPauseReason::InterfaceNotPermitted);
         }
@@ -417,21 +420,25 @@ pub fn validate_settings(
         conflicts.push(SettingConflict {
             code: "TRANSIT_ON_METERED_WITH_ECONOMY".into(),
             severity: ConflictSeverity::Warning,
-            message: "Economy profile conflicts with allowing transit on metered connections".into(),
+            message: "Economy profile conflicts with allowing transit on metered connections"
+                .into(),
         });
     }
     if cfg.preferred_profile == ResourceProfile::MaxAssist && underlay.is_cost_sensitive() {
         conflicts.push(SettingConflict {
             code: "MAX_ASSIST_ON_METERED_LINK".into(),
             severity: ConflictSeverity::Warning,
-            message: "MaxAssist is paused automatically because the current link is metered/cellular".into(),
+            message:
+                "MaxAssist is paused automatically because the current link is metered/cellular"
+                    .into(),
         });
     }
     if cfg.roles.relay && cfg.assist_only_while_charging && !underlay.charging {
         conflicts.push(SettingConflict {
             code: "ASSIST_WAITING_FOR_CHARGER".into(),
             severity: ConflictSeverity::Warning,
-            message: "Network assist is enabled only while charging; transit is currently paused".into(),
+            message: "Network assist is enabled only while charging; transit is currently paused"
+                .into(),
         });
     }
     if cfg.strict_kill_switch && !has_contacts_or_bootstrap {
@@ -445,7 +452,9 @@ pub fn validate_settings(
         conflicts.push(SettingConflict {
             code: "EXCESSIVE_TRANSIT_QUEUE".into(),
             severity: ConflictSeverity::Warning,
-            message: "Transit queue > 4 MiB increases bufferbloat and violates bounded-queue guidance".into(),
+            message:
+                "Transit queue > 4 MiB increases bufferbloat and violates bounded-queue guidance"
+                    .into(),
         });
     }
     conflicts
@@ -560,8 +569,14 @@ mod tests {
             transit_share_under_own_load_pct: 0,
             ..Default::default()
         };
-        let link = UnderlayState { own_app_active_load: true, ..Default::default() };
-        assert_eq!(cfg.evaluate(&link, 0, 0).transit.pause_reason, Some(AssistPauseReason::RateLimit));
+        let link = UnderlayState {
+            own_app_active_load: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            cfg.evaluate(&link, 0, 0).transit.pause_reason,
+            Some(AssistPauseReason::RateLimit)
+        );
     }
 
     #[test]

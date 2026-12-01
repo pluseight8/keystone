@@ -37,27 +37,27 @@ pub struct EgressGuard {
 impl EgressGuard {
     pub fn new(policy: ExitPolicySummary) -> Self {
         let blocked_v4 = vec![
-            "0.0.0.0/8".parse().unwrap(),          // Unspecified / current network
-            "10.0.0.0/8".parse().unwrap(),         // RFC 1918
-            "100.64.0.0/10".parse().unwrap(),      // CGNAT RFC 6598
-            "127.0.0.0/8".parse().unwrap(),        // Loopback
-            "169.254.0.0/16".parse().unwrap(),     // Link-local & cloud metadata (169.254.169.254)
-            "172.16.0.0/12".parse().unwrap(),      // RFC 1918
-            "192.0.0.0/24".parse().unwrap(),       // IETF protocol assignments
-            "192.0.2.0/24".parse().unwrap(),       // TEST-NET-1
-            "192.88.99.0/24".parse().unwrap(),     // Deprecated 6to4 relay anycast
-            "198.51.100.0/24".parse().unwrap(),    // TEST-NET-2
-            "203.0.113.0/24".parse().unwrap(),     // TEST-NET-3
-            "192.168.0.0/16".parse().unwrap(),     // RFC 1918
-            "198.18.0.0/15".parse().unwrap(),      // Benchmarking
-            "224.0.0.0/4".parse().unwrap(),        // Multicast
-            "240.0.0.0/4".parse().unwrap(),        // Reserved / broadcast
+            "0.0.0.0/8".parse().unwrap(),       // Unspecified / current network
+            "10.0.0.0/8".parse().unwrap(),      // RFC 1918
+            "100.64.0.0/10".parse().unwrap(),   // CGNAT RFC 6598
+            "127.0.0.0/8".parse().unwrap(),     // Loopback
+            "169.254.0.0/16".parse().unwrap(),  // Link-local & cloud metadata (169.254.169.254)
+            "172.16.0.0/12".parse().unwrap(),   // RFC 1918
+            "192.0.0.0/24".parse().unwrap(),    // IETF protocol assignments
+            "192.0.2.0/24".parse().unwrap(),    // TEST-NET-1
+            "192.88.99.0/24".parse().unwrap(),  // Deprecated 6to4 relay anycast
+            "198.51.100.0/24".parse().unwrap(), // TEST-NET-2
+            "203.0.113.0/24".parse().unwrap(),  // TEST-NET-3
+            "192.168.0.0/16".parse().unwrap(),  // RFC 1918
+            "198.18.0.0/15".parse().unwrap(),   // Benchmarking
+            "224.0.0.0/4".parse().unwrap(),     // Multicast
+            "240.0.0.0/4".parse().unwrap(),     // Reserved / broadcast
         ];
         let blocked_v6 = vec![
-            "2001::/23".parse().unwrap(),          // IETF protocol assignments incl. Teredo
-            "2001:db8::/32".parse().unwrap(),      // Documentation
-            "2002::/16".parse().unwrap(),          // 6to4
-            "3fff::/20".parse().unwrap(),          // Documentation
+            "2001::/23".parse().unwrap(), // IETF protocol assignments incl. Teredo
+            "2001:db8::/32".parse().unwrap(), // Documentation
+            "2002::/16".parse().unwrap(), // 6to4
+            "3fff::/20".parse().unwrap(), // Documentation
         ];
         Self {
             policy,
@@ -72,14 +72,19 @@ impl EgressGuard {
 
     fn interface_networks() -> Option<Vec<IpNet>> {
         let interfaces = if_addrs::get_if_addrs().ok()?;
-        if interfaces.is_empty() { return None; }
-        interfaces.into_iter().map(|iface| {
-            let prefix = match &iface.addr {
-                if_addrs::IfAddr::V4(v4) => v4.prefixlen,
-                if_addrs::IfAddr::V6(v6) => v6.prefixlen,
-            };
-            IpNet::new(iface.ip(), prefix).ok()
-        }).collect()
+        if interfaces.is_empty() {
+            return None;
+        }
+        interfaces
+            .into_iter()
+            .map(|iface| {
+                let prefix = match &iface.addr {
+                    if_addrs::IfAddr::V4(v4) => v4.prefixlen,
+                    if_addrs::IfAddr::V6(v6) => v6.prefixlen,
+                };
+                IpNet::new(iface.ip(), prefix).ok()
+            })
+            .collect()
     }
 
     pub fn refresh_interfaces(&mut self) {
@@ -123,7 +128,8 @@ impl EgressGuard {
         if !self.testbed_allowlist.is_empty() && !lab_target {
             return EgressDecision::Denied("outside the testbed socket allowlist".into());
         }
-        if target.port() == 0 || (proto == EgressProtocol::Dns && target.port() != 53 && !lab_target)
+        if target.port() == 0
+            || (proto == EgressProtocol::Dns && target.port() != 53 && !lab_target)
             || (proto != EgressProtocol::Dns && !self.policy.allows_port(target.port()))
         {
             return EgressDecision::Denied("port denied by exit policy".into());
@@ -160,10 +166,15 @@ impl EgressGuard {
             IpAddr::V6(ip) => ip.to_ipv4_mapped(),
             IpAddr::V4(_) => None,
         };
-        let local = self.on_link.as_ref().is_none_or(|nets| nets.iter().any(|net|
-            net.contains(&target.ip()) || embedded.is_some_and(|v4| net.contains(&IpAddr::V4(v4)))));
-        if self.denied_prefixes.iter().any(|net| net.contains(&target.ip())
-            || embedded.is_some_and(|v4| net.contains(&IpAddr::V4(v4)))) {
+        let local = self.on_link.as_ref().is_none_or(|nets| {
+            nets.iter().any(|net| {
+                net.contains(&target.ip())
+                    || embedded.is_some_and(|v4| net.contains(&IpAddr::V4(v4)))
+            })
+        });
+        if self.denied_prefixes.iter().any(|net| {
+            net.contains(&target.ip()) || embedded.is_some_and(|v4| net.contains(&IpAddr::V4(v4)))
+        }) {
             return EgressDecision::Denied("excluded by exit operator".into());
         }
         if (special || local) && !lab_target {
@@ -212,22 +223,43 @@ mod tests {
     #[test]
     fn operator_excludes_routed_and_site_translation_prefixes() {
         let guard = EgressGuard::new(ExitPolicySummary::default()).with_denied_prefixes(vec![
-            "11.12.13.0/24".parse().unwrap(), "2001:abcd:123::/96".parse().unwrap()
+            "11.12.13.0/24".parse().unwrap(),
+            "2001:abcd:123::/96".parse().unwrap(),
         ]);
-        for target in ["11.12.13.14:443", "[64:ff9b::b0c:d0e]:443", "[2001:abcd:123::1]:443"] {
-            assert!(matches!(guard.check_target(EgressProtocol::Tcp, target.parse().unwrap()), EgressDecision::Denied(_)));
+        for target in [
+            "11.12.13.14:443",
+            "[64:ff9b::b0c:d0e]:443",
+            "[2001:abcd:123::1]:443",
+        ] {
+            assert!(matches!(
+                guard.check_target(EgressProtocol::Tcp, target.parse().unwrap()),
+                EgressDecision::Denied(_)
+            ));
         }
     }
 
     #[test]
     fn public_on_link_prefixes_and_missing_interface_inventory_are_private() {
         let mut guard = EgressGuard::new(ExitPolicySummary::default());
-        guard.on_link = Some(vec!["2606:4700:abcd::/64".parse().unwrap(), "8.9.10.0/24".parse().unwrap()]);
-        for addr in ["[2606:4700:abcd::42]:443", "8.9.10.23:443", "[64:ff9b::809:a17]:443"] {
-            assert!(matches!(guard.check_target(EgressProtocol::Tcp, addr.parse().unwrap()), EgressDecision::Denied(_)));
+        guard.on_link = Some(vec![
+            "2606:4700:abcd::/64".parse().unwrap(),
+            "8.9.10.0/24".parse().unwrap(),
+        ]);
+        for addr in [
+            "[2606:4700:abcd::42]:443",
+            "8.9.10.23:443",
+            "[64:ff9b::809:a17]:443",
+        ] {
+            assert!(matches!(
+                guard.check_target(EgressProtocol::Tcp, addr.parse().unwrap()),
+                EgressDecision::Denied(_)
+            ));
         }
         guard.on_link = None;
-        assert!(matches!(guard.check_target(EgressProtocol::Tcp, "1.1.1.1:443".parse().unwrap()), EgressDecision::Denied(_)));
+        assert!(matches!(
+            guard.check_target(EgressProtocol::Tcp, "1.1.1.1:443".parse().unwrap()),
+            EgressDecision::Denied(_)
+        ));
     }
 
     #[test]
@@ -250,7 +282,10 @@ mod tests {
         for addr in blocked {
             let sa: SocketAddr = addr.parse().unwrap();
             assert!(
-                matches!(guard.check_target(EgressProtocol::Tcp, sa), EgressDecision::Denied(_)),
+                matches!(
+                    guard.check_target(EgressProtocol::Tcp, sa),
+                    EgressDecision::Denied(_)
+                ),
                 "expected {addr} to be denied"
             );
         }
@@ -276,18 +311,24 @@ mod tests {
         let other = "93.184.216.34:443".parse().unwrap();
         let mut policy = ExitPolicySummary::default();
         let guard = EgressGuard::new(policy.clone()).with_testbed_allowlist(vec![local]);
-        assert!(matches!(guard.check_target(EgressProtocol::Tcp, other), EgressDecision::Denied(_)));
+        assert!(matches!(
+            guard.check_target(EgressProtocol::Tcp, other),
+            EgressDecision::Denied(_)
+        ));
         policy.allow_ipv4 = false;
         let guard = EgressGuard::new(policy).with_testbed_allowlist(vec![local]);
-        assert!(matches!(guard.check_target(EgressProtocol::Dns, local), EgressDecision::Denied(_)));
+        assert!(matches!(
+            guard.check_target(EgressProtocol::Dns, local),
+            EgressDecision::Denied(_)
+        ));
     }
 
     #[test]
     fn testbed_allowlist_only_opens_exact_controlled_socket() {
         let target: SocketAddr = "127.0.0.1:18080".parse().unwrap();
         let other: SocketAddr = "127.0.0.1:18081".parse().unwrap();
-        let guard = EgressGuard::new(ExitPolicySummary::default())
-            .with_testbed_allowlist(vec![target]);
+        let guard =
+            EgressGuard::new(ExitPolicySummary::default()).with_testbed_allowlist(vec![target]);
         assert_eq!(
             guard.check_target(EgressProtocol::Tcp, target),
             EgressDecision::Allowed

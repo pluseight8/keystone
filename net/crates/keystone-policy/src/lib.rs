@@ -15,9 +15,9 @@ pub mod service_budget;
 pub use accounting::{AccountingSnapshot, ServiceEvent, TrafficBucket, TrafficLedger};
 pub use egress::{EgressDecision, EgressGuard, EgressProtocol};
 pub use profile::{
-    AssistPauseReason, ConflictSeverity, EffectivePolicy, LinkType, NetworkPolicyConfig,
-    ResourceProfile, SettingConflict, SocketClass, ThermalState, TransitDecision, UnderlayState,
-    validate_settings,
+    validate_settings, AssistPauseReason, ConflictSeverity, EffectivePolicy, LinkType,
+    NetworkPolicyConfig, ResourceProfile, SettingConflict, SocketClass, ThermalState,
+    TransitDecision, UnderlayState,
 };
 
 pub use service_budget::{ServiceAdmission, ServiceBudget};
