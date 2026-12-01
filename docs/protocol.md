@@ -2,6 +2,8 @@
 
 # Protocol (v0)
 
+For the experimental IP, routing and internet-exit protocol, see the [KNP v1 specification](network-protocol/specification.md). This page describes Keystone application objects.
+
 Messages are versioned envelopes: `{version, type, id, sender, recipient, nonce, expiresAt, body, signature}`. `body` is canonical JSON. Unknown fields are ignored; unknown versions are rejected. Never send raw PII outside an approved disclosure envelope.
 
 ## Social protocol foundation (v1)

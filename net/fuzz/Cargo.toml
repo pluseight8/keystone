@@ -1,0 +1,23 @@
+[package]
+name = "keystone-parser-fuzz"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+keystone-proto = { path = "../crates/keystone-proto" }
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "wire"
+path = "fuzz_targets/wire.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]

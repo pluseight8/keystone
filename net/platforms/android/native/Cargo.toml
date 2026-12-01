@@ -1,0 +1,23 @@
+[package]
+name = "keystone-android"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+jni = "0.21.1"
+keystone-node = { path = "../../../crates/keystone-node" }
+keystone-router = { path = "../../../crates/keystone-router" }
+keystone-proto = { path = "../../../crates/keystone-proto" }
+keystone-policy = { path = "../../../crates/keystone-policy" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net"] }
+zeroize = "1"

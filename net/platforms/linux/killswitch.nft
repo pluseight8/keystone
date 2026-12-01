@@ -1,0 +1,15 @@
+#!/usr/sbin/nft -f
+# Keystone Linux Kill-Switch Template (nftables)
+# Drops outbound traffic outside the Keystone TUN interface (`ks0`) and authorized
+# neighbor underlay sockets marked with `meta mark 0x4b53` ("KS").
+# Status: Template only — NOT applied to developer machine.
+
+table inet keystone_killswitch {
+    chain output {
+        type filter hook output priority 0; policy drop;
+        oifname "lo" accept
+        oifname "ks0" accept
+        meta mark 0x4b53 accept
+        # Add interface-scoped bootstrapping exceptions only with a platform policy.
+    }
+}

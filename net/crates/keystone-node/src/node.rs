@@ -1,0 +1,3484 @@
+//! Core runnable `KeystoneNode` implementing participant, blind relay, and voluntary exit.
+
+use std::collections::{HashMap, VecDeque};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use anyhow::{anyhow, bail, Context, Result};
+use keystone_policy::{
+    AccountingSnapshot, AssistPauseReason, EffectivePolicy, EgressDecision, EgressGuard,
+    EgressProtocol, NetworkPolicyConfig, ResourceProfile, SettingConflict, SocketClass,
+    ServiceAdmission, ServiceBudget, ServiceEvent, TrafficBucket, TrafficLedger, UnderlayState, validate_settings,
+};
+use keystone_proto::identity::{NodeId, NodeIdentity};
+use keystone_proto::session::{
+    respond_e2e_handshake, E2eEnvelope, E2eHandshakeInitiator, E2eInnerMessage, E2eSession,
+};
+use keystone_proto::wire::{
+    ExitPolicySummary, NeighborHello, NodeAnnouncement, NodeAnnouncementBody, PeerContact,
+    RoleFlags, TrafficClass, TransportEndpoint, TransportKind, WireFrame,
+};
+use keystone_proto::{Capabilities, ProtocolVersion, DEFAULT_SAFE_MTU, MAX_PATH_HOPS};
+use keystone_router::{
+    FairScheduler, FlowChangeAction, PathCandidate, PathDecision, PercentileStats, QueueClass,
+    QueuedItem, RouteEvent, RouteRequirement, RouterConfig, RoutingEngine, SchedulerConfig,
+    SchedulerStats,
+};
+use crate::ip_link::IpLink;
+use keystone_transport::{
+    dial_with_fallback, FaultProfile, NeighborLink, QuicListener, TlsTcpListener, TransportError,
+};
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpStream, UdpSocket};
+use tokio::sync::{mpsc, oneshot, Mutex};
+
+use crate::exit_observation::{positive_reply, ExitConnectivity, ExitObservation, ProtectionScope, SelectedPath};
+
+/// Known contact / bootstrap entry (supports manual peer addition + multiple independent sources).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StaticContact {
+    pub node_id: Option<NodeId>,
+    pub quic_addr: Option<SocketAddr>,
+    pub tls_tcp_addr: Option<SocketAddr>,
+    pub label: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NodeConfig {
+    pub name: String,
+    pub bind_quic: SocketAddr,
+    pub bind_tls_tcp: SocketAddr,
+    pub policy: NetworkPolicyConfig,
+    pub initial_underlay: UnderlayState,
+    pub router: RouterConfig,
+    pub scheduler: SchedulerConfig,
+    pub ledger_path: Option<PathBuf>,
+    pub static_contacts: Vec<StaticContact>,
+    pub ip_link: Option<IpLink>,
+    pub protection_scope: ProtectionScope,
+    /// Explicit isolated testbed allowlist for Exit mode (empty in production).
+    pub exit_testbed_allowlist: Vec<SocketAddr>,
+    pub exit_denied_prefixes: Vec<ipnet::IpNet>,
+    /// Optional DNS upstream for Exit DNS queries (default `127.0.0.1:0` disabled unless set).
+    pub exit_dns_upstream: Option<SocketAddr>,
+}
+
+impl NodeConfig {
+    pub fn test_participant(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            bind_quic: "127.0.0.1:0".parse().unwrap(),
+            bind_tls_tcp: "127.0.0.1:0".parse().unwrap(),
+            policy: NetworkPolicyConfig::default(),
+            initial_underlay: UnderlayState::default(),
+            router: RouterConfig::default(),
+            scheduler: SchedulerConfig::default(),
+            ledger_path: None,
+            static_contacts: Vec::new(),
+            ip_link: None,
+            protection_scope: ProtectionScope::Unverified,
+            exit_testbed_allowlist: Vec::new(),
+            exit_denied_prefixes: Vec::new(),
+            exit_dns_upstream: None,
+        }
+    }
+}
+
+/// High-level UI-facing connection state (Section 12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state")]
+pub enum NodeConnectionState {
+    Connected {
+        active_exit: Option<String>,
+        transport: TransportKind,
+        path_hops: usize,
+    },
+    Reconnecting {
+        reason: String,
+    },
+    ProtectedTrafficStopped {
+        reason: String,
+    },
+    PartialNetwork {
+        reachable_peers: usize,
+        detail: String,
+    },
+}
+
+/// Diagnostic sample of a relayed packet proving intermediate relays ONLY observe ciphertext.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RelayAuditSample {
+    pub src: String,
+    pub dst: String,
+    pub ciphertext_len: usize,
+    pub ciphertext_preview_hex: String,
+    pub traffic_class: TrafficClass,
+}
+
+/// Serializable node snapshot for CLI, local control API, and embedded UI dashboard.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NodeSnapshot {
+    pub name: String,
+    pub node_id: String,
+    pub roles: RoleFlags,
+    pub quic_addr: Option<String>,
+    pub tls_tcp_addr: String,
+    pub connection_state: NodeConnectionState,
+    pub protection_mode: String,
+    #[serde(default)]
+    pub protection_scope: ProtectionScope,
+    #[serde(default)]
+    pub exit_connectivity: ExitConnectivity,
+    pub active_profile: ResourceProfile,
+    pub preferred_profile: ResourceProfile,
+    pub low_latency_mode: bool,
+    pub underlay: UnderlayState,
+    pub assist_allowed: bool,
+    pub assist_pause_reason: Option<AssistPauseReason>,
+    pub exit_allowed: bool,
+    pub neighbors: Vec<String>,
+    pub active_exit_rtt: Option<PercentileStats>,
+    pub active_exit_first_hop: Option<String>,
+    pub rtt_measurement_target: Option<String>,
+    pub accounting: AccountingSnapshot,
+    pub scheduler: SchedulerStats,
+    pub route_history: Vec<RouteEvent>,
+    pub setting_conflicts: Vec<SettingConflict>,
+    pub relay_packets_forwarded: u64,
+    pub relay_packets_blocked_policy: u64,
+    pub exit_flows_opened: u64,
+    pub exit_flows_denied_egress: u64,
+}
+
+struct NeighborEntry {
+    link_id: u64,
+    outbound: bool,
+    used_by_ip_exit: bool,
+    _retire: oneshot::Sender<()>,
+    link: NeighborLink,
+    socket_class: SocketClass,
+}
+
+struct ActiveExitFlow {
+    tx_to_upstream: Option<mpsc::Sender<Vec<u8>>>,
+    next_rx: u64,
+    _stop: oneshot::Sender<()>,
+}
+
+struct ClientTcpFlow {
+    tx: mpsc::Sender<Result<Vec<u8>, String>>,
+    next_rx: u64,
+}
+
+// Distinct namespaces when both participants act as exits for one another.
+fn owns_flow(owner: NodeId, peer: NodeId, flow_id: u64) -> bool {
+    flow_id & 1 == u64::from(owner > peer)
+}
+
+const MAX_SESSIONS: usize = 256;
+const MAX_PENDING: usize = 128;
+const RESPONDER_PROOF_TIMEOUT: Duration = Duration::from_secs(12);
+type PeerRequest = (NodeId, u64);
+
+struct PendingResponder {
+    session: E2eSession,
+    created: Instant,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("Economy control transmit budget exhausted")]
+struct ServiceCreditExhausted;
+
+struct PendingProbe {
+    sent_at: Instant,
+    bucket: TrafficBucket,
+    tx: oneshot::Sender<f64>,
+}
+
+struct RelayWork {
+    frame: WireFrame,
+    next_hop: NodeId,
+    destination_link: u64,
+    source_link: u64,
+    prefer_datagram: bool,
+}
+
+struct TransitBudget {
+    last: Instant,
+    credit: Option<u128>,
+}
+
+impl TransitBudget {
+    fn new() -> Self {
+        Self { last: Instant::now(), credit: None }
+    }
+
+    // One second of burst credit. Keep fractional bytes as byte-nanoseconds.
+    fn admit(&mut self, now: Instant, rate: u64, bytes: usize) -> bool {
+        let ceiling = u128::from(rate) * 1_000_000_000;
+        let refill = now.duration_since(self.last).as_nanos().saturating_mul(rate.into());
+        let credit = self.credit.unwrap_or(ceiling).saturating_add(refill).min(ceiling);
+        self.last = now;
+        let cost = bytes as u128 * 1_000_000_000;
+        self.credit = Some(if credit >= cost { credit - cost } else { credit });
+        credit >= cost
+    }
+}
+
+struct NodeInner {
+    persistent_usage: bool,
+    ip_link: Option<IpLink>,
+    name: String,
+    identity: Arc<NodeIdentity>,
+    policy: Mutex<NetworkPolicyConfig>,
+    underlay: Mutex<UnderlayState>,
+    ledger: Mutex<TrafficLedger>,
+    router: Mutex<RoutingEngine>,
+    scheduler: Mutex<FairScheduler<RelayWork>>,
+    transit_gate: Mutex<TransitBudget>,
+    service_budget: Mutex<ServiceBudget>,
+    dial_slots: Arc<tokio::sync::Semaphore>,
+    passive_revision: tokio::sync::watch::Sender<u64>,
+    exit_testbed_allowlist: Vec<SocketAddr>,
+    exit_denied_prefixes: Vec<ipnet::IpNet>,
+    egress_guard: Mutex<Option<EgressGuard>>,
+    exit_dns_upstream: Option<SocketAddr>,
+    neighbors: Mutex<HashMap<NodeId, NeighborEntry>>,
+    e2e_sessions: Mutex<HashMap<NodeId, E2eSession>>,
+    pending_handshakes: Mutex<HashMap<[u8; 16], (E2eHandshakeInitiator, oneshot::Sender<Result<()>>)>>,
+    pending_responders: Mutex<HashMap<(NodeId, [u8; 16]), PendingResponder>>,
+    pending_probes: Mutex<HashMap<PeerRequest, PendingProbe>>,
+    pending_tcp_opens: Mutex<HashMap<PeerRequest, oneshot::Sender<Result<(), String>>>>,
+    client_tcp_flows: Mutex<HashMap<PeerRequest, ClientTcpFlow>>,
+    client_udp_waiters: Mutex<HashMap<PeerRequest, oneshot::Sender<Vec<u8>>>>,
+    client_dns_waiters: Mutex<HashMap<PeerRequest, oneshot::Sender<Result<Vec<u8>, String>>>>,
+    client_peer_inbox: Mutex<mpsc::Sender<(NodeId, u32, Vec<u8>)>>,
+    exit_tcp_flows: Mutex<HashMap<(NodeId, [u8; 16], u64), ActiveExitFlow>>,
+    active_exit: Mutex<Option<(NodeId, PathCandidate, u64)>>,
+    exit_observation: Mutex<ExitObservation>,
+    protection_scope: ProtectionScope,
+    connection_state: Mutex<NodeConnectionState>,
+    faults: Arc<FaultProfile>,
+    quic_addr: Option<SocketAddr>,
+    tls_tcp_addr: SocketAddr,
+    announce_seq: AtomicU64,
+    next_flow_id: AtomicU64,
+    next_probe_id: AtomicU64,
+    next_link_id: AtomicU64,
+    listener_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    seen_handshakes: Mutex<VecDeque<(NodeId, [u8; 16])>>,
+    return_neighbors: Mutex<HashMap<NodeId, NodeId>>,
+    pending_searches: Mutex<HashMap<[u8; 16], (NodeId, Instant, Vec<NodeId>)>>,
+    path_watch: Mutex<Option<(NodeId, RouteRequirement, Vec<PathCandidate>)>>,
+    selection_gate: Mutex<()>,
+    ip_prepare_gate: Mutex<()>,
+    ip_maintenance_wakeup: tokio::sync::Notify,
+    exit_slots: Arc<tokio::sync::Semaphore>,
+    exit_revision: tokio::sync::watch::Sender<u64>,
+    relay_forwarded: AtomicU64,
+    relay_blocked_policy: AtomicU64,
+    exit_flows_opened: AtomicU64,
+    exit_flows_denied: AtomicU64,
+    /// Optional audit buffer recording relayed ciphertexts (bounded to 64 items) for E2E verification.
+    relay_audit_samples: Mutex<Vec<RelayAuditSample>>,
+    shutdown: AtomicBool,
+    static_contacts: Mutex<Vec<StaticContact>>,
+    neighbor_revision: tokio::sync::watch::Sender<u64>,
+}
+
+/// Client handle for an E2E encrypted TCP stream through a voluntary Exit node.
+pub struct ExitTcpStreamHandle {
+    pub flow_id: u64,
+    pub exit_id: NodeId,
+    node: KeystoneNode,
+    rx: mpsc::Receiver<Result<Vec<u8>, String>>,
+    seq: u64,
+}
+
+impl ExitTcpStreamHandle {
+    pub async fn write(&mut self, data: &[u8]) -> Result<()> {
+        if data.is_empty() { return Ok(()); }
+        if !self.node.inner.client_tcp_flows.lock().await.contains_key(&(self.exit_id, self.flow_id)) {
+            bail!("exit TCP flow is no longer active");
+        }
+        let seq = self.seq;
+        let next = seq.checked_add(1).ok_or_else(|| anyhow!("flow sequence exhausted"))?;
+        // Reserve before awaiting: cancellation may leave the send outcome unknown.
+        self.seq = next;
+        let result = self.node
+            .send_e2e_message(
+                self.exit_id,
+                E2eInnerMessage::ExitTcpData {
+                    flow_id: self.flow_id,
+                    seq,
+                    data: data.to_vec(),
+                },
+                TrafficClass::Interactive,
+            )
+            .await;
+        if result.is_err() {
+            self.node.inner.client_tcp_flows.lock().await.remove(&(self.exit_id, self.flow_id));
+        }
+        result
+    }
+
+    pub async fn read(&mut self) -> Result<Option<Vec<u8>>> {
+        let result = tokio::time::timeout(Duration::from_secs(125), self.rx.recv()).await;
+        if result.is_err() {
+            self.node.inner.client_tcp_flows.lock().await.remove(&(self.exit_id, self.flow_id));
+            bail!("exit TCP read timed out, outcome unknown");
+        }
+        match result? {
+            Some(Ok(bytes)) => {
+                if bytes.is_empty() {
+                    Ok(None)
+                } else {
+                    Ok(Some(bytes))
+                }
+            }
+            Some(Err(reason)) => bail!("exit TCP flow reset: {reason}"),
+            None => bail!("exit TCP flow is no longer active"),
+        }
+    }
+
+    pub async fn close(self) -> Result<()> {
+        let outcome = self
+            .node
+            .send_e2e_message(
+                self.exit_id,
+                E2eInnerMessage::ExitTcpFinish {
+                    flow_id: self.flow_id,
+                    next_seq: self.seq,
+                },
+                TrafficClass::Control,
+            )
+            .await;
+        self.node
+            .inner
+            .client_tcp_flows
+            .lock()
+            .await
+            .remove(&(self.exit_id, self.flow_id));
+        outcome
+    }
+}
+
+#[derive(Clone)]
+pub struct KeystoneNode {
+    inner: Arc<NodeInner>,
+    peer_inbox_rx: Arc<Mutex<mpsc::Receiver<(NodeId, u32, Vec<u8>)>>>,
+}
+
+impl KeystoneNode {
+    pub async fn start(identity: NodeIdentity, mut cfg: NodeConfig) -> Result<Self> {
+        if cfg.exit_denied_prefixes.len() > 64 { bail!("at most 64 local exit exclusions"); }
+        if cfg.ip_link.as_ref().is_some_and(|link| link.is_internet() && link.gateway) {
+            if !cfg.policy.roles.exit { bail!("the IP gateway needs explicit exit permission"); }
+            if cfg.ledger_path.is_none() && cfg.exit_testbed_allowlist.is_empty() {
+                bail!("the Internet IP gateway needs a persistent traffic ledger");
+            }
+        }
+        if cfg.policy.roles.exit && cfg.policy.exit_policy.is_none() { bail!("exit requires an explicit policy"); }
+        cfg.router.low_latency_mode = cfg.policy.low_latency_mode;
+        if cfg.static_contacts.len() > 32 || cfg.static_contacts.iter().any(|c| c.node_id.is_none() || (c.quic_addr.is_none() && c.tls_tcp_addr.is_none())) {
+            bail!("provide at most 32 contacts, each with a pinned NodeId and at least one endpoint");
+        }
+        let identity = Arc::new(identity);
+        let faults = FaultProfile::none();
+
+        let quic_listener = match QuicListener::bind(&identity, cfg.bind_quic, faults.clone()) {
+            Ok(listener) => Some(listener),
+            Err(keystone_transport::TransportError::Io(error)) if error.kind() == std::io::ErrorKind::Unsupported
+                || (cfg!(windows) && error.raw_os_error() == Some(10045)) => None,
+            Err(error) => return Err(error).context("bind QUIC neighbor transport"),
+        };
+        let tls_listener = TlsTcpListener::bind(&identity, cfg.bind_tls_tcp, faults.clone()).await.context("bind TLS neighbor transport")?;
+        let quic_addr = quic_listener.as_ref().map(QuicListener::local_addr);
+        let tls_tcp_addr = tls_listener.local_addr();
+
+        let now = now_secs();
+        let ledger = match &cfg.ledger_path {
+            Some(p) => TrafficLedger::open(p, now)?,
+            None => TrafficLedger::in_memory(now),
+        };
+
+        let egress_guard = if cfg.policy.roles.exit {
+            let ep = cfg
+                .policy
+                .exit_policy
+                .clone()
+                .unwrap_or_else(ExitPolicySummary::default);
+            Some(EgressGuard::new(ep).with_denied_prefixes(cfg.exit_denied_prefixes.clone()).with_testbed_allowlist(cfg.exit_testbed_allowlist.clone()))
+        } else {
+            None
+        };
+
+        let eff = cfg
+            .policy
+            .evaluate(&cfg.initial_underlay, ledger.daily_transit_total(), ledger.monthly_transit_total());
+        let mut scheduler_config = cfg.scheduler.clone();
+        scheduler_config.max_transit_queue_bytes = scheduler_config.max_transit_queue_bytes.min(cfg.policy.max_transit_queue_bytes);
+        let scheduler = FairScheduler::new(scheduler_config, eff.transit.allowed);
+
+        let (peer_tx, peer_rx) = mpsc::channel(128);
+        let initial_state = if cfg.policy.strict_kill_switch {
+            NodeConnectionState::ProtectedTrafficStopped {
+                reason: "awaiting authenticated peer path".into(),
+            }
+        } else {
+            NodeConnectionState::Reconnecting {
+                reason: "initializing".into(),
+            }
+        };
+
+        let inner = Arc::new(NodeInner {
+            persistent_usage: cfg.ledger_path.is_some(),
+            ip_link: cfg.ip_link,
+            name: cfg.name,
+            identity: identity.clone(),
+            policy: Mutex::new(cfg.policy),
+            underlay: Mutex::new(cfg.initial_underlay),
+            ledger: Mutex::new(ledger),
+            router: Mutex::new(RoutingEngine::new(identity.node_id(), cfg.router)),
+            scheduler: Mutex::new(scheduler),
+            transit_gate: Mutex::new(TransitBudget::new()),
+            service_budget: Mutex::new(ServiceBudget::default()),
+            dial_slots: Arc::new(tokio::sync::Semaphore::new(4)),
+            passive_revision: tokio::sync::watch::channel(0).0,
+            exit_testbed_allowlist: cfg.exit_testbed_allowlist,
+            exit_denied_prefixes: cfg.exit_denied_prefixes,
+            egress_guard: Mutex::new(egress_guard),
+            exit_dns_upstream: cfg.exit_dns_upstream,
+            neighbors: Mutex::new(HashMap::new()),
+            e2e_sessions: Mutex::new(HashMap::new()),
+            pending_handshakes: Mutex::new(HashMap::new()),
+            pending_responders: Mutex::new(HashMap::new()),
+            pending_probes: Mutex::new(HashMap::new()),
+            pending_tcp_opens: Mutex::new(HashMap::new()),
+            client_tcp_flows: Mutex::new(HashMap::new()),
+            client_udp_waiters: Mutex::new(HashMap::new()),
+            client_dns_waiters: Mutex::new(HashMap::new()),
+            client_peer_inbox: Mutex::new(peer_tx),
+            exit_tcp_flows: Mutex::new(HashMap::new()),
+            active_exit: Mutex::new(None),
+            exit_observation: Mutex::new(ExitObservation::default()),
+            protection_scope: cfg.protection_scope,
+            connection_state: Mutex::new(initial_state),
+            faults,
+            quic_addr,
+            tls_tcp_addr,
+            // Reserve 16 low bits for announcements made in the same millisecond.
+            announce_seq: AtomicU64::new(now_ms().saturating_mul(65_536)),
+            next_flow_id: AtomicU64::new(1),
+            next_probe_id: AtomicU64::new(1),
+            next_link_id: AtomicU64::new(1),
+            listener_tasks: Mutex::new(Vec::new()),
+            seen_handshakes: Mutex::new(VecDeque::new()),
+            return_neighbors: Mutex::new(HashMap::new()),
+            path_watch: Mutex::new(None),
+            pending_searches: Mutex::new(HashMap::new()),
+            selection_gate: Mutex::new(()),
+            ip_prepare_gate: Mutex::new(()),
+            ip_maintenance_wakeup: tokio::sync::Notify::new(),
+            exit_slots: Arc::new(tokio::sync::Semaphore::new(MAX_PENDING)),
+            exit_revision: tokio::sync::watch::channel(0).0,
+            relay_forwarded: AtomicU64::new(0),
+            relay_blocked_policy: AtomicU64::new(0),
+            exit_flows_opened: AtomicU64::new(0),
+            exit_flows_denied: AtomicU64::new(0),
+            relay_audit_samples: Mutex::new(Vec::new()),
+            shutdown: AtomicBool::new(false),
+            static_contacts: Mutex::new(cfg.static_contacts),
+            neighbor_revision: tokio::sync::watch::channel(0).0,
+        });
+
+        let node = Self {
+            inner: inner.clone(),
+            peer_inbox_rx: Arc::new(Mutex::new(peer_rx)),
+        };
+
+        // Self-ingest own announcement so neighbors/PEX can always fetch it.
+        let self_ann = node.build_signed_announcement().await?;
+        node.inner
+            .router
+            .lock()
+            .await
+            .ingest_announcement(self_ann, now_secs())?;
+
+        let node_q = node.clone();
+        let quic_task = tokio::spawn(async move {
+            let Some(listener) = quic_listener else { return };
+            let mut revision = node_q.inner.passive_revision.subscribe();
+            while !node_q.inner.shutdown.load(Ordering::Acquire) {
+                let accepting = listener.accept_if(SocketClass::Transit, |remote| node_q.admit_passive(remote));
+                tokio::select! {
+                    biased;
+                    _ = revision.changed() => continue,
+                    result = accepting => node_q.finish_passive(result.map(NeighborLink::Quic)).await,
+                }
+            }
+            listener.close();
+        });
+
+        let node_t = node.clone();
+        let tls_task = tokio::spawn(async move {
+            let mut revision = node_t.inner.passive_revision.subscribe();
+            while !node_t.inner.shutdown.load(Ordering::Acquire) {
+                let accepting = tls_listener.accept_if(SocketClass::Transit, |remote| node_t.admit_passive(remote));
+                tokio::select! {
+                    biased;
+                    _ = revision.changed() => continue,
+                    result = accepting => node_t.finish_passive(result.map(NeighborLink::TlsTcp)).await,
+                }
+            }
+        });
+
+        let maintenance_node = node.clone();
+        let maintenance = tokio::spawn(async move { maintenance_node.monitor_paths().await });
+        let publisher = node.clone();
+        let refresh = tokio::spawn(async move {
+            loop {
+                // Leave enough time to lose one publication before the 300-second expiry.
+                tokio::time::sleep(Duration::from_secs(120)).await;
+                if publisher.should_publish_periodically().await
+                    && !publisher.inner.neighbors.lock().await.is_empty() {
+                    let _ = publisher.broadcast_announcement().await;
+                }
+            }
+        });
+        let contacts_node = node.clone();
+        let bootstrap = tokio::spawn(async move { contacts_node.maintain_static_contacts().await });
+        node.inner.listener_tasks.lock().await.extend([quic_task, tls_task, maintenance, refresh, bootstrap]);
+        Ok(node)
+    }
+
+    async fn maintain_static_contacts(&self) {
+        let mut contacts = HashMap::<NodeId, Vec<StaticContact>>::new();
+        for contact in self.inner.static_contacts.lock().await.clone() {
+            if let Some(id) = contact.node_id { contacts.entry(id).or_default().push(contact); }
+        }
+        let dials = Arc::new(tokio::sync::Semaphore::new(4));
+        let mut tasks = tokio::task::JoinSet::new();
+        for (id, entries) in contacts {
+            let node = self.clone();
+            let dials = dials.clone();
+            tasks.spawn(async move { node.maintain_static_contact(id, &entries, &dials).await });
+        }
+        while tasks.join_next().await.is_some() {}
+    }
+
+    async fn maintain_static_contact(&self, id: NodeId, contacts: &[StaticContact], dials: &tokio::sync::Semaphore) {
+        let mut revisions = self.inner.neighbor_revision.subscribe();
+        let mut delay = Duration::from_secs(2);
+        let mut retry = false;
+        loop {
+            if self.has_neighbor(id).await {
+                // A healthy long-lived link costs no bootstrap polling. A current
+                // reader's retirement wakes the task, with fresh retry state.
+                delay = Duration::from_secs(2);
+                retry = false;
+                if revisions.changed().await.is_err() { return; }
+                continue;
+            }
+
+            if retry { self.record_service(ServiceEvent::BootstrapRetry).await; }
+            for contact in contacts {
+                let Ok(_slot) = dials.acquire().await else { return };
+                if self.has_neighbor(id).await { break; }
+                let connect = self.connect_neighbor(Some(id), contact.quic_addr, contact.tls_tcp_addr, SocketClass::Own);
+                if matches!(tokio::time::timeout(Duration::from_secs(5), connect).await, Ok(Ok(_))) { break; }
+            }
+
+            if self.has_neighbor(id).await { continue; }
+            retry = true;
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(Duration::from_secs(120));
+        }
+    }
+
+    fn announce_neighbor_change(&self) {
+        self.inner.neighbor_revision.send_modify(|rev| *rev = rev.wrapping_add(1));
+        if self.internet_client().is_some() { self.inner.ip_maintenance_wakeup.notify_one(); }
+    }
+
+    pub fn has_persistent_usage(&self) -> bool { self.inner.persistent_usage }
+
+    pub fn node_id(&self) -> NodeId {
+        self.inner.identity.node_id()
+    }
+
+    /// Legacy accessor for loopback fixtures. Port zero denotes an unavailable UDP endpoint.
+    pub fn quic_addr(&self) -> SocketAddr {
+        self.quic_endpoint().unwrap_or_else(|| SocketAddr::new(self.tls_tcp_addr().ip(), 0))
+    }
+
+    pub fn quic_endpoint(&self) -> Option<SocketAddr> {
+        self.inner.quic_addr
+    }
+
+    pub fn tls_tcp_addr(&self) -> SocketAddr {
+        self.inner.tls_tcp_addr
+    }
+
+    pub fn faults(&self) -> Arc<FaultProfile> {
+        self.inner.faults.clone()
+    }
+
+    pub async fn shutdown(&self) {
+        self.inner.shutdown.store(true, Ordering::Release);
+        self.inner.exit_revision.send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+        let tasks = std::mem::take(&mut *self.inner.listener_tasks.lock().await);
+        for task in tasks {
+            task.abort();
+            let _ = task.await;
+        }
+        self.inner.exit_tcp_flows.lock().await.clear();
+        self.inner.client_tcp_flows.lock().await.clear();
+        let mut neighbors = self.inner.neighbors.lock().await;
+        for (_, entry) in neighbors.drain() {
+            entry.link.close("node_shutdown");
+        }
+        drop(neighbors);
+        let _dispatch = self.inner.transit_gate.lock().await;
+        let _ = self.inner.ledger.lock().await.close();
+    }
+
+    pub async fn effective_policy(&self) -> EffectivePolicy {
+        let policy = self.inner.policy.lock().await.clone();
+        let underlay = self.inner.underlay.lock().await.clone();
+        let mut ledger = self.inner.ledger.lock().await;
+        ledger.roll_window(now_secs());
+        policy.evaluate(
+            &underlay,
+            ledger.daily_transit_total(),
+            ledger.monthly_transit_total(),
+        )
+    }
+
+    /// Update OS-reported underlay state (e.g. Wi-Fi -> Cellular, metered Wi-Fi, hotspot,
+    /// battery/charging, thermal). Immediately enforces the transit migration firewall!
+    pub async fn set_underlay_state(&self, new_state: UnderlayState) {
+        let dispatch = self.inner.transit_gate.lock().await;
+        let before = self.effective_policy().await;
+        if let Some(guard) = self.inner.egress_guard.lock().await.as_mut() {
+            guard.refresh_interfaces();
+        }
+        let changed = {
+            let mut current = self.inner.underlay.lock().await;
+            let changed = current.is_cost_sensitive() != new_state.is_cost_sensitive()
+                || current.interface_id != new_state.interface_id || current.link_type != new_state.link_type;
+            *current = new_state;
+            changed
+        };
+        if changed { self.passive_policy_changed(); }
+        self.apply_assistance_policy().await;
+        let after = self.effective_policy().await;
+        let assistance_changed = (before.exit_allowed, before.transit.allowed) != (after.exit_allowed, after.transit.allowed);
+        if assistance_changed && !changed { self.passive_policy_changed(); }
+        drop(dispatch);
+        if assistance_changed {
+            let _ = self.broadcast_announcement().await;
+        }
+    }
+
+    fn passive_policy_changed(&self) {
+        self.inner.passive_revision.send_modify(|rev| *rev = rev.wrapping_add(1));
+    }
+
+    // Caller holds transit_gate. The transport queue belongs to the neighbor link,
+    // so closing links that carried foreign frames also discards buffered writes.
+    async fn apply_assistance_policy(&self) {
+        let eff = self.effective_policy().await;
+        let limit = self.inner.policy.lock().await.max_transit_queue_bytes;
+        {
+            let mut sched = self.inner.scheduler.lock().await;
+            sched.set_transit_limit(limit);
+            sched.set_transit_enabled(eff.transit.allowed);
+        }
+        if !eff.exit_allowed {
+            if let Some(link) = self.inner.ip_link.as_ref().filter(|link| link.gateway) {
+                link.clear_flows();
+            }
+            self.inner.exit_revision.send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+            self.inner.exit_tcp_flows.lock().await.clear();
+        }
+        let restrict_passive = eff.active_profile == ResourceProfile::Economy
+            && !eff.transit.allowed && !eff.exit_allowed;
+        let private_pins = if restrict_passive { self.private_inbound_pins().await } else { Vec::new() };
+        if eff.transit.tear_down_existing_transit || !eff.exit_allowed || restrict_passive {
+            let mut neighbors = self.inner.neighbors.lock().await;
+            let mut router = self.inner.router.lock().await;
+            let previous = neighbors.len();
+            neighbors.retain(|id, entry| {
+                if (eff.transit.tear_down_existing_transit && entry.socket_class == SocketClass::Transit)
+                    || (!eff.exit_allowed && entry.used_by_ip_exit)
+                    || (restrict_passive && !entry.outbound && !private_pins.contains(id))
+                {
+                    entry.link.close("assistance_policy_teardown");
+                    router.remove_neighbor(*id);
+                    return false;
+                }
+                true
+            });
+            if neighbors.len() != previous { self.announce_neighbor_change(); }
+        }
+    }
+
+    pub async fn update_policy(&self, mut update_fn: impl FnMut(&mut NetworkPolicyConfig)) {
+        let _dispatch = self.inner.transit_gate.lock().await;
+        {
+            let mut policy = self.inner.policy.lock().await;
+            let previous_exit_policy = policy.exit_policy.clone();
+            update_fn(&mut policy);
+            self.inner.router.lock().await.set_low_latency_mode(policy.low_latency_mode);
+            if previous_exit_policy != policy.exit_policy {
+                if let Some(link) = self.inner.ip_link.as_ref().filter(|link| link.gateway) {
+                    link.clear_flows();
+                }
+                self.inner.exit_revision.send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+                self.inner.exit_tcp_flows.lock().await.clear();
+            }
+            *self.inner.egress_guard.lock().await = policy.exit_policy.clone()
+                .filter(|_| policy.roles.exit)
+                .map(|ep| EgressGuard::new(ep).with_denied_prefixes(self.inner.exit_denied_prefixes.clone()).with_testbed_allowlist(self.inner.exit_testbed_allowlist.clone()));
+        }
+        self.passive_policy_changed();
+        self.apply_assistance_policy().await;
+        drop(_dispatch);
+        let _ = self.broadcast_announcement().await;
+    }
+
+    pub async fn build_signed_announcement(&self) -> Result<NodeAnnouncement> {
+        let policy = self.inner.policy.lock().await.clone();
+        let eff = self.effective_policy().await;
+        let now = now_secs();
+        let seq = self.inner.announce_seq.fetch_add(1, Ordering::Relaxed);
+
+        let mut cap_bits = Capabilities::PARTICIPANT
+            | Capabilities::EXIT_FLOW_V2
+            | Capabilities::TLS_TCP
+            | Capabilities::IPV6
+            | Capabilities::NAT64
+            | Capabilities::KEY_ROTATION
+            | Capabilities::E2E_PROBE;
+        if self.quic_endpoint().is_some() { cap_bits |= Capabilities::QUIC_DATAGRAM; }
+        if let Some(link) = self.inner.ip_link.as_ref() {
+            if !link.gateway || eff.exit_allowed {
+                cap_bits |= link.capability();
+            }
+        }
+        if policy.roles.relay && eff.transit.allowed {
+            cap_bits |= Capabilities::RELAY;
+        }
+        if policy.roles.exit && eff.exit_allowed {
+            if let Some(ep) = &policy.exit_policy {
+                if ep.allow_tcp {
+                    cap_bits |= Capabilities::EXIT_TCP;
+                }
+                if ep.allow_udp {
+                    cap_bits |= Capabilities::EXIT_UDP;
+                }
+                if ep.allow_dns && self.inner.exit_dns_upstream.is_some() {
+                    cap_bits |= Capabilities::EXIT_DNS;
+                }
+            }
+        }
+
+        let roles = RoleFlags {
+            participant: true,
+            relay: policy.roles.relay && eff.transit.allowed,
+            exit: policy.roles.exit && eff.exit_allowed,
+        };
+
+        let mut transports = Vec::new();
+        if let Some(addr) = self.quic_endpoint() {
+            transports.push(TransportEndpoint { kind: TransportKind::QuicDatagram, addr: addr.to_string(), mtu: DEFAULT_SAFE_MTU });
+        }
+        transports.push(TransportEndpoint { kind: TransportKind::TlsTcp, addr: self.tls_tcp_addr().to_string(), mtu: DEFAULT_SAFE_MTU });
+        let body = NodeAnnouncementBody {
+            version: ProtocolVersion::CURRENT,
+            node_id: self.node_id(),
+            public_key: self.inner.identity.public_key(),
+            seq_no: seq,
+            issued_at_secs: now,
+            expires_at_secs: now + 300,
+            capabilities: Capabilities::new(cap_bits),
+            roles,
+            transports,
+            exit_policy: if roles.exit {
+                policy.exit_policy
+            } else {
+                None
+            },
+            advertised_capacity_hint_kbps: None,
+        };
+        Ok(NodeAnnouncement::sign(&self.inner.identity, body)?)
+    }
+
+    async fn admit_passive(&self, remote: SocketAddr) -> bool {
+        let effective = self.effective_policy().await;
+        if effective.active_profile == ResourceProfile::Economy {
+            let has_private_peers = self.personal_inbound_pin().is_some()
+                || !self.inner.policy.lock().await.allowed_own_device_peers.is_empty();
+            let known_address = self.inner.static_contacts.lock().await.iter().any(|entry| {
+                [entry.quic_addr, entry.tls_tcp_addr].into_iter().flatten().any(|addr| addr.ip() == remote.ip())
+            });
+            if !effective.transit.allowed && !effective.exit_allowed && !has_private_peers && !known_address {
+                self.record_service(ServiceEvent::PassiveRefused).await;
+                return false;
+            }
+            if !self.take_service_credit(ServiceAdmission::PassiveHandshake, 1).await {
+                self.record_service(ServiceEvent::PassiveRefused).await;
+                return false;
+            }
+        }
+        self.record_service(ServiceEvent::PassiveHandshakeStarted).await;
+        true
+    }
+
+    fn personal_inbound_pin(&self) -> Option<NodeId> {
+        self.inner.ip_link.as_ref().filter(|link| !link.gateway && !link.is_internet()).map(|link| link.peer)
+    }
+
+    async fn private_inbound_pins(&self) -> Vec<NodeId> {
+        let pins = self.inner.policy.lock().await.allowed_own_device_peers.iter()
+            .filter_map(|id| NodeId::from_hex(id).ok()).collect::<Vec<_>>();
+        let contacts = self.inner.static_contacts.lock().await;
+        pins.into_iter().chain(self.personal_inbound_pin()).chain(contacts.iter().filter_map(|entry| entry.node_id)).collect()
+    }
+
+    async fn passive_peer_is_own(&self, peer: NodeId) -> bool {
+        self.private_inbound_pins().await.contains(&peer)
+    }
+
+    async fn finish_passive(&self, transport: keystone_transport::Result<NeighborLink>) {
+        match transport {
+            Ok(link) => {
+                let accepting = self.accept_neighbor_link(link.clone());
+                let mut revision = self.inner.passive_revision.subscribe();
+                let result = tokio::select! {
+                    biased;
+                    _ = revision.changed() => Err(anyhow!("passive policy changed")),
+                    result = accepting => result,
+                };
+                if result.is_err() {
+                    link.close("passive_admission_failed");
+                    self.record_service(ServiceEvent::PassiveFailed).await;
+                }
+            }
+            Err(TransportError::PolicyRejected) => {}
+            Err(TransportError::Io(_)) => tokio::time::sleep(Duration::from_millis(20)).await,
+            Err(_) => self.record_service(ServiceEvent::PassiveFailed).await,
+        }
+    }
+
+    async fn begin_neighbor_dial(&self, class: SocketClass) -> Result<tokio::sync::OwnedSemaphorePermit> {
+        let effective = self.effective_policy().await;
+        if class == SocketClass::Transit && !effective.transit.allowed {
+            bail!("transit is not permitted");
+        }
+        let Ok(slot) = self.inner.dial_slots.clone().try_acquire_owned() else {
+            self.record_service(ServiceEvent::BudgetDenied).await;
+            bail!("node neighbor establishment concurrency exhausted");
+        };
+        if effective.active_profile == ResourceProfile::Economy
+            && !self.take_service_credit(ServiceAdmission::Dial, 1).await {
+            bail!("Economy transport establishment budget exhausted");
+        }
+        self.record_service(ServiceEvent::DialStarted).await;
+        Ok(slot)
+    }
+
+    /// Connect to a neighbor using QUIC DATAGRAM primary with automatic TLS/TCP fallback.
+    pub async fn connect_neighbor(
+        &self,
+        expected_peer: Option<NodeId>,
+        quic_addr: Option<SocketAddr>,
+        tls_tcp_addr: Option<SocketAddr>,
+        socket_class: SocketClass,
+    ) -> Result<(NodeId, TransportKind)> {
+        let mut policy = self.inner.passive_revision.subscribe();
+        let _slot = self.begin_neighbor_dial(socket_class).await?;
+        let connecting = async {
+            let link = dial_with_fallback(
+                &self.inner.identity,
+                expected_peer,
+                quic_addr.filter(|addr| self.quic_endpoint().is_some() && addr.port() != 0),
+                tls_tcp_addr,
+                socket_class,
+                self.inner.faults.clone(),
+                Duration::from_millis(800),
+            )
+            .await?;
+            self.finish_outbound(link, socket_class).await
+        };
+        let result = tokio::select! {
+            biased;
+            _ = policy.changed(), if socket_class == SocketClass::Transit => Err(anyhow!("transit policy changed")),
+            result = connecting => result,
+        };
+        if result.is_err() { self.record_service(ServiceEvent::DialFailed).await; }
+        result
+    }
+
+    /// Authenticate a TCP socket that the OS adapter has connected on a selected underlay.
+    pub async fn connect_neighbor_tls_stream(
+        &self, expected: NodeId, stream: TcpStream, remote: SocketAddr, socket_class: SocketClass,
+    ) -> Result<(NodeId, TransportKind)> {
+        let mut policy = self.inner.passive_revision.subscribe();
+        let _slot = self.begin_neighbor_dial(socket_class).await?;
+        let connecting = async {
+            let link = keystone_transport::tls_tcp::TlsTcpLink::from_connected_stream(
+                &self.inner.identity, Some(expected), stream, remote, socket_class, self.inner.faults.clone(),
+            ).await?;
+            self.finish_outbound(NeighborLink::TlsTcp(link), socket_class).await
+        };
+        let result = tokio::select! {
+            biased;
+            _ = policy.changed(), if socket_class == SocketClass::Transit => Err(anyhow!("transit policy changed")),
+            result = connecting => result,
+        };
+        if result.is_err() { self.record_service(ServiceEvent::DialFailed).await; }
+        result
+    }
+
+    async fn finish_outbound(&self, link: NeighborLink, class: SocketClass) -> Result<(NodeId, TransportKind)> {
+        let result = self.register_outbound_link(link.clone(), class).await;
+        if result.is_err() { link.close("outbound_admission_failed"); }
+        result
+    }
+
+    async fn register_outbound_link(&self, link: NeighborLink, socket_class: SocketClass) -> Result<(NodeId, TransportKind)> {
+        let peer_id = link.peer_id();
+        let kind = link.kind();
+
+        // Exchange authenticated NeighborHello (strictly ordered before any data/gossip frames)
+        let hello = self.make_hello(socket_class == SocketClass::Transit)?;
+        self.send_service(&link, &WireFrame::Hello(hello), false, TrafficBucket::SessionSetup, ServiceAdmission::Essential).await?;
+
+        let (peer_frame, recv_bytes) =
+            tokio::time::timeout(Duration::from_secs(3), link.recv_frame()).await??;
+        self.record_bytes(TrafficBucket::SessionSetup, recv_bytes as u64, 0)
+            .await;
+        match peer_frame {
+            WireFrame::Hello(peer_hello) => {
+                if peer_hello.node_id != peer_id {
+                    link.close("hello_identity_mismatch");
+                    bail!("peer NeighborHello node_id does not match TLS cert identity");
+                }
+                peer_hello.verify(now_secs())?;
+            }
+            _ => {
+                link.close("expected_hello");
+                bail!("peer did not reply with NeighborHello");
+            }
+        }
+
+        self.register_link(peer_id, link.clone(), socket_class, true).await?;
+
+        let _ = self.announce_on_link(&link, ServiceAdmission::Essential).await;
+        Ok((peer_id, kind))
+    }
+
+    async fn accept_neighbor_link(&self, link: NeighborLink) -> Result<()> {
+        let peer_id = link.peer_id();
+        let (first_frame, bytes) =
+            tokio::time::timeout(Duration::from_secs(3), link.recv_frame()).await??;
+        self.record_bytes(TrafficBucket::SessionSetup, bytes as u64, 0)
+            .await;
+
+        let hello = match first_frame {
+            WireFrame::Hello(h) => h,
+            _ => {
+                link.close("expected_hello");
+                bail!("peer did not send NeighborHello first");
+            }
+        };
+        if hello.node_id != peer_id {
+            link.close("hello_identity_mismatch");
+            bail!("NeighborHello node_id does not match TLS cert identity");
+        }
+        hello.verify(now_secs())?;
+
+        let local_roles = self.inner.policy.lock().await.roles;
+        let eff = self.effective_policy().await;
+        let is_own_peer = self.passive_peer_is_own(peer_id).await;
+        if eff.active_profile == ResourceProfile::Economy && !is_own_peer
+            && !eff.transit.allowed && !eff.exit_allowed {
+            bail!("unsolicited passive peer on a cost-sensitive network");
+        }
+
+        // Classify accepted link honestly:
+        // - If this node is a pure Relay (not Exit, not own device), incoming links are Transit-class
+        //   so they are immediately torn down on Wi-Fi -> Cellular / quota / thermal policy triggers!
+        let socket_class = if is_own_peer {
+            SocketClass::Own
+        } else if local_roles.relay && !local_roles.exit {
+            SocketClass::Transit
+        } else if hello.transit_channel && !local_roles.exit {
+            SocketClass::Transit
+        } else {
+            SocketClass::Own
+        };
+
+        if socket_class == SocketClass::Transit && !eff.transit.allowed {
+            link.close("transit_disabled");
+            bail!("transit neighbor rejected by local policy");
+        }
+        if local_roles.exit && !local_roles.relay && !is_own_peer && !eff.exit_allowed {
+            link.close("exit_disabled");
+            bail!("exit neighbor rejected because exit role is paused/disabled");
+        }
+
+        // Reply with our NeighborHello first, register link, then send signed Announcement
+        let our_hello = self.make_hello(socket_class == SocketClass::Transit)?;
+        self.send_service(&link, &WireFrame::Hello(our_hello), false, TrafficBucket::SessionSetup, ServiceAdmission::Background).await?;
+        self.register_link(peer_id, link.clone(), socket_class, false).await?;
+        let _ = self.announce_on_link(&link, ServiceAdmission::Background).await;
+        Ok(())
+    }
+
+    async fn register_link(&self, peer_id: NodeId, link: NeighborLink, socket_class: SocketClass, outbound: bool) -> Result<()> {
+        let _policy_guard = self.inner.transit_gate.lock().await;
+        let effective = self.effective_policy().await;
+        if self.inner.shutdown.load(Ordering::Acquire)
+            || (socket_class == SocketClass::Transit && !effective.transit.allowed)
+            || (!outbound && effective.active_profile == ResourceProfile::Economy
+                && !effective.transit.allowed && !effective.exit_allowed
+                && !self.passive_peer_is_own(peer_id).await)
+        {
+            link.close("admission_disabled");
+            bail!("neighbor admission disabled");
+        }
+        let link_id = self.inner.next_link_id.fetch_add(1, Ordering::Relaxed);
+        let (retire, retired) = oneshot::channel();
+        {
+            let mut neighbors = self.inner.neighbors.lock().await;
+            let mut router = self.inner.router.lock().await;
+            if let Some(existing) = neighbors.get(&peer_id) {
+                // Both peers keep the same physical link when they dial each other.
+                let preferred_outbound = self.node_id() < peer_id;
+                if existing.outbound != outbound && existing.outbound == preferred_outbound {
+                    link.close("duplicate_neighbor_direction");
+                    bail!("simultaneous dial: preferred neighbor link already installed");
+                }
+                router.remove_neighbor(peer_id);
+            }
+            if !router.register_neighbor(peer_id) {
+                link.close("neighbor_limit");
+                bail!("neighbor admission limit reached");
+            }
+            router.add_candidate(PathCandidate::direct(peer_id, link.kind()));
+            if let Some(old) = neighbors.insert(peer_id, NeighborEntry { link_id, outbound, used_by_ip_exit: false, link: link.clone(), socket_class, _retire: retire }) {
+                old.link.close("replaced_neighbor");
+            }
+        }
+        self.announce_neighbor_change();
+
+        let node = self.clone();
+        tokio::spawn(async move {
+            let receive = async {
+                while !node.inner.shutdown.load(Ordering::Acquire) {
+                    let Ok((frame, bytes)) = link.recv_frame().await else { break };
+                    let _ = node.handle_neighbor_frame(peer_id, link_id, frame, bytes).await;
+                }
+            };
+            tokio::select! {
+                biased;
+                _ = retired => {}
+                _ = receive => {}
+            }
+            // Cleanup dead neighbor only if it's still the active link
+            let mut map = node.inner.neighbors.lock().await;
+            if map.get(&peer_id).is_some_and(|e| e.link_id == link_id) {
+                map.remove(&peer_id);
+                node.inner.router.lock().await.remove_neighbor(peer_id);
+                node.announce_neighbor_change();
+            }
+        });
+        Ok(())
+    }
+
+    /// Manually ingest a signed announcement (e.g. from out-of-band contact or discovery).
+    pub async fn ingest_announcement(&self, ann: NodeAnnouncement) -> Result<()> {
+        self.inner
+            .router
+            .lock()
+            .await
+            .ingest_announcement(ann, now_secs())?;
+        Ok(())
+    }
+
+    /// Register a candidate path (direct or via 1..=MAX_PATH_HOPS relays).
+    pub async fn add_path_candidate(&self, candidate: PathCandidate) -> bool {
+        let live = self.inner.neighbors.lock().await;
+        let Some(first) = candidate.first_hop().and_then(|id| live.get(&id)) else { return false };
+        if first.link.kind() != candidate.transport { return false; }
+        self.inner.router.lock().await.add_candidate(candidate)
+    }
+
+    async fn path_link_id(&self, path: &PathCandidate) -> Option<u64> {
+        let first = path.first_hop()?;
+        self.inner.neighbors.lock().await.get(&first)
+            .filter(|e| e.link.kind() == path.transport).map(|e| e.link_id)
+    }
+
+    async fn record_path_measurement(&self, path: &PathCandidate, expected_link: u64, rtt: Option<(f64, bool)>) -> Result<()> {
+        let live = self.inner.neighbors.lock().await;
+        if !path.first_hop().and_then(|id| live.get(&id)).is_some_and(|e| e.link_id == expected_link && e.link.kind() == path.transport) {
+            bail!("first hop changed during measurement");
+        }
+        let mut router = self.inner.router.lock().await;
+        match rtt {
+            Some((ms, data)) => router.record_e2e_rtt(path, ms, data, now_ms()),
+            None => router.record_e2e_failure(path, now_ms()),
+        }
+        Ok(())
+    }
+
+    async fn should_publish_periodically(&self) -> bool {
+        let effective = self.effective_policy().await;
+        effective.active_profile != ResourceProfile::Economy
+            || effective.transit.allowed
+            || effective.exit_allowed
+            || !self.private_inbound_pins().await.is_empty()
+    }
+
+    async fn announce_on_link(&self, link: &NeighborLink, class: ServiceAdmission) -> Result<()> {
+        self.send_service(link, &WireFrame::Announce {
+            hop_limit: 2,
+            announcement: self.build_signed_announcement().await?,
+        }, false, TrafficBucket::Announcement, class).await
+    }
+
+    /// Broadcast our announcement to all live neighbors.
+    pub async fn broadcast_announcement(&self) -> Result<()> {
+        let ann = self.build_signed_announcement().await?;
+        self.inner.router.lock().await.ingest_announcement(ann.clone(), now_secs())?;
+        let frame = WireFrame::Announce {
+            hop_limit: 2,
+            announcement: ann,
+        };
+        let links: Vec<NeighborLink> = self
+            .inner
+            .neighbors
+            .lock()
+            .await
+            .values()
+            .map(|e| e.link.clone())
+            .collect();
+        for link in links {
+            let _ = self.send_service(&link, &frame, false, TrafficBucket::Announcement, ServiceAdmission::Background).await;
+        }
+        Ok(())
+    }
+
+    /// Establish an authenticated End-to-End session to `target` over `path`
+    /// (verifies `target`'s Ed25519 `NodeId` inside the handshake; relays cannot MITM).
+    pub async fn establish_e2e_session(
+        &self,
+        target: NodeId,
+        path: &PathCandidate,
+    ) -> Result<()> {
+        let first_link = self.path_link_id(path).await.ok_or_else(|| anyhow!("handshake first hop unavailable"))?;
+        if path.target != target || path.has_loop(self.node_id()) || path.hops.len() > MAX_PATH_HOPS + 1 {
+            bail!("invalid handshake route");
+        }
+        let caps = Capabilities::new(
+            Capabilities::PARTICIPANT
+                | Capabilities::EXIT_FLOW_V2
+                | Capabilities::EXIT_TCP
+                | Capabilities::EXIT_UDP
+                | Capabilities::EXIT_DNS
+                | Capabilities::KEY_ROTATION
+                | Capabilities::E2E_PROBE
+                | self.ip_capability_for(target).await,
+        );
+        let (initiator, init_msg) =
+            E2eHandshakeInitiator::start(&self.inner.identity, target, caps)?;
+        let session_id = init_msg.session_id;
+        let (tx, rx) = oneshot::channel();
+        let env_bytes = E2eEnvelope::HandshakeInit(init_msg).encode()?;
+        {
+            let mut pending = self.inner.pending_handshakes.lock().await;
+            pending.retain(|_, (_, waiter)| !waiter.is_closed());
+            if pending.len() >= MAX_PENDING { bail!("handshake capacity reached"); }
+            pending.insert(session_id, (initiator, tx));
+        }
+        if let Err(e) = self.send_relay_packet(
+            target,
+            path,
+            session_id,
+            TrafficClass::Control,
+            env_bytes,
+            TrafficBucket::SessionSetup,
+            false,
+            Some(first_link),
+        ).await {
+            self.inner.pending_handshakes.lock().await.remove(&session_id);
+            return Err(e);
+        }
+
+        match tokio::time::timeout(Duration::from_secs(3), rx).await {
+            Ok(Ok(res)) => {
+                res?;
+                // An authenticated response binds the remote key. A probe proves our key
+                // possession to the responder before the caller starts using the session.
+                if let Err(error) = self.probe_path(target, path).await {
+                    let mut sessions = self.inner.e2e_sessions.lock().await;
+                    if sessions.get(&target).is_some_and(|session| session.session_id == session_id) {
+                        sessions.remove(&target);
+                    }
+                    return Err(error.context("confirming the E2E handshake"));
+                }
+                Ok(())
+            },
+            Ok(Err(_)) => bail!("handshake waiter dropped"),
+            Err(_) => {
+                self.inner.pending_handshakes.lock().await.remove(&session_id);
+                bail!("E2E handshake timed out");
+            }
+        }
+    }
+
+    /// Send an authenticated E2E probe along a specific `path` and record real RTT in the router.
+    pub async fn probe_path(&self, target: NodeId, path: &PathCandidate) -> Result<f64> {
+        self.probe_candidate(target, path, false).await
+    }
+
+    async fn probe_candidate(&self, target: NodeId, path: &PathCandidate, backup: bool) -> Result<f64> {
+        let bucket = if backup { TrafficBucket::BackupProbe } else { TrafficBucket::PathMaintenance };
+        let first_link = self.path_link_id(path).await.ok_or_else(|| anyhow!("probe first hop unavailable or transport changed"))?;
+        let probe_id = self.inner.next_probe_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        let sent_ms = now_ms();
+        let (session_id, env_bytes) = {
+            let mut sessions = self.inner.e2e_sessions.lock().await;
+            let sess = sessions
+                .get_mut(&target)
+                .ok_or_else(|| anyhow!("no E2E session with {target}"))?;
+            let env = sess.seal(&E2eInnerMessage::ProbeReq {
+                probe_id,
+                sent_ms,
+                pad_bytes: 0,
+            })?;
+            (sess.session_id, env.encode()?)
+        };
+
+        {
+            let mut pending = self.inner.pending_probes.lock().await;
+            pending.retain(|_, p| !p.tx.is_closed());
+            if pending.len() >= MAX_PENDING { bail!("probe capacity reached"); }
+            pending.insert((target, probe_id), PendingProbe { sent_at: Instant::now(), bucket, tx });
+        }
+        let send_res = self
+            .send_relay_packet(
+                target,
+                path,
+                session_id,
+                TrafficClass::Control,
+                env_bytes,
+                bucket,
+                true,
+                Some(first_link),
+            )
+            .await;
+        if let Err(e) = send_res {
+            self.inner.pending_probes.lock().await.remove(&(target, probe_id));
+            if e.downcast_ref::<ServiceCreditExhausted>().is_none() {
+                let _ = self.record_path_measurement(path, first_link, None).await;
+            }
+            return Err(e);
+        }
+
+        match tokio::time::timeout(Duration::from_millis(800), rx).await {
+            Ok(Ok(rtt_ms)) => {
+                self.record_path_measurement(path, first_link, Some((rtt_ms, false))).await?;
+                Ok(rtt_ms)
+            }
+            _ => {
+                self.inner.pending_probes.lock().await.remove(&(target, probe_id));
+                let _ = self.record_path_measurement(path, first_link, None).await;
+                bail!("E2E probe timed out on path {path:?}");
+            }
+        }
+    }
+
+    /// Discover and activate the negotiated internet profile through authenticated initial neighbors.
+    pub async fn prepare_ip_exit(&self) -> Result<PathDecision> {
+        let _prepare = self.inner.ip_prepare_gate.lock().await;
+        let (peer, addresses) = self.internet_client()
+            .ok_or_else(|| anyhow!("Internet IP client disabled"))?;
+        let req = RouteRequirement {
+            require_exit: true,
+            require_tcp: true,
+            require_udp: true,
+            require_ipv6: addresses.iter().any(|ip| ip.is_ipv6()),
+            allow_udp_transport: !self.inner.faults.block_udp.load(Ordering::Relaxed),
+            ..Default::default()
+        };
+        self.prepare_exit_paths(peer, &req, true).await
+    }
+
+    fn internet_client(&self) -> Option<(NodeId, &[std::net::IpAddr])> {
+        let link = self.inner.ip_link.as_ref()?;
+        Some((link.peer, link.internet_client_addresses()?))
+    }
+
+    /// Discover a pinned exit among direct contacts and their neighbors. Search is bounded
+    /// to four authenticated neighbors, two policy-eligible candidate paths and one backup.
+    pub async fn prepare_exit(&self, exit: NodeId, req: &RouteRequirement) -> Result<PathDecision> {
+        self.prepare_exit_paths(exit, req, false).await
+    }
+
+    async fn prepare_exit_paths(&self, exit: NodeId, req: &RouteRequirement, internet: bool) -> Result<PathDecision> {
+        if !req.require_exit { bail!("exit role is required"); }
+        let mut neighbors = self.inner.neighbors.lock().await.iter()
+            .map(|(id, entry)| (*id, entry.link.clone())).collect::<Vec<_>>();
+        neighbors.sort_by_key(|(id, _)| ((*id != exit), id.to_hex()));
+        let mut query_id = [0; 16];
+        SystemRandom::new().fill(&mut query_id).map_err(|_| anyhow!("rng failed"))?;
+        neighbors.truncate(4);
+        let deadline = Instant::now() + Duration::from_millis(450);
+        {
+            let mut searches = self.inner.pending_searches.lock().await;
+            searches.retain(|_, (_, expiry, _)| *expiry > Instant::now());
+            if searches.len() >= 4 { bail!("concurrent route search limit reached"); }
+            searches.insert(query_id, (exit, deadline, neighbors.iter().map(|(id, _)| *id).collect()));
+        }
+        let request = WireFrame::RouteFind { query_id, origin: self.node_id(), target: exit,
+            hop_limit: 1, visited: vec![self.node_id()] };
+        for (_, link) in neighbors {
+            let _ = tokio::time::timeout_at(deadline.into(), self.send_service(
+                &link, &request, false, TrafficBucket::PathMaintenance, ServiceAdmission::Essential,
+            )).await;
+        }
+        tokio::time::sleep_until(deadline.into()).await;
+        self.inner.pending_searches.lock().await.remove(&query_id);
+        let mut candidates = {
+            let router = self.inner.router.lock().await;
+            if internet && !router.get_announcement(&exit).is_some_and(|a|
+                a.body.capabilities.contains(Capabilities::EXIT_IP_TUN)) {
+                Vec::new()
+            } else {
+                router.eligible_candidates(exit, req, now_secs())
+            }
+        };
+        candidates.sort_by_key(|c| (c.extra_hops(), c.first_hop()));
+        candidates.truncate(2);
+        let mut reachable = false;
+        for (index, candidate) in candidates.iter().enumerate() {
+            let session_ok = if internet { self.has_ip_session(exit).await }
+                else { self.inner.e2e_sessions.lock().await.contains_key(&exit) };
+            if !session_ok && self.establish_e2e_session(exit, candidate).await.is_err() { continue; }
+            reachable |= self.probe_candidate(exit, candidate, index > 0).await.is_ok();
+        }
+        if internet && !reachable && !self.ip_exit_active().await {
+            if let Some(first) = candidates.first().filter(|_| !self.inner.shutdown.load(Ordering::Acquire)) {
+                // A restarted exit may advertise the same key but no longer have this session.
+                // Authenticate a fresh session to the same pinned ID before attempting any data.
+                if self.establish_e2e_session(exit, first).await.is_ok() {
+                    let _ = self.probe_path(exit, first).await;
+                }
+            }
+        }
+        self.select_and_activate_exit(exit, req).await
+    }
+
+    /// Run 6-stage route selection for `target` (typically an Exit node), applying honest
+    /// TCP flow resets if the exit itself changed, while keeping flows alive on relay failover!
+    pub async fn select_and_activate_exit(
+        &self,
+        exit_id: NodeId,
+        req: &RouteRequirement,
+    ) -> Result<PathDecision> {
+        let _select = self.inner.selection_gate.lock().await;
+        // A failed selection still changes which paths the operator permits for recovery.
+        {
+            let mut watch = self.inner.path_watch.lock().await;
+            match watch.as_mut() {
+                Some((target, current, _)) if *target == exit_id => *current = req.clone(),
+                _ => *watch = Some((exit_id, req.clone(), Vec::new())),
+            }
+        }
+        self.activate_exit(exit_id, req).await
+    }
+
+    async fn activate_exit(&self, exit_id: NodeId, req: &RouteRequirement) -> Result<PathDecision> {
+        let internet = self.internet_client();
+        let authenticated = if let Some((peer, _)) = internet {
+            peer == exit_id && self.has_ip_session(peer).await
+        } else {
+            self.inner.e2e_sessions.lock().await.contains_key(&exit_id)
+        };
+        let decision = if authenticated {
+            let neighbors = self.inner.neighbors.lock().await;
+            let mut router = self.inner.router.lock().await;
+            let profile_matches = internet.is_none_or(|(_, addresses)|
+                router.get_announcement(&exit_id).is_some_and(|ann|
+                    ann.body.capabilities.contains(Capabilities::EXIT_IP_TUN) &&
+                    ann.body.exit_policy.as_ref().is_some_and(|ep|
+                        ep.allow_tcp && ep.allow_udp &&
+                        addresses.iter().all(|ip| if ip.is_ipv4() { ep.allow_ipv4 } else { ep.allow_ipv6 }))));
+            profile_matches.then(|| router.select_path(exit_id, req, now_secs(), now_ms())).flatten().and_then(|d| {
+                let first = neighbors.get(&d.primary.first_hop()?)?;
+                (first.link.kind() == d.primary.transport).then_some((d, first.link_id))
+            })
+        } else { None };
+        let Some((decision, first_link)) = decision else {
+            *self.inner.connection_state.lock().await = NodeConnectionState::ProtectedTrafficStopped { reason: "no verified route to selected exit".into() };
+            self.inner.active_exit.lock().await.take();
+            bail!("no eligible authenticated path to exit {exit_id}");
+        };
+        if let FlowChangeAction::ResetActiveTcpFlows { old_exit, new_exit } = &decision.flow_action
+        {
+            let ended = {
+                let mut flows = self.inner.client_tcp_flows.lock().await;
+                let keys = flows.keys().copied().filter(|(peer, _)| peer == old_exit).collect::<Vec<_>>();
+                for key in &keys {
+                    if let Some(flow) = flows.remove(key) {
+                        let _ = flow.tx.try_send(Err(format!("exit switched from {old_exit} to {new_exit}")));
+                    }
+                }
+                keys
+            };
+            for (_, flow_id) in ended {
+                let _ = self.send_e2e_message(*old_exit, E2eInnerMessage::ExitTcpClose {
+                    flow_id, reason: "client_closed".into()
+                }, TrafficClass::Control).await;
+            }
+        }
+        let mut candidates = vec![decision.primary.clone()];
+        candidates.extend(decision.backups.iter().take(1).cloned());
+        let mut watch = self.inner.path_watch.lock().await;
+        if let Some((old_target, _, previous)) = &*watch {
+            if *old_target == exit_id && candidates.len() < 2 {
+                if let Some(backup) = previous.iter().find(|p| !candidates.contains(p)) { candidates.push(backup.clone()); }
+            }
+        }
+        *watch = Some((exit_id, req.clone(), candidates));
+        drop(watch);
+        let session = self.inner.e2e_sessions.lock().await.get(&exit_id).map(|s| s.session_id);
+        if let Some((session, first_hop)) = session.zip(decision.primary.first_hop()) {
+            self.inner.exit_observation.lock().await.selected(SelectedPath { exit: exit_id, session, first_hop }, now_ms());
+        }
+        *self.inner.active_exit.lock().await = Some((exit_id, decision.primary.clone(), first_link));
+        *self.inner.connection_state.lock().await = NodeConnectionState::Connected {
+            active_exit: Some(exit_id.to_hex()),
+            transport: decision.primary.transport,
+            path_hops: decision.primary.hops.len(),
+        };
+        Ok(decision)
+    }
+
+    async fn refresh_ip_path(&self) {
+        let Some(link) = self.inner.ip_link.as_ref() else { return };
+        if !self.inner.e2e_sessions.lock().await.contains_key(&link.peer) { return; }
+        let req = RouteRequirement {
+            allow_udp_transport: !self.inner.faults.block_udp.load(Ordering::Relaxed),
+            ..Default::default()
+        };
+        let paths = {
+            let router = self.inner.router.lock().await;
+            let mut candidates = router.eligible_candidates(link.peer, &req, now_secs());
+            candidates.sort_by_key(|path| (path.extra_hops(), path.first_hop()));
+            candidates.truncate(2);
+            candidates.retain(|p| router.metrics_for(p).is_none_or(|m|
+                now_ms().saturating_sub(m.last_success_ms()) >= 45_000));
+            candidates
+        };
+        for (index, path) in paths.into_iter().enumerate() {
+            let _ = self.probe_candidate(link.peer, &path, index > 0).await;
+        }
+    }
+
+    async fn monitor_paths(&self) {
+        let mut next_discovery = Instant::now();
+        let mut retry_secs = 2;
+        let mut check_started = Instant::now();
+        let mut confirm_loss = false;
+        let internet = self.internet_client().is_some();
+        loop {
+            let economy = self.effective_policy().await.active_profile == ResourceProfile::Economy;
+            let interval = Duration::from_secs(if economy && !confirm_loss { 30 } else { 2 });
+            tokio::select! {
+                _ = tokio::time::sleep(interval) => {},
+                _ = self.inner.ip_maintenance_wakeup.notified(), if internet => {
+                    // A renewed signed exit announcement or a new first hop merits a
+                    // fresh probe. Bursty changes still use at most one probe round/2s.
+                    tokio::time::sleep_until((check_started + Duration::from_secs(2)).into()).await;
+                    next_discovery = Instant::now();
+                }
+            }
+            check_started = Instant::now();
+            confirm_loss = false;
+            // Serialize probes and promotion with explicit changes to this exit's requirements.
+            let selection = self.inner.selection_gate.lock().await;
+            let watched = self.inner.path_watch.lock().await.clone();
+            let Some((target, req, paths)) = watched else {
+                drop(selection);
+                if self.internet_client().is_some() {
+                    self.recover_ip_exit(&mut next_discovery, &mut retry_secs).await;
+                } else {
+                    self.refresh_ip_path().await;
+                }
+                continue;
+            };
+            let mut primary_ok = false;
+            for (index, mut path) in paths.into_iter().enumerate() {
+                if index > 0 && primary_ok && economy { break; }
+                let Some(first) = path.first_hop() else { continue };
+                let Some(kind) = self.inner.neighbors.lock().await.get(&first).map(|e| e.link.kind()) else { continue };
+                if kind == TransportKind::QuicDatagram && !req.allow_udp_transport { continue; }
+                path.transport = kind;
+                if !self.add_path_candidate(path.clone()).await ||
+                    !self.inner.router.lock().await.eligible_candidates(target, &req, now_secs()).contains(&path) {
+                    continue;
+                }
+                let ok = self.probe_candidate(target, &path, index > 0).await.is_ok();
+                if index == 0 { primary_ok = ok; }
+            }
+            let selected = self.activate_exit(target, &req).await.is_ok();
+            drop(selection);
+            if selected {
+                next_discovery = Instant::now();
+                retry_secs = 2;
+                // Keep Economy's idle cadence, but confirm a failed authenticated
+                // path promptly rather than making applications wait another 30s.
+                confirm_loss = internet && !primary_ok;
+            } else if internet {
+                self.recover_ip_exit(&mut next_discovery, &mut retry_secs).await;
+            }
+        }
+    }
+
+    async fn recover_ip_exit(&self, next_discovery: &mut Instant, retry_secs: &mut u64) {
+        if Instant::now() < *next_discovery || self.inner.neighbors.lock().await.is_empty() { return; }
+        if self.prepare_ip_exit().await.is_ok() {
+            *retry_secs = 2;
+        } else {
+            *retry_secs = (*retry_secs * 2).min(60);
+        }
+        *next_discovery = Instant::now() + Duration::from_secs(*retry_secs);
+    }
+
+    /// Open a TCP stream through the currently selected Exit (never falls back to direct!).
+    pub async fn open_exit_tcp(
+        &self,
+        exit_id: NodeId,
+        target: &str,
+        port: u16,
+    ) -> Result<ExitTcpStreamHandle> {
+        let flow_id = self.new_exit_flow_id(exit_id)?;
+        let (ack_tx, ack_rx) = oneshot::channel();
+        let (data_tx, data_rx) = mpsc::channel(64);
+        {
+            let mut pending = self.inner.pending_tcp_opens.lock().await;
+            pending.retain(|_, sender| !sender.is_closed());
+            if pending.len() >= MAX_PENDING { bail!("client request capacity reached"); }
+            pending.insert((exit_id, flow_id), ack_tx);
+        }
+        {
+            let mut pending = self.inner.client_tcp_flows.lock().await;
+            pending.retain(|_, flow| !flow.tx.is_closed());
+            if pending.len() >= MAX_PENDING { bail!("client request capacity reached"); }
+            pending.insert((exit_id, flow_id), ClientTcpFlow { tx: data_tx, next_rx: 0 });
+        }
+
+        let measured = self.inner.active_exit.lock().await.clone().filter(|(id, _, _)| *id == exit_id);
+        let started = Instant::now();
+        if let Err(e) = self.send_e2e_message(
+            exit_id,
+            E2eInnerMessage::ExitOpenTcp {
+                flow_id,
+                target: target.to_string(),
+                port,
+            },
+            TrafficClass::Interactive,
+        )
+        .await {
+            self.inner.pending_tcp_opens.lock().await.remove(&(exit_id, flow_id));
+            self.inner.client_tcp_flows.lock().await.remove(&(exit_id, flow_id));
+            return Err(e);
+        }
+
+        match tokio::time::timeout(Duration::from_secs(3), ack_rx).await {
+            Ok(Ok(Ok(()))) => {
+                // Record real data-plane observation!
+                if let Some((_, path, generation)) = measured {
+                    let rtt = started.elapsed().as_secs_f64() * 1000.0;
+                    let _ = self.record_path_measurement(&path, generation, Some((rtt, true))).await;
+                }
+                Ok(ExitTcpStreamHandle {
+                    flow_id,
+                    exit_id,
+                    node: self.clone(),
+                    rx: data_rx,
+                    seq: 0,
+                })
+            }
+            Ok(Ok(Err(reason))) => {
+                self.inner.client_tcp_flows.lock().await.remove(&(exit_id, flow_id));
+                bail!("exit rejected TCP open: {reason}");
+            }
+            _ => {
+                self.inner.pending_tcp_opens.lock().await.remove(&(exit_id, flow_id));
+                self.inner.client_tcp_flows.lock().await.remove(&(exit_id, flow_id));
+                bail!("exit TCP open timed out");
+            }
+        }
+    }
+
+    /// Send a UDP datagram via Exit and wait for a single UDP reply datagram.
+    pub async fn send_exit_udp(
+        &self,
+        exit_id: NodeId,
+        target: &str,
+        port: u16,
+        payload: &[u8],
+    ) -> Result<Vec<u8>> {
+        let flow_id = self.new_exit_flow_id(exit_id)?;
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut pending = self.inner.client_udp_waiters.lock().await;
+            pending.retain(|_, sender| !sender.is_closed());
+            if pending.len() >= MAX_PENDING { bail!("client request capacity reached"); }
+            pending.insert((exit_id, flow_id), tx);
+        }
+
+        if let Err(e) = self.send_e2e_message(
+            exit_id,
+            E2eInnerMessage::ExitUdpDatagram {
+                flow_id,
+                target: target.to_string(),
+                port,
+                data: payload.to_vec(),
+            },
+            TrafficClass::Interactive,
+        )
+        .await {
+            self.inner.client_udp_waiters.lock().await.remove(&(exit_id, flow_id));
+            return Err(e);
+        }
+
+        match tokio::time::timeout(Duration::from_secs(3), rx).await {
+            Ok(Ok(reply)) => Ok(reply),
+            _ => {
+                self.inner.client_udp_waiters.lock().await.remove(&(exit_id, flow_id));
+                bail!("exit UDP datagram reply timed out");
+            }
+        }
+    }
+
+    fn new_exit_flow_id(&self, peer: NodeId) -> Result<u64> {
+        let n = self.inner.next_flow_id.fetch_update(Ordering::Relaxed, Ordering::Relaxed,
+            |n| (n <= u64::MAX / 2).then(|| n + 1))
+            .map_err(|_| anyhow!("exit flow IDs exhausted"))?;
+        Ok((n << 1) | u64::from(self.node_id() > peer))
+    }
+
+    /// Send a wire DNS query through the Exit (never leaking DNS to local ISP).
+    pub async fn send_exit_dns(&self, exit_id: NodeId, wire_query: &[u8]) -> Result<Vec<u8>> {
+        let req_id = self.inner.next_flow_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut pending = self.inner.client_dns_waiters.lock().await;
+            pending.retain(|_, sender| !sender.is_closed());
+            if pending.len() >= MAX_PENDING { bail!("client request capacity reached"); }
+            pending.insert((exit_id, req_id), tx);
+        }
+
+        if let Err(e) = self.send_e2e_message(
+            exit_id,
+            E2eInnerMessage::ExitDnsQuery {
+                req_id,
+                wire_query: wire_query.to_vec(),
+            },
+            TrafficClass::Interactive,
+        )
+        .await {
+            self.inner.client_dns_waiters.lock().await.remove(&(exit_id, req_id));
+            return Err(e);
+        }
+
+        match tokio::time::timeout(Duration::from_secs(3), rx).await {
+            Ok(Ok(Ok(resp))) => Ok(resp),
+            Ok(Ok(Err(e))) => bail!("exit DNS error: {e}"),
+            _ => {
+                self.inner.client_dns_waiters.lock().await.remove(&(exit_id, req_id));
+                bail!("exit DNS query timed out");
+            }
+        }
+    }
+
+    /// Send authenticated P2P `PeerData` (e.g. accessing user's own home node).
+    pub async fn send_peer_data(
+        &self,
+        peer_id: NodeId,
+        channel_id: u32,
+        data: &[u8],
+    ) -> Result<()> {
+        self.send_e2e_message(
+            peer_id,
+            E2eInnerMessage::PeerData {
+                channel_id,
+                data: data.to_vec(),
+            },
+            TrafficClass::Interactive,
+        )
+        .await
+    }
+
+    pub async fn recv_peer_data(&self) -> Option<(NodeId, u32, Vec<u8>)> {
+        self.peer_inbox_rx.lock().await.recv().await
+    }
+
+    async fn ip_capability_for(&self, peer: NodeId) -> u32 {
+        match self.inner.ip_link.as_ref() {
+            Some(link) if link.peer == peer && (!link.gateway || self.effective_policy().await.exit_allowed) =>
+                link.capability(),
+            _ => 0,
+        }
+    }
+
+    pub async fn has_ip_session(&self, peer: NodeId) -> bool {
+        let Some(link) = self.inner.ip_link.as_ref().filter(|link| link.peer == peer) else { return false; };
+        self.current_ip_session(link).await.is_ok()
+    }
+
+    async fn current_ip_session(&self, link: &IpLink) -> Result<[u8; 16]> {
+        self.inner.e2e_sessions.lock().await.get(&link.peer).filter(|session|
+            session.remote_id == link.peer && session.negotiated_capabilities.contains(link.capability()))
+            .map(|session| session.session_id).ok_or_else(|| anyhow!("peer did not negotiate the configured IP profile"))
+    }
+
+    pub async fn has_neighbor(&self, peer: NodeId) -> bool {
+        self.inner.neighbors.lock().await.contains_key(&peer)
+    }
+
+    /// Retire the existing underlay link before an OS adapter changes interfaces.
+    pub async fn disconnect_neighbor(&self, peer: NodeId) {
+        let mut neighbors = self.inner.neighbors.lock().await;
+        if let Some(entry) = neighbors.remove(&peer) {
+            entry.link.close("underlay detached");
+            self.inner.router.lock().await.remove_neighbor(peer);
+            self.announce_neighbor_change();
+        }
+        drop(neighbors);
+        let mut active = self.inner.active_exit.lock().await;
+        if active.as_ref().is_some_and(|(_, p, _)| p.first_hop() == Some(peer)) {
+            active.take();
+            *self.inner.connection_state.lock().await = NodeConnectionState::ProtectedTrafficStopped {
+                reason: "selected underlay disconnected".into(),
+            };
+        }
+    }
+
+    pub async fn ip_exit_active(&self) -> bool {
+        let Some(link) = self.inner.ip_link.as_ref().filter(|link| link.internet_client_addresses().is_some()) else {
+            return false;
+        };
+        let active = self.inner.active_exit.lock().await.clone();
+        let Some((peer, path, generation)) = active else { return false; };
+        peer == link.peer && self.path_link_id(&path).await == Some(generation) && self.has_ip_session(peer).await
+    }
+
+    /// Recheck role and the exact egress socket when an IP gateway is installed.
+    pub(crate) async fn check_ip_policy(&self, packet: &[u8], incoming: bool) -> Result<()> {
+        let link = self.inner.ip_link.as_ref().ok_or_else(|| anyhow!("IP interface disabled"))?;
+        if link.gateway {
+            let (proto, socket) = link.service_socket(packet, incoming)?;
+            let eff = self.effective_policy().await;
+            let guards = self.inner.egress_guard.lock().await;
+            if !eff.exit_allowed || !guards.as_ref().is_some_and(|guard|
+                guard.check_target(proto, socket) == EgressDecision::Allowed &&
+                    (!link.is_internet() || socket.port() != 53 || guard.policy().allow_dns)
+            ) { bail!("IP gateway policy denied socket"); }
+        }
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub(crate) async fn write_ip_to_tun<T>(&self, packet: &[u8], write: impl FnOnce() -> T) -> Result<T> {
+        let link = self.inner.ip_link.as_ref().ok_or_else(|| anyhow!("IP interface disabled"))?;
+        // Never hold the gate while waiting for kernel readiness. The write closure is nonblocking.
+        let _gate = if link.gateway { Some(self.inner.transit_gate.lock().await) } else { None };
+        self.check_ip_policy(packet, true).await?;
+        if link.is_internet() {
+            if !link.gateway && !self.ip_exit_active().await { bail!("protected path is unavailable"); }
+            let (_, flow) = link.inspect(packet, true)?;
+            link.check_flow(flow, self.current_ip_session(link).await?)?;
+        }
+        Ok(write())
+    }
+
+    /// Send a kernel packet only to the peer explicitly assigned this interface.
+    pub async fn send_ip_packet(&self, packet: Vec<u8>) -> Result<()> {
+        let link = self.inner.ip_link.as_ref().ok_or_else(|| anyhow!("IP interface disabled"))?;
+        self.check_ip_policy(&packet, false).await?;
+        let (ip_version, flow) = link.inspect(&packet, false)?;
+        if link.is_internet() {
+            if link.gateway {
+                let mut gate = self.inner.transit_gate.lock().await;
+                self.check_ip_policy(&packet, false).await?;
+                let session_id = self.current_ip_session(link).await?;
+                link.observe_reply(flow, session_id, &packet)?;
+                self.reserve_exit_io(packet.len(), 0, &mut gate).await?;
+                let via = self.inner.return_neighbors.lock().await.get(&link.peer).copied()
+                    .ok_or_else(|| anyhow!("no authenticated reverse path"))?;
+                let ciphertext = self.seal_return(link.peer, session_id,
+                    &E2eInnerMessage::ExitIpReply { ip_version, packet }).await?;
+                // This generation can have a queued foreign reply when the OS changes cost.
+                // Keep its stricter classification until it closes.
+                if let Some(neighbor) = self.inner.neighbors.lock().await.get_mut(&via) {
+                    neighbor.used_by_ip_exit = true;
+                }
+                return tokio::time::timeout(Duration::from_millis(250),
+                    self.send_return_packet(via, link.peer, session_id, TrafficClass::Interactive, ciphertext, true, TrafficBucket::OwnApp))
+                    .await?;
+            }
+            return self.send_e2e_message(link.peer, E2eInnerMessage::ExitIpRequest { ip_version, packet },
+                TrafficClass::Interactive).await;
+        }
+        if link.gateway { self.admit_exit_io(packet.len(), 0).await?; }
+        self.send_e2e_message(link.peer, E2eInnerMessage::IpPacket { ip_version, packet }, TrafficClass::Interactive).await
+    }
+
+    /// Encrypt and transmit an `E2eInnerMessage` along the active path to `target`.
+    pub async fn send_e2e_message(
+        &self,
+        target: NodeId,
+        msg: E2eInnerMessage,
+        traffic_class: TrafficClass,
+    ) -> Result<()> {
+        let (path, expected_link) = match &msg {
+            E2eInnerMessage::ExitOpenTcp { .. } | E2eInnerMessage::ExitTcpData { .. } |
+            E2eInnerMessage::ExitTcpClose { .. } | E2eInnerMessage::ExitTcpFinish { .. } | E2eInnerMessage::ExitUdpDatagram { .. } |
+            E2eInnerMessage::ExitDnsQuery { .. } | E2eInnerMessage::ExitIpRequest { .. } => self.inner.active_exit.lock().await.as_ref()
+                .filter(|(exit, _, _)| *exit == target).map(|(_, p, generation)| (p.clone(), Some(*generation)))
+                .ok_or_else(|| anyhow!("requested exit is not active"))?,
+            _ => (self.resolve_path_for(target).await?, None),
+        };
+        let prefer_datagram = matches!(
+            msg,
+            E2eInnerMessage::ExitUdpDatagram { .. }
+                | E2eInnerMessage::IpPacket { .. }
+                | E2eInnerMessage::ExitIpRequest { .. }
+                | E2eInnerMessage::ExitIpReply { .. }
+                | E2eInnerMessage::ProbeReq { .. }
+                | E2eInnerMessage::ProbeResp { .. }
+        );
+        let (session_id, env_bytes) = {
+            let mut sessions = self.inner.e2e_sessions.lock().await;
+            let sess = sessions
+                .get_mut(&target)
+                .ok_or_else(|| anyhow!("no E2E session established with {target}"))?;
+            if let E2eInnerMessage::IpPacket { ip_version, packet } = &msg {
+                let link = self.inner.ip_link.as_ref().ok_or_else(|| anyhow!("IP interface disabled"))?;
+                if !sess.negotiated_capabilities.contains(Capabilities::RAW_IP_TUN)
+                    || link.is_internet() || link.peer != target || link.check(packet, false)? != *ip_version {
+                    bail!("IP packet outside negotiated assignment");
+                }
+            }
+            if let E2eInnerMessage::ExitIpRequest { ip_version, packet } = &msg {
+                let link = self.inner.ip_link.as_ref().filter(|link| link.internet_client_addresses().is_some())
+                    .ok_or_else(|| anyhow!("Internet IP client disabled"))?;
+                let (version, flow) = link.inspect(packet, false)?;
+                if !sess.negotiated_capabilities.contains(Capabilities::EXIT_IP_TUN)
+                    || link.peer != target || version != *ip_version {
+                    bail!("packet outside the negotiated Internet exit");
+                }
+                link.admit_request(flow, sess.session_id, usize::MAX, packet)?;
+            } else if matches!(msg, E2eInnerMessage::ExitIpReply { .. }) {
+                bail!("Internet exit replies must match an admitted request");
+            }
+            let env = sess.seal(&msg)?;
+            (sess.session_id, env.encode()?)
+        };
+
+        let bucket = local_message_bucket(&msg);
+        self.send_relay_packet(
+            target,
+            &path,
+            session_id,
+            traffic_class,
+            env_bytes,
+            bucket,
+            prefer_datagram,
+            expected_link,
+        )
+        .await
+    }
+
+    async fn resolve_path_for(&self, target: NodeId) -> Result<PathCandidate> {
+        if let Some((active_target, path, _)) = self.inner.active_exit.lock().await.clone() {
+            if active_target == target {
+                return Ok(path);
+            }
+        }
+        // Check if target is a direct neighbor
+        if let Some(entry) = self.inner.neighbors.lock().await.get(&target) {
+            return Ok(PathCandidate::direct(target, entry.link.kind()));
+        }
+        // Otherwise ask router for any live path to target
+        let req = RouteRequirement {
+            allow_udp_transport: !self.inner.faults.block_udp.load(Ordering::Relaxed),
+            ..Default::default()
+        };
+        if let Some(d) = self
+            .inner
+            .router
+            .lock()
+            .await
+            .select_path(target, &req, now_secs(), now_ms())
+        {
+            return Ok(d.primary);
+        }
+        // Fallback: if we have any live neighbor that knows how to forward, fail closed!
+        bail!("no verified path to {target} (strict fail-closed, never leaking direct)")
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn send_relay_packet(
+        &self,
+        dst: NodeId,
+        path: &PathCandidate,
+        session_id: [u8; 16],
+        traffic_class: TrafficClass,
+        ciphertext: Vec<u8>,
+        bucket: TrafficBucket,
+        prefer_datagram: bool,
+        expected_link: Option<u64>,
+    ) -> Result<()> {
+        let first_hop = path
+            .first_hop()
+            .ok_or_else(|| anyhow!("empty path to {dst}"))?;
+        let remaining_hops = if path.hops.len() > 1 {
+            path.hops[1..].to_vec()
+        } else {
+            Vec::new()
+        };
+        let packet_id = random_packet_id()?;
+        let frame = WireFrame::RelayPacket {
+            packet_id,
+            src: self.node_id(),
+            dst,
+            hop_limit: (path.hops.len() as u8).min(MAX_PATH_HOPS as u8 + 1),
+            next_hops: remaining_hops,
+            session_id,
+            traffic_class,
+            ciphertext,
+        };
+
+        let link = self
+            .inner
+            .neighbors
+            .lock()
+            .await
+            .get(&first_hop)
+            .filter(|e| e.link.kind() == path.transport && expected_link.is_none_or(|id| id == e.link_id))
+            .map(|e| e.link.clone())
+            .ok_or_else(|| anyhow!("first hop {first_hop} not connected"))?;
+
+        if bucket != TrafficBucket::OwnApp {
+            let admission = if bucket == TrafficBucket::BackupProbe { ServiceAdmission::Background } else { ServiceAdmission::Essential };
+            return self.send_service(&link, &frame, prefer_datagram, bucket, admission).await;
+        }
+        let wire_len = link.send_frame(&frame, prefer_datagram).await?;
+        self.record_bytes(bucket, 0, wire_len as u64).await;
+        Ok(())
+    }
+
+    async fn handle_neighbor_frame(
+        &self,
+        from_neighbor: NodeId,
+        source_link: u64,
+        frame: WireFrame,
+        wire_bytes: usize,
+    ) -> Result<()> {
+        if !self.inner.neighbors.lock().await.get(&from_neighbor).is_some_and(|e| e.link_id == source_link) {
+            return Ok(());
+        }
+        match frame {
+            WireFrame::Hello(hello) => {
+                self.record_bytes(TrafficBucket::SessionSetup, wire_bytes as u64, 0)
+                    .await;
+                if hello.node_id != from_neighbor {
+                    bail!("mismatched Hello sender");
+                }
+                hello.verify(now_secs())?;
+            }
+            WireFrame::Announce {
+                hop_limit,
+                announcement,
+            } => {
+                self.record_bytes(TrafficBucket::Announcement, wire_bytes as u64, 0)
+                    .await;
+                let inserted = self
+                    .inner
+                    .router
+                    .lock()
+                    .await
+                    .ingest_announcement(announcement.clone(), now_secs());
+                if inserted.is_ok() && self.internet_client().is_some_and(|(pin, _)|
+                    pin == announcement.body.node_id)
+                {
+                    self.inner.ip_maintenance_wakeup.notify_one();
+                }
+                if inserted.is_ok() && hop_limit > 0 {
+                    // Bounded gossip to other neighbors (only if transit/gossip allowed)
+                    let eff = self.effective_policy().await;
+                    if eff.active_profile != ResourceProfile::Economy {
+                        let fwd = WireFrame::Announce {
+                            hop_limit: hop_limit - 1,
+                            announcement,
+                        };
+                        let links: Vec<(NodeId, NeighborLink)> = self
+                            .inner
+                            .neighbors
+                            .lock()
+                            .await
+                            .iter()
+                            .filter(|(id, _)| **id != from_neighbor)
+                            .map(|(id, e)| (*id, e.link.clone()))
+                            .collect();
+                        for (_, link) in links {
+                            let _ = self.send_service(&link, &fwd, false, TrafficBucket::Announcement, ServiceAdmission::Background).await;
+                        }
+                    }
+                }
+            }
+            WireFrame::PeerExchangeReq { max_peers } => {
+                self.record_bytes(TrafficBucket::Overhead, wire_bytes as u64, 0)
+                    .await;
+                if self.effective_policy().await.active_profile == ResourceProfile::Economy {
+                    return Ok(());
+                }
+                let neighbor_ids = self.inner.router.lock().await.neighbors();
+                let mut peers = Vec::new();
+                {
+                    let router = self.inner.router.lock().await;
+                    for id in neighbor_ids.into_iter().take(max_peers as usize) {
+                        if id == from_neighbor {
+                            continue;
+                        }
+                        if let Some(ann) = router.get_announcement(&id) {
+                            peers.push(PeerContact {
+                                node_id: id,
+                                roles: ann.body.roles,
+                                endpoints: ann.body.transports.clone(),
+                            });
+                        }
+                    }
+                }
+                if let Some(link) = self
+                    .inner
+                    .neighbors
+                    .lock()
+                    .await
+                    .get(&from_neighbor)
+                    .map(|e| e.link.clone())
+                {
+                    self.send_service(&link, &WireFrame::PeerExchangeResp { peers }, false,
+                        TrafficBucket::Overhead, ServiceAdmission::Background).await?;
+                }
+            }
+            WireFrame::PeerExchangeResp { .. } => {
+                self.record_bytes(TrafficBucket::Overhead, wire_bytes as u64, 0)
+                    .await;
+            }
+            WireFrame::Keepalive { seq, timestamp_ms } => {
+                self.record_bytes(TrafficBucket::Overhead, wire_bytes as u64, 0)
+                    .await;
+                if let Some(link) = self
+                    .inner
+                    .neighbors
+                    .lock()
+                    .await
+                    .get(&from_neighbor)
+                    .map(|e| e.link.clone())
+                {
+                    self.send_service(&link, &WireFrame::KeepaliveAck {
+                        seq,
+                        echo_timestamp_ms: timestamp_ms,
+                    }, true, TrafficBucket::Overhead, ServiceAdmission::Background).await?;
+                }
+            }
+            WireFrame::KeepaliveAck { .. } => {
+                self.record_bytes(TrafficBucket::Overhead, wire_bytes as u64, 0)
+                    .await;
+            }
+            WireFrame::RouteFind {
+                query_id,
+                origin,
+                target,
+                hop_limit,
+                mut visited,
+            } => {
+                self.record_bytes(TrafficBucket::PathMaintenance, wire_bytes as u64, 0)
+                    .await;
+                if hop_limit != 1 || visited.as_slice() != [origin] || origin != from_neighbor {
+                    return Ok(());
+                }
+                // Dedup & loop prevention!
+                if !self.inner.router.lock().await.mark_seen_query(query_id) {
+                    return Ok(());
+                }
+                if visited.contains(&self.node_id()) {
+                    return Ok(());
+                }
+                visited.push(self.node_id());
+
+                // Check if target is us or one of our direct neighbors
+                let is_self = target == self.node_id();
+                let direct_has_target = self.effective_policy().await.transit.allowed
+                    && self.inner.neighbors.lock().await.contains_key(&target);
+                if is_self || direct_has_target {
+                    let mut path = visited;
+                    if !is_self {
+                        path.push(target);
+                    }
+                    let target_ann = self
+                        .inner
+                        .router
+                        .lock()
+                        .await
+                        .get_announcement(&target)
+                        .cloned();
+                    if let Some(link) = self
+                        .inner
+                        .neighbors
+                        .lock()
+                        .await
+                        .get(&from_neighbor)
+                        .map(|e| e.link.clone())
+                    {
+                        self.send_service(&link, &WireFrame::RouteFound {
+                            query_id,
+                            origin,
+                            target,
+                            path,
+                            target_announcement: target_ann,
+                        }, false, TrafficBucket::PathMaintenance, ServiceAdmission::Background).await?;
+                    }
+                }
+            }
+            WireFrame::RouteFound {
+                query_id,
+                origin,
+                target,
+                path,
+                target_announcement,
+            } => {
+                self.record_bytes(TrafficBucket::PathMaintenance, wire_bytes as u64, 0)
+                    .await;
+                let solicited = self.inner.pending_searches.lock().await.get(&query_id).is_some_and(|(wanted, deadline, queried)| {
+                    *wanted == target && *deadline > Instant::now() && queried.contains(&from_neighbor)
+                });
+                if !solicited || origin != self.node_id() || !(2..=3).contains(&path.len())
+                    || path.first() != Some(&origin) || path.get(1) != Some(&from_neighbor)
+                    || path.last() != Some(&target) || target_announcement.as_ref().is_some_and(|a| a.body.node_id != target) {
+                    return Ok(());
+                }
+                if let Some(ann) = target_announcement {
+                    let _ = self
+                        .inner
+                        .router
+                        .lock()
+                        .await
+                        .ingest_announcement(ann, now_secs());
+                }
+                if let Some(pos) = path.iter().position(|n| *n == self.node_id()) {
+                    let remaining = path[pos + 1..].to_vec();
+                    if !remaining.is_empty() && remaining.last() == Some(&target) {
+                        let live = self.inner.neighbors.lock().await;
+                        let Some(entry) = live.get(&remaining[0]).filter(|entry| entry.link_id == source_link) else {
+                            return Ok(());
+                        };
+                        let kind = entry.link.kind();
+                        let cand = if remaining.len() == 1 {
+                            PathCandidate::direct(target, kind)
+                        } else {
+                            PathCandidate::relayed(
+                                remaining[..remaining.len() - 1].to_vec(),
+                                target,
+                                kind,
+                            )
+                        };
+                        self.inner.router.lock().await.add_candidate(cand);
+                    }
+                }
+            }
+            WireFrame::RelayPacket {
+                packet_id,
+                src,
+                dst,
+                hop_limit,
+                next_hops,
+                session_id,
+                traffic_class,
+                ciphertext,
+            } => {
+                if dst == self.node_id() {
+                    // Destination reached: record as OwnApp / Overhead and decrypt E2E!
+                    let delivered = self.handle_e2e_delivery(from_neighbor, src, session_id, ciphertext).await;
+                    let bucket = delivered.as_ref().copied().unwrap_or(TrafficBucket::Overhead);
+                    self.record_bytes(bucket, wire_bytes as u64, 0).await;
+                    delivered?;
+                } else {
+                    // BLIND RELAY PATH: NEVER decrypt ciphertext; enforce strict transit policy!
+                    self.forward_blind_relay(
+                        from_neighbor,
+                        source_link,
+                        packet_id,
+                        src,
+                        dst,
+                        hop_limit,
+                        next_hops,
+                        session_id,
+                        traffic_class,
+                        ciphertext,
+                        wire_bytes,
+                    )
+                    .await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn forward_blind_relay(
+        &self,
+        from_neighbor: NodeId,
+        source_link: u64,
+        packet_id: [u8; 12],
+        src: NodeId,
+        dst: NodeId,
+        hop_limit: u8,
+        mut next_hops: Vec<NodeId>,
+        session_id: [u8; 16],
+        traffic_class: TrafficClass,
+        ciphertext: Vec<u8>,
+        rx_wire_bytes: usize,
+    ) -> Result<()> {
+        let eff = self.effective_policy().await;
+        if !eff.transit.allowed {
+            self.inner
+                .relay_blocked_policy
+                .fetch_add(1, Ordering::Relaxed);
+            return Ok(());
+        }
+        if hop_limit == 0 {
+            return Ok(());
+        }
+
+        // Determine next hop without touching ciphertext
+        let next_hop = if !next_hops.is_empty() {
+            next_hops.remove(0)
+        } else {
+            dst
+        };
+        if next_hop == from_neighbor || next_hop == self.node_id() {
+            return Ok(());
+        }
+
+        // Record bounded audit proof that relay ONLY observed encrypted ciphertext bytes
+        {
+            let mut audit = self.inner.relay_audit_samples.lock().await;
+            if audit.len() < 64 {
+                let preview = hex::encode(&ciphertext[..ciphertext.len().min(24)]);
+                audit.push(RelayAuditSample {
+                    src: src.short_hex(),
+                    dst: dst.short_hex(),
+                    ciphertext_len: ciphertext.len(),
+                    ciphertext_preview_hex: preview,
+                    traffic_class,
+                });
+            }
+        }
+
+        let fwd_frame = WireFrame::RelayPacket {
+            packet_id,
+            src,
+            dst,
+            hop_limit: hop_limit - 1,
+            next_hops,
+            session_id,
+            traffic_class,
+            ciphertext,
+        };
+
+        // A queue slot belongs to the authenticated incoming link. Each item carries
+        // its own destination because another link's receive task may drain this item.
+        let Some(destination_link) = self.inner.neighbors.lock().await.get(&next_hop).map(|entry| entry.link_id) else {
+            return Ok(());
+        };
+        let work = RelayWork {
+            frame: fwd_frame, next_hop, destination_link, source_link,
+            prefer_datagram: traffic_class == TrafficClass::Bulk,
+        };
+        {
+            let mut sched = self.inner.scheduler.lock().await;
+            if sched.enqueue(QueuedItem {
+                class: QueueClass::Transit, peer_id: from_neighbor,
+                size_bytes: rx_wire_bytes, payload: work,
+            }).is_err() {
+                self.inner.relay_blocked_policy.fetch_add(1, Ordering::Relaxed);
+                return Ok(());
+            }
+        }
+        let mut budget = self.inner.transit_gate.lock().await;
+        let Some(item) = self.inner.scheduler.lock().await.dequeue() else { return Ok(()) };
+        let eff = self.effective_policy().await;
+        if !eff.transit.allowed || self.inner.shutdown.load(Ordering::Acquire) {
+            self.inner.relay_blocked_policy.fetch_add(1, Ordering::Relaxed);
+            return Ok(());
+        }
+        let work = item.payload;
+        let link = {
+            let mut neighbors = self.inner.neighbors.lock().await;
+            let Some(source) = neighbors.get_mut(&item.peer_id) else { return Ok(()) };
+            if source.link_id != work.source_link { return Ok(()) }
+            source.socket_class = SocketClass::Transit;
+            let Some(next) = neighbors.get_mut(&work.next_hop) else { return Ok(()) };
+            if next.link_id != work.destination_link { return Ok(()) }
+            next.socket_class = SocketClass::Transit;
+            next.link.clone()
+        };
+
+        // Four bytes cover either reliable framing prefix. QUIC DATAGRAM has no prefix.
+        // Debit before handing a frame to transport, even if the process dies immediately.
+        let max_tx = work.frame.encode()?.len() + 4;
+        let within_rate = budget.admit(Instant::now(), eff.transit.effective_rate_bps,
+            item.size_bytes.saturating_add(max_tx));
+        let policy = self.inner.policy.lock().await.clone();
+        let metered = self.inner.underlay.lock().await.is_cost_sensitive();
+        let within_quota = self.inner.ledger.lock().await.reserve_transit(
+            item.size_bytes as u64, if within_rate { max_tx as u64 } else { 0 },
+            metered, now_secs(), policy.daily_transit_quota_bytes, policy.monthly_transit_quota_bytes,
+        )?;
+        if !within_rate || !within_quota {
+            self.inner.relay_blocked_policy.fetch_add(1, Ordering::Relaxed);
+        } else {
+            // A backpressured neighbor cannot hold up an underlay notification indefinitely.
+            let sent = tokio::time::timeout(Duration::from_millis(250),
+                link.send_frame(&work.frame, work.prefer_datagram)).await;
+            if matches!(sent, Ok(Ok(bytes)) if bytes > 0) {
+                self.inner.relay_forwarded.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        if !self.effective_policy().await.transit.allowed {
+            self.apply_assistance_policy().await;
+        }
+        Ok(())
+    }
+
+    async fn handle_e2e_delivery(
+        &self,
+        via_neighbor: NodeId,
+        src: NodeId,
+        session_id: [u8; 16],
+        raw_env: Vec<u8>,
+    ) -> Result<TrafficBucket> {
+        let env = E2eEnvelope::decode(&raw_env)?;
+        match env {
+            E2eEnvelope::HandshakeInit(init) => {
+                if init.initiator_id != src || init.session_id != session_id {
+                    bail!("handshake origin or session mismatch");
+                }
+                let advertised = self.build_signed_announcement().await?.body.capabilities;
+                let local_caps = Capabilities::new(
+                    (advertised.bits() & !(Capabilities::RAW_IP_TUN | Capabilities::EXIT_IP_TUN))
+                    | self.ip_capability_for(src).await,
+                );
+                let (session, resp) =
+                    respond_e2e_handshake(&self.inner.identity, local_caps, &init)?;
+                {
+                    let sessions = self.inner.e2e_sessions.lock().await;
+                    if sessions.get(&src).is_some_and(|s| s.session_id == session_id)
+                        || (sessions.len() >= MAX_SESSIONS && !sessions.contains_key(&src))
+                    {
+                        bail!("duplicate handshake or session capacity reached");
+                    }
+                    let mut pending = self.inner.pending_responders.lock().await;
+                    let now = Instant::now();
+                    pending.retain(|_, entry| now.duration_since(entry.created) < RESPONDER_PROOF_TIMEOUT);
+                    if pending.len() >= MAX_PENDING
+                        || pending.keys().filter(|(peer, _)| *peer == src).take(2).count() == 2
+                    {
+                        bail!("responder proof capacity reached");
+                    }
+                    let mut seen = self.inner.seen_handshakes.lock().await;
+                    if seen.contains(&(src, session_id)) {
+                        bail!("recently used handshake");
+                    }
+                    if seen.len() == 4096 {
+                        seen.pop_front();
+                    }
+                    seen.push_back((src, session_id));
+                    pending.insert((src, session_id), PendingResponder { session, created: now });
+                }
+                let resp_bytes = E2eEnvelope::HandshakeResp(resp).encode()?;
+                self.send_return_packet(via_neighbor, src, session_id, TrafficClass::Control, resp_bytes, false, TrafficBucket::SessionSetup)
+                    .await?;
+            }
+            E2eEnvelope::HandshakeResp(resp) => {
+                if resp.responder_id != src || resp.session_id != session_id {
+                    bail!("handshake response identity or session mismatch");
+                }
+                let (session, tx) = {
+                    let mut pending = self.inner.pending_handshakes.lock().await;
+                    let Some((initiator, _)) = pending.get_mut(&resp.session_id) else {
+                        return Ok(TrafficBucket::SessionSetup);
+                    };
+                    // A relay's invalid response must not consume the real waiter.
+                    let session = initiator.try_finish(&resp)?;
+                    let (_, tx) = pending.remove(&resp.session_id).expect("pending initiator held");
+                    (session, tx)
+                };
+                let mut sessions = self.inner.e2e_sessions.lock().await;
+                let peer = session.remote_id;
+                if sessions.len() >= MAX_SESSIONS && !sessions.contains_key(&peer) {
+                    let _ = tx.send(Err(anyhow!("session capacity reached")));
+                    return Ok(TrafficBucket::SessionSetup);
+                }
+                sessions.insert(peer, session);
+                self.inner.pending_responders.lock().await.retain(|(candidate, _), _| *candidate != peer);
+                let _ = tx.send(Ok(()));
+            }
+            E2eEnvelope::Data { .. } => {
+                let inner_msg = {
+                    let mut sessions = self.inner.e2e_sessions.lock().await;
+                    if let Some(session) = sessions.get_mut(&src).filter(|s| s.session_id == session_id) {
+                        session.open(&env)?
+                    } else {
+                        if sessions.len() >= MAX_SESSIONS && !sessions.contains_key(&src) {
+                            bail!("session capacity reached");
+                        }
+                        let mut pending = self.inner.pending_responders.lock().await;
+                        let key = (src, session_id);
+                        let responder = pending.get_mut(&key)
+                            .filter(|entry| entry.created.elapsed() < RESPONDER_PROOF_TIMEOUT)
+                            .ok_or_else(|| anyhow!("data session mismatch"))?;
+                        let message = responder.session.open(&env)?;
+                        let created = responder.created;
+                        let responder = pending.remove(&key).expect("pending responder held");
+                        // A delayed confirmation of an older flight cannot roll the peer back.
+                        pending.retain(|(peer, _), other| *peer != src || other.created > created);
+                        sessions.insert(src, responder.session);
+                        message
+                    }
+                };
+                self.inner.return_neighbors.lock().await.insert(src, via_neighbor);
+                let specific = match &inner_msg {
+                    E2eInnerMessage::ProbeResp { probe_id, .. } => self.inner.pending_probes.lock().await
+                        .get(&(src, *probe_id)).map_or(TrafficBucket::PathMaintenance, |probe| probe.bucket),
+                    other => local_message_bucket(other),
+                };
+                self.handle_e2e_inner(via_neighbor, src, session_id, inner_msg).await?;
+                return Ok(specific);
+            }
+        }
+        Ok(TrafficBucket::SessionSetup)
+    }
+
+    async fn handle_e2e_inner(
+        &self,
+        via_neighbor: NodeId,
+        src: NodeId,
+        session_id: [u8; 16],
+        msg: E2eInnerMessage,
+    ) -> Result<()> {
+        match msg {
+            E2eInnerMessage::ProbeReq {
+                probe_id, sent_ms, ..
+            } => {
+                self.send_e2e_return(
+                    via_neighbor,
+                    src,
+                    session_id,
+                    E2eInnerMessage::ProbeResp {
+                        probe_id,
+                        echo_sent_ms: sent_ms,
+                    },
+                    TrafficClass::Control,
+                )
+                .await?;
+            }
+            E2eInnerMessage::ProbeResp { probe_id, .. } => {
+                if let Some(p) = self.inner.pending_probes.lock().await.remove(&(src, probe_id)) {
+                    let rtt = p.sent_at.elapsed().as_secs_f64() * 1000.0;
+                    let _ = p.tx.send(rtt);
+                }
+            }
+            E2eInnerMessage::PeerData { channel_id, data } => {
+                // Enforce local ACL: incoming connections to local services are forbidden
+                // unless `src` is explicitly authorized in `allowed_own_device_peers`!
+                let allowed = {
+                    let policy = self.inner.policy.lock().await;
+                    policy
+                        .allowed_own_device_peers
+                        .iter()
+                        .any(|id| id == &src.to_hex())
+                };
+                if !allowed {
+                    bail!("unauthorized PeerData from {src} rejected by local service ACL");
+                }
+                let tx = self.inner.client_peer_inbox.lock().await.clone();
+                let _ = tx.send((src, channel_id, data)).await;
+            }
+            E2eInnerMessage::ExitOpenTcp {
+                flow_id,
+                target,
+                port,
+            } => {
+                if !owns_flow(src, self.node_id(), flow_id) { bail!("invalid TCP flow owner"); }
+                self.while_exit_permitted(self.handle_exit_open_tcp(via_neighbor, src, session_id, flow_id, target, port)).await?;
+            }
+            E2eInnerMessage::ExitOpenAck {
+                flow_id,
+                ok,
+                reason,
+            } => {
+                if let Some(tx) = self.inner.pending_tcp_opens.lock().await.remove(&(src, flow_id)) {
+                    let _ = tx.send(if ok { Ok(()) } else { Err(reason) });
+                }
+            }
+            E2eInnerMessage::ExitTcpData { flow_id, seq, data } => {
+                let key = (src, flow_id);
+                if owns_flow(self.node_id(), src, flow_id) {
+                    let mut flows = self.inner.client_tcp_flows.lock().await;
+                    if let Some(flow) = flows.get_mut(&key) {
+                        if seq == flow.next_rx && seq < u64::MAX && !data.is_empty()
+                            && flow.tx.try_send(Ok(data)).is_ok() {
+                            flow.next_rx += 1;
+                        } else {
+                            let _ = flow.tx.try_send(Err("TCP sequence gap or receive queue full".into()));
+                            flows.remove(&key);
+                        }
+                    }
+                } else {
+                    let mut flows = self.inner.exit_tcp_flows.lock().await;
+                    let key = (src, session_id, flow_id);
+                    if let Some(flow) = flows.get_mut(&key) {
+                        if seq == flow.next_rx && seq < u64::MAX && !data.is_empty()
+                            && flow.tx_to_upstream.as_ref().is_some_and(|tx| tx.try_send(data).is_ok()) {
+                            flow.next_rx += 1;
+                        } else {
+                            // Dropping _stop terminates the upstream task before any later record can be written.
+                            flows.remove(&key);
+                        }
+                    }
+                }
+            }
+            E2eInnerMessage::ExitTcpClose { flow_id, reason } => {
+                // A close without a final sequence is always a reset.
+                if owns_flow(self.node_id(), src, flow_id) {
+                    if let Some(flow) = self.inner.client_tcp_flows.lock().await.remove(&(src, flow_id)) {
+                        let _ = flow.tx.try_send(Err(reason));
+                    }
+                } else {
+                    self.inner.exit_tcp_flows.lock().await.remove(&(src, session_id, flow_id));
+                }
+            }
+            E2eInnerMessage::ExitTcpFinish { flow_id, next_seq } => {
+                if owns_flow(self.node_id(), src, flow_id) {
+                    if let Some(flow) = self.inner.client_tcp_flows.lock().await.remove(&(src, flow_id)) {
+                        let end = if flow.next_rx == next_seq { Ok(Vec::new()) }
+                            else { Err("TCP stream ended with missing data".into()) };
+                        let _ = flow.tx.try_send(end);
+                    }
+                } else {
+                    let mut flows = self.inner.exit_tcp_flows.lock().await;
+                    let key = (src, session_id, flow_id);
+                    if let Some(flow) = flows.get_mut(&key) {
+                        if flow.next_rx == next_seq {
+                            // All accepted records drain before the upstream writer sees EOF.
+                            flow.tx_to_upstream.take();
+                        } else { flows.remove(&key); }
+                    }
+                }
+            }
+            E2eInnerMessage::ExitUdpDatagram { flow_id, target, port, data } => {
+                if !owns_flow(src, self.node_id(), flow_id) { bail!("invalid UDP request owner"); }
+                self.while_exit_permitted(self.handle_exit_udp(via_neighbor, src, session_id, flow_id, target, port, data)).await?;
+            }
+            E2eInnerMessage::ExitUdpReply { flow_id, data } => {
+                if let Some(waiter) = self.inner.client_udp_waiters.lock().await.remove(&(src, flow_id)) {
+                    let _ = waiter.send(data);
+                }
+            }
+            E2eInnerMessage::ExitDnsQuery { req_id, wire_query } => {
+                self.while_exit_permitted(self.handle_exit_dns(via_neighbor, src, session_id, req_id, wire_query)).await?;
+            }
+            E2eInnerMessage::ExitDnsResponse {
+                req_id,
+                ok,
+                wire_response,
+                error,
+            } => {
+                if let Some(waiter) = self.inner.client_dns_waiters.lock().await.remove(&(src, req_id)) {
+                    let _ = waiter.send(if ok { Ok(wire_response) } else { Err(error) });
+                }
+            }
+            E2eInnerMessage::IpPacket { ip_version, packet } => {
+                self.check_ip_policy(&packet, true).await?;
+                if !self.inner.e2e_sessions.lock().await.get(&src)
+                    .is_some_and(|s| s.negotiated_capabilities.contains(Capabilities::RAW_IP_TUN)) {
+                    bail!("peer did not negotiate IP");
+                }
+                let link = self.inner.ip_link.as_ref().ok_or_else(|| anyhow!("IP interface disabled"))?;
+                if link.is_internet() || src != link.peer || link.check(&packet, true)? != ip_version {
+                    bail!("IP packet outside assigned peer link");
+                }
+                if link.gateway { self.admit_exit_io(0, packet.len()).await?; }
+                link.deliver(src, ip_version, packet)?;
+            }
+            E2eInnerMessage::ExitIpRequest { ip_version, packet } => {
+                self.receive_internet_ip(src, session_id, ip_version, packet, true).await?;
+            }
+            E2eInnerMessage::ExitIpReply { ip_version, packet } => {
+                self.receive_internet_ip(src, session_id, ip_version, packet, false).await?;
+            }
+            E2eInnerMessage::RekeyNotice { .. } => {}
+        }
+        Ok(())
+    }
+
+    async fn receive_internet_ip(
+        &self, src: NodeId, session_id: [u8; 16], version: u8, packet: Vec<u8>, request: bool,
+    ) -> Result<()> {
+        let link = self.inner.ip_link.as_ref().filter(|link|
+            link.is_internet() && link.gateway == request && link.peer == src)
+            .ok_or_else(|| anyhow!("unexpected Internet IP peer or direction"))?;
+        if self.current_ip_session(link).await? != session_id { bail!("stale Internet IP session"); }
+        let (actual_version, flow) = link.inspect(&packet, true)?;
+        if actual_version != version { bail!("IP version mismatch"); }
+        if request {
+            let mut gate = self.inner.transit_gate.lock().await;
+            self.check_ip_policy(&packet, true).await?;
+            self.reserve_exit_io(0, packet.len(), &mut gate).await?;
+            let limit = self.inner.policy.lock().await.exit_policy.as_ref()
+                .map_or(0, |p| p.max_concurrent_flows as usize);
+            link.admit_request(flow, session_id, limit, &packet)?;
+            return link.deliver(src, version, packet);
+        }
+        if !self.ip_exit_active().await { bail!("protected path is unavailable"); }
+        link.observe_reply(flow, session_id, &packet)?;
+        let successful = positive_reply(&packet, version);
+        link.deliver(src, version, packet)?;
+        if successful {
+            self.inner.exit_observation.lock().await.received(src, session_id, Instant::now(), now_ms());
+        }
+        Ok(())
+    }
+
+    /// Account the internet-facing side of an exit flow before handing data on.
+    /// Transit and exit share the configured assistance allowance. The published
+    /// exit bandwidth ceiling uses bits/s; the token bucket takes bytes/s.
+    async fn admit_exit_io(&self, rx: usize, tx: usize) -> Result<()> {
+        let mut budget = self.inner.transit_gate.lock().await;
+        self.reserve_exit_io(rx, tx, &mut budget).await
+    }
+
+    async fn reserve_exit_io(&self, rx: usize, tx: usize, budget: &mut TransitBudget) -> Result<()> {
+        let eff = self.effective_policy().await;
+        if !eff.exit_allowed { bail!("exit paused"); }
+        let policy = self.inner.policy.lock().await.clone();
+        let exit = policy.exit_policy.as_ref().ok_or_else(|| anyhow!("exit policy absent"))?;
+        let rate = eff.exit_rate_bytes_per_sec.min(exit.max_bandwidth_bps / 8);
+        let admitted = budget.admit(Instant::now(), rate, rx.saturating_add(tx));
+        let within_quota = self.inner.ledger.lock().await.reserve_transit(
+            rx as u64, if admitted { tx as u64 } else { 0 }, false, now_secs(),
+            policy.daily_transit_quota_bytes, policy.monthly_transit_quota_bytes)?;
+        if !within_quota || !admitted { bail!("exit bandwidth or byte allowance exhausted"); }
+        Ok(())
+    }
+
+    async fn while_exit_permitted(&self, operation: impl std::future::Future<Output = Result<()>>) -> Result<()> {
+        let mut policy_change = self.inner.exit_revision.subscribe();
+        tokio::select! {
+            biased;
+            _ = policy_change.changed() => bail!("exit operation cancelled by policy change"),
+            result = tokio::time::timeout(Duration::from_secs(5), operation) =>
+                result.map_err(|_| anyhow!("exit operation timed out"))?,
+        }
+    }
+
+    async fn handle_exit_open_tcp(
+        &self,
+        via_neighbor: NodeId,
+        client_id: NodeId,
+        session_id: [u8; 16],
+        flow_id: u64,
+        target: String,
+        port: u16,
+    ) -> Result<()> {
+        let eff = self.effective_policy().await;
+        let guard = self.inner.egress_guard.lock().await.clone();
+        let Some(guard) = guard.filter(|_| eff.exit_allowed) else {
+            self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
+            self.send_e2e_return(
+                via_neighbor,
+                client_id,
+                session_id,
+                E2eInnerMessage::ExitOpenAck {
+                    flow_id,
+                    ok: false,
+                    reason: "exit role disabled".into(),
+                },
+                TrafficClass::Control,
+            )
+            .await?;
+            return Ok(());
+        };
+
+        if !self.inner.exit_testbed_allowlist.is_empty() && target.parse::<std::net::IpAddr>().is_err() {
+            self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
+            return self.send_e2e_return(via_neighbor, client_id, session_id, E2eInnerMessage::ExitOpenAck {
+                flow_id, ok: false, reason: "isolated exit requires an exact numeric target".into()
+            }, TrafficClass::Control).await;
+        }
+        // Resolve target and check EVERY resolved IP against EgressGuard (blocks DNS rebinding + LAN/loopback!)
+        let resolved: Vec<SocketAddr> = match tokio::net::lookup_host((target.as_str(), port)).await {
+            Ok(iter) => iter.collect(),
+            Err(e) => {
+                self.send_e2e_return(
+                    via_neighbor,
+                    client_id,
+                    session_id,
+                    E2eInnerMessage::ExitOpenAck {
+                        flow_id,
+                        ok: false,
+                        reason: format!("DNS lookup failed: {e}"),
+                    },
+                    TrafficClass::Control,
+                )
+                .await?;
+                return Ok(());
+            }
+        };
+
+        let mut chosen_addr = None;
+        let mut last_deny = "no resolved addresses".to_string();
+        for addr in resolved {
+            match guard.check_target(EgressProtocol::Tcp, addr) {
+                EgressDecision::Allowed => {
+                    chosen_addr = Some(addr);
+                    break;
+                }
+                EgressDecision::Denied(reason) => {
+                    last_deny = reason;
+                }
+            }
+        }
+
+        let Some(dest_addr) = chosen_addr else {
+            self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
+            self.send_e2e_return(
+                via_neighbor,
+                client_id,
+                session_id,
+                E2eInnerMessage::ExitOpenAck {
+                    flow_id,
+                    ok: false,
+                    reason: last_deny,
+                },
+                TrafficClass::Control,
+            )
+            .await?;
+            return Ok(());
+        };
+
+        let slot = self.inner.exit_slots.clone().try_acquire_owned();
+        if slot.is_err() || MAX_PENDING - self.inner.exit_slots.available_permits() > guard.policy().max_concurrent_flows as usize
+            || self.inner.exit_tcp_flows.lock().await.contains_key(&(client_id, session_id, flow_id)) {
+            self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
+            self.send_e2e_return(via_neighbor, client_id, session_id, E2eInnerMessage::ExitOpenAck {
+                flow_id, ok: false, reason: "exit flow limit reached or duplicate flow".into()
+            }, TrafficClass::Control).await?;
+            return Ok(());
+        }
+        let slot = slot?;
+        let stream = match tokio::time::timeout(Duration::from_secs(3), TcpStream::connect(dest_addr))
+            .await
+        {
+            Ok(Ok(s)) => s,
+            _ => {
+                self.send_e2e_return(
+                    via_neighbor,
+                    client_id,
+                    session_id,
+                    E2eInnerMessage::ExitOpenAck {
+                        flow_id,
+                        ok: false,
+                        reason: format!("upstream connect failed for {dest_addr}"),
+                    },
+                    TrafficClass::Control,
+                )
+                .await?;
+                return Ok(());
+            }
+        };
+
+        let (mut r_half, mut w_half) = stream.into_split();
+        let (tx_up, mut rx_up) = mpsc::channel::<Vec<u8>>(64);
+        let (stop, closed) = oneshot::channel();
+        {
+            let _gate = self.inner.transit_gate.lock().await;
+            if !self.effective_policy().await.exit_allowed { bail!("exit permission revoked"); }
+            let mut flows = self.inner.exit_tcp_flows.lock().await;
+            if flows.contains_key(&(client_id, session_id, flow_id)) { bail!("duplicate flow"); }
+            flows.insert((client_id, session_id, flow_id), ActiveExitFlow { tx_to_upstream: Some(tx_up), next_rx: 0, _stop: stop });
+        }
+        self.inner.exit_flows_opened.fetch_add(1, Ordering::Relaxed);
+
+        let (ready, opened) = oneshot::channel();
+        let node = self.clone();
+        tokio::spawn(async move {
+            let _slot = slot;
+            let upstream_io = async {
+                opened.await.map_err(|_| anyhow!("flow open cancelled"))?;
+                let mut buf = [0u8; 8192];
+                let mut seq = 0u64;
+                loop {
+                    tokio::select! {
+                        data = rx_up.recv() => {
+                            let Some(data) = data else { break; };
+                            node.admit_exit_io(0, data.len()).await?;
+                            w_half.write_all(&data).await?;
+                        }
+                        result = r_half.read(&mut buf) => {
+                            let n = result?;
+                            if n == 0 { break; }
+                            node.admit_exit_io(n, 0).await?;
+                            node.send_e2e_return_best(via_neighbor, client_id, session_id, E2eInnerMessage::ExitTcpData {
+                                flow_id, seq, data: buf[..n].to_vec()
+                            }, TrafficClass::Interactive).await?;
+                            seq += 1;
+                        }
+                        _ = tokio::time::sleep(Duration::from_secs(120)) => bail!("idle flow expired"),
+                    }
+                }
+                Ok::<_, anyhow::Error>(seq)
+            };
+            let (finish, remove_entry) = tokio::select! {
+                biased;
+                _ = closed => (E2eInnerMessage::ExitTcpClose { flow_id, reason: "exit flow revoked".into() }, false),
+                result = upstream_io => (match result {
+                    Ok(next_seq) => E2eInnerMessage::ExitTcpFinish { flow_id, next_seq },
+                    Err(_) => E2eInnerMessage::ExitTcpClose { flow_id, reason: "upstream or return path lost".into() },
+                }, true),
+            };
+            drop(r_half);
+            drop(w_half);
+            if remove_entry { node.inner.exit_tcp_flows.lock().await.remove(&(client_id, session_id, flow_id)); }
+            let _ = node.send_e2e_return_best(via_neighbor, client_id, session_id, finish, TrafficClass::Control).await;
+        });
+
+        if let Err(e) = self.send_e2e_return(via_neighbor, client_id, session_id, E2eInnerMessage::ExitOpenAck {
+            flow_id, ok: true, reason: "ok".into()
+        }, TrafficClass::Control).await {
+            self.inner.exit_tcp_flows.lock().await.remove(&(client_id, session_id, flow_id));
+            return Err(e);
+        }
+
+        let _ = ready.send(());
+        Ok(())
+    }
+
+    async fn handle_exit_udp(
+        &self,
+        via_neighbor: NodeId,
+        client_id: NodeId,
+        session_id: [u8; 16],
+        flow_id: u64,
+        target: String,
+        port: u16,
+        data: Vec<u8>,
+    ) -> Result<()> {
+        let eff = self.effective_policy().await;
+        let guard = self.inner.egress_guard.lock().await.clone();
+        let Some(guard) = guard.filter(|_| eff.exit_allowed) else {
+            self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
+            return Ok(());
+        };
+        let _slot = self.inner.exit_slots.clone().try_acquire_owned()?;
+        if MAX_PENDING - self.inner.exit_slots.available_permits() > guard.policy().max_concurrent_flows as usize {
+            self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
+            return Ok(());
+        }
+        if !self.inner.exit_testbed_allowlist.is_empty() && target.parse::<std::net::IpAddr>().is_err() {
+            self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
+            return Ok(());
+        }
+        let dest: SocketAddr = tokio::net::lookup_host((target.as_str(), port))
+            .await?
+            .next()
+            .ok_or_else(|| anyhow!("UDP target did not resolve"))?;
+        if !matches!(guard.check_target(EgressProtocol::Udp, dest), EgressDecision::Allowed) {
+            self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
+            return Ok(());
+        }
+
+        let bind_addr = if dest.is_ipv6() {
+            "[::]:0"
+        } else {
+            "0.0.0.0:0"
+        };
+        let sock = UdpSocket::bind(bind_addr).await?;
+        sock.connect(dest).await?;
+        self.admit_exit_io(0, data.len()).await?;
+        sock.send(&data).await?;
+        self.inner.exit_flows_opened.fetch_add(1, Ordering::Relaxed);
+
+        let mut buf = [0u8; 4096];
+        if let Ok(Ok(n)) = tokio::time::timeout(Duration::from_secs(2), sock.recv(&mut buf)).await {
+            self.admit_exit_io(n, 0).await?;
+            let _ = self
+                .send_e2e_return_best(
+                    via_neighbor,
+                    client_id,
+                    session_id,
+                    E2eInnerMessage::ExitUdpReply {
+                        flow_id,
+                        data: buf[..n].to_vec(),
+                    },
+                    TrafficClass::Interactive,
+                )
+                .await;
+        }
+        Ok(())
+    }
+
+    async fn handle_exit_dns(
+        &self,
+        via_neighbor: NodeId,
+        client_id: NodeId,
+        session_id: [u8; 16],
+        req_id: u64,
+        wire_query: Vec<u8>,
+    ) -> Result<()> {
+        let eff = self.effective_policy().await;
+        let guard = self.inner.egress_guard.lock().await.clone();
+        let Some(guard) = guard.filter(|_| eff.exit_allowed) else {
+            self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
+            self.send_e2e_return(
+                via_neighbor,
+                client_id,
+                session_id,
+                E2eInnerMessage::ExitDnsResponse {
+                    req_id,
+                    ok: false,
+                    wire_response: Vec::new(),
+                    error: "exit disabled".into(),
+                },
+                TrafficClass::Control,
+            )
+            .await?;
+            return Ok(());
+        };
+
+        let _slot = self.inner.exit_slots.clone().try_acquire_owned()?;
+        if MAX_PENDING - self.inner.exit_slots.available_permits() > guard.policy().max_concurrent_flows as usize {
+            self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
+            return Ok(());
+        }
+        let Some(upstream) = self.inner.exit_dns_upstream else {
+            self.send_e2e_return(
+                via_neighbor,
+                client_id,
+                session_id,
+                E2eInnerMessage::ExitDnsResponse {
+                    req_id,
+                    ok: false,
+                    wire_response: Vec::new(),
+                    error: "no DNS upstream configured on exit".into(),
+                },
+                TrafficClass::Control,
+            )
+            .await?;
+            return Ok(());
+        };
+        if !matches!(guard.check_target(EgressProtocol::Dns, upstream), EgressDecision::Allowed) {
+            self.inner.exit_flows_denied.fetch_add(1, Ordering::Relaxed);
+            self.send_e2e_return(
+                via_neighbor,
+                client_id,
+                session_id,
+                E2eInnerMessage::ExitDnsResponse {
+                    req_id,
+                    ok: false,
+                    wire_response: Vec::new(),
+                    error: "DNS upstream blocked by egress guard".into(),
+                },
+                TrafficClass::Control,
+            )
+            .await?;
+            return Ok(());
+        }
+
+        let bind_addr = if upstream.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+        let sock = UdpSocket::bind(bind_addr).await?;
+        sock.connect(upstream).await?;
+        self.admit_exit_io(0, wire_query.len()).await?;
+        sock.send(&wire_query).await?;
+        let mut buf = [0u8; 4096];
+        match tokio::time::timeout(Duration::from_secs(2), sock.recv(&mut buf)).await {
+            Ok(Ok(n)) => {
+                self.admit_exit_io(n, 0).await?;
+                self.send_e2e_return_best(
+                    via_neighbor,
+                    client_id,
+                    session_id,
+                    E2eInnerMessage::ExitDnsResponse {
+                        req_id,
+                        ok: true,
+                        wire_response: buf[..n].to_vec(),
+                        error: String::new(),
+                    },
+                    TrafficClass::Interactive,
+                )
+                .await?;
+            }
+            _ => {
+                self.send_e2e_return_best(
+                    via_neighbor,
+                    client_id,
+                    session_id,
+                    E2eInnerMessage::ExitDnsResponse {
+                        req_id,
+                        ok: false,
+                        wire_response: Vec::new(),
+                        error: "upstream DNS timeout".into(),
+                    },
+                    TrafficClass::Control,
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn send_e2e_return(
+        &self,
+        via_neighbor: NodeId,
+        dst: NodeId,
+        session_id: [u8; 16],
+        msg: E2eInnerMessage,
+        traffic_class: TrafficClass,
+    ) -> Result<()> {
+        let env_bytes = self.seal_return(dst, session_id, &msg).await?;
+        let bucket = local_message_bucket(&msg);
+        self.send_return_packet(via_neighbor, dst, session_id, traffic_class, env_bytes, false, bucket)
+            .await
+    }
+
+    /// Return path helper: tries `preferred_neighbor` first, and if that relay died mid-flow,
+    /// sends back through another live neighbor so failover is bidirectional!
+    async fn send_e2e_return_best(
+        &self,
+        preferred_neighbor: NodeId,
+        dst: NodeId,
+        session_id: [u8; 16],
+        msg: E2eInnerMessage,
+        traffic_class: TrafficClass,
+    ) -> Result<()> {
+        let prefer_dg = matches!(
+            msg,
+            E2eInnerMessage::ExitUdpReply { .. }
+                | E2eInnerMessage::IpPacket { .. }
+                | E2eInnerMessage::ExitIpRequest { .. }
+                | E2eInnerMessage::ExitIpReply { .. }
+                | E2eInnerMessage::ProbeReq { .. }
+                | E2eInnerMessage::ProbeResp { .. }
+        );
+        let env_bytes = self.seal_return(dst, session_id, &msg).await?;
+        let via = self.inner.return_neighbors.lock().await.get(&dst).copied().unwrap_or(preferred_neighbor);
+        let bucket = local_message_bucket(&msg);
+        self.send_return_packet(via, dst, session_id, traffic_class, env_bytes, prefer_dg, bucket).await
+    }
+
+    async fn seal_return(&self, dst: NodeId, session_id: [u8; 16], msg: &E2eInnerMessage) -> Result<Vec<u8>> {
+        let mut sessions = self.inner.e2e_sessions.lock().await;
+        let session = sessions.get_mut(&dst).filter(|s| s.session_id == session_id)
+            .ok_or_else(|| anyhow!("original E2E session ended for {dst}"))?;
+        Ok(session.seal(msg)?.encode()?)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn send_return_packet(
+        &self,
+        via_neighbor: NodeId,
+        dst: NodeId,
+        session_id: [u8; 16],
+        traffic_class: TrafficClass,
+        ciphertext: Vec<u8>,
+        prefer_dg: bool,
+        bucket: TrafficBucket,
+    ) -> Result<()> {
+        let link = self
+            .inner
+            .neighbors
+            .lock()
+            .await
+            .get(&via_neighbor)
+            .map(|e| e.link.clone())
+            .ok_or_else(|| anyhow!("return neighbor {via_neighbor} offline"))?;
+        let next_hops = if via_neighbor == dst {
+            Vec::new()
+        } else {
+            vec![dst]
+        };
+        let frame = WireFrame::RelayPacket {
+            packet_id: random_packet_id()?,
+            src: self.node_id(),
+            dst,
+            hop_limit: 3,
+            next_hops,
+            session_id,
+            traffic_class,
+            ciphertext,
+        };
+        if bucket != TrafficBucket::OwnApp {
+            return self.send_service(&link, &frame, prefer_dg, bucket, ServiceAdmission::Background).await;
+        }
+        let wire_len = link.send_frame(&frame, prefer_dg).await?;
+        self.record_bytes(bucket, 0, wire_len as u64).await;
+        Ok(())
+    }
+
+    fn make_hello(&self, transit_channel: bool) -> Result<NeighborHello> {
+        let mut nonce = [0u8; 16];
+        SystemRandom::new()
+            .fill(&mut nonce)
+            .map_err(|_| anyhow!("rng failed"))?;
+        let caps = Capabilities::new(
+            Capabilities::PARTICIPANT | Capabilities::TLS_TCP | if self.quic_endpoint().is_some() { Capabilities::QUIC_DATAGRAM } else { 0 },
+        );
+        let roles = RoleFlags::PARTICIPANT_ONLY;
+        Ok(NeighborHello::sign(
+            &self.inner.identity,
+            caps,
+            roles,
+            nonce,
+            now_secs(),
+            transit_channel,
+        )?)
+    }
+
+    async fn record_service(&self, event: ServiceEvent) {
+        self.inner.ledger.lock().await.record_service(event, now_secs());
+    }
+
+    async fn take_service_credit(&self, class: ServiceAdmission, cost: u64) -> bool {
+        let admitted = self.inner.service_budget.lock().await.admit(Instant::now(), class, cost);
+        if !admitted { self.record_service(ServiceEvent::BudgetDenied).await; }
+        admitted
+    }
+
+    async fn send_service(
+        &self, link: &NeighborLink, frame: &WireFrame, datagram: bool,
+        bucket: TrafficBucket, class: ServiceAdmission,
+    ) -> Result<()> {
+        let economy = self.effective_policy().await.active_profile == ResourceProfile::Economy;
+        if economy {
+            // Reserve the largest encoded KNP length before hand-off. The transport
+            // may add up to four bytes of reliable framing. IP, TLS and retransmits
+            // are visible only at the separately observed interface.
+            let cost = (frame.encode()?.len() + 4) as u64;
+            if !self.take_service_credit(class, cost).await {
+                return Err(ServiceCreditExhausted.into());
+            }
+            self.record_service(ServiceEvent::ControlTxReserved(cost)).await;
+        }
+        let wire = tokio::time::timeout(Duration::from_millis(250), link.send_frame(frame, datagram)).await??;
+        self.record_bytes(bucket, 0, wire as u64).await;
+        Ok(())
+    }
+
+    async fn record_bytes(&self, bucket: TrafficBucket, rx: u64, tx: u64) {
+        let metered = self.inner.underlay.lock().await.is_cost_sensitive();
+        self.inner
+            .ledger
+            .lock()
+            .await
+            .record(bucket, rx, tx, metered, now_secs());
+    }
+
+    pub async fn relay_audit_samples(&self) -> Vec<RelayAuditSample> {
+        self.inner.relay_audit_samples.lock().await.clone()
+    }
+
+    pub async fn snapshot(&self) -> NodeSnapshot {
+        let policy = self.inner.policy.lock().await.clone();
+        let underlay = self.inner.underlay.lock().await.clone();
+        let eff = self.effective_policy().await;
+        let accounting = self.inner.ledger.lock().await.snapshot().clone();
+        let scheduler = self.inner.scheduler.lock().await.stats().clone();
+        let neighbors: Vec<String> = self
+            .inner
+            .neighbors
+            .lock()
+            .await
+            .keys()
+            .map(|id| id.to_hex())
+            .collect();
+        let active = self.inner.active_exit.lock().await.clone();
+        let active_exit_first_hop = match &active {
+            Some((_, path, generation)) if self.path_link_id(path).await == Some(*generation) => {
+                path.first_hop().map(|id| id.to_hex())
+            }
+            _ => None,
+        };
+        let (rtt_stats, rtt_target) = {
+            let router = self.inner.router.lock().await;
+            match active {
+                Some((exit_id, path, _)) => (
+                    router.metrics_for(&path).and_then(|m| m.percentiles()),
+                    Some(format!("E2E to exit {}", exit_id.short_hex())),
+                ),
+                None => (None, None),
+            }
+        };
+        let route_history = self.inner.router.lock().await.history();
+        let has_peers = !neighbors.is_empty() || !self.inner.static_contacts.lock().await.is_empty();
+        let setting_conflicts = validate_settings(&policy, &underlay, has_peers);
+        let mut connection_state = self.inner.connection_state.lock().await.clone();
+        let pinned_exit = self.internet_client().map(|(pin, _)| pin);
+        let selected_exit = if pinned_exit.is_some() {
+            pinned_exit
+        } else {
+            self.inner.path_watch.lock().await.as_ref().map(|(pin, _, _)| *pin)
+        };
+        let path_live = if pinned_exit.is_some() {
+            self.ip_exit_active().await
+        } else {
+            active_exit_first_hop.is_some() && matches!(connection_state, NodeConnectionState::Connected { .. })
+        };
+        let mut exit_connectivity = self.inner.exit_observation.lock().await.view(
+            !neighbors.is_empty(), selected_exit, path_live, pinned_exit.is_some(), Instant::now(),
+        );
+        if let Some(selected) = selected_exit.filter(|_| path_live) {
+            exit_connectivity.key_epoch = self.inner.e2e_sessions.lock().await.get(&selected).map(E2eSession::epoch);
+        }
+        let protection_mode = match self.inner.ip_link.as_ref() {
+            Some(link) if link.internet_client_addresses().is_some() => {
+                if !path_live {
+                    connection_state = NodeConnectionState::ProtectedTrafficStopped {
+                        reason: "no live authenticated route to the pinned exit".into(),
+                    };
+                }
+                "System traffic assigned to an Internet exit tunnel; OS filtering depends on the platform adapter."
+            }
+            Some(link) if link.gateway => "Authorized gateway egress for a pinned participant.",
+            Some(_) => "Direct access to assigned participant addresses.",
+            None => "KNP sessions use E2E ChaCha20-Poly1305 + TLS 1.3. OS traffic protection is unverified.",
+        };
+
+        NodeSnapshot {
+            name: self.inner.name.clone(),
+            node_id: self.node_id().to_hex(),
+            roles: policy.roles,
+            quic_addr: self.quic_endpoint().map(|addr| addr.to_string()),
+            tls_tcp_addr: self.inner.tls_tcp_addr.to_string(),
+            connection_state,
+            protection_mode: protection_mode.into(),
+            protection_scope: self.inner.protection_scope.clone(),
+            exit_connectivity,
+            active_profile: eff.active_profile,
+            preferred_profile: policy.preferred_profile,
+            low_latency_mode: policy.low_latency_mode,
+            underlay,
+            assist_allowed: eff.transit.allowed,
+            assist_pause_reason: eff.transit.pause_reason,
+            exit_allowed: eff.exit_allowed,
+            neighbors,
+            active_exit_rtt: rtt_stats,
+            active_exit_first_hop,
+            rtt_measurement_target: rtt_target,
+            accounting,
+            scheduler,
+            route_history,
+            setting_conflicts,
+            relay_packets_forwarded: self.inner.relay_forwarded.load(Ordering::Relaxed),
+            relay_packets_blocked_policy: self.inner.relay_blocked_policy.load(Ordering::Relaxed),
+            exit_flows_opened: self.inner.exit_flows_opened.load(Ordering::Relaxed),
+            exit_flows_denied_egress: self.inner.exit_flows_denied.load(Ordering::Relaxed),
+        }
+    }
+}
+
+fn local_message_bucket(msg: &E2eInnerMessage) -> TrafficBucket {
+    match msg {
+        E2eInnerMessage::ProbeReq { .. } | E2eInnerMessage::ProbeResp { .. } => TrafficBucket::PathMaintenance,
+        E2eInnerMessage::RekeyNotice { .. } => TrafficBucket::Overhead,
+        // TCP setup and DNS proxy records are requested by an application, even
+        // when they use the control queue for ordering or low latency.
+        _ => TrafficBucket::OwnApp,
+    }
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn random_packet_id() -> Result<[u8; 12]> {
+    let mut id = [0u8; 12];
+    SystemRandom::new()
+        .fill(&mut id)
+        .map_err(|_| anyhow!("rng failed"))?;
+    Ok(id)
+}
+
+#[cfg(test)]
+mod exit_flow_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reordered_records_and_truncated_finish_reset_tcp_in_both_directions() {
+        let local = KeystoneNode::start(NodeIdentity::generate().unwrap(), NodeConfig::test_participant("flow-test")).await.unwrap();
+        let peer = NodeIdentity::generate().unwrap().node_id();
+        let id = local.new_exit_flow_id(peer).unwrap();
+        let remote_id = id ^ 1;
+        let key = (peer, id);
+        let remote_key = (peer, [1; 16], remote_id);
+        let (out, mut from_client) = mpsc::channel(8);
+        let (stop, closed) = oneshot::channel();
+        local.inner.exit_tcp_flows.lock().await.insert(remote_key,
+            ActiveExitFlow { tx_to_upstream: Some(out), next_rx: 0, _stop: stop });
+        let (tx, mut received) = mpsc::channel(4);
+        local.inner.client_tcp_flows.lock().await.insert(key, ClientTcpFlow { tx, next_rx: 0 });
+        let record = |flow_id, seq| E2eInnerMessage::ExitTcpData { flow_id, seq, data: vec![42] };
+        local.handle_e2e_inner(peer, peer, [2; 16], record(remote_id, 0)).await.unwrap();
+        assert!(matches!(from_client.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+        local.handle_e2e_inner(peer, peer, [1; 16], record(remote_id, 0)).await.unwrap();
+        local.handle_e2e_inner(peer, peer, [1; 16], record(remote_id, 2)).await.unwrap();
+        assert_eq!(from_client.recv().await, Some(vec![42]));
+        assert_eq!(from_client.recv().await, None);
+        assert!(closed.await.is_err());
+        assert!(local.inner.client_tcp_flows.lock().await.contains_key(&key));
+        local.handle_e2e_inner(peer, peer, [1; 16], record(id, 0)).await.unwrap();
+        local.handle_e2e_inner(peer, peer, [1; 16], E2eInnerMessage::ExitTcpFinish { flow_id: id, next_seq: 2 }).await.unwrap();
+        assert_eq!(received.recv().await, Some(Ok(vec![42])));
+        assert!(received.recv().await.unwrap().is_err());
+        local.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_late_udp_reply_cannot_open_an_upstream_socket() {
+        let mut cfg = NodeConfig::test_participant("exit-with-expired-waiter");
+        cfg.policy.roles = RoleFlags::EXIT_NODE;
+        cfg.policy.exit_policy = Some(ExitPolicySummary::default());
+        let local = KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg).await.unwrap();
+        let peer = NodeIdentity::generate().unwrap().node_id();
+        let other = NodeIdentity::generate().unwrap().node_id();
+        let id = local.new_exit_flow_id(peer).unwrap();
+        let reply = E2eInnerMessage::ExitUdpReply { flow_id: id, data: vec![9] };
+        let (tx, rx) = oneshot::channel();
+        local.inner.client_udp_waiters.lock().await.insert((peer, id), tx);
+        local.handle_e2e_inner(other, other, [1; 16], reply.clone()).await.unwrap();
+        assert!(local.inner.client_udp_waiters.lock().await.contains_key(&(peer, id)));
+        local.handle_e2e_inner(peer, peer, [1; 16], reply.clone()).await.unwrap();
+        assert_eq!(rx.await.unwrap(), vec![9]);
+        local.handle_e2e_inner(peer, peer, [1; 16], reply).await.unwrap();
+        let snapshot = local.snapshot().await;
+        assert_eq!((snapshot.exit_flows_opened, snapshot.exit_flows_denied_egress), (0, 0));
+        local.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+mod neighbor_lifetime_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn active_assigned_route_refreshes_before_its_measurement_expires() {
+        use crate::ip_link::IpPair;
+        let local = NodeIdentity::generate().unwrap();
+        let other = NodeIdentity::generate().unwrap();
+        let target = other.node_id();
+        let mut a = NodeConfig::test_participant("idle assigned client");
+        a.initial_underlay = UnderlayState::unknown(); // No background tick during this fixture.
+        a.ip_link = Some(IpLink::new(target, vec![IpPair {
+            local: "192.0.2.1".parse().unwrap(), remote: "192.0.2.2".parse().unwrap(),
+        }]).unwrap().0);
+        let mut b = NodeConfig::test_participant("assigned peer");
+        b.ip_link = Some(IpLink::new(local.node_id(), vec![IpPair {
+            local: "192.0.2.2".parse().unwrap(), remote: "192.0.2.1".parse().unwrap(),
+        }]).unwrap().0);
+        let client = KeystoneNode::start(local, a).await.unwrap();
+        let peer = KeystoneNode::start(other, b).await.unwrap();
+        client.connect_neighbor(Some(target), None, Some(peer.tls_tcp_addr()), SocketClass::Own).await.unwrap();
+        client.ingest_announcement(peer.build_signed_announcement().await.unwrap()).await.unwrap();
+        let path = PathCandidate::direct(target, TransportKind::TlsTcp);
+        client.establish_e2e_session(target, &path).await.unwrap();
+
+        let stale = now_ms().saturating_sub(100_000);
+        let req = RouteRequirement::default();
+        {
+            let mut router = client.inner.router.lock().await;
+            router.record_e2e_rtt(&path, 4.0, false, stale);
+            assert!(router.select_path(target, &req, now_secs(), now_ms()).is_none());
+        }
+        client.refresh_ip_path().await;
+        {
+            let mut router = client.inner.router.lock().await;
+            assert!(router.metrics_for(&path).unwrap().last_success_ms() > stale);
+            assert_eq!(router.select_path(target, &req, now_secs(), now_ms()).unwrap().primary, path);
+        }
+
+        client.shutdown().await;
+        peer.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn delayed_reader_cannot_advertise_or_measure_after_replacement() {
+        let local = KeystoneNode::start(NodeIdentity::generate().unwrap(), NodeConfig::test_participant("local")).await.unwrap();
+        let other = KeystoneNode::start(NodeIdentity::generate().unwrap(), NodeConfig::test_participant("other")).await.unwrap();
+        let peer = other.node_id();
+        let path = PathCandidate::direct(peer, TransportKind::TlsTcp);
+        local.connect_neighbor(Some(peer), None, Some(other.tls_tcp_addr()), SocketClass::Own).await.unwrap();
+        let retired = local.path_link_id(&path).await.unwrap();
+        local.connect_neighbor(Some(peer), None, Some(other.tls_tcp_addr()), SocketClass::Own).await.unwrap();
+        let current = local.path_link_id(&path).await.unwrap();
+        assert_ne!(retired, current);
+
+        // Model a decoded, valid announcement and measurement racing with replacement.
+        let announcement = other.build_signed_announcement().await.unwrap();
+        let seq = announcement.body.seq_no;
+        let frame = WireFrame::Announce { hop_limit: 0, announcement };
+        let size = frame.encode().unwrap().len();
+        local.handle_neighbor_frame(peer, retired, frame.clone(), size).await.unwrap();
+        assert!(local.inner.router.lock().await.get_announcement(&peer).is_none_or(|a| a.body.seq_no < seq));
+        assert!(local.record_path_measurement(&path, retired, Some((50.0, false))).await.is_err());
+        assert!(local.record_path_measurement(&path, retired, None).await.is_err());
+        local.handle_neighbor_frame(peer, current, frame, size).await.unwrap();
+        assert_eq!(local.inner.router.lock().await.get_announcement(&peer).unwrap().body.seq_no, seq);
+
+        local.establish_e2e_session(peer, &path).await.unwrap();
+        local.probe_path(peer, &path).await.unwrap();
+        other.shutdown().await;
+        local.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+#[path = "session_boundary_tests.rs"]
+mod session_boundary_tests;

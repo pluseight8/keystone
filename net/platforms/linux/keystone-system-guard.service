@@ -1,0 +1,16 @@
+[Unit]
+Description=Keystone system IP route and fail-closed guard
+Before=keystone-system-client.service
+After=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+UMask=0077
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_ADMIN
+NoNewPrivileges=yes
+ExecStart=/usr/local/lib/keystone/system_client.py up
+ExecStop=/usr/local/lib/keystone/system_client.py restore
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,200 @@
+package org.keystone.net.probe;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.util.Log;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.InputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import javax.net.ssl.HttpsURLConnection;
+
+/** Acceptance fixture in a separate ordinary application UID. */
+public final class VpnProbe extends Activity {
+    private static final String TAG = "KeystoneProbe";
+    private static final String BULK_SHA = "91d3beb88a9b2f778a6c44a1c53b63d3c79931845a9aef84b3fb414610bd1938";
+    private String record;
+    private static void check(boolean value, String reason) {
+        if (!value) throw new IllegalStateException(reason);
+    }
+    private void report(String value) { Log.i(TAG, record + " " + value); }
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        String action = getIntent().getStringExtra("action");
+        record = getIntent().getStringExtra("record");
+        if ("browser".equals(action)) {
+            WebView web = new WebView(this);
+            setContentView(web);
+            web.setWebViewClient(new WebViewClient() {
+                @Override public void onPageFinished(WebView view, String url) {
+                    if ("KNP HTTPS".equals(view.getTitle())) report("PASS WebView HTTPS");
+                }
+            });
+            web.loadUrl("https://v4.knp.test/");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                if ("hold".equals(action)) {
+                    hold();
+                } else if ("ready".equals(action)) {
+                    try (Socket conn = new Socket()) {
+                        conn.connect(new InetSocketAddress("11.77.0.10", 15000), 1500);
+                        conn.setSoTimeout(1500);
+                        DataOutputStream out = new DataOutputStream(conn.getOutputStream());
+                        out.writeInt(1);
+                        out.write(12);
+                        check(conn.getInputStream().read() == 12, "missing exit echo");
+                        report("PASS exit ready");
+                    }
+                } else if ("socket".equals(action)) {
+                    String destination = getIntent().getStringExtra("destination");
+                    int port = getIntent().getIntExtra("port", 0);
+                    try (Socket conn = new Socket()) {
+                        conn.connect(new InetSocketAddress(destination, port), 2500);
+                        conn.setSoTimeout(2500);
+                        DataOutputStream output = new DataOutputStream(conn.getOutputStream());
+                        output.write(11);
+                        check(conn.getInputStream().read() == 11, "missing decoy reply");
+                        report("PASS direct socket");
+                    }
+                } else {
+                    suite();
+                    report("PASS suite");
+                }
+            } catch (Throwable ex) {
+                report("FAIL " + ex.getClass().getName() + ": " + ex.getMessage());
+            }
+        }).start();
+    }
+
+    /** One connection opened before the host switches the emulated radio. */
+    private void hold() throws Exception {
+        byte[] sent = new byte[8192];
+        byte[] received = new byte[sent.length];
+        Arrays.fill(sent, (byte) 42);
+        try (Socket conn = new Socket()) {
+            conn.connect(new InetSocketAddress("11.77.0.10", 15000), 2500);
+            conn.setSoTimeout(3500);
+            DataOutputStream out = new DataOutputStream(conn.getOutputStream());
+            DataInputStream in = new DataInputStream(conn.getInputStream());
+            boolean opened = false;
+            for (int attempt = 0; attempt < 96; attempt++) {
+                try {
+                    sent[0] = (byte) attempt;
+                    out.writeInt(sent.length);
+                    out.write(sent);
+                    in.readFully(received);
+                    check(Arrays.equals(sent, received), "held echo changed");
+                    if (!opened) {
+                        report("HOLD opened before transition");
+                        opened = true;
+                    }
+                    report("HOLD exchange " + (attempt + 1));
+                    Thread.sleep(250);
+                } catch (java.net.SocketTimeoutException failure) {
+                    report("HOLD interrupted by read timeout after " + attempt);
+                    // Never replay the transaction on a second socket.
+                    return;
+                } catch (java.io.IOException failure) {
+                    report("HOLD closed after " + attempt);
+                    return;
+                }
+            }
+            report("HOLD finished on original socket");
+        }
+    }
+
+    private void suite() throws Exception {
+        byte[] text = "KNP connected UDP".getBytes(StandardCharsets.US_ASCII);
+        for (String domain : new String[] {"v4.knp.test", "v6.knp.test"}) {
+            InetAddress address = InetAddress.getByName(domain);
+            check(address.getAddress().length == (domain.startsWith("v4") ? 4 : 16), "wrong system DNS family");
+            report("DNS " + address.getHostAddress());
+            try (DatagramSocket socket = new DatagramSocket()) {
+                socket.connect(address, 15000);
+                socket.setSoTimeout(5000);
+                socket.send(new DatagramPacket(text, text.length));
+                DatagramPacket response = new DatagramPacket(new byte[64], 64);
+                socket.receive(response);
+                check(Arrays.equals(text, Arrays.copyOf(response.getData(), response.getLength())), "wrong UDP reply");
+            }
+            report("UDP " + address.getHostAddress());
+            try (Socket socket = new Socket()) {
+                socket.connect(new InetSocketAddress(address, 15000), 5000);
+                socket.setSoTimeout(5000);
+                DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+                DataInputStream in = new DataInputStream(socket.getInputStream());
+                for (int i = 0; i < 6; i++) {
+                    out.writeInt(text.length);
+                    out.write(text);
+                    byte[] copy = new byte[text.length];
+                    in.readFully(copy);
+                    check(Arrays.equals(text, copy), "wrong TCP reply");
+                    if (i < 5) Thread.sleep(1000);
+                }
+            }
+            report("TCP held 5 seconds " + address.getHostAddress());
+            HttpsURLConnection file = open(domain, "/bulk");
+            try (InputStream source = file.getInputStream()) {
+                MessageDigest hash = MessageDigest.getInstance("SHA-256");
+                byte[] buffer = new byte[8192];
+                int read;
+                long total = 0;
+                while ((read = source.read(buffer)) != -1) {
+                    total += read;
+                    hash.update(buffer, 0, read);
+                }
+                check(total == 2097152, "wrong file size");
+                StringBuilder hex = new StringBuilder();
+                for (byte b : hash.digest()) hex.append(String.format("%02x", b & 255));
+                check(BULK_SHA.equals(hex.toString()), "wrong HTTPS SHA-256");
+            } finally { file.disconnect(); }
+            report("HTTPS 2 MiB SHA-256 " + address.getHostAddress());
+        }
+        byte[] query = {0, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+            2,'v','4',3,'k','n','p',4,'t','e','s','t',0,0,1,0,1};
+        HttpsURLConnection dns = open("v6.knp.test", "/dns-query");
+        dns.setRequestProperty("Content-Type", "application/dns-message");
+        dns.setRequestProperty("Accept", "application/dns-message");
+        dns.setRequestMethod("POST");
+        dns.setDoOutput(true);
+        try {
+            try (java.io.OutputStream out = dns.getOutputStream()) { out.write(query); }
+            try (InputStream in = dns.getInputStream()) {
+                byte[] response = new byte[128];
+                int size = in.read(response);
+                check(size >= query.length + 16 && response[0] == 0 && response[1] == 7 &&
+                    response[7] == 1, "wrong application DoH response");
+            }
+        } finally { dns.disconnect(); }
+        report("DoH with server certificate verification");
+        HttpsURLConnection unrelated = open("11.77.0.10", "/");
+        boolean rejected = false;
+        try (InputStream ignored = unrelated.getInputStream()) {
+            throw new IllegalStateException("fixture CA trusted outside its test names");
+        } catch (javax.net.ssl.SSLHandshakeException expected) {
+            rejected = true;
+        } finally { unrelated.disconnect(); }
+        check(rejected, "expected TLS rejection");
+        report("Rejected test certificate outside its explicit name scope");
+    }
+
+    private static HttpsURLConnection open(String host, String path) throws Exception {
+        HttpsURLConnection conn = (HttpsURLConnection) new URL("https://" + host + path).openConnection();
+        conn.setConnectTimeout(5000);
+        conn.setReadTimeout(12000);
+        return conn;
+    }
+}

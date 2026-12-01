@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Run Linux applications with dual-stack default routes to one pinned KNP exit."""
+
+import argparse
+import ipaddress
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from ip_gateway import worker_command
+from netns_lab import run, tun
+
+FILTER = """table inet keystone_scope {
+    chain output {
+        type filter hook output priority filter; policy drop;
+        oifname { "lo", "ks0" } accept
+    }
+}
+"""
+
+
+def configure_client(assigned):
+    fd = tun()
+    try:
+        # Attach the policy before making either address family routable.
+        run("nft", "-f", "-", input=FILTER, text=True)
+        for address in assigned:
+            family = f"-{address.version}"
+            extra = ["nodad"] if address.version == 6 else []
+            run(
+                "ip",
+                family,
+                "addr",
+                "add",
+                f"{address}/{address.max_prefixlen}",
+                "dev",
+                "ks0",
+                *extra,
+            )
+            run(
+                "ip",
+                family,
+                "route",
+                "replace",
+                "default",
+                "dev",
+                "ks0",
+                "src",
+                str(address),
+            )
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def client_child(transport, assigned, dns, app):
+    with (
+        socket.socket(fileno=transport) as pair,
+        tempfile.TemporaryDirectory(prefix="knp-resolver-") as work,
+    ):
+        run("ip", "link", "set", "lo", "up")
+        fd = configure_client(assigned)
+        try:
+            files = {
+                "resolv.conf": "".join(f"nameserver {address}\n" for address in dns),
+                "nsswitch.conf": re.sub(
+                    r"(?m)^hosts:[^\n]*",
+                    "hosts: files dns",
+                    Path("/etc/nsswitch.conf").read_text(),
+                ),
+            }
+            if not re.search(r"(?m)^hosts:\s*files dns\s*$", files["nsswitch.conf"]):
+                files["nsswitch.conf"] += "\nhosts: files dns\n"
+            for name, contents in files.items():
+                source = Path(work, name)
+                source.write_text(contents)
+                # The resolv.conf symlink can lead to systemd-resolved. Mount its
+                # resolved file privately and disable nss-resolve in this scope.
+                run(
+                    "mount",
+                    "--bind",
+                    str(source),
+                    str(Path("/etc", name).resolve(strict=True)),
+                )
+            empty = Path(work, "empty-nscd")
+            empty.mkdir()
+            for cache in {Path("/run/nscd").resolve(), Path("/var/run/nscd").resolve()}:
+                if cache.is_dir():
+                    run("mount", "--bind", str(empty), str(cache))
+            socket.send_fds(pair, [b"ready"], [fd])
+            if pair.recv(1) != b"1":
+                raise RuntimeError("Keystone worker failed to start")
+        finally:
+            os.close(fd)
+        pair.close()
+    # Mounts remain after removing their temporary source files.
+    command = [
+        "setpriv",
+        "--bounding-set=-all",
+        "--inh-caps=-all",
+        "--ambient-caps=-all",
+        "--no-new-privs",
+        "--",
+        *app,
+    ]
+    os.execvp(command[0], command)
+
+
+def stop(child):
+    if child.poll() is not None:
+        return
+    child.terminate()
+    try:
+        child.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+
+
+def supervise(args, app):
+    assigned = [str(address) for address in args.assigned]
+    dns = [str(address) for address in args.dns]
+    argv = [
+        "unshare",
+        "--user",
+        "--map-current-user",
+        "--keep-caps",
+        "--net",
+        "--mount",
+        "--propagation",
+        "private",
+        sys.executable,
+        __file__,
+        *(v for address in assigned for v in ("--assigned", address)),
+        *(v for address in dns for v in ("--dns", address)),
+    ]
+    command = worker_command(
+        args.binary.resolve(),
+        "ip-client",
+        "--scope-application",
+        Path(app[0]).name[:64],
+        "--state-dir",
+        args.state_dir,
+        "--exit-id",
+        args.exit_id,
+        *(v for address in assigned for v in ("--assigned", address)),
+        *(v for contact in args.contact for v in ("--contact", contact)),
+        *(v for entry in args.invite for v in ("--invite", entry)),
+        *(
+            ("--control-port", args.control_port)
+            if args.control_port is not None
+            else ()
+        ),
+    )
+    fd = None
+    worker = None
+    scope = None
+    pair, child = socket.socketpair()
+    with pair, child:
+        try:
+            scope = subprocess.Popen(
+                [*argv, "--child", str(child.fileno()), "--", *app],
+                pass_fds=(child.fileno(),),
+            )
+            child.close()
+            pair.settimeout(12)
+            message, fds, flags, _ = socket.recv_fds(pair, 64, 1)
+            if message != b"ready" or len(fds) != 1 or flags & socket.MSG_CTRUNC:
+                for unexpected in fds:
+                    os.close(unexpected)
+                raise RuntimeError(
+                    "application namespace did not return a TUN descriptor"
+                )
+            (fd,) = fds
+            worker = subprocess.Popen(command, stdin=fd)
+            pair.sendall(b"1")
+            pair.close()
+            restarts = 0
+            while scope.poll() is None:
+                if worker.poll() is not None and restarts < args.restarts:
+                    time.sleep(min(2**restarts, 10))
+                    worker = subprocess.Popen(command, stdin=fd)
+                    restarts += 1
+                try:
+                    scope.wait(0.25)
+                except subprocess.TimeoutExpired:
+                    continue
+            return scope.returncode
+        finally:
+            for process in [worker, scope]:
+                if process is not None:
+                    stop(process)
+            if fd is not None:
+                os.close(fd)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--binary",
+        type=Path,
+        default=Path(__file__).resolve().parents[2] / "target/debug/keystone-node",
+    )
+    parser.add_argument("--state-dir", type=Path)
+    parser.add_argument("--exit-id")
+    parser.add_argument("--contact", action="append", default=[])
+    parser.add_argument("--invite", action="append", default=[])
+    parser.add_argument(
+        "--assigned", type=ipaddress.ip_address, action="append", required=True
+    )
+    parser.add_argument(
+        "--dns", type=ipaddress.ip_address, action="append", required=True
+    )
+    parser.add_argument("--control-port", type=int)
+    parser.add_argument("--restarts", type=int, default=2)
+    parser.add_argument("--child", type=int, help=argparse.SUPPRESS)
+    args, app = parser.parse_known_args()
+    if not app or app[0] != "--" or len(app) == 1:
+        parser.error("put the application command after --")
+    if len(args.dns) > 3 or any(
+        ip.is_unspecified or ip.is_loopback or ip.is_multicast for ip in args.dns
+    ):
+        parser.error("supply up to three explicit non-local resolvers")
+    if {a.version for a in args.assigned} != {4, 6} or len(args.assigned) != 2:
+        parser.error("assign exactly one IPv4 and one IPv6 address")
+    if args.child is not None:
+        return client_child(args.child, args.assigned, args.dns, app[1:])
+    if args.state_dir is None or not args.exit_id or not (args.contact or args.invite):
+        parser.error(
+            "--state-dir, --exit-id and at least one pinned contact are required"
+        )
+    if not 0 <= args.restarts <= 10:
+        parser.error("--restarts must be between 0 and 10")
+
+    def terminate(_signal, _frame):
+        raise SystemExit(143)
+
+    signal.signal(signal.SIGTERM, terminate)
+    return supervise(args, app[1:])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

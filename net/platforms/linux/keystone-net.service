@@ -1,0 +1,33 @@
+# Optional systemd unit for the unprivileged CLI worker.
+# Target provisioning and system-wide routing are handled separately.
+
+[Unit]
+Description=Keystone Network Protocol Daemon (Unprivileged network worker)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=keystone
+Group=keystone
+DynamicUser=yes
+# A separate provisioning helper owns routing and interface configuration.
+AmbientCapabilities=
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+StateDirectory=keystone-net
+StateDirectoryMode=0700
+UMask=0077
+# The interactive CLI emits its control token on stdout. Keep it out of the journal.
+StandardOutput=null
+MemoryMax=128M
+CPUQuota=50%
+ExecStart=/usr/local/bin/keystone-node start --name linux-node --state-dir /var/lib/keystone-net --control-port 17891
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

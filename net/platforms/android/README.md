@@ -1,0 +1,124 @@
+# Android Keystone tunnel
+
+Android offers two explicit profiles. **Personal peer** routes TCP and UDP to `192.0.2.2/32` and `2001:db8:1::2/128`; other destinations and system DNS use ordinary Android routing. **Internet through a chosen exit** installs both default routes and supplied numeric DNS resolvers. It requires the public NodeId of the selected exit, an optional independently pinned relay and TLS/TCP numeric contact, and one IPv4 and one IPv6 address assigned to this client by the exit. The exit operator must authorize the client's public NodeId and those exact addresses. The user confirms trust in the exit before Android's own VPN consent. The internet exit sees application traffic after KNP decryption. TCP and UDP, including DNS and application TLS or encrypted DNS, can traverse it. Unsupported IP protocols, IPv4 options and fragments outside the supported packet profile are dropped. The inner TUN MTU is 1280.
+
+The foreground service creates a single nonblocking TUN. JNI moves packets between that descriptor and an authenticated KNP session. Each underlay TCP socket is explicitly exempted by `VpnService.protect(fd)` and bound to the selected physical Android `Network` before connecting. The exemption applies to each KNP socket individually. The TLS neighbor and the final encrypted session both authenticate the configured identities. The endpoint must be numeric, so tunnel bootstrap needs no system DNS. Network changes retire the old link and rediscover the pinned exit. Failed path preparation keeps the installed full routes and drops application packets. [Android VPN guide](https://developer.android.com/develop/connectivity/vpn) · [Android network binding](https://developer.android.com/reference/android/net/Network#bindSocket(java.io.FileDescriptor))
+
+Choose **Android VPN settings → Keystone → Always-on VPN → Block connections without VPN** for protection through whole-process loss, including the interval before the service starts. These options require a separate user action in Android Settings. Use a saved Internet profile when enabling Always-on. Resume after reboot requires access to the profile and device key after unlock. The service retains the TUN descriptor on a native pump error, so an unavailable authenticated route still blocks internet traffic while the service lives. Without Android lockdown a killed or revoked service can lose its routes and Android can resume normal routing. The Disconnect button removes the tunnel when Android Always-on is off. Disable Always-on in Settings before an intentional disconnect. Android manages system exceptions and revocation. [Android Always-on VPN](https://developer.android.com/develop/connectivity/vpn#always-on)
+
+The app generates a device seed with the platform CSPRNG. Android Keystore generates the local AES-GCM wrapping key. The encrypted seed lives in an atomic file in the app's no-backup directory. Uninstalling the app discards its identity. The UI shows the public NodeId for pairing, recovery state, peer probe p50/p95, policy, and daily KNP counters. `NetworkCapabilities`, Data Saver, charge and thermal readings feed the policy engine. The client never enables relay or exit. A Wi-Fi hotspot with no cost signal remains indistinguishable from ordinary Wi-Fi. Setting `Builder.setMetered(false)` makes the VPN inherit the underlay's cost according to the Android API. [Builder meteredness contract](https://developer.android.com/reference/android/net/VpnService.Builder#setMetered(boolean))
+
+## Build
+
+On Linux x86-64 install Android platform 35, build-tools 35.0.0, NDK r28c, a JDK, Gradle 8.13 (used for its bundled Kotlin 2.0.21 compiler), Rust and the `zip` utility. The script uses the two Android Rust targets. Set these environment variables to the local tool directories.
+
+```bash
+export ANDROID_HOME=/path/to/android-sdk
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+export KOTLIN_LIB=/path/to/gradle-8.13/lib
+rustup target add aarch64-linux-android x86_64-linux-android
+./net/platforms/android/build.sh /tmp/keystone-peer-debug.apk
+```
+
+The build pins the Rust dependencies, compiles Kotlin against the SDK, adds DEX and two JNI libraries to an aligned APK, generates a temporary development key and checks the APK signature. That key is unique to the build. Signed APK hashes therefore vary. Use a fresh test Android profile when running independently signed builds. Release signing, store distribution, hardware-backed key attestation and mobile energy validation are pending.
+
+## Reproduce the emulator test
+
+Start a fresh English AOSP Android 15/API 35 x86_64 emulator on Linux that has `/dev/net/tun`, unprivileged user/network namespaces, Python 3.12+, `ip` and `adb`. Select the emulator's own ADB serial. The optional reboot check restarts only the specified emulator with its peer tunnel active. The optional sleep and cellular checks put the guest screen to sleep briefly and switch off its Wi-Fi, then restore it. They require a configured virtual cellular underlay connected to the same host. The optional metered check expects the AOSP default unmodified `AndroidWifi`. The test operates on that emulator's VPN consent UI, changes its Wi-Fi billing override temporarily, and leaves the APK installed.
+
+```bash
+cargo build --locked --manifest-path net/Cargo.toml -p keystone-node
+python3 net/platforms/android/emulator_smoke.py \
+    --serial emulator-5554 --binary net/target/debug/keystone-node \
+    --apk /tmp/keystone-peer-debug.apk --check-metered-wifi --check-reboot --check-sleep --check-emulated-cellular \
+    --layout-shot /tmp/keystone-before-connect.png
+```
+
+The optional layout screenshot records the exact split routes and controls visible before connecting. The helper creates a TUN and a TCP/UDP fixture in a new Linux network namespace. The unprivileged peer process receives the descriptor via a Unix socket and listens for pinned TLS/TCP on host loopback. The emulator accesses that listener through its built-in host alias `10.0.2.2`. Android's `nc` exercises both IP families. The test removes the guest routes through the Disconnect action, kills and restarts the app, checks the same NodeId and repeats the exchanges. The host's main route table is untouched.
+
+To use the app interactively with this fixture, install the APK in an emulator, open it and copy its public NodeId to the helper. Enter the resulting Linux NodeId and the host alias with the printed TLS port in the app. A new helper invocation generates a new Linux identity. For a persistent host identity, use the `keystone-node peer` subcommand with a protected state directory and a preconfigured TUN descriptor.
+
+```bash
+python3 net/platforms/android/emulator_peer.py \
+    --binary net/target/debug/keystone-node --device-id ANDROID_NODE_ID
+```
+
+## Earlier peer-mode evidence on 2026-12-01
+
+On a Linux x86-64 KVM host, the AOSP Android 15/API 35 x86_64 image accepted the signed APK and displayed the OS consent dialog. On its 720×1280 portrait display the pre-connect screen showed both assigned peer addresses, the system DNS behavior, labeled pairing fields and both action buttons above the navigation bar. TCP and UDP sockets reached the isolated Linux peer over both assigned address families. Changing the same AndroidWifi profile to metered selected Economy in the client. A fresh TCP connection and subsequent TCP/UDP exchanges reached the same pinned peer. After force-stop the app reopened with the same NodeId. Rebooting the emulator preserved the identity and peer settings, started with the tunnel stopped and allowed a fresh manual connection. Each manual Disconnect removed the guest TUN routes. After three seconds of guest screen sleep the client delivered fresh TCP and UDP requests for IPv4 and IPv6. Disabling Wi-Fi made Android select its virtual cellular underlay and the core enter Economy. Re-enabling Wi-Fi restored Normal. Each transition supported new requests without manual reconnect. This test exercises new transactions after the transition. Continuity of an arbitrary already open TCP flow across radio types remains unverified.
+
+## Full internet acceptance
+
+Use a fresh AOSP API 35 x86_64 emulator and its ADB server inside a dedicated Linux user and network namespace with no default routes. The runner rejects a host namespace with IPv4 or IPv6 default routes. Within that namespace the protected Android socket connects to the private host alias `10.0.2.2`, which relays TCP bytes into a further isolated Linux overlay gateway. The gateway sends application traffic over a single veth pair to an isolated DNS, TCP/UDP echo and TLS service. The local TCP bridge passes encrypted TLS records and holds no KNP keys. The service records the IPv4 or IPv6 gateway address that contacted it.
+
+```bash
+cargo build --locked --manifest-path net/Cargo.toml -p keystone-node
+# In an isolated shell with a fresh AVD configured in ANDROID_AVD_HOME.
+unshare --user --map-root-user --net bash
+ip link set lo up
+export ANDROID_ADB_SERVER_PORT=5049
+adb -P 5049 start-server
+"$ANDROID_HOME/emulator/emulator" -avd KNP35 -port 5580 -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics &
+adb -P 5049 -s emulator-5580 wait-for-device
+# Wait for adb shell getprop sys.boot_completed to print 1.
+python3 net/platforms/android/emulator_internet.py \
+  --serial emulator-5580 --adb-port 5049 --binary net/target/debug/keystone-node \
+  --apk /absolute/path/to/keystone.apk --evidence /absolute/path/to/evidence \
+  --check-lockdown --check-revoke
+```
+
+The acceptance runner requires the same build tools as the APK build, plus `openssl`, `nft`, iproute2 and Python 3.12+. It builds and installs a separate regular-UID probe application. The probe trusts a generated fixture CA only for two local test names. No certificate changes to the platform's or ordinary apps' stores are required. The probe checks authenticated Chromium WebView HTTPS, a verified 2 MiB file over each family, a TCP exchange repeated over five seconds per family, bidirectional UDP, system DNS and its own DoH request. It also checks denial of direct access with a host-side decoy that is reachable before and after the VPN. The Rust gateway service and the emulated client have no general Internet path.
+
+On 1 December 2026 the full profile carried both families on an AOSP API 35 x86_64 KVM emulator. The gateway fixture's egress source was independently observed as `198.18.12.1` for IPv4 and `2001:db8:12::1` for IPv6. Stopping the gateway left both VPN default routes attached and blocked a regular application's direct connection to an available IPv4 decoy. Restarting it restored fresh traffic. With native Always-on and lockdown, force-stopping the client caused Android to reject the direct socket with `EACCES`. Following guest reboot and unlock, Android restored the VPN automatically and fresh dual-stack application traffic passed after the host-facing network settled. An earlier run reset a held TCP stream during that early post-boot transition. Manual disconnect with Always-on off allowed a fresh connection to the same decoy. In a separate check, Android Settings Forget VPN revoked an active full profile, removed both default routes and restored the decoy. Reconnecting displayed Android consent again.
+
+The same APK passed the basic split-mode consent, TCP/UDP socket, restart identity and route teardown checks. The split mode saw metered Wi-Fi and handled screen wake in one run. A subsequent immediate probe after wake encountered a timeout. The isolated virtual cellular transition did not complete on this build. Continued coverage needs carrier hardware or a stable virtual modem fixture.
+
+On a physical Android test device, repeat standard VPN consent, both destination families, DNS, screen sleep and network handover, system revocation, Always-on/lockdown, boot and measured interface traffic. Carrier switches, Doze, clock/battery and per-vendor VPN behavior need device measurements. The Android package includes a locally signed arm64 library. x86_64 emulator evidence is distinct from native arm64 verification.
+
+## Stage-three handover fixture
+
+The stage-two signed APK (`5e746657aa3e9b1d0f889f170e7707aabf89467ebe404d586b4f0faf45181215`) was reproduced on emulator 37.3.10 with an AOSP Android 15/API 35 x86_64 image. In a host namespace containing only loopback, the emulator reported that its modem chardev could not resolve the local `::1` socket endpoint. Before installing Keystone, an ordinary guest shell could reach a private host TCP echo on Wi-Fi. Switching off Wi-Fi left Android without a cellular network agent or default network, and the same echo failed independently of the VPN. The original signed APK reproduced the stage-two Wi-Fi-to-cellular failure.
+
+A dummy host link carrying only a non-loopback ULA /128, with no default routes, enabled host address selection for the emulator's local modem socket. The independent guest control and the same historical APK then reached a fixture over virtual cellular. In the repaired namespace Android could still disable the isolated Wi-Fi SSID for autojoin after Internet validation failed. Explicitly selecting the fixture SSID restored the Wi-Fi network. Both changes apply to the disposable test environment. The client does not alter Wi-Fi association or the system's validation policy. [Emulator host alias and address space](https://developer.android.com/studio/run/emulator-networking-address)
+
+Stage three binds each protected socket to an observed Android network generation. The generation changes when the selected network or its compatible address and route set changes. The worker cancels an older dial or handshake before using a new generation. Cost-only updates feed the separate policy observer without changing the generation. Native socket attempts have at least two seconds between starts across all generations, plus same-network exponential backoff from two seconds to 120 seconds. Activity and notification reads use cached presentation state. The UI distinguishes a verified KNP exit from passively observed external replies. Logcat records fixed handover stages, a transient generation and coarse costs. It records no addresses, NodeIds, resolvers or packet contents. [Android connectivity callbacks](https://developer.android.com/develop/connectivity/network-ops/reading-network-state) · [VPN underlay binding](https://developer.android.com/reference/android/net/VpnService#setUnderlyingNetworks(android.net.Network%5B%5D))
+
+Inside the isolated emulator host namespace, add the dummy link **before** launching the emulator for the positive modem case. Repeat without it on a separate fresh AVD for the negative modem control. Neither fixture should have IPv4 or IPv6 default routes. A fixture Wi-Fi reconnection uses the disposable guest's `AndroidWifi` SSID explicitly.
+
+```bash
+ip link set lo up
+ip link add modem-fixture type dummy
+ip link set modem-fixture up
+ip -6 addr add fd73:1::1/128 dev modem-fixture nodad
+getent ahosts ::1
+# Start the private ADB server and a fresh AVD as above, then wait for boot.
+python3 net/platforms/android/emulator_handover.py \
+  --serial emulator-5580 --adb-port 5049 --expect-cellular reachable
+python3 net/platforms/android/emulator_internet.py \
+  --serial emulator-5580 --adb-port 5049 --binary net/target/debug/keystone-node \
+  --apk /absolute/path/to/Keystone-handover-debug.apk \
+  --evidence /absolute/path/to/evidence --check-handover --check-lockdown --check-revoke
+```
+
+The acceptance runner starts with both VPN defaults and an unavailable exit, then restores it. A regular UID transfers data on a socket opened before each radio switch and tests a distinct fresh socket afterward. The runner also removes both radios, repeats handover while the screen is asleep, and watches a host-side decoy with a positive direct-TCP control before opening the VPN. The Android leak observer is specific to the reachable IPv4 TCP decoy. Dual-stack and DNS delivery through the full VPN are independently exercised, with traffic observations at the exit. It makes no claim about an unobserved physical interface. This APK predates the later Linux hourly key-age refinement.
+
+### Observed on the exact stage-three APK
+
+`org.keystone.net` version `0.1.1-lab`, code 2, local test package, SHA-256 `f4ffbc054675267292d039cf656868a5f29cc94f7b2392690eba2f46c2416181`. Build Tools 35.0.0 packaged the two Rust native libraries for arm64-v8a and x86_64. The temporary RSA-2048 test key uses APK Signature Scheme v3. x86_64 ran on the AOSP Android 15/API 35 emulator build AE3A.240806.019. arm64 runtime and production signing are open.
+
+| Virtual transition with an active data transfer | Pinned path verified after trigger | Fresh TCP | Original test socket |
+| --- | ---: | ---: | --- |
+| Wi-Fi to cellular, screen awake | 0.84 s | 0.93 s | Finished 96 verified 8 KiB echoes on the original connection |
+| Cellular to Wi-Fi, screen awake | 5.14 s | 5.25 s | Closed after 15 verified echoes |
+| Repeat Wi-Fi to cellular, screen asleep | 0.89 s while asleep | 1.06 s, sampled after wake | Finished 96 verified echoes on the original connection |
+| Disable both virtual radios, then restore Wi-Fi | Both defaults retained while offline | Failed offline; fresh echo after 5.48 s once Wi-Fi restoration was triggered | This phase tested a separate fresh connection |
+
+The full-run regular UID passed native TCP and UDP over both inner families, system DNS, own DoH, two verified 2 MiB HTTPS downloads, and Chromium WebView. A separate reachable IPv4 TCP decoy was observed before activation and after intentional disconnect. It received no direct connection before exit authentication, during handovers, during either outage, or after a lockdown force-stop. Android denied the latter attempt with `EACCES`. Always-on restored the selected exit after reboot. System Forget removed both defaults and required fresh consent. These are isolated emulator measurements and each timing includes the fixture command and polling resolution.
+
+Android's Wi-Fi metering test kept the fixture SSID but Android itself recreated the network. A separate control with Keystone uninstalled changed active Android network ID 109 to 110 and recovered direct TCP on the same SSID. On the exact APK, the app selected Economy and fresh TCP/UDP on both tunnel families recovered after the OS replacement. The diagnostic run therefore does not establish that the original socket can survive this metering operation. When Android keeps the same binding and only updates cost metadata, the adapter's policy path can change without cancelling the own socket. The optional `--expect-cost-generation-stable` check intentionally requires that narrower precondition. To reproduce the independent no-VPN control on a disposable Wi-Fi emulator, add `--check-wifi-billing-override` to the direct-control command above. Wi-Fi metering and virtual cellular results do not measure carrier billing.
+
+### Physical acceptance
+
+No authorized physical Android device was present for this stage. On a dedicated test device, record `adb shell getprop ro.product.model`, `ro.build.version.release`, `ro.build.version.sdk`, the target APK digest, and the actual Wi-Fi and cellular network availability. Install the matching locally signed package on a fresh test profile. The package uses a temporary test signer and may conflict with an installed build signed by a different key. Use the exit's numeric address and pin, assigned inner IPv4/IPv6, and the test resolver. The exit and its approved test hosts must be reachable over both tested physical networks.
+
+Use an ordinary separate UID for transfers. Record a successful long TCP upload or echo before each transition, then separately measure old-stream continuity and fresh TCP/UDP/DNS/HTTPS recovery. Repeat while locking the screen, after an idle period, with Android Battery Saver, and while changing the Wi-Fi metered setting without changing the SSID. Capture externally at the controlled service and underlying router where feasible. Include a positive direct-packet control, then test lockdown, force-stop, reboot and system revocation. Keep addresses, packet contents and identities out of exported logs. Verify a fresh system consent dialog after revocation. Record whether each network supplies IPv4 and IPv6, the intended scope, interruptions, and the duration. Billing, physical handover, background policies and the device's energy require those measurements.

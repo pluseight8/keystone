@@ -1,0 +1,21 @@
+[package]
+name = "keystone-transport"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bytes.workspace = true
+keystone-policy = { path = "../keystone-policy" }
+keystone-proto = { path = "../keystone-proto" }
+quinn.workspace = true
+rcgen.workspace = true
+ring.workspace = true
+rustls.workspace = true
+rustls-webpki = { version = "0.103", default-features = false, features = ["std"] }
+rustls-pki-types.workspace = true
+serde.workspace = true
+socket2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

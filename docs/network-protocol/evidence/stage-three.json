@@ -1,0 +1,153 @@
+{
+  "stage": 3,
+  "source_base_commit": "face91f39aad869c42a43e549712f3b4a484e94b",
+  "initial_worktree_manifest_sha256": "4550e1585d6bab4febacb6f429fc5e044a075f9ad3fb7f7cbd53a915a159d311",
+  "artifacts": {
+    "linux": {
+      "file": "keystone-node",
+      "sha256": "c882f116935a99df98709681b3133fbc4377508c4e29dd91597c1111479d5c5c",
+      "version": "0.1.0",
+      "protocol": "KNP 1.0",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile": "offline locked Cargo release",
+      "rustc": "1.99.1",
+      "cargo": "1.99.1"
+    },
+    "android": {
+      "file": "Keystone-handover-debug.apk",
+      "sha256": "f4ffbc054675267292d039cf656868a5f29cc94f7b2392690eba2f46c2416181",
+      "application_id": "org.keystone.net",
+      "version_name": "0.1.1-lab",
+      "version_code": 2,
+      "variant": "local debug/lab package with optimized native libraries",
+      "signature": "temporary RSA-2048, APK Signature Scheme v3",
+      "abis": ["arm64-v8a", "x86_64"],
+      "rustc": "1.99.1",
+      "kotlin": "2.0.21",
+      "jvm_target": "1.8",
+      "android_build_tools": "35.0.0",
+      "android_ndk": "r28c",
+      "min_sdk": 29,
+      "compile_sdk": 35,
+      "target_sdk": 35
+    }
+  },
+  "linux_application_scope": {
+    "fixture": "isolated network and mount namespaces, TCP, UDP, DNS and HTTPS over IPv4 and IPv6",
+    "underlay_frames_seen": 9242,
+    "detector_target": "direct IP traffic to the two controlled service addresses",
+    "detector_matches": 0,
+    "alternate_relay_verified": true,
+    "same_tcp_stream_verified_seconds": 4.098,
+    "verified_https_download_bytes_per_family": 2097152
+  },
+  "linux_system_scope": {
+    "fixture": "Debian 13.8 x86_64 VM, fixed virtual Ethernet underlay, independent AF_PACKET observer",
+    "guest_kernel": "6.12.118+deb13-cloud-amd64",
+    "captured_packets_both_directions": 433,
+    "capture_drops": 0,
+    "direct_outbound_ip_before_guard": 24,
+    "direct_outbound_ip_during_guard_installation": 3,
+    "outbound_on_active_guard": {
+      "allowed_knp_tcp": 159,
+      "arp": 2,
+      "ipv6_neighbor_discovery": 3,
+      "other_ipv4_or_ipv6": 0
+    },
+    "ordinary_routes_and_resolver_restored": true
+  },
+  "android_handover": {
+    "fixture": "Android 15 API 35 x86_64 AOSP AE3A.240806.019, emulator 37.3.10.0, virtual Wi-Fi and cellular",
+    "stage_two_apk_sha256": "5e746657aa3e9b1d0f889f170e7707aabf89467ebe404d586b4f0faf45181215",
+    "baseline_direct_control": "No cellular default network without the virtual modem; direct control and unchanged APK recovered after repairing the emulator fixture",
+    "verified_echo_bytes": 8192,
+    "trials": [
+      {
+        "direction": "wifi-to-cellular",
+        "screen_locked": false,
+        "pinned_path_seconds": 0.84,
+        "fresh_tcp_seconds": 0.93,
+        "original_socket_verified_echoes": 96,
+        "original_socket_completed": true
+      },
+      {
+        "direction": "cellular-to-wifi",
+        "screen_locked": false,
+        "pinned_path_seconds": 5.14,
+        "fresh_tcp_seconds": 5.25,
+        "original_socket_verified_echoes": 15,
+        "original_socket_completed": false
+      },
+      {
+        "direction": "wifi-to-cellular",
+        "screen_locked": true,
+        "pinned_path_seconds": 0.89,
+        "fresh_tcp_seconds": 1.06,
+        "fresh_tcp_sampled_after_wake": true,
+        "original_socket_verified_echoes": 96,
+        "original_socket_completed": true
+      }
+    ],
+    "both_radios_down_vpn_defaults_retained": true,
+    "fresh_tcp_after_wifi_restore_seconds": 5.48,
+    "detector_target": "reachable direct IPv4 TCP decoy using an independent regular Android UID",
+    "decoy_reached_before_vpn": true,
+    "decoy_reached_during_protection": false,
+    "always_on_recovered_after_reboot": true,
+    "new_consent_required_after_revocation": true,
+    "metered_override_recreated_android_network_without_vpn": true,
+    "new_dual_stack_tcp_udp_verified_after_metering": true
+  },
+  "economy": {
+    "fixture": "independent IPv4 packet observation in a Linux socket fixture with simulated transport costs",
+    "observer_binary_sha256": "7d212ababeb1953a3b778287e5de2fdc645329552b0a04db038f004910809842",
+    "refused_tcp_attempts_per_phase": 4,
+    "tcp_ip_bytes_both_directions": {
+      "stage_two_baseline": 10560,
+      "cellular": 2328,
+      "metered_wifi": 2432
+    },
+    "outbound_tcp_ip_bytes_per_metered_phase": 608,
+    "outbound_tcp_payload_bytes_per_metered_phase": 0,
+    "inbound_quic_initial_bytes_per_metered_phase": 2456,
+    "quic_response_bytes_per_metered_phase": 0,
+    "own_application_bytes": {"cellular": 266240, "metered_wifi": 263168},
+    "foreign_relayed_records_per_metered_phase": 0,
+    "foreign_relayed_records_per_unmetered_control": 510
+  },
+  "ipv6_pmtu": {
+    "outer_transports": ["TLS/TCP/IPv6", "QUIC/UDP/IPv6"],
+    "inner_mtu_bytes": 1280,
+    "outer_mtu_bytes": 1280,
+    "kernel_packet_too_big_reached_application_with_mtu_bytes": 1280,
+    "verified_udp_payload_bytes": 1232,
+    "verified_tcp_bytes_per_direction": 1048576
+  },
+  "automated_checks": {
+    "rust_tests_passed": 68,
+    "independent_frozen_vectors_matched": true,
+    "legacy_combined_tests_passed": 4,
+    "legacy_combined_seconds": 259.62,
+    "focused_mesh_tests_passed": 8,
+    "typescript_core_typecheck_passed": true
+  },
+  "mixed_linux_workload": {
+    "status_at_sample": "running",
+    "binary_sha256": "c882f116935a99df98709681b3133fbc4377508c4e29dd91597c1111479d5c5c",
+    "controller_started_at_utc": "2026-12-01T19:49:58.960483Z",
+    "workload_started_at_utc": "2026-12-01T19:50:06.006616Z",
+    "last_sample_at_utc": "2026-12-01T20:06:05.380656Z",
+    "elapsed_seconds": 959,
+    "planned_seconds": 86400,
+    "peak_rss_kib": 11684,
+    "observed_epoch_steps": 0,
+    "outer_loss_periods": 5,
+    "transit_policy_cycles": 1,
+    "completion_receipt_present": false
+  },
+  "outside_tested_environment": [
+    "physical Android, carrier transitions and arm64 runtime",
+    "independently operated real networks and NAT",
+    "native Windows and Apple acceptance"
+  ]
+}

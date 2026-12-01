@@ -1,0 +1,27 @@
+[Unit]
+Description=Keystone pinned internet-exit worker (system IP scope)
+Requires=keystone-system-guard.service
+After=keystone-system-guard.service
+
+[Service]
+Type=simple
+User=keystone-tunnel
+Group=keystone-tunnel
+UMask=0077
+StateDirectory=keystone-tunnel
+StateDirectoryMode=0700
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=128M
+TasksMax=32
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ExecStart=/usr/local/lib/keystone/system_client.py worker
+StandardOutput=truncate:/run/keystone-system/control.json
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

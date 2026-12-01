@@ -1,0 +1,11 @@
+[package]
+name = "keystone-router"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+keystone-policy = { path = "../keystone-policy" }
+keystone-proto = { path = "../keystone-proto" }
+serde.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Deterministic epoch-zero HKDF fixture generated from public test inputs"
+condition = "AND"
+regexTarget = "line"
+paths = ['(^|[/\\])net[/\\]conformance[/\\]v1\.json$']
+regexes = ['^\s*"hkdf_epoch_0_rekey_hex": "9779dbf28dc8f290d2daccd198d0a0b2e94ab15a7d379236f870d9b99abbee7d",\s*$']

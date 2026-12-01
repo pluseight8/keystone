@@ -1,0 +1,174 @@
+import Darwin
+import Foundation
+import NetworkExtension
+
+// The containing app and extension import keystone_net.h through a bridging header.
+// Both use the same explicitly provisioned Keychain access group.
+private enum TunnelError: Error { case profile, peerUnavailable, cancelled, packetFlow }
+
+private struct PeerProfile {
+    let local: String
+    let remote: String
+    let underlay: String
+    let configJSON: Data
+
+    init(_ configuration: NEVPNProtocol) throws {
+        guard let proto = configuration as? NETunnelProviderProtocol,
+              !proto.includeAllNetworks,
+              let settings = proto.providerConfiguration,
+              let peer = settings["peer_id"] as? String,
+              let tcp = settings["peer_tcp"] as? String,
+              let local = settings["local_ip"] as? String,
+              let remote = settings["remote_ip"] as? String else { throw TunnelError.profile }
+        self.local = local
+        self.remote = remote
+        self.underlay = String(tcp.prefix { $0 != ":" })
+        self.configJSON = try JSONSerialization.data(withJSONObject: [
+            "peer_id": peer, "peer_tcp": tcp, "local_ip": local, "remote_ip": remote
+        ])
+    }
+
+    func networkSettings() -> NEPacketTunnelNetworkSettings {
+        let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: underlay)
+        settings.mtu = 1280
+        let ipv4 = NEIPv4Settings(addresses: [local], subnetMasks: ["255.255.255.255"])
+        ipv4.includedRoutes = [NEIPv4Route(destinationAddress: remote, subnetMask: "255.255.255.255")]
+        settings.ipv4Settings = ipv4
+        return settings
+    }
+}
+
+// One blocking native reader and at most one outstanding outbound packet batch.
+// Lifecycle and packetFlow calls use the provider's serial queue. I/O completion
+// releases its group references before the native handle can be freed.
+private final class PacketChannel {
+    let handle: OpaquePointer
+    let readers = DispatchQueue(label: "org.keystone.net.receive")
+    let writers = DispatchQueue(label: "org.keystone.net.send")
+    let io = DispatchGroup()
+
+    init(profile: PeerProfile) throws {
+        let result = try KeystoneDeviceIdentity.withSeed { seed, length in
+            profile.configJSON.withUnsafeBytes { bytes in
+                ks_ip_connect(seed, length, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+            }
+        }
+        guard let handle = result else { throw TunnelError.peerUnavailable }
+        self.handle = handle
+    }
+
+    func stop(on queue: DispatchQueue, completion: @escaping () -> Void) {
+        ks_ip_interrupt(handle)
+        io.notify(queue: queue) { [self] in
+            ks_node_stop(handle)
+            completion()
+        }
+    }
+}
+
+final class KeystonePacketTunnelProvider: NEPacketTunnelProvider {
+    private let state = DispatchQueue(label: "org.keystone.net.lifecycle")
+    private var active: PacketChannel?
+    private var startCompletion: ((Error?) -> Void)?
+
+    override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
+        state.async {
+            guard self.active == nil, self.startCompletion == nil else {
+                completionHandler(TunnelError.profile)
+                return
+            }
+            do {
+                let profile = try PeerProfile(self.protocolConfiguration)
+                let channel = try PacketChannel(profile: profile)
+                self.active = channel
+                self.startCompletion = completionHandler
+                self.setTunnelNetworkSettings(profile.networkSettings()) { error in
+                    self.state.async {
+                        guard self.active === channel, let complete = self.startCompletion else { return }
+                        self.startCompletion = nil
+                        if let error = error {
+                            self.active = nil
+                            channel.stop(on: self.state) { complete(error) }
+                            return
+                        }
+                        self.receive(channel)
+                        self.readBatch(channel)
+                        complete(nil)
+                    }
+                }
+            } catch {
+                completionHandler(error)
+            }
+        }
+    }
+
+    private func receive(_ channel: PacketChannel) {
+        channel.io.enter()
+        channel.readers.async {
+            defer { channel.io.leave() }
+            var buffer = [UInt8](repeating: 0, count: 1280)
+            while true {
+                let size = buffer.withUnsafeMutableBufferPointer {
+                    ks_ip_read(channel.handle, $0.baseAddress, $0.count)
+                }
+                if size <= 0 {
+                    self.state.async {
+                        if self.active === channel { self.cancelTunnelWithError(TunnelError.packetFlow) }
+                    }
+                    return
+                }
+                let packet = Data(buffer.prefix(Int(size)))
+                // Synchronous handoff avoids an unbounded queue of replies.
+                let delivered = self.state.sync {
+                    guard self.active === channel else { return false }
+                    return self.packetFlow.writePackets([packet], withProtocols: [NSNumber(value: AF_INET)])
+                }
+                if !delivered {
+                    self.state.async {
+                        if self.active === channel { self.cancelTunnelWithError(TunnelError.packetFlow) }
+                    }
+                    return
+                }
+            }
+        }
+    }
+
+    private func readBatch(_ channel: PacketChannel) {
+        packetFlow.readPackets { [weak self, weak channel] packets, families in
+            guard let self = self, let channel = channel else { return }
+            self.state.async {
+                guard self.active === channel else { return }
+                // packetFlow can return a large batch. Admit bounded packets before dispatch.
+                let admitted = zip(packets, families).prefix(32).compactMap { item -> Data? in
+                    let (data, family) = item
+                    return family.int32Value == AF_INET && !data.isEmpty && data.count <= 1280 ? data : nil
+                }
+                channel.io.enter()
+                channel.writers.async {
+                    defer { channel.io.leave() }
+                    for packet in admitted {
+                        let result = packet.withUnsafeBytes {
+                            ks_ip_send(channel.handle, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+                        }
+                        if result == -3 { return }
+                    }
+                    self.state.async {
+                        if self.active === channel { self.readBatch(channel) }
+                    }
+                }
+            }
+        }
+    }
+
+    override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
+        state.async {
+            let starting = self.startCompletion
+            self.startCompletion = nil
+            let channel = self.active
+            self.active = nil
+            starting?(TunnelError.cancelled)
+            guard let channel = channel else { completionHandler(); return }
+            channel.stop(on: self.state, completion: completionHandler)
+        }
+    }
+}

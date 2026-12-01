@@ -9,6 +9,12 @@ documentation, assets, and other materials in this repository that identify this
 License as applying to them (collectively, the **“Software”**). The copyright
 holder(s) of the Software are the **“Licensor.”**
 
+## Keystone Network Protocol carve-out
+
+Keystone-owned material in `net/`, `docs/network-protocol/` and the protocol workflow has the grants described in the [KNP licensing record](docs/network-protocol/licensing.md). Those local grants apply to their stated scope and take priority over the general terms below. Third-party notices and terms continue to apply.
+
+For Keystone content hosted in the public GitHub repository, the [GitHub Terms of Service](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service#d-user-generated-content) govern viewing and creating forks through GitHub's built-in functionality. Other use is governed by the license applicable to the material.
+
 ## 1. Limited permission
 
 Subject to every condition in this License, the Licensor grants you a limited,

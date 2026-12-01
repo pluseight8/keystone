@@ -1,0 +1,276 @@
+"""Private dual-stack application services for the full-exit test."""
+
+import argparse
+import asyncio
+import base64
+import contextlib
+import hashlib
+import http.server
+import json
+import socket
+import ssl
+import struct
+import threading
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from netns_lab import read_exact, run
+
+SERVICE4, SERVICE6 = "11.77.0.10", "2001:4860:fe::10"
+NAT4, NAT6 = "198.18.12.1", "2001:db8:12::1"
+NAME4, NAME6 = "v4.knp.test", "v6.knp.test"
+ECHO_PORT = 15000
+BULK = bytes(range(256)) * 8192
+BULK_SHA256 = hashlib.sha256(BULK).hexdigest()
+HTML = b"<!doctype html><title>KNP HTTPS</title><p>Verified HTTPS through KNP exit</p>"
+
+
+def certificate(directory):
+    ca, signing, key, csr, cert, ext = (
+        directory / file
+        for file in (
+            "ca.pem",
+            "ca-key.pem",
+            "server-key.pem",
+            "server.csr",
+            "server.pem",
+            "server.ext",
+        )
+    )
+
+    def openssl(*args):
+        return run("openssl", *args, capture_output=True)
+
+    openssl(
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-days",
+        "2",
+        "-subj",
+        "/CN=Keystone isolated test CA",
+        "-keyout",
+        signing,
+        "-out",
+        ca,
+    )
+    openssl(
+        "req",
+        "-new",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-subj",
+        f"/CN={NAME4}",
+        "-keyout",
+        key,
+        "-out",
+        csr,
+    )
+    ext.write_text(
+        f"subjectAltName=DNS:{NAME4},DNS:{NAME6},IP:{SERVICE4},IP:{SERVICE6}\nextendedKeyUsage=serverAuth\n"
+    )
+    openssl(
+        "x509",
+        "-req",
+        "-in",
+        csr,
+        "-CA",
+        ca,
+        "-CAkey",
+        signing,
+        "-CAcreateserial",
+        "-days",
+        "2",
+        "-extfile",
+        ext,
+        "-out",
+        cert,
+    )
+    return ca
+
+
+def sanity(peer):
+    assert peer[0] in {NAT4, NAT6, "::ffff:" + NAT4}, f"unexpected source: {peer[0]}"
+
+
+def observed(kind, peer):
+    sanity(peer)
+    print(json.dumps({"service": kind, "source": peer[0]}), flush=True)
+
+
+def dns_answer(query):
+    if len(query) < 17 or query[4:6] != b"\x00\x01":
+        raise ValueError("fixture requires a single DNS question")
+    labels, cursor = [], 12
+    while query[cursor]:
+        end = cursor + 1 + query[cursor]
+        labels.append(query[cursor + 1 : end].decode("ascii").lower())
+        cursor = end
+    rr_type = int.from_bytes(query[cursor + 1 : cursor + 3], "big")
+    question = query[12 : cursor + 5]
+    host = ".".join(labels)
+    result = {
+        (NAME4, 1): socket.inet_pton(socket.AF_INET, SERVICE4),
+        (NAME6, 28): socket.inet_pton(socket.AF_INET6, SERVICE6),
+    }.get((host, rr_type))
+    answer = b""
+    if result:
+        answer = b"\xc0\x0c" + struct.pack("!HHIH", rr_type, 1, 0, len(result)) + result
+    flags = 0x8180 if host in {NAME4, NAME6} else 0x8183
+    return (
+        query[:2]
+        + struct.pack("!HHHHH", flags, 1, bool(answer), 0, 0)
+        + question
+        + answer
+    )
+
+
+class Https(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def send_body(self, body, content_type):
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def doh(self, data):
+        observed("doh", self.client_address)
+        self.send_body(dns_answer(data), "application/dns-message")
+
+    def do_GET(self):
+        target = urlsplit(self.path)
+        if target.path == "/dns-query":
+            param = parse_qs(target.query)["dns"][0]
+            self.doh(base64.urlsafe_b64decode(param + "=" * (-len(param) % 4)))
+        elif target.path == "/bulk":
+            observed("https-bulk", self.client_address)
+            self.send_body(BULK, "application/octet-stream")
+        else:
+            observed("https", self.client_address)
+            self.send_body(HTML, "text/html")
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        if self.path != "/dns-query" or not 1 <= length <= 4096:
+            self.send_error(400)
+            return
+        self.doh(self.rfile.read(length))
+
+
+class V6Https(http.server.ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+
+def tcp_connection(conn, address):
+    observed("tcp", address)
+    with conn:
+        conn.settimeout(240)
+        while True:
+            try:
+                size = struct.unpack("!I", read_exact(conn, 4))[0]
+                if not 0 < size <= 65536:
+                    return
+                conn.sendall(read_exact(conn, size))
+            except (OSError, EOFError):
+                return
+
+
+def tcp_server(sock):
+    while True:
+        conn, address = sock.accept()
+        threading.Thread(
+            target=tcp_connection, args=(conn, address), daemon=True
+        ).start()
+
+
+def udp_server(sock, is_dns):
+    while True:
+        data, address = sock.recvfrom(2048)
+        try:
+            observed("dns" if is_dns else "udp", address)
+            sock.sendto(dns_answer(data) if is_dns else data, address)
+        except (ValueError, IndexError, UnicodeError):
+            continue
+
+
+async def serve_http3(directory):
+    from aioquic.asyncio import QuicConnectionProtocol, serve
+    from aioquic.h3.connection import H3_ALPN, H3Connection
+    from aioquic.h3.events import HeadersReceived
+    from aioquic.quic.configuration import QuicConfiguration
+
+    class Http3(QuicConnectionProtocol):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.h3 = H3Connection(self._quic)
+
+        def datagram_received(self, data, addr):
+            self.source = addr
+            super().datagram_received(data, addr)
+
+        def quic_event_received(self, event):
+            for http_event in self.h3.handle_event(event):
+                if isinstance(http_event, HeadersReceived):
+                    observed("http3", self.source)
+                    stream = http_event.stream_id
+                    self.h3.send_headers(
+                        stream, [(b":status", b"200"), (b"content-type", b"text/html")]
+                    )
+                    self.h3.send_data(stream, HTML, end_stream=True)
+
+    cfg = QuicConfiguration(
+        is_client=False, alpn_protocols=H3_ALPN, max_datagram_size=1200
+    )
+    cfg.load_cert_chain(directory / "server.pem", directory / "server-key.pem")
+    for addr in [SERVICE4, SERVICE6]:
+        await serve(addr, 443, configuration=cfg, create_protocol=Http3)
+    print("H3 READY", flush=True)
+    await asyncio.Future()
+
+
+def serve(directory, http3):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(directory / "server.pem", directory / "server-key.pem")
+    with contextlib.ExitStack() as stack:
+        for host, family in [(SERVICE4, socket.AF_INET), (SERVICE6, socket.AF_INET6)]:
+            server_cls = (
+                http.server.ThreadingHTTPServer if family == socket.AF_INET else V6Https
+            )
+            https = stack.enter_context(server_cls((host, 443), Https))
+            https.socket = ctx.wrap_socket(https.socket, server_side=True)
+            threading.Thread(target=https.serve_forever, daemon=True).start()
+            for port, kind in [
+                (53, socket.SOCK_DGRAM),
+                (ECHO_PORT, socket.SOCK_DGRAM),
+                (ECHO_PORT, socket.SOCK_STREAM),
+            ]:
+                sock = stack.enter_context(socket.socket(family, kind))
+                sock.bind((host, port))
+                if kind == socket.SOCK_STREAM:
+                    sock.listen(16)
+                    threading.Thread(
+                        target=tcp_server, args=(sock,), daemon=True
+                    ).start()
+                else:
+                    threading.Thread(
+                        target=udp_server, args=(sock, port == 53), daemon=True
+                    ).start()
+        print("SERVICE READY", flush=True)
+        if http3:
+            asyncio.run(serve_http3(directory))
+        else:
+            threading.Event().wait()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--http3", action="store_true")
+    args = parser.parse_args()
+    serve(args.directory, args.http3)

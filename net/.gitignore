@@ -1,0 +1,8 @@
+/target/
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/
+__pycache__/
+/platforms/apple/generated/
+/platforms/apple/KeystonePeer.xcodeproj/
+/platforms/android/native/target/

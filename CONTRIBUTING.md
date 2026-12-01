@@ -1,12 +1,12 @@
 # Contributing to Keystone
 
-Thank you for helping build a user-owned AI network. Keystone is proprietary source-available software, not FOSS or Open Source. The community may propose ideas and code, while the maintainers retain product direction and decide which contributions enter Keystone.
+Keystone is a user-owned AI network with a separately licensed network protocol. The product uses the Keystone Source-Available License. KNP code, specification and interoperability data use the grants described below.
 
 This guide explains how to make changes that are reviewable, testable, and consistent with Keystone's security model.
 
 ## 📌 Contents
 
-- [Source-available model and contributor assignment](#-source-available-model-and-contributor-assignment)
+- [License scope and contributor assignment](#-license-scope-and-contributor-assignment)
 - [Ground rules](#-ground-rules)
 - [Choose an area](#-choose-an-area)
 - [Set up the workspace](#-set-up-the-workspace)
@@ -17,9 +17,11 @@ This guide explains how to make changes that are reviewable, testable, and consi
 - [Security-sensitive changes](#-security-sensitive-changes)
 - [Open a pull request](#-open-a-pull-request)
 
-## 🔏 Source-available model and contributor assignment
+## 🔏 License scope and contributor assignment
 
-The repository is publicly readable for transparency and security audit. The [Keystone Source-Available License](LICENSE.md) allows unmodified, non-commercial local use but does **not** allow unauthorized copying, fork-clones, modifications, commercial use, or redistribution. Normal GitHub fork workflows may therefore require prior written permission; if you do not have it, propose an idea in the issue tracker and ask a maintainer for an authorized contribution workflow.
+The repository is publicly readable for transparency and security audit. The [Keystone Source-Available License](LICENSE.md) governs Keystone material outside the separately licensed protocol scope. It allows unmodified, non-commercial local use and reserves copying, modifications, commercial use and redistribution unless authorized. A contribution workflow for that code may require written permission from a maintainer.
+
+The Keystone Network Protocol code, reference clients, documentation and fixtures use the separate grants listed in the [KNP licensing record](docs/network-protocol/licensing.md). A checkout containing both scopes carries both sets of terms. The contributor agreement below governs submissions.
 
 ### Contributor Assignment Agreement
 
@@ -118,6 +120,18 @@ theme(aurora): add a high-contrast dark preset
 
 Avoid bundling generated native projects, build output, credentials, logs, or unrelated dependency upgrades into the same commit.
 
+### Publish a verified increment
+
+Use the [GitHub repository](https://github.com/pluseight8/keystone) as the current shared source. Commit each verified increment with its code, affected documentation and reproducible checks. Before every push, inspect the exact outgoing commits for secrets, personal data, private configuration, raw captures and build output. Check ownership, license scope and applicable third-party notices. Review the [distribution assessment](docs/network-protocol/censorship-and-legal.md#publication-of-the-stage-three-materials) before publishing protocol materials.
+
+After fetching `origin`, scan the outgoing range with Gitleaks and review its findings. Use the actual destination branch in place of `origin/main` when publishing elsewhere.
+
+```sh
+gitleaks git --config net/gitleaks.toml --log-opts='origin/main..HEAD' --redact .
+```
+
+Publish test topology, commands, aggregate results and limitations. Fetch the destination branch before pushing and preserve its history. Record the full commit SHA, GitHub link and check status in the handover.
+
 ### Dependency changes
 
 - Add dependencies to the narrowest workspace package with `pnpm --filter <package> add <dependency>`.
@@ -190,7 +204,7 @@ Use `TestLoopbackTransport` from `packages/core/src/testing.ts` only in tests. A
 
 ### 2. Add a real direct-transport integration test
 
-The repository exposes a transport library rather than a standalone node CLI, so a real local P2P test belongs in an opt-in integration fixture under `packages/core/src`.
+The TypeScript application transport has opt-in local P2P integration fixtures under `packages/core/src`. The separate [KNP verification guide](docs/network-protocol/verification-stage-three.md) covers the standalone Rust CLI and its adapters.
 
 Create **two independent nodes** with unique random 32-byte test identities. Do not reuse production identities or hard-code private keys.
 
@@ -446,7 +460,7 @@ Reviewers may ask for a smaller change, threat-model clarification, cross-platfo
 
 ## 📄 License
 
-Keystone is distributed under the proprietary [Keystone Source-Available License](LICENSE.md), not an Open Source license. Submitting a Contribution constitutes assent to the Contributor Assignment Agreement above; it is not merely a contribution under the repository license. Only submit material you have the authority to assign, and disclose all third-party licenses and notices.
+The product is distributed under the [Keystone Source-Available License](LICENSE.md). The KNP materials have the [separate open grants](docs/network-protocol/licensing.md) described above. Submitting a Contribution constitutes assent to the Contributor Assignment Agreement above; it is not merely a contribution under the repository license. Only submit material you have the authority to assign, and disclose all third-party licenses and notices.
 
 ---
 

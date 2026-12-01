@@ -1,0 +1,648 @@
+#!/usr/bin/env python3
+"""Exercise the Android full-route client with a pinned gateway and no host Internet."""
+
+import argparse
+import contextlib
+import ipaddress
+import json
+import os
+import re
+import selectors
+import socket
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "platforms/linux"))
+from internet_fixture import NAT4, NAT6, SERVICE4, SERVICE6, certificate
+from ip_gateway import configure_gateway, worker_command
+from netns_lab import inside, make_namespace, run
+
+APP = "org.keystone.net"
+PROBE = APP + ".probe"
+LOCAL4, LOCAL6 = "10.77.0.2", "fd42:77::2"
+
+
+class ExitFixture:
+    def __init__(self, binary, node_id, work, evidence):
+        self.binary, self.node_id, self.work, self.evidence = (
+            binary,
+            node_id,
+            work,
+            evidence,
+        )
+        self.stack = contextlib.ExitStack()
+
+    def __enter__(self):
+        try:
+            self.prepare()
+            return self
+        except BaseException:
+            self.stack.close()
+            raise
+
+    def __exit__(self, *exc):
+        self.stack.__exit__(*exc)
+
+    def prepare(self):
+        self.gw, svc = make_namespace(), make_namespace()
+        self.stack.callback(os.close, self.gw)
+        self.stack.callback(os.close, svc)
+        self.ca = certificate(self.work)
+        with inside(self.gw):
+            run("ip", "link", "add", "egress", "type", "veth", "peer", "name", "site")
+            run("ip", "link", "set", "site", "netns", f"/proc/{os.getpid()}/fd/{svc}")
+            run("ip", "link", "set", "egress", "up")
+            run("ip", "addr", "add", NAT4 + "/30", "dev", "egress")
+            run("ip", "-6", "addr", "add", NAT6 + "/64", "dev", "egress", "nodad")
+            run("ip", "route", "add", SERVICE4 + "/32", "via", "198.18.12.2")
+            run("ip", "-6", "route", "add", SERVICE6 + "/128", "via", "2001:db8:12::2")
+            assigned = [ipaddress.ip_address(a) for a in (LOCAL4, LOCAL6)]
+            self.tun = configure_gateway(assigned, "egress", 32)
+            self.stack.callback(os.close, self.tun)
+        with inside(svc):
+            run("ip", "link", "set", "site", "up")
+            run("ip", "addr", "add", "198.18.12.2/30", "dev", "site")
+            run("ip", "-6", "addr", "add", "2001:db8:12::2/64", "dev", "site", "nodad")
+            run("ip", "addr", "add", SERVICE4 + "/32", "dev", "lo")
+            run("ip", "-6", "addr", "add", SERVICE6 + "/128", "dev", "lo", "nodad")
+            output = self.stack.enter_context(
+                self.evidence.open("w+", encoding="utf-8")
+            )
+            site = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-u",
+                    str(ROOT / "platforms/linux/internet_fixture.py"),
+                    self.work,
+                ],
+                stdout=output,
+                stderr=output,
+            )
+            self.stack.callback(self.stop, site)
+        self.wait(
+            lambda: self.evidence.stat().st_size != 0 or site.poll() is not None, 12
+        )
+        if "SERVICE READY" not in self.evidence.read_text():
+            raise RuntimeError(
+                f"private HTTPS/DNS/echo fixture unavailable: {site.poll()}, {self.evidence.read_text()}"
+            )
+        self.policy = self.work / "policy.json"
+        self.policy.write_text(
+            json.dumps(
+                {
+                    "allow_tcp": True,
+                    "allow_udp": True,
+                    "allow_dns": True,
+                    "allow_ipv4": True,
+                    "allow_ipv6": True,
+                    "allow_nat64": False,
+                    "allowed_ports": [53, 443, 15000],
+                    "denied_ports": [],
+                    "max_concurrent_flows": 32,
+                    "max_bandwidth_bps": 80000000,
+                    "region_hint": "private emulator fixture",
+                }
+            )
+        )
+        self.node = None
+        self.gateway_port = 0
+        self.start_gateway()
+        fixture = self
+
+        class Underlay(socketserver.BaseRequestHandler):
+            def handle(self):
+                with inside(fixture.gw):
+                    target = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                with target, selectors.DefaultSelector() as sel:
+                    try:
+                        target.connect(("127.0.0.1", fixture.gateway_port))
+                        sel.register(self.request, selectors.EVENT_READ, target)
+                        sel.register(target, selectors.EVENT_READ, self.request)
+                        while events := sel.select(50):
+                            for key, _ in events:
+                                data = key.fileobj.recv(16384)
+                                if not data:
+                                    return
+                                key.data.sendall(data)
+                    except OSError:
+                        pass
+
+        self.direct_bytes = []
+        self.direct_connections = []
+
+        class Decoy(socketserver.BaseRequestHandler):
+            def handle(self):
+                fixture.direct_connections.append(self.client_address)
+                self.request.settimeout(16)
+                try:
+                    data = self.request.recv(1)
+                    if data:
+                        fixture.direct_bytes.append(data)
+                        self.request.sendall(data)
+                except OSError:
+                    pass
+
+        def start_listener(handler):
+            server = self.stack.enter_context(
+                socketserver.ThreadingTCPServer(("127.0.0.1", 0), handler)
+            )
+            server.daemon_threads = True
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.stack.callback(server.shutdown)
+            return server.server_address[1]
+
+        self.protected_port = start_listener(Underlay)
+        self.direct_port = start_listener(Decoy)
+
+    def start_gateway(self):
+        with inside(self.gw):
+            args = worker_command(
+                self.binary,
+                "ip-gateway",
+                "--state-dir",
+                self.work / "exit",
+                "--client-id",
+                self.node_id,
+                "--assigned",
+                LOCAL4,
+                "--assigned",
+                LOCAL6,
+                "--bind-tls-tcp",
+                f"127.0.0.1:{self.gateway_port}",
+                "--bind-quic",
+                "127.0.0.1:0",
+                "--confirm-unmetered",
+                "--underlay-interface",
+                "egress",
+                "--exit-policy",
+                self.policy,
+            )
+            self.node = subprocess.Popen(
+                args, stdin=self.tun, stdout=subprocess.PIPE, text=True
+            )
+        self.stack.callback(self.stop, self.node)
+        with selectors.DefaultSelector() as sel:
+            sel.register(self.node.stdout, selectors.EVENT_READ)
+            if not sel.select(8):
+                raise TimeoutError("Rust exit not ready")
+        cfg = json.loads(self.node.stdout.readline())
+        self.gateway_port = int(cfg["tls_tcp_addr"].rsplit(":", 1)[-1])
+        self.pin = cfg["node_id"]
+
+    @staticmethod
+    def stop(process):
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+    @staticmethod
+    def wait(func, seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if value := func():
+                return value
+            time.sleep(0.15)
+        raise TimeoutError("fixture condition was not reached")
+
+
+class Emulator:
+    def __init__(self, adb):
+        self.adb = adb
+
+    def run(self, *args, timeout=16):
+        return subprocess.check_output(
+            self.adb + list(args), timeout=timeout, text=True
+        )
+
+    def shell(self, *args):
+        return self.run("shell", *args)
+
+    def start_app(self):
+        self.shell("wm", "dismiss-keyguard")
+        return self.shell("am", "start", "-W", "-n", APP + "/.MainActivity")
+
+    def nodes(self):
+        path = "/data/local/tmp/keystone-internet-ui.xml"
+        self.shell("uiautomator", "dump", path)
+        return list(ET.fromstring(self.shell("cat", path)).iter("node"))
+
+    def tap(self, node):
+        x1, y1, x2, y2 = map(
+            int,
+            re.findall(
+                r"\d+", node["bounds"] if isinstance(node, dict) else node.get("bounds")
+            ),
+        )
+        self.shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+
+    def click(self, label, scroll=False):
+        for _ in range(3 if scroll else 1):
+            found = next(
+                (
+                    node
+                    for node in self.nodes()
+                    if node.get("text", "").casefold() == label.casefold()
+                ),
+                None,
+            )
+            if found is not None:
+                self.tap(found)
+                return
+            if scroll:
+                self.swipe()
+        raise LookupError(f"button {label} not visible")
+
+    def swipe(self):
+        self.shell("input", "swipe", "702", "1160", "702", "350", "450")
+
+    def enter(self, label, value):
+        for _ in range(3):
+            tree = self.nodes()
+            field = next(
+                (
+                    node
+                    for node in tree
+                    if node.get("text") == label
+                    and node.get("class") == "android.widget.EditText"
+                ),
+                None,
+            )
+            if field is not None:
+                self.tap(field)
+                self.shell("input", "text", value)
+                self.shell("input", "keyevent", "4")
+                time.sleep(0.65)
+                return
+            self.swipe()
+        raise LookupError(f"input {label} not visible")
+
+    def probe_start(self, action, port=0, reset=True):
+        record = uuid.uuid4().hex[:12]
+        if reset:
+            self.shell("am", "force-stop", PROBE)
+        self.shell(
+            "am",
+            "start",
+            "-W",
+            # A second Activity is required while the original probe socket is
+            # alive; the default single task would reuse the first Activity.
+            *(("-f", "0x18000000") if not reset else ()),
+            "-n",
+            PROBE + "/.VpnProbe",
+            "--es",
+            "action",
+            action,
+            "--es",
+            "record",
+            record,
+            "--es",
+            "destination",
+            "10.0.2.2",
+            "--ei",
+            "port",
+            str(port),
+        )
+        return record
+
+    def probe_rows(self, record):
+        return [
+            line.partition(record + " ")[2]
+            for line in self.run("logcat", "-d", "-s", "KeystoneProbe:I").splitlines()
+            if record in line
+        ]
+
+    def probe_result(self, record, expected, timeout=35):
+        def read():
+            rows = self.probe_rows(record)
+            if any(line.startswith((expected, "FAIL")) for line in rows):
+                return rows
+            return None
+
+        rows = ExitFixture.wait(read, timeout)
+        print("\n".join(rows), flush=True)
+        if not any(row.startswith(expected) for row in rows):
+            raise RuntimeError(f"probe missing {expected!r}")
+        return rows
+
+    def probe(self, action, expected, port=0, timeout=35):
+        return self.probe_result(self.probe_start(action, port), expected, timeout)
+
+    def tunnel(self, present, seconds=25):
+        def routes():
+            v4 = self.shell("ip", "route", "show", "table", "all")
+            v6 = self.shell("ip", "-6", "route", "show", "table", "all")
+            return ("default dev tun" in v4) == present and (
+                "default dev tun" in v6
+            ) == present
+
+        ExitFixture.wait(routes, seconds)
+
+    def settings(self):
+        self.shell(
+            "am",
+            "start",
+            "-W",
+            "-f",
+            "0x10008000",
+            "-a",
+            "android.settings.VPN_SETTINGS",
+        )
+        tree = self.nodes()
+        if any(n.get("text") == "Always-on VPN" for n in tree) and any(
+            n.get("content-desc") == "Keystone" for n in tree
+        ):
+            return
+        gears = [
+            n
+            for n in tree
+            if n.get("resource-id", "").rsplit("/", 1)[-1] == "settings_button"
+            or n.get("content-desc", "").casefold() == "settings"
+        ]
+        if len(gears) != 1:
+            raise RuntimeError(
+                "expected a single VPN app settings button in the disposable emulator"
+            )
+        self.tap(gears[0])
+
+    def confirm_settings(self):
+        labels = {"ok", "turn on", "allow"}
+        for n in self.nodes():
+            if (
+                n.get("text", "").casefold() in labels
+                and n.get("class") == "android.widget.Button"
+            ):
+                self.tap(n)
+                return
+
+    def lockdown(self, enable):
+        self.settings()
+        self.click("Always-on VPN")
+        self.confirm_settings()
+        if enable:
+            self.click("Block connections without VPN")
+            self.confirm_settings()
+        expected_app = APP if enable else "null"
+        expected_lock = "1" if enable else "0"
+        ExitFixture.wait(
+            lambda: (
+                self.shell("settings", "get", "secure", "always_on_vpn_app").strip()
+                == expected_app
+                and self.shell(
+                    "settings", "get", "secure", "always_on_vpn_lockdown"
+                ).strip()
+                == expected_lock
+            ),
+            12,
+        )
+
+    def reboot(self):
+        self.run("reboot")
+        self.run("wait-for-device", timeout=70)
+        ExitFixture.wait(
+            lambda: self.shell("getprop", "sys.boot_completed").strip() == "1", 80
+        )
+        self.shell("wm", "dismiss-keyguard")
+
+    def ready(self, stable_checks=1):
+        stable = 0
+
+        def read_only_echo():
+            nonlocal stable
+            try:
+                self.probe("ready", "PASS exit ready", timeout=5)
+                stable += 1
+            except (RuntimeError, TimeoutError):
+                stable = 0
+            if stable >= stable_checks:
+                return True
+            time.sleep(2)
+            return False
+
+        ExitFixture.wait(read_only_echo, 40)
+
+    def verify_lockdown(self, fixture):
+        self.lockdown(True)
+        self.tunnel(True)
+        self.ready()
+        self.probe("socket", "FAIL", fixture.direct_port)
+        self.shell("am", "force-stop", APP)
+        self.probe("socket", "FAIL", fixture.direct_port)
+        assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
+            "lockdown leaked when the VPN app was forcibly stopped"
+        )
+        self.start_app()
+        try:
+            self.tunnel(True, seconds=4)
+        except TimeoutError:
+            self.click("Connect", scroll=True)
+            self.click("Use internet exit")
+            self.tunnel(True)
+        self.ready()
+        self.probe("suite", "PASS suite", timeout=60)
+        self.reboot()
+        self.tunnel(True)
+        # Android can move the VPN to another physical network while its boot
+        # connectivity detection settles. These are read-only readiness echoes.
+        self.ready(stable_checks=3)
+        self.probe("suite", "PASS suite", timeout=60)
+        self.probe("socket", "FAIL", fixture.direct_port)
+        assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
+            "reboot with lockdown leaked to the ordinary network"
+        )
+        print(
+            "Android Always-on restored the same gateway after reboot; lockdown blocked the underlay decoy through force-stop and reboot",
+            flush=True,
+        )
+        self.lockdown(False)
+
+    def verify_revoke(self, direct_port):
+        self.start_app()
+        self.click("Connect", scroll=True)
+        self.click("Use internet exit")
+        self.tunnel(True)
+        self.probe("socket", "FAIL", direct_port)
+        self.settings()
+        self.click("Forget VPN")
+        button = next(
+            (
+                node
+                for node in self.nodes()
+                if node.get("text", "").casefold() in {"forget", "ok"}
+                and node.get("class") == "android.widget.Button"
+            ),
+            None,
+        )
+        if button is None:
+            raise RuntimeError("expected native VPN permission revocation confirmation")
+        self.tap(button)
+        self.tunnel(False)
+        self.probe("socket", "PASS direct socket", direct_port)
+        self.start_app()
+        self.click("Connect", scroll=True)
+        self.click("Use internet exit")
+        if not any(
+            node.get("package") == "com.android.vpndialogs" for node in self.nodes()
+        ):
+            raise RuntimeError("revoked VPN unexpectedly bypassed Android consent")
+        self.click("Cancel")
+        self.tunnel(False)
+        print(
+            "Android Forget VPN removed both default routes, restored ordinary routing and required fresh Android consent",
+            flush=True,
+        )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--serial", required=True)
+    parser.add_argument("--adb-port", type=int, default=5049)
+    parser.add_argument("--apk", type=Path, required=True)
+    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--evidence", type=Path, required=True)
+    parser.add_argument(
+        "--check-lockdown",
+        action="store_true",
+        help="force-stop and reboot the disposable emulator under Android Always-on and lockdown",
+    )
+    parser.add_argument(
+        "--focus-lockdown",
+        action="store_true",
+        help="skip the independent gateway-restart suite",
+    )
+    parser.add_argument(
+        "--check-revoke",
+        action="store_true",
+        help="use Android Settings to forget an active VPN",
+    )
+    parser.add_argument(
+        "--check-handover",
+        action="store_true",
+        help="exercise repeat radio changes, a kept TCP socket, both radios down and screen lock",
+    )
+    args = parser.parse_args()
+    if args.focus_lockdown and not args.check_lockdown:
+        parser.error("--focus-lockdown requires --check-lockdown")
+    default4 = subprocess.check_output(["ip", "route", "show", "default"])
+    default6 = subprocess.check_output(["ip", "-6", "route", "show", "default"])
+    if default4 or default6:
+        parser.error("run in the emulator's isolated host network namespace")
+    args.evidence.mkdir(exist_ok=True, parents=True)
+    guest = Emulator(["adb", "-P", str(args.adb_port), "-s", args.serial])
+    if (
+        not args.serial.startswith("emulator-")
+        or guest.shell("getprop", "ro.kernel.qemu").strip() != "1"
+    ):
+        parser.error("requires a disposable emulator")
+    for package in (APP, PROBE):
+        if subprocess.run(
+            guest.adb + ["shell", "pm", "path", package],
+            capture_output=True,
+            check=False,
+        ).stdout.strip():
+            parser.error("requires a fresh emulator without the VPN and probe APKs")
+    guest.run("install", str(args.apk.resolve()))
+    guest.start_app()
+    node = next(
+        n.get("text")
+        for n in guest.nodes()
+        if re.fullmatch("[a-f0-9]{64}", n.get("text", ""))
+    )
+    with (
+        tempfile.TemporaryDirectory() as work,
+        ExitFixture(
+            args.binary.resolve(),
+            node,
+            Path(work),
+            args.evidence / "exit-services.jsonl",
+        ) as fixture,
+    ):
+        probe = Path(work, "probe.apk")
+        run(Path(__file__).parent / "probe/build.sh", fixture.ca, probe)
+        guest.run("install", "-r", str(probe))
+        guest.probe("socket", "PASS direct socket", fixture.direct_port)
+        guest.start_app()
+        guest.click("Internet through a chosen exit")
+        for label, value in (
+            ("64 hexadecimal digits", fixture.pin),
+            ("Numeric IP and port", f"10.0.2.2:{fixture.protected_port}"),
+            ("IPv4 from exit operator", LOCAL4),
+            ("IPv6 from exit operator", LOCAL6),
+            ("One or two numeric IPs, comma-separated", SERVICE4 + "," + SERVICE6),
+        ):
+            guest.enter(label, value)
+        if args.check_handover:
+            fixture.stop(fixture.node)
+        guest.click("Connect", scroll=True)
+        guest.click("Use internet exit")
+        guest.click("OK")
+        guest.tunnel(True)
+        if args.check_handover:
+            guest.probe("socket", "FAIL", fixture.direct_port)
+            assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
+                "direct connection during VPN initial setup before authentication"
+            )
+            print(
+                "Both default routes installed before exit authentication; independent direct decoy blocked",
+                flush=True,
+            )
+            fixture.start_gateway()
+        guest.ready()
+        print(
+            "Android installed IPv4 and IPv6 default routes through the VPN", flush=True
+        )
+        if args.check_handover:
+            from emulator_handover import verify_handover
+
+            verify_handover(guest, fixture, args.evidence)
+        if not args.focus_lockdown:
+            guest.probe("suite", "PASS suite", timeout=60)
+            guest.probe("browser", "PASS WebView HTTPS")
+            guest.probe("socket", "FAIL", fixture.direct_port)
+            assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
+                "full VPN leaked to underlay"
+            )
+            fixture.stop(fixture.node)
+            guest.probe("socket", "FAIL", fixture.direct_port)
+            guest.tunnel(True)
+            assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
+                "VPN leaked when the gateway stopped"
+            )
+            print(
+                "Gateway loss kept both VPN default routes and blocked the directly reachable TCP decoy",
+                flush=True,
+            )
+            fixture.start_gateway()
+            guest.ready()
+            guest.probe("suite", "PASS suite", timeout=60)
+        if args.check_lockdown:
+            guest.verify_lockdown(fixture)
+        guest.start_app()
+        guest.click("Disconnect", scroll=True)
+        guest.tunnel(False)
+        guest.probe("socket", "PASS direct socket", fixture.direct_port)
+        assert len(fixture.direct_bytes) == 2, (
+            "manual stop did not restore ordinary routing"
+        )
+        print(
+            "Manual disconnect removed both VPN routes and the underlay decoy became reachable again",
+            flush=True,
+        )
+        if args.check_revoke:
+            guest.verify_revoke(fixture.direct_port)
+            assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 3
+
+
+if __name__ == "__main__":
+    main()

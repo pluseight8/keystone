@@ -1,0 +1,311 @@
+"""Radio and packet acceptance for the isolated Android API 35 fixture."""
+
+import argparse
+import re
+import socketserver
+import subprocess
+import threading
+import time
+
+from emulator_internet import APP, Emulator, ExitFixture
+
+
+def stage_events(guest):
+    rows = subprocess.check_output(
+        guest.adb + ["logcat", "-d", "-v", "monotonic", "-s", "KeystonePath:I"],
+        stderr=subprocess.DEVNULL,
+        text=True,
+        timeout=8,
+    )
+    events = []
+    for line in rows.splitlines():
+        if match := re.search(r"gen=(\d+) stage=([A-Za-z0-9-]+)$", line):
+            events.append((int(match[1]), match[2], line))
+    return events
+
+
+def select_radio(guest, radio):
+    if radio == "Cellular":
+        guest.shell("svc", "data", "enable")
+        guest.shell("svc", "wifi", "disable")
+    elif radio == "Wifi":
+        guest.shell("svc", "wifi", "enable")
+        # An isolated host cannot answer Internet-validation probes. The API 35
+        # lab may disable autojoin for the SSID. Select it as the user would.
+        guest.shell("cmd", "wifi", "connect-network", "AndroidWifi", "open")
+    else:
+        guest.shell("svc", "wifi", "disable")
+        guest.shell("svc", "data", "disable")
+
+
+def wait_radio(guest, expected, cursor):
+    def matching():
+        after = stage_events(guest)[cursor:]
+        selected = [
+            (generation, stage)
+            for generation, stage, _ in after
+            if stage == f"underlay-{expected}"
+        ]
+        if not selected:
+            return None
+        generation = selected[-1][0]
+        if expected == "Unknown":
+            return generation
+        if any(
+            event_gen == generation and stage == "authenticated"
+            for event_gen, stage, _ in after
+        ):
+            return generation
+        return None
+
+    return ExitFixture.wait(matching, 40)
+
+
+def blocked(guest, fixture, expected_decoys):
+    guest.tunnel(True)
+    guest.probe("socket", "FAIL", fixture.direct_port)
+    # The host listener is independent of the client. A successful direct TCP
+    # handshake is visible even if the application never sends its marker.
+    assert (
+        len(fixture.direct_bytes) == len(fixture.direct_connections) == expected_decoys
+    ), "direct decoy was reached while full protection was active"
+
+
+def verify_handover(guest, fixture, evidence):
+    # Positive decoy control happened before the VPN. The receiver is run by a
+    # separate regular app and protected by the same OS VPN rules as other apps.
+    assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1
+    try:
+        # Start on real guest Wi-Fi. This is separate from route reachability.
+        events = stage_events(guest)
+        if not any(stage == "underlay-Wifi" for _, stage, _ in events):
+            select_radio(guest, "Wifi")
+            wait_radio(guest, "Wifi", len(events))
+        for index, (radio, locked) in enumerate(
+            [
+                ("Cellular", False),
+                ("Wifi", False),
+                ("Cellular", True),
+            ],
+            1,
+        ):
+            record = guest.probe_start("hold")
+            guest.probe_result(record, "HOLD opened before transition", timeout=12)
+            if locked:
+                guest.shell("input", "keyevent", "KEYCODE_SLEEP")
+                ExitFixture.wait(
+                    lambda: any(
+                        f"mWakefulness={state}" in guest.shell("dumpsys", "power")
+                        for state in ("Asleep", "Dozing")
+                    ),
+                    10,
+                )
+            cursor = len(stage_events(guest))
+            before = sum(
+                row.startswith("HOLD exchange ") for row in guest.probe_rows(record)
+            )
+            started = time.monotonic()
+            select_radio(guest, radio)
+            generation = wait_radio(guest, radio, cursor)
+            authenticated = time.monotonic() - started
+            if locked:
+                state = guest.shell("dumpsys", "power")
+                assert "mWakefulness=Asleep" in state or "mWakefulness=Dozing" in state
+                guest.shell("input", "keyevent", "KEYCODE_WAKEUP")
+                guest.shell("wm", "dismiss-keyguard")
+            # Leave the original Activity process running when verifying fresh
+            # TCP, so a separate app start cannot cause its first connection to fail.
+            fresh = guest.probe_start("ready", reset=False)
+            guest.probe_result(fresh, "PASS exit ready", timeout=16)
+            fresh_elapsed = time.monotonic() - started
+            try:
+
+                def original_outcome(record=record):
+                    rows = guest.probe_rows(record)
+                    return next(
+                        (
+                            row
+                            for row in rows
+                            if row.startswith(
+                                (
+                                    "HOLD closed",
+                                    "HOLD interrupted",
+                                    "HOLD finished",
+                                    "FAIL",
+                                )
+                            )
+                        ),
+                        None,
+                    )
+
+                outcome = ExitFixture.wait(original_outcome, 28)
+            except TimeoutError:
+                raise RuntimeError("original socket had no recorded result") from None
+            after = sum(
+                row.startswith("HOLD exchange ") for row in guest.probe_rows(record)
+            )
+            print(
+                f"Handover {index}: selected {radio}, generation {generation}, locked={locked}, "
+                f"KNP verified in {authenticated:.2f}s, fresh TCP in {fresh_elapsed:.2f}s; {outcome}, "
+                f"original socket replies before/after trigger={before}/{after}",
+                flush=True,
+            )
+            blocked(guest, fixture, 1)
+
+        cursor = len(stage_events(guest))
+        select_radio(guest, "Unknown")
+        wait_radio(guest, "Unknown", cursor)
+        guest.probe("ready", "FAIL", timeout=12)
+        blocked(guest, fixture, 1)
+        print(
+            "Both radios down: no new exit connection; both VPN defaults still installed",
+            flush=True,
+        )
+
+        started = time.monotonic()
+        cursor = len(stage_events(guest))
+        select_radio(guest, "Wifi")
+        generation = wait_radio(guest, "Wifi", cursor)
+        guest.ready()
+        print(
+            f"Restored Wi-Fi, generation {generation}; fresh TCP in {time.monotonic() - started:.2f}s",
+            flush=True,
+        )
+        blocked(guest, fixture, 1)
+        # Re-enable mobile data after recovering, leaving the disposable guest
+        # ready for the independently exercised full-route and lifecycle checks.
+        guest.shell("svc", "data", "enable")
+    finally:
+        guest.shell("input", "keyevent", "KEYCODE_WAKEUP")
+        guest.shell("wm", "dismiss-keyguard")
+        guest.shell("svc", "data", "enable")
+        guest.shell("svc", "wifi", "enable")
+        (evidence / "android-path-events.log").write_text(
+            "\n".join(line for _, _, line in stage_events(guest)) + "\n"
+        )
+
+
+def direct_control(guest, expect_cellular, cost_control=False):
+    if (
+        not guest.adb[-1].startswith("emulator-")
+        or guest.shell("getprop", "ro.kernel.qemu").strip() != "1"
+    ):
+        raise RuntimeError("requires a disposable emulator")
+    if any(
+        subprocess.check_output(["ip", family, "route", "show", "default"])
+        for family in ("-4", "-6")
+    ):
+        raise RuntimeError(
+            "requires the isolated emulator host namespace without default routes"
+        )
+    installed = subprocess.run(
+        guest.adb + ["shell", "pm", "path", APP], capture_output=True, check=False
+    )
+    if installed.stdout.strip():
+        raise RuntimeError("independent radio control requires Keystone to be absent")
+
+    class Echo(socketserver.BaseRequestHandler):
+        def handle(self):
+            self.request.sendall(self.request.recv(128))
+
+    with socketserver.TCPServer(("127.0.0.1", 0), Echo) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.server_address[1]
+
+        def observation(expected_radio):
+            service = guest.shell("dumpsys", "connectivity")
+            default = re.search(r"Active default network: (\w+)", service)
+            has_cell = any("ni{MOBILE" in line for line in service.splitlines())
+            echo = subprocess.run(
+                guest.adb
+                + [
+                    "shell",
+                    f"printf independent-control | timeout 3 nc -w 2 10.0.2.2 {port}",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=8,
+                check=False,
+            )
+            reached = echo.stdout.strip() == "independent-control"
+            print(
+                f"{expected_radio} without VPN, default={default[1] if default else 'unknown'}, "
+                f"cellular agent={has_cell}, direct TCP echo={reached}",
+                flush=True,
+            )
+            return reached
+
+        if not observation("Wi-Fi"):
+            raise RuntimeError("positive preflight TCP control failed")
+        if cost_control:
+            # Android can remove the Wi-Fi network object while applying the
+            # billing override even though the fixture SSID is unchanged.
+            def active_id():
+                default = re.search(
+                    r"Active default network: (\w+)",
+                    guest.shell("dumpsys", "connectivity"),
+                )
+                return default[1] if default else "unknown"
+
+            previous = active_id()
+            setting = guest.adb + [
+                "shell",
+                "cmd",
+                "netpolicy",
+                "set",
+                "metered-network",
+                "AndroidWifi",
+            ]
+            try:
+                subprocess.run(
+                    setting + ["true"], capture_output=True, check=False, timeout=8
+                )
+                if "AndroidWifi;true" not in guest.shell(
+                    "cmd", "netpolicy", "list", "wifi-networks"
+                ):
+                    raise RuntimeError(
+                        "Android did not apply the Wi-Fi billing override"
+                    )
+                time.sleep(6)
+                current = active_id()
+                if not observation("Same SSID after billing override"):
+                    raise RuntimeError(
+                        "direct echo did not recover after the billing override"
+                    )
+                print(
+                    f"Android network IDs without VPN, Wi-Fi before={previous}, after={current}; "
+                    f"replaced={previous != current}",
+                    flush=True,
+                )
+            finally:
+                subprocess.run(
+                    setting + ["undefined"], capture_output=True, check=False, timeout=8
+                )
+                server.shutdown()
+            return
+        try:
+            select_radio(guest, "Cellular")
+            time.sleep(8)
+            if observation("Wi-Fi off") != expect_cellular:
+                raise RuntimeError(
+                    "observed cellular reachability differed from fixture expectation"
+                )
+        finally:
+            select_radio(guest, "Wifi")
+            server.shutdown()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--adb-port", type=int, required=True)
+    parser.add_argument("--serial", required=True)
+    parser.add_argument(
+        "--expect-cellular", choices=["reachable", "absent"], required=True
+    )
+    parser.add_argument("--check-wifi-billing-override", action="store_true")
+    args = parser.parse_args()
+    direct_control(
+        Emulator(["adb", "-P", str(args.adb_port), "-s", args.serial]),
+        args.expect_cellular == "reachable",
+        cost_control=args.check_wifi_billing_override,
+    )

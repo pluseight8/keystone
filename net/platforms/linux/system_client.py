@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""VM-wide KNP route guard and unprivileged TUN worker launcher."""
+
+import argparse
+import fcntl
+import ipaddress
+import json
+import os
+import pwd
+import re
+import shutil
+import stat
+import struct
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+TUN = "ks0"
+WORKER = "keystone-tunnel"
+TABLE = 43792
+GUARD = "keystone_system"
+UNDERLAY_RULE = 9730
+PROTECTED_RULE = 9731
+RUN = Path("/run/keystone-system")
+STATE = RUN / "guard.json"
+RESOLVER = RUN / "resolv.conf"
+NSS = RUN / "nsswitch.conf"
+CACHE = RUN / "empty-nscd"
+
+
+def command(*args, **kwargs):
+    return subprocess.run(list(map(str, args)), check=True, **kwargs)
+
+
+@dataclass(frozen=True)
+class Profile:
+    interface: str
+    exit_id: str
+    assigned: tuple
+    resolvers: tuple
+    contacts: tuple
+    worker_uid: int
+
+    @classmethod
+    def load(cls, path):
+        metadata = path.lstat()
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_uid != 0
+            or metadata.st_mode & 0o022
+        ):
+            raise ValueError("configuration must be a root-owned regular file")
+        with path.open() as source:
+            raw = source.read(32769)
+            if len(raw.encode("utf-8")) > 32768:
+                raise ValueError("configuration exceeds 32 KiB")
+            data = json.loads(raw)
+        pin = data["exit_id"]
+        iface = data["interface"]
+        assigned = tuple(map(ipaddress.ip_address, data["assigned"]))
+        resolvers = tuple(map(ipaddress.ip_address, data["dns"]))
+        contacts = tuple(data["contacts"])
+        if not re.fullmatch(r"[a-zA-Z0-9._-]{1,15}", iface) or iface in ("lo", TUN):
+            raise ValueError("a fixed underlay interface is required")
+        if not re.fullmatch(r"[0-9a-f]{64}", pin):
+            raise ValueError("exit requires a full pin")
+        if len(assigned) != 2 or {ip.version for ip in assigned} != {4, 6}:
+            raise ValueError("exactly one IPv4 and one IPv6 assignment is required")
+        if not 1 <= len(resolvers) <= 3 or not 1 <= len(contacts) <= 8:
+            raise ValueError(
+                "supply one to three resolvers and one to eight pinned contacts"
+            )
+        for addr in [*assigned, *resolvers]:
+            if (
+                addr.is_unspecified
+                or addr.is_loopback
+                or addr.is_multicast
+                or addr.is_link_local
+            ):
+                raise ValueError("invalid assigned or resolver address")
+        uid = pwd.getpwnam(WORKER).pw_uid
+        if uid == 0:
+            raise ValueError("the worker account must be non-root")
+        result = cls(iface, pin, assigned, resolvers, contacts, uid)
+        tuple(result.endpoints())
+        return result
+
+    def endpoints(self):
+        for contact in self.contacts:
+            identity, separator, endpoints = contact.partition("@")
+            slots = endpoints.split(",")
+            if (
+                not separator
+                or not re.fullmatch(r"[0-9a-f]{64}", identity)
+                or len(slots) != 2
+            ):
+                raise ValueError("expected FULL_PIN@QUIC,TLS contact")
+            if slots == ["-", "-"]:
+                raise ValueError("contact requires at least one endpoint")
+            for protocol, endpoint in zip(("udp", "tcp"), slots, strict=True):
+                if endpoint == "-":
+                    continue
+                address, port = endpoint.rsplit(":", 1)
+                ip = ipaddress.ip_address(address.strip("[]"))
+                if not port.isdecimal() or not 1 <= int(port) <= 65535:
+                    raise ValueError("invalid endpoint port")
+                if (
+                    ip.is_loopback
+                    or ip.is_unspecified
+                    or ip.is_multicast
+                    or ip.is_link_local
+                    or ip in self.assigned
+                ):
+                    raise ValueError("invalid, local or recursive underlay endpoint")
+                yield protocol, ip, int(port)
+
+    def filter(self):
+        exceptions = [
+            f'  oifname "{self.interface}" meta skuid {self.worker_uid} '
+            f"{'ip' if ip.version == 4 else 'ip6'} daddr {ip} {proto} dport {port} counter accept"
+            for proto, ip, port in self.endpoints()
+        ]
+        return "\n".join(
+            [
+                f"table inet {GUARD} {{",
+                " chain output { type filter hook output priority -5; policy drop;",
+                '  oifname "lo" accept',
+                f'  oifname "{TUN}" counter accept',
+                *exceptions,
+                (
+                    f'  oifname "{self.interface}" ip6 hoplimit 255 icmpv6 type '
+                    "{ nd-neighbor-solicit, nd-neighbor-advert } limit rate 30/minute burst 8 packets accept"
+                ),
+                "  counter drop",
+                " }",
+                " chain forward { type filter hook forward priority -5; policy drop; }",
+                "}",
+            ]
+        )
+
+
+def family(ip):
+    return f"-{ip.version}"
+
+
+def owned_root():
+    if os.geteuid() != 0:
+        raise PermissionError("route guard requires root")
+    command("systemd-detect-virt", "--vm", "--quiet")
+
+
+def table_exists():
+    tables = json.loads(
+        command("nft", "-j", "list", "tables", capture_output=True).stdout
+    )["nftables"]
+    return any(
+        item.get("table", {}).get("family") == "inet"
+        and item["table"].get("name") == GUARD
+        for item in tables
+    )
+
+
+def priorities(flag):
+    rules = command("ip", flag, "-j", "rule", "show", capture_output=True)
+    return {rule.get("priority") for rule in json.loads(rules.stdout)}
+
+
+def up(profile):
+    owned_root()
+    if RUN.exists():
+        raise FileExistsError(
+            "guard already has state; inspect or explicitly restore it"
+        )
+    command("ip", "link", "show", "dev", profile.interface, stdout=subprocess.DEVNULL)
+    if Path(f"/sys/class/net/{TUN}").exists():
+        raise FileExistsError(f"refusing to alter existing {TUN}")
+    if table_exists():
+        raise FileExistsError("existing Keystone system firewall table")
+    for address in profile.assigned:
+        if priorities(family(address)) & {UNDERLAY_RULE, PROTECTED_RULE}:
+            raise ValueError("reserved routing priorities are already in use")
+        routes = subprocess.run(
+            ["ip", family(address), "-j", "route", "show", "table", str(TABLE)],
+            capture_output=True,
+            check=False,
+        )
+        if routes.returncode == 0 and json.loads(routes.stdout):
+            raise ValueError("reserved routing table is already in use")
+    target = Path("/etc/resolv.conf").resolve(strict=True)
+    if not target.is_file():
+        raise ValueError("resolv.conf must resolve to an existing regular file")
+    RUN.mkdir(mode=0o700)
+    # Write recovery state before any kernel changes. Failure after installing
+    # the filter deliberately leaves protection in place until explicit restore.
+    binds = [[str(RESOLVER), str(target)], [str(NSS), "/etc/nsswitch.conf"]]
+    caches = sorted({Path("/run/nscd").resolve(), Path("/var/run/nscd").resolve()})
+    if any(cache.is_dir() for cache in caches):
+        CACHE.mkdir()
+        binds += [[str(CACHE), str(cache)] for cache in caches if cache.is_dir()]
+    STATE.write_text(json.dumps({"binds": binds, "uid": profile.worker_uid}))
+    RESOLVER.write_text("".join(f"nameserver {addr}\n" for addr in profile.resolvers))
+    nss = Path("/etc/nsswitch.conf").read_text()
+    nss, count = re.subn(r"(?m)^hosts:[^\n]*", "hosts: files dns", nss)
+    NSS.write_text(nss if count else nss + "\nhosts: files dns\n")
+    # These are mounted over system-readable files. Keep the parent runtime
+    # directory private so the control token remains accessible only to root.
+    RESOLVER.chmod(0o644)
+    NSS.chmod(0o644)
+    if CACHE.is_dir():
+        CACHE.chmod(0o755)
+    command("nft", "-f", "-", input=profile.filter(), text=True)
+    command(
+        "ip", "tuntap", "add", "dev", TUN, "mode", "tun", "user", profile.worker_uid
+    )
+    command("ip", "link", "set", "dev", TUN, "mtu", 1280, "up")
+    for address in profile.assigned:
+        flag = family(address)
+        extra = ["nodad"] if address.version == 6 else []
+        command(
+            "ip",
+            flag,
+            "addr",
+            "add",
+            f"{address}/{address.max_prefixlen}",
+            "dev",
+            TUN,
+            *extra,
+        )
+        command(
+            "ip",
+            flag,
+            "route",
+            "add",
+            "table",
+            TABLE,
+            "default",
+            "dev",
+            TUN,
+            "src",
+            address,
+        )
+        command(
+            "ip",
+            flag,
+            "rule",
+            "add",
+            "pref",
+            UNDERLAY_RULE,
+            "uidrange",
+            f"{profile.worker_uid}-{profile.worker_uid}",
+            "lookup",
+            "main",
+        )
+        command("ip", flag, "rule", "add", "pref", PROTECTED_RULE, "lookup", TABLE)
+    for source, destination in binds:
+        command("mount", "--bind", source, destination)
+    print("Keystone system IP guard active", flush=True)
+
+
+def restore():
+    owned_root()
+    if not STATE.exists():
+        return
+    state = json.loads(STATE.read_text())
+    for source, target in reversed(state["binds"]):
+        if (
+            Path(target).exists()
+            and Path(source).exists()
+            and os.path.samefile(target, source)
+        ):
+            command("umount", target)
+    for flag in ["-4", "-6"]:
+        present = priorities(flag)
+        if PROTECTED_RULE in present:
+            command("ip", flag, "rule", "del", "pref", PROTECTED_RULE, "lookup", TABLE)
+        if UNDERLAY_RULE in present:
+            command(
+                "ip",
+                flag,
+                "rule",
+                "del",
+                "pref",
+                UNDERLAY_RULE,
+                "uidrange",
+                f"{state['uid']}-{state['uid']}",
+                "lookup",
+                "main",
+            )
+        if priorities(flag) & {UNDERLAY_RULE, PROTECTED_RULE}:
+            raise RuntimeError(
+                "routing rules remain; leaving the protection filter in place"
+            )
+    if Path(f"/sys/class/net/{TUN}").exists():
+        command("ip", "link", "del", "dev", TUN)
+    if table_exists():
+        command("nft", "delete", "table", "inet", GUARD)
+    if table_exists():
+        raise RuntimeError("protection filter is still present")
+    shutil.rmtree(RUN)
+    print("Keystone system guard released the original routes and resolver", flush=True)
+
+
+def worker(profile, args):
+    if os.geteuid() != profile.worker_uid:
+        raise PermissionError("system worker must run under its own service account")
+    fd = os.open("/dev/net/tun", os.O_RDWR | os.O_NONBLOCK)
+    try:
+        # TUNSETIFF attaches to the persistent descriptor created for this UID.
+        fcntl.ioctl(fd, 0x400454CA, struct.pack("16sH22x", TUN.encode(), 0x1001))
+        os.dup2(fd, 0)
+    finally:
+        if fd != 0:
+            os.close(fd)
+    arguments = [
+        str(args.binary),
+        "ip-client",
+        "--linux-system-scope",
+        "--state-dir",
+        str(args.state_dir),
+        "--exit-id",
+        profile.exit_id,
+        "--control-port",
+        str(args.control_port),
+        *(value for ip in profile.assigned for value in ("--assigned", str(ip))),
+        *(value for contact in profile.contacts for value in ("--contact", contact)),
+    ]
+    os.execv(args.binary, arguments)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("up", "restore", "worker"))
+    parser.add_argument(
+        "--config", type=Path, default=Path("/etc/keystone/system-client.json")
+    )
+    parser.add_argument(
+        "--binary", type=Path, default=Path("/usr/local/bin/keystone-node")
+    )
+    parser.add_argument(
+        "--state-dir", type=Path, default=Path("/var/lib/keystone-tunnel")
+    )
+    parser.add_argument("--control-port", type=int, default=17891)
+    args = parser.parse_args()
+    os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
+    if args.action == "restore":
+        restore()
+    else:
+        profile = Profile.load(args.config)
+        if args.action == "up":
+            up(profile)
+        else:
+            worker(profile, args)
+
+
+if __name__ == "__main__":
+    main()

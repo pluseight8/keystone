@@ -1,0 +1,107 @@
+# Windows x64 participant and Wintun adapter
+
+The CLI provides application-level TCP forwarding through a pinned exit and a loopback testbed. The separate IP participant transfers IPv4 TCP and UDP for one configured host route. The operator owns the adapter, routes and firewall.
+
+## Build
+
+Install the Rust x64 Windows GNU standard library with `rustup target add x86_64-pc-windows-gnu` and provide an x64 MinGW-w64 compiler on PATH. The build outputs appear under `net/target/x86_64-pc-windows-gnu/release/`. Keep `keystone_ffi.dll` beside `ip-participant.exe`.
+
+```sh
+net/platforms/windows/build-gnu.sh
+```
+
+## CLI verification
+
+From the binaries directory, in PowerShell, use an ordinary user account. Choose a directory accessible only to the profile owner for local state, including traffic accounting. Each seed file contains a current-user DPAPI ciphertext. The second keygen opens the original key. Corrupt or unreadable ciphertext stops startup. A roaming Windows profile and enterprise recovery policy can affect which systems or administrators have access. [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)
+
+```powershell
+$state = Join-Path $env:LOCALAPPDATA "KeystoneLab"
+.\keystone-node.exe keygen --state-dir $state
+.\keystone-node.exe keygen --state-dir $state
+.\keystone-node.exe test-vectors
+.\keystone-node.exe demo-testbed
+.\neighbor-cost.exe 192.0.2.1
+```
+
+The cost helper asks Network List Manager about the route to that one numeric neighbor address. It makes no connection. Fixed, variable, roaming, congested and unavailable estimates all yield `cost_sensitive=true`. The output is a diagnostic snapshot. Production assistance requires a live, trusted underlay feed and power policy. [GetCost](https://learn.microsoft.com/en-us/windows/win32/api/netlistmgr/nf-netlistmgr-inetworkcostmanager-getcost)
+
+## IP interface in a Windows lab
+
+Prepare a disposable Windows VM with a trusted Wintun runtime in System32 and an existing dedicated adapter. Assign a unique RFC 1918 IPv4 address, MTU 1280 and only the remote peer /32 route on that adapter. Set Windows Firewall to permit only the intended test application between this pair. Keep the neighbor TCP socket on its physical interface. Use a peer running the same experimental IP protocol with the Windows public NodeId and reversed inner addresses configured. Windows WFP, system-wide leak protection, internet NAT, DNS redirection and physical-device behavior remain open. No installer is included. [Wintun API](https://git.zx2c4.com/wintun/tree/api/wintun.h)
+
+1. In the adapter operator console, start `wintun-broker.exe KeystoneLab 10.88.0.1 10.88.0.2` and copy its one-use pipe ID. The broker opens the existing adapter. It checks each packet against the local and remote addresses and TCP/UDP headers. It reads no seed, accepts no network connections and changes no routes.
+2. In an unelevated console under the same Windows account, create a UTF-8 JSON file without BOM using the fields below. The neighbor TCP socket must be its actual reachable address. Replace PEER_NODE_ID with its full 64-digit public ID.
+3. Run `ip-participant.exe PIPE_ID peer.json PATH_TO_IDENTITY.dpapi`. The participant checks the direct TLS identity, E2E identity, IP capability and authenticated probe before joining the broker pipe.
+4. Send traffic to the peer /32. Ending either process disconnects the other packet pump. Decommission the preconfigured adapter and its host route through the operator environment.
+
+```json
+{"peer_id":"PEER_NODE_ID","peer_tcp":"192.0.2.10:7443","local_ip":"10.88.0.1","remote_ip":"10.88.0.2"}
+```
+
+The pipe admits one local client under the operator SID and rejects remote pipe access. Its message boundary is one packet with a maximum length of 1280 bytes. The participant refuses to run elevated. Wintun code loads only in the broker from the protected System32 library directory. Helpers exchange no routing commands or executable code. [Windows named-pipe access control](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)
+
+## Verification scope
+
+Linux cross-compilation produced x64 PE binaries and a DLL. The Wine checks exercise the executable, current-user DPAPI operations and the loopback transport on Linux. Native Windows network cost reporting, elevation and pipe ACLs, the signed Wintun driver and actual packet delivery via a Windows adapter require a separate native Windows run.
+
+On 2026-12-01, Rust 1.99.1 and MinGW-w64 GCC 16.2.0 on Linux built the CLI and C ABI for `x86_64-pc-windows-gnu`. In an isolated Wine 11.20 prefix, 23 node/FFI checks passed, including 14 E2E integration tests, 5 node unit tests, 3 FFI tests and one multi-writer DPAPI profile test. Tests covered restarting through a surviving pinned contact, replacing a live TLS neighbor, rejecting stale measurements and preserving stricter exit requirements through a background recovery cycle. Linux also exercised a live TLS-to-QUIC replacement. The FFI transferred validated packets to another local node and interrupted a blocked reader. The Windows executable produced the same JSON test vectors as Linux. The demo reached both loopback TCP markers through different relays using TLS/TCP, then paused assistance on a simulated cost-sensitive link. Wine reported WSAEOPNOTSUPP for the QUIC listener. The testbed automatically advertised TLS/TCP in this configuration.
+
+The MinGW builds of the worker and broker accepted `--help`. The broker returned a failure when the System32 driver runtime was absent. The native cost helper returned a structured result under Wine and rejected a nonnumeric address. This run exercised no native Windows kernel interface, physical underlay change, real roaming event or reboot.
+
+To repeat the Rust checks in an isolated Wine environment after building the release binaries, set `WINEPREFIX` to a new absolute directory and run from the repository root:
+
+```sh
+CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine cargo test \
+    --locked --target x86_64-pc-windows-gnu --manifest-path net/Cargo.toml \
+    -p keystone-node -p keystone-ffi --lib --bins --tests -- --test-threads=1
+```
+
+## Native acceptance in a disposable Windows VM
+
+Use a VM with a host-only test network, a second lab machine, and a precreated Wintun adapter called `KeystoneLab`. Set `$peerUnderlay` to the controlled Linux neighbor's address on the host-only network. Use a single host route and leave the VM's DNS and default routes outside this test. The Linux setup and known TCP marker are in the [native peer fixture](../../../docs/network-protocol/security-verification.md#native-peer-fixture).
+
+First run the CLI's `keygen --state-dir` command as the unelevated account that will run the participant. Pair the printed public NodeId and transfer the peer's public pin separately. Then in the elevated console:
+
+```powershell
+$peerUnderlay = '10.89.0.2'
+$adapter = Get-NetAdapter -Name KeystoneLab
+New-NetIPAddress -InterfaceIndex $adapter.ifIndex -IPAddress 10.88.0.1 -PrefixLength 32 -PolicyStore ActiveStore
+Set-NetIPInterface -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -NlMtuBytes 1280 -PolicyStore ActiveStore
+New-NetRoute -InterfaceIndex $adapter.ifIndex -DestinationPrefix 10.88.0.2/32 -NextHop 0.0.0.0 -PolicyStore ActiveStore
+Find-NetRoute -RemoteIPAddress 10.88.0.2
+Find-NetRoute -RemoteIPAddress $peerUnderlay
+pktmon start --capture --comp nics --pkt-size 0 --file-name keystone-peer.etl
+.\wintun-broker.exe KeystoneLab 10.88.0.1 10.88.0.2
+```
+
+The inner route must select `KeystoneLab` and the outer neighbor must select the host-only NIC. Run the participant in the unelevated console with the broker's pipe ID, the configured peer JSON and the profile's DPAPI identity. The JSON in the earlier example needs the real Linux underlay address and port `7443`.
+
+```powershell
+$state = Join-Path $env:LOCALAPPDATA 'KeystoneLab'
+.\ip-participant.exe PIPE_ID peer.json (Join-Path $state 'identity.dpapi')
+```
+
+From another unelevated shell, the controlled Linux fixture should return `KNP native fixture` on both protocols:
+
+```powershell
+curl.exe --noproxy '*' --fail --max-time 4 http://10.88.0.2:9000/marker.txt
+$udp = [Net.Sockets.UdpClient]::new()
+try {
+    $udp.Client.ReceiveTimeout = 4000
+    $udp.Connect('10.88.0.2',9001)
+    $payload = [Text.Encoding]::ASCII.GetBytes('KNP native fixture')
+    [void]$udp.Send($payload,$payload.Length)
+    $source = [Net.IPEndPoint]::new([Net.IPAddress]::Any,0)
+    [Text.Encoding]::ASCII.GetString($udp.Receive([ref]$source))
+} finally {
+    $udp.Dispose()
+}
+```
+
+Record whether the inner requests arrive at the controlled peer and the originating address there. Repeat with the worker stopped and with the broker stopped, then test a clean restart and a guest reboot. Stop capture from the elevated console with `pktmon stop` and convert with `pktmon etl2pcap keystone-peer.etl --out keystone-peer.pcapng`. Examine the outer NIC and the peer capture independently of application logs. Examine WFP state with `netsh wfp show state file=keystone-wfp.xml` and record whether a Keystone-owned filter exists. The current programs implement the scoped Wintun packet path. Broad DNS, full-device IPv4/IPv6 routes, cleanup of operator-provisioned routes and a WFP service still require implementation and their own tests. The manually installed VM route and any operator firewall rules are independent of program behavior. [Windows route inspection](https://learn.microsoft.com/en-us/powershell/module/nettcpip/find-netroute) · [Packet Monitor](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/pktmon) · [WFP lifetimes](https://learn.microsoft.com/en-us/windows/win32/fwp/basic-operation)
+
+## Stage 2 results from Linux and Wine
+
+On 1 December 2026 the refreshed x86_64 PE/DLL build succeeded with Rust 1.99.1 and MinGW-w64 GCC 16.2.0. All five binary SHA-256 checks matched after copying the outputs. A fresh Wine 11.20 prefix on a private Linux network namespace ran 40 Rust checks across node, FFI and protocol. These include the relay integrity and replay fixture, the HTTP authority and connection limits, session restart and rekey, and the transport-independent exit packet policy. The executable matched the frozen protocol vectors. Its demonstration received both controlled service replies through different relays on TLS/TCP and showed zero admitted simulated metered transit. The Wintun broker and participant help commands also executed. The simulated transition covers policy events and counters under Wine.
+
+The shell command above can include `-p keystone-proto` before `--lib --bins --tests` to cover the same protocol tests. The native Windows path still depends on Wintun provisioning. Full-system route and DNS ownership and the WFP service remain implementation work on Windows.

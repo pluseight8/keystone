@@ -31,6 +31,7 @@ API, схем, URI и фрагментов кода. Технические на
 - [Архитектура](architecture.md) · [English](../architecture.md)
 - [Сеть Keystone](connectivity.md) · [English](../connectivity.md)
 - [Протокол](../protocol.md)
+- [KNP и сетевые клиенты](../network-protocol/README.md) · [Проверки третьего этапа](../network-protocol/verification-stage-three.md)
 - [Content addressing](../content-addressing.md)
 - [Devices](devices.md) и [NativeHost](native-host.md)
 - [Desktop shell](desktop-shell.md)

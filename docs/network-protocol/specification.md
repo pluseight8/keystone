@@ -1,0 +1,121 @@
+# Keystone Network Protocol 1.0
+
+This document describes the protocol implemented in `net/`. A device can use the same identity and end-to-end sessions over IPv4 or IPv6, direct links or relays, and either neighbor transport. A participant uses its own traffic. A relay forwards envelopes for another participant. An exit terminates an authenticated session and originates the requested connection under its own network identity. Relay and exit permissions are independent, local and revocable. Reachability requires a usable physical path and locally permitted resources. [Platform coverage](platforms-and-ui.md) · [Verification](verification-and-testbed.md)
+
+## Record encoding
+
+A frame is exactly one Postcard v1 record. Struct and tuple fields follow declaration order. An enum begins with its zero-based variant index as an unsigned `u32` varint. `u8` is one byte. Larger unsigned integers use least-significant seven-bit groups first with a high continuation bit. Booleans are `00` or `01`. Fixed byte arrays have no prefix. A variable byte string, UTF-8 string or sequence starts with a varint length in bytes, bytes or elements respectively. An optional field begins with one byte, `00` for absent or `01` before its value. Use the serializer's shortest encoding when calculating signatures. Receivers reconstruct the signed body from decoded fields. Extra bytes after a record fail decoding. [Postcard wire format](https://postcard.jamesmunns.com/wire-format) · [Bounded decoder](../../net/crates/keystone-proto/src/lib.rs)
+
+Each TLS/TCP stream or persistent unidirectional QUIC stream carries successive `u32` **big-endian** byte lengths followed by that many record bytes. A QUIC DATAGRAM carries one record without a length prefix. The neighbor negotiates TLS 1.3 with ALPN `keystone-knp/1`. Its Ed25519 leaf certificate contains the public key from which the peer ID is derived. Both parties check the self-signature and TLS proof of key possession. A configured full peer ID must match. A valid self-issued certificate authenticates the presented identity. The caller supplies the authorization to contact or serve it. [Certificate profile](../../net/crates/keystone-transport/src/cert.rs) · [QUIC framing](../../net/crates/keystone-transport/src/quic.rs) · [TCP framing](../../net/crates/keystone-transport/src/tls_tcp.rs)
+
+The dialer tries the configured QUIC endpoint and can fall back to the configured TLS/TCP endpoint. The implementation uses a single ordered QUIC stream per sending direction, a 1,232-byte initial QUIC MTU and negotiated datagram capacity. A preferred datagram that exceeds that capacity is queued on the ordered stream. UDP loss, queue limits, changing routes and a shared TCP transport can delay or discard application packets. The separate layer-3 profile has a 1,280-byte **inner** MTU. [Transport implementations](../../net/crates/keystone-transport/src) · [Layer-3 profile](../../net/crates/keystone-node/src/ip_link.rs)
+
+### Outer record registry
+
+In the tables, `id` is a fixed 32-byte NodeId, `bN` is an N-byte fixed array, `bytes` is a length-prefixed byte vector, `str` is a UTF-8 string, and brackets denote a length-prefixed sequence. Version is `(major:u16, minor:u16)`. Roles are three booleans in participant, relay, exit order. Endpoint is `(kind, address:str, mtu:u16)` with QUIC = 0 and TLS/TCP = 1. Traffic class is Control = 0, Interactive = 1, Bulk = 2. Numbers and field order are part of the protocol. [Outer schema](../../net/crates/keystone-proto/src/wire.rs)
+
+| Tag | Message | Payload in wire order |
+| --- | --- | --- |
+| 0 | Hello | version, id, key:b32, capabilities:u32, roles, nonce:b16, unix_seconds:u64, transit_channel:bool, signature:bytes |
+| 1 | Announce | hop_limit:u8, signed announcement |
+| 2 | PeerExchangeReq | max_peers:u8 |
+| 3 | PeerExchangeResp | `[(id, roles, [endpoint])]` |
+| 4 | RouteFind | query:b16, origin:id, target:id, hop_limit:u8, visited:[id] |
+| 5 | RouteFound | query:b16, origin:id, target:id, path:[id], optional signed target announcement |
+| 6 | RelayPacket | packet:b12, src:id, dst:id, hop_limit:u8, next_hops:[id], session:b16, traffic_class, envelope:bytes |
+| 7 | Keepalive | seq:u64, timestamp_ms:u64 |
+| 8 | KeepaliveAck | seq:u64, echo_timestamp_ms:u64 |
+
+A signed announcement is the body immediately followed by `signature:bytes`. The body is `(version, id, key:b32, seq:u64, issued:u64, expires:u64, capabilities:u32, roles, [endpoint], optional exit policy, optional capacity hint:u32)`. The exit policy encodes six booleans for TCP, UDP, DNS, IPv4, IPv6 and NAT64, followed by allowed `[u16]` ports, denied `[u16]` ports, concurrent flow ceiling `u32`, bandwidth ceiling `u64` in bits/s and a region `str`. Denied ports take precedence. An empty allowed list permits other eligible ports. A published policy describes the operator's offer. Its region and capacity hints carry no proof of performance or geography. [Announcement schema and checks](../../net/crates/keystone-proto/src/wire.rs)
+
+| Boundary | Receiver check |
+| --- | --- |
+| Outer frame | 1–65,536 bytes, including variant and fields, excluding a stream length prefix |
+| Announcement | Canonically re-encoded unsigned body ≤4,096 bytes. Participant flag required. Exit flag requires an exit policy. Signature length exactly 64 bytes when verified. |
+| Endpoints and policy | ≤8 advertised endpoints, each address 1–128 UTF-8 bytes and MTU 576–9,000. Each port list ≤64 entries and region ≤64 bytes. PEX caps each contact at 8 endpoints. |
+| Discovery | PEX ≤16 contacts. Announcement and route-query hop limits ≤4. Query visited list ≤5 IDs and returned path ≤6, with unique IDs in each list. |
+| Relay | Hop limit and remaining list length each ≤5. Envelope field 1–65,280 bytes. Endpoint envelope decoder additionally limits one Postcard envelope to 16,448 bytes. |
+| Encrypted data | ≤16,384 encoded plaintext bytes including inner tag and field lengths. ChaCha20-Poly1305 adds a 16-byte tag, yielding ≤16,400 ciphertext bytes. |
+
+## Identities, signatures and compatibility
+
+Generate a 32-byte Ed25519 seed on the device. `NodeId = SHA256(ASCII("keystone:node-id:v1") || public_key_32)`. Use all 32 bytes for comparison and pinning. For all KNP application signatures, let `D(domain, body) = SHA256(u32be(len(domain)) || domain || u64be(len(body)) || body)` with byte counts. Ed25519 signs the 32-byte digest using ordinary Ed25519. The unsigned Hello fields in wire order use `keystone:neighbor-hello:v1`. The announcement body uses `keystone:announce:v1`. [Identity and signing](../../net/crates/keystone-proto/src/identity.rs)
+
+After mutual TLS the parties exchange Hello and compare its ID to the TLS identity. Hello freshness requires absolute wall-clock difference ≤120 seconds. Announcement times are Unix seconds. The receiver requires `0 < expires - issued ≤ 600`, `now < expires`, and `issued ≤ now + 120`. It accepts a strictly greater announcement sequence while a previous verified entry is retained and unexpired. The reference node starts the counter from wall-clock milliseconds ×65,536, advances it locally and periodically signs new announcements. Clock rollback or restart can make new announcements stale. Eviction or restart can remove the receiver's sequence history. [Announcement checks](../../net/crates/keystone-proto/src/wire.rs) · [Cache](../../net/crates/keystone-router/src/table.rs)
+
+Peers require equal major versions and select the lower compatible minor. The end-to-end responder returns the intersection of its own capabilities and the offered bits. The initiator verifies that the reply is signed by the expected target, agrees on the session ID and contains only offered bits. A peer can legitimately decline a feature. The application must check features it requires. The current capability registry assigns bits 0 through 13 to `PARTICIPANT`, `RELAY`, `EXIT_TCP`, `EXIT_UDP`, `EXIT_DNS`, `QUIC_DATAGRAM`, `TLS_TCP`, `IPV6`, `NAT64`, `KEY_ROTATION`, `E2E_PROBE`, `RAW_IP_TUN`, `EXIT_FLOW_V2` and `EXIT_IP_TUN`, in that order. An exit advertises DNS only with a configured resolver and current permission. [Version and bit assignments](../../net/crates/keystone-proto/src/lib.rs) · [Node advertisement](../../net/crates/keystone-node/src/node.rs)
+
+## End-to-end handshake and data
+
+The outer relay envelope contains one `E2eEnvelope`. Its variant 0 is `HandshakeInit`, 1 is `HandshakeResp`, and 2 is `Data(epoch:u32, counter:u64, flags:u8, ciphertext:bytes)`. Both handshakes are visible to relays after neighbor TLS terminates. Each handshake serializes its unsigned fields in the following order and appends a 64-byte signature as `bytes`. [Session schema and key schedule](../../net/crates/keystone-proto/src/session.rs)
+
+1. `I = Postcard(session:b16, version, offered_caps:u32, initiator:id, initiator_key:b32, target:id, initiator_ephemeral_X25519:b32, initiator_nonce:b16)`. Initiator signs `D("keystone:e2e-init:v1", I)`. The responder checks that it is the target and that the initiating key matches the claimed ID.
+2. `R = Postcard(session:b16, negotiated_version, negotiated_caps:u32, responder:id, responder_key:b32, responder_ephemeral_X25519:b32, responder_nonce:b16)`. Let `H = SHA256(ASCII("keystone:e2e-transcript:v1") || I || R)`. The responder signs `D("keystone:e2e-resp:v1", H)`. The signatures themselves are outside `I` and `R`.
+3. For epoch zero, use ephemeral X25519 agreement as input keying material and `initiator_nonce || responder_nonce` as salt to HKDF-SHA256. Expand three 32-byte outputs, each using `ASCII(label) || H || u32be(0)` as info. The labels are `keystone:e2e-k-i2r:v1`, `keystone:e2e-k-r2i:v1` and `keystone:e2e-rekey:v1` for the two direction keys and the rekey secret respectively.
+4. Seal the entire Postcard inner record using ChaCha20-Poly1305. The 12-byte nonce is `u32be(epoch) || u64be(counter)`. AAD is `session_16 || nonce || flags_u8`. Counters start at zero per direction and epoch. The sender currently emits flags zero. Receipt requires a matching outer peer/session and a valid tag. A per-epoch 64-packet sliding bitmap rejects repeats and packets more than 63 below the largest accepted counter.
+5. After 2²⁰ sends per epoch the default sender advances once. Derive the new three keys with the previous rekey secret as input, session ID as salt and `ASCII(label) || u32be(next_epoch)` as info. The receiver supports the current, one previous and the immediate next epoch. It installs tentative next-epoch keys only after authentication, inner decoding and feature validation. `RekeyNotice` alone makes no state change. Recovery from a larger epoch gap requires a fresh authenticated session.
+
+In the stage-three Linux build a negotiated `KEY_ROTATION` also triggers the next epoch on the first protected send once the monotonic epoch age reaches one hour. This uses the existing next-epoch mechanism and requires no transmission during idle. It supplements the 1,048,576-record threshold. Age, directional counters and keys are process memory. [Crash boundary and rotation tests](assurance-stage-three.md)
+
+The reference responder retains a newly offered session in a short, bounded pending set. A valid signed init alone cannot replace a live session. It promotes the pending session only after authenticating the first record under its newly derived key. The initiator sends an authenticated probe as key confirmation. This uses the existing record format and permits peers that send an authenticated application record first. [Key confirmation and controlled relay evidence](security-verification.md)
+
+### Encrypted application registry
+
+| Tag | Message | Payload in wire order |
+| --- | --- | --- |
+| 0 | ProbeReq | probe_id:u64, sent_ms:u64, pad_bytes:u16 |
+| 1 | ProbeResp | probe_id:u64, echo_sent_ms:u64 |
+| 2 | ExitOpenTcp | flow_id:u64, target:str, port:u16 |
+| 3 | ExitOpenAck | flow_id:u64, ok:bool, reason:str |
+| 4 | ExitTcpData | flow_id:u64, seq:u64, data:bytes |
+| 5 | ExitTcpClose | flow_id:u64, reason:str |
+| 6 | ExitUdpDatagram | flow_id:u64, target:str, port:u16, data:bytes |
+| 7 | ExitDnsQuery | req_id:u64, wire_query:bytes |
+| 8 | ExitDnsResponse | req_id:u64, ok:bool, wire_response:bytes, error:str |
+| 9 | PeerData | channel_id:u32, data:bytes |
+| 10 | IpPacket | ip_version:u8, packet:bytes |
+| 11 | RekeyNotice | new_epoch:u32 |
+| 12 | ExitUdpReply | flow_id:u64, data:bytes |
+| 13 | ExitTcpFinish | flow_id:u64, next_seq:u64 |
+| 14 | ExitIpRequest | ip_version:u8, packet:bytes |
+| 15 | ExitIpReply | ip_version:u8, packet:bytes |
+
+`EXIT_FLOW_V2` is an optional extension to 1.0. Tags 0–11 retain their original encoding. A new endpoint requires the negotiated bit for tags 2–6, 12 and 13 on both send and receive. Absence of the bit makes TCP/UDP proxy service unavailable between those endpoints. An old peer can still relay the opaque envelope. DNS, probes and authorized raw IP have independent handling. Future additions should use a new bit and append new variants. Changing the encoding of an existing variant requires an incompatible-version migration. This registry has no generic skip-unknown-record mechanism. [Feature gate](../../net/crates/keystone-proto/src/session.rs)
+
+The low bit of each TCP/UDP flow ID is 1 if the opener's full NodeId is lexicographically greater than the other ID, otherwise 0. Higher bits come from a monotonically allocated local counter. The peer and flow ID identify a client operation. Each exit-side TCP socket is also bound to the E2E session that opened it. An exit encrypts delayed upstream replies only under their original session. UDP tag 6 is a request, tag 12 is a reply, and receipt of a reply with no matching peer and waiter discards it. Each UDP request is a single exchange. DNS uses a separate request ID, query and response variant and the exit's configured resolver. [Node flow handlers](../../net/crates/keystone-node/src/node.rs)
+
+Each TCP direction counts nonempty chunks starting at `seq=0`. Only the next expected sequence can enter the bounded receive queue. A gap, repeat, invalid chunk or full queue terminates the flow. Tag 13 supplies the total number of chunks sent in that direction at completion. A missing final chunk therefore produces a reset even if no later data arrives. Tag 5 always reports a reset. The client API exposes whole-flow close and has a 125-second read timeout. The exit has a 120-second idle timeout. A transport send acknowledgment means local acceptance. Applications cannot infer which side effects an upstream processed before an error. The implementation does not automatically retry those bytes or reconnect an existing stream to a different exit. [Flow lifecycle](../../net/crates/keystone-node/src/node.rs)
+
+## Discovery and route selection
+
+A configured set of full-ID static contacts supplies initial neighbors and redial targets. The CLI can also import a short-lived signed announcement as JSON, at most 32 KiB, via `--invite FULL_NODE_ID@FILE`. The user independently pins the full ID. The importer checks pin, signature, lifetime and concrete numeric unicast endpoints with a nonzero port, at most one per transport. `--write-invite` exports the local announcement. The JSON is a transfer representation of the signed record. The signature covers its Postcard body. [Invite importer and exporter](../../net/crates/keystone-node/src/cli_invite.rs)
+
+Peers can exchange bounded contact lists. The reference node answers PEX but only accounts for received lists. It does not dial unverified PEX entries automatically. A signed announcement authenticates the publisher's claim about endpoints and roles. It does not establish a viable path. Losing a bootstrap contact leaves independent live links usable. No reachable contact or permitted route means that new protected traffic cannot start. [Node discovery](../../net/crates/keystone-node/src/node.rs)
+
+The reference exit search asks up to four authenticated neighbors in a 450 ms discovery window, with at most four concurrent searches. Each queried neighbor can report itself or its direct neighbor as the target. Replies must match the pending query, sender, target and path. This discovers direct or one-relay routes. Manually supplied routes can represent up to four intermediate relays. The node probes at most two eligible candidate paths during preparation and watches a primary and at most one backup. Authentication and probe timeouts are additional to the discovery window. The router defaults to 32 direct neighbors, 256 signed announcements and a 4,096-entry seen-ID window. [Discovery budget](../../net/crates/keystone-node/src/node.rs) · [Route cache](../../net/crates/keystone-router/src/table.rs)
+
+Path eligibility requires current signed endpoints/roles, compatible exit policy, a live first hop, permitted transport and a loop-free path with authorized relay intermediates. Selection also requires a recent successful quality sample. The score uses local RTT percentiles, jitter, observed loss and an extra-hop penalty. In normal mode the RTT term is `0.7·p50 + 0.3·p95 + jitter` in ms. Low-latency mode uses `0.4·p50 + 0.6·p95 + 2·jitter`. Both add `1000·loss_fraction + 2.5·extra_hops`. The node measures probe RTT with its own monotonic timer. Healthy route replacement defaults to 15 seconds of cooldown and improvements of at least 15% and 15 score units. Two consecutive failures or a successful sample older than 90 seconds disqualify a route. Clock-based sample ages and cooldowns assume a usable local clock. Relay changes keep the same session when possible. TCP record checks still apply across the transition. Loss of every candidate suspends protected traffic. The node exposes `Connected` for the selected path, `PartialNetwork` for limited neighbor reachability, `Reconnecting` while seeking connectivity and `ProtectedTrafficStopped` when usable protection is unavailable. The platform matrix describes the system routes covered by each adapter. [Selection](../../net/crates/keystone-router/src/table.rs) · [Metrics](../../net/crates/keystone-router/src/metrics.rs)
+
+## Internet-exit IP profile
+
+`EXIT_IP_TUN` is capability bit 13. Both endpoints negotiate it inside the signed KNP 1.0 handshake. Tags 14 and 15 are append-only and require the negotiated capability at encoding and delivery. A client requires the signed announcement from its pinned exit to offer the capability and applicable TCP, UDP and IP-family permissions. It verifies reachability in the authenticated session before reporting an active path. The earlier `RAW_IP_TUN` bit and tag 10 retain the exact two-address peer profile.
+
+The operator pairs one client identity with at most one inner address per enabled family. Request packets require that exact assigned source. Replies require that exact destination, a matching admitted TCP/UDP tuple and the active session. Flow admission and expiry bound state. A new TCP admission requires its opening SYN. IPv4 options, fragments, IPv6 extension headers and unsupported upper-layer protocols are dropped. The inner MTU is 1,280 bytes. Only related IPv4 fragmentation-needed and IPv6 Packet Too Big messages with a validated quoted tuple may cross in the return direction.
+
+The exit checks current permission, destination, address family, service ports and DNS policy before giving a packet to the OS. An independently provisioned egress firewall blocks TUN ingress to local sockets and tightly limits forwarding, conntrack, source NAT and related replies. It must match the assignment. Application-selected HTTPS or DoH remains application traffic forwarded through the same elected exit. Policy can separately restrict port 53. Site-private routed prefixes and operator-specific NAT64 translation prefixes require the operator's exclusions. [Linux deployment and packet scope](../../net/platforms/linux/README.md) · [Raw policy and flow admission](../../net/crates/keystone-node/src/ip_link.rs)
+
+A relay change can preserve the same endpoint session and service-facing mapping. A restarted exit or client may require a new KNP session and application connection. No application write is replayed by the overlay. Path diagnostics track the authenticated route to the exit. It may stay active while its separate external network or a destination is down. [Current stage verification](verification-stage-two.md)
+
+## Traffic and resource scope
+
+An `IpPacket` endpoint accepts a configured full peer ID, a negotiated `RAW_IP_TUN` bit and one or two explicit local/remote IP address pairs. It verifies direction and length before delivering complete IPv4 or IPv6 TCP/UDP packets to a 32-packet OS queue. IPv4 options, fragmentation, IPv6 extension headers, ICMP and arbitrary destination prefixes are outside this profile. `PeerData` requires an independent local peer allowlist. Creating a system tunnel, assigning routes, forwarding, DNS configuration and enforcing host-wide blocking require an OS adapter. Proxy DNS messages protect only queries explicitly submitted through that interface. [IP checks](../../net/crates/keystone-node/src/ip_link.rs) · [Platform matrix](platforms-and-ui.md)
+
+The default participant offers neither relay nor exit. Cost-sensitive or captive underlays select Economy. Default assistance suspends on unknown or metered access, and policy separately evaluates roaming, tethering, interface permission, Data Saver, thermal state, power, active own load and quotas. A permitting configuration can opt relay into particular metered interfaces. Exit admission additionally requires a non-cost-sensitive link. Updates revoke exit work, remove queued relay traffic as needed and close transit-class links. A blocked node cannot reclaim bytes already transmitted or stop a peer from sending inbound bytes. [Consent and resource policy](../../net/crates/keystone-policy/src/profile.rs) · [Node admission](../../net/crates/keystone-node/src/node.rs)
+
+Forwarded traffic enters a bounded scheduler under its authenticated neighboring peer, with deficit round robin across transit peers. Default ceilings are 256 KiB of queued transit and 64 KiB per peer before smaller policy limits. Locally originated traffic also uses transport queues. Per-peer fairness cannot guarantee ISP bandwidth, battery use or priority over other applications' kernel traffic. Economy currently checks watched paths after 30 seconds, other profiles after 2 seconds, plus time spent probing. With a healthy Economy primary it skips the backup poll. QUIC also has transport-level keepalives. Profile overhead percentages are targets, so there is no verified fixed overhead ratio. [Scheduler](../../net/crates/keystone-router/src/scheduler.rs) · [Probe loop](../../net/crates/keystone-node/src/node.rs)
+
+The ledger separates own, transit and overhead RX/TX in UTC calendar days and months. A file-backed ledger locks against simultaneous writers, records observed inbound transit, checks remaining allowance and persists a conservative send reservation before forwarding. Failed sends can overcount. Already received bytes can exceed a limit. File replacement is atomic with a file sync and, on Unix, a directory sync. In-memory use lasts for the process. Accounting measures bytes at KNP observation points and excludes physical headers, kernel retransmissions, cellular billing rules and some transport handshakes. A large forward wall-clock change can move accounting into a new period. [Accounting implementation and migration tests](../../net/crates/keystone-policy/src/accounting.rs)
+
+## Conformance
+
+The machine-readable 1.0 fixture includes deterministic identity derivation, a signed announcement, the three epoch-zero HKDF outputs and an encrypted probe. Run `node net/conformance/check.mjs` from the repository root to verify it with Node's independent encoder and crypto APIs. The Rust suite exercises transcript checks, replay, rotation, trailing-byte rejection and extension negotiation. These checks cover named records and failure cases. Interoperability with a second full network implementation requires a separate test. [Canonical fixture](../../net/conformance/v1.json) · [Independent verifier](../../net/conformance/check.mjs) · [Reproduction and scope](verification-and-testbed.md)

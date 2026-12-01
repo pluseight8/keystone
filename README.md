@@ -51,6 +51,22 @@ the network.
   availability is reported honestly; a validation result on one host is not a
   physical-support claim for every platform.
 
+## Keystone Network Protocol
+
+KNP is an experimental IP transport alongside Keystone's application and object
+network. Each device generates its own identity. An operator supplies the public
+identity of a trusted peer or an explicitly chosen internet exit. A consenting
+relay can forward encrypted traffic between them when a direct path is unavailable.
+Exit operators control admission and permitted egress. KNP needs no central
+account or activation service.
+
+Stage three exercised Linux application isolation, a fixed-underlay system
+profile in a dedicated Linux VM, and Android VPN recovery during virtual radio
+changes. The results identify the exact tested builds, the traffic each mode
+covers, and the checks that still need physical devices or separate networks.
+[Protocol and clients](docs/network-protocol/README.md) ·
+[Stage-three results](docs/network-protocol/verification-stage-three.md)
+
 ## Core principles
 
 - **Models propose. Policy decides. The user authorizes consequences.** Model
@@ -106,6 +122,7 @@ working on:
 | Product and user model | [Product](docs/product.md) |
 | System design and host boundaries | [Architecture](docs/architecture.md) |
 | Keystone Network and delivery | [Connectivity](docs/connectivity.md) |
+| Experimental distributed IP and exit protocol | [KNP specification, clients and verification](docs/network-protocol/README.md) |
 | Trust, authorization and hostile input | [Security](docs/security.md) |
 | Local AI, agents and egress | [AI](docs/ai.md) |
 | Plugins and Skills | [Plugins](docs/plugins.md) |
@@ -130,5 +147,6 @@ release has not started.
 ## Contributing
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting code, documentation,
-tests or design changes. Keystone is source-available software under
-[LICENSE.md](LICENSE.md); the license is not an Open Source license.
+tests or design changes. The Keystone product uses the
+[Keystone Source-Available License](LICENSE.md). The KNP materials use the
+[separate protocol grants](docs/network-protocol/licensing.md).
