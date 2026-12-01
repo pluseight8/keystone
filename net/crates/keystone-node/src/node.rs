@@ -41,6 +41,10 @@ use tokio::sync::{mpsc, oneshot, Mutex};
 use crate::exit_observation::{
     positive_reply, ExitConnectivity, ExitObservation, ProtectionScope, SelectedPath,
 };
+use crate::route_discovery::{
+    controlled_depth, DiscoveryState, OriginSearch, SearchLink, TransitSearch, AUTOMATIC_RELAYS,
+    MAX_BRANCHES, MAX_DISCOVERY_PINS, SEARCH_WINDOW,
+};
 
 /// Known contact / bootstrap entry (supports manual peer addition + multiple independent sources).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,6 +66,9 @@ pub struct NodeConfig {
     pub scheduler: SchedulerConfig,
     pub ledger_path: Option<PathBuf>,
     pub static_contacts: Vec<StaticContact>,
+    /// Operator pins allowed to participate in bounded multi-relay discovery. Dialing,
+    /// forwarding permission, and trust in the selected endpoint are separate.
+    pub discovery_pins: Vec<NodeId>,
     pub ip_link: Option<IpLink>,
     pub protection_scope: ProtectionScope,
     /// Explicit isolated testbed allowlist for Exit mode (empty in production).
@@ -83,6 +90,7 @@ impl NodeConfig {
             scheduler: SchedulerConfig::default(),
             ledger_path: None,
             static_contacts: Vec::new(),
+            discovery_pins: Vec::new(),
             ip_link: None,
             protection_scope: ProtectionScope::Unverified,
             exit_testbed_allowlist: Vec::new(),
@@ -291,7 +299,9 @@ struct NodeInner {
     listener_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     seen_handshakes: Mutex<VecDeque<(NodeId, [u8; 16])>>,
     return_neighbors: Mutex<HashMap<NodeId, NodeId>>,
-    pending_searches: Mutex<HashMap<[u8; 16], (NodeId, Instant, Vec<NodeId>)>>,
+    pending_searches: Mutex<HashMap<[u8; 16], OriginSearch>>,
+    discovery_pins: Vec<NodeId>,
+    discovery_state: Mutex<DiscoveryState>,
     path_watch: Mutex<Option<(NodeId, RouteRequirement, Vec<PathCandidate>)>>,
     selection_gate: Mutex<()>,
     ip_prepare_gate: Mutex<()>,
@@ -445,6 +455,15 @@ impl KeystoneNode {
                 "provide at most 32 contacts, each with a pinned NodeId and at least one endpoint"
             );
         }
+        cfg.discovery_pins.sort_unstable();
+        cfg.discovery_pins.dedup();
+        if cfg.discovery_pins.len() > MAX_DISCOVERY_PINS
+            || cfg.discovery_pins.contains(&identity.node_id())
+        {
+            bail!(
+                "provide at most {MAX_DISCOVERY_PINS} distinct discovery pins other than this node"
+            );
+        }
         let identity = Arc::new(identity);
         let faults = FaultProfile::none();
 
@@ -553,6 +572,8 @@ impl KeystoneNode {
             return_neighbors: Mutex::new(HashMap::new()),
             path_watch: Mutex::new(None),
             pending_searches: Mutex::new(HashMap::new()),
+            discovery_pins: cfg.discovery_pins,
+            discovery_state: Mutex::new(DiscoveryState::default()),
             selection_gate: Mutex::new(()),
             ip_prepare_gate: Mutex::new(()),
             ip_maintenance_wakeup: tokio::sync::Notify::new(),
@@ -1675,10 +1696,30 @@ impl KeystoneNode {
         Some((link.peer, link.internet_client_addresses()?))
     }
 
-    /// Discover a pinned exit among direct contacts and their neighbors. Search is bounded
-    /// to four authenticated neighbors, two policy-eligible candidate paths and one backup.
+    /// Discover and authenticate an explicitly selected exit.
     pub async fn prepare_exit(&self, exit: NodeId, req: &RouteRequirement) -> Result<PathDecision> {
         self.prepare_exit_paths(exit, req, false).await
+    }
+
+    /// Prepare a session to a caller-supplied peer pin. Route discovery is separate from
+    /// authorization to use an exit or any other service the peer advertises.
+    pub async fn prepare_peer(&self, peer: NodeId) -> Result<PathCandidate> {
+        let req = RouteRequirement {
+            allow_udp_transport: !self.inner.faults.block_udp.load(Ordering::Relaxed),
+            ..Default::default()
+        };
+        for path in self.search_paths(peer, &req, false).await? {
+            let existing = self.inner.e2e_sessions.lock().await.contains_key(&peer);
+            let measured = if existing {
+                self.probe_path(peer, &path).await.is_ok()
+            } else {
+                self.establish_e2e_session(peer, &path).await.is_ok()
+            };
+            if measured {
+                return Ok(path);
+            }
+        }
+        bail!("no authenticated path to the pinned peer")
     }
 
     async fn prepare_exit_paths(
@@ -1690,72 +1731,7 @@ impl KeystoneNode {
         if !req.require_exit {
             bail!("exit role is required");
         }
-        let mut neighbors = self
-            .inner
-            .neighbors
-            .lock()
-            .await
-            .iter()
-            .map(|(id, entry)| (*id, entry.link.clone()))
-            .collect::<Vec<_>>();
-        neighbors.sort_by_key(|(id, _)| ((*id != exit), id.to_hex()));
-        let mut query_id = [0; 16];
-        SystemRandom::new()
-            .fill(&mut query_id)
-            .map_err(|_| anyhow!("rng failed"))?;
-        neighbors.truncate(4);
-        let deadline = Instant::now() + Duration::from_millis(450);
-        {
-            let mut searches = self.inner.pending_searches.lock().await;
-            searches.retain(|_, (_, expiry, _)| *expiry > Instant::now());
-            if searches.len() >= 4 {
-                bail!("concurrent route search limit reached");
-            }
-            searches.insert(
-                query_id,
-                (
-                    exit,
-                    deadline,
-                    neighbors.iter().map(|(id, _)| *id).collect(),
-                ),
-            );
-        }
-        let request = WireFrame::RouteFind {
-            query_id,
-            origin: self.node_id(),
-            target: exit,
-            hop_limit: 1,
-            visited: vec![self.node_id()],
-        };
-        for (_, link) in neighbors {
-            let _ = tokio::time::timeout_at(
-                deadline.into(),
-                self.send_service(
-                    &link,
-                    &request,
-                    false,
-                    TrafficBucket::PathMaintenance,
-                    ServiceAdmission::Essential,
-                ),
-            )
-            .await;
-        }
-        tokio::time::sleep_until(deadline.into()).await;
-        self.inner.pending_searches.lock().await.remove(&query_id);
-        let mut candidates = {
-            let router = self.inner.router.lock().await;
-            if internet
-                && !router
-                    .get_announcement(&exit)
-                    .is_some_and(|a| a.body.capabilities.contains(Capabilities::EXIT_IP_TUN))
-            {
-                Vec::new()
-            } else {
-                router.eligible_candidates(exit, req, now_secs())
-            }
-        };
-        candidates.sort_by_key(|c| (c.extra_hops(), c.first_hop()));
-        candidates.truncate(2);
+        let candidates = self.search_paths(exit, req, internet).await?;
         let mut reachable = false;
         for (index, candidate) in candidates.iter().enumerate() {
             let session_ok = if internet {
@@ -1784,6 +1760,183 @@ impl KeystoneNode {
             }
         }
         self.select_and_activate_exit(exit, req).await
+    }
+
+    fn discovery_pinned(&self, id: NodeId) -> bool {
+        self.inner.discovery_pins.binary_search(&id).is_ok()
+    }
+
+    async fn search_paths(
+        &self,
+        target: NodeId,
+        req: &RouteRequirement,
+        internet: bool,
+    ) -> Result<Vec<PathCandidate>> {
+        if target == self.node_id() {
+            bail!("cannot discover a route to this node");
+        }
+        let opted_in = !self.inner.discovery_pins.is_empty();
+        let mut neighbors = self
+            .inner
+            .neighbors
+            .lock()
+            .await
+            .iter()
+            .filter(|(id, entry)| {
+                (!opted_in || **id == target || self.discovery_pinned(**id))
+                    && (req.allow_udp_transport || entry.link.kind() != TransportKind::QuicDatagram)
+            })
+            .map(|(&peer, entry)| {
+                (
+                    SearchLink {
+                        peer,
+                        generation: entry.link_id,
+                    },
+                    entry.link.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        neighbors.sort_by_key(|(link, _)| (link.peer != target, link.peer));
+        let mut fresh = if !neighbors.is_empty() {
+            let legacy = neighbors.iter().take(4).cloned().collect();
+            self.search_round(target, 1, vec![legacy]).await?
+        } else {
+            Vec::new()
+        };
+        let mut candidates = self.search_eligible(target, req, internet).await;
+        if opted_in
+            && candidates
+                .iter()
+                .filter(|path| fresh.contains(path))
+                .take(2)
+                .count()
+                < 2
+        {
+            let router = self.inner.router.lock().await;
+            neighbors.retain(|(link, _)| {
+                link.peer != target && router.relay_current(&link.peer, now_secs())
+            });
+            drop(router);
+            if !neighbors.is_empty() {
+                self.inner
+                    .discovery_state
+                    .lock()
+                    .await
+                    .rotate_branches(&mut neighbors);
+                // Separate branch IDs allow independent replies at a common destination.
+                let branches = neighbors
+                    .into_iter()
+                    .take(MAX_BRANCHES)
+                    .map(|branch| vec![branch])
+                    .collect();
+                fresh.extend(
+                    self.search_round(target, AUTOMATIC_RELAYS, branches)
+                        .await?,
+                );
+                candidates = self.search_eligible(target, req, internet).await;
+            }
+        }
+        candidates.sort_by_key(|path| {
+            (
+                opted_in && !fresh.contains(path),
+                path.extra_hops(),
+                path.first_hop(),
+            )
+        });
+        if candidates.len() > 2 {
+            if opted_in {
+                if let Some(other_branch) = candidates
+                    .iter()
+                    .position(|path| path.first_hop() != candidates[0].first_hop())
+                {
+                    candidates.swap(1, other_branch);
+                }
+            }
+            candidates.truncate(2);
+        }
+        Ok(candidates)
+    }
+
+    async fn search_eligible(
+        &self,
+        target: NodeId,
+        req: &RouteRequirement,
+        internet: bool,
+    ) -> Vec<PathCandidate> {
+        let router = self.inner.router.lock().await;
+        if internet
+            && !router
+                .get_announcement(&target)
+                .is_some_and(|a| a.body.capabilities.contains(Capabilities::EXIT_IP_TUN))
+        {
+            return Vec::new();
+        }
+        router.eligible_candidates(target, req, now_secs())
+    }
+
+    async fn search_round(
+        &self,
+        target: NodeId,
+        relays: u8,
+        branches: Vec<Vec<(SearchLink, NeighborLink)>>,
+    ) -> Result<Vec<PathCandidate>> {
+        let deadline = Instant::now() + SEARCH_WINDOW;
+        let rng = SystemRandom::new();
+        let mut requests = Vec::with_capacity(branches.len());
+        {
+            let mut searches = self.inner.pending_searches.lock().await;
+            searches.retain(|_, search| search.expires > Instant::now());
+            if searches.len() + branches.len() > 4 {
+                bail!("concurrent route search limit reached");
+            }
+            for branch in branches {
+                let mut query_id = [0; 16];
+                rng.fill(&mut query_id).map_err(|_| anyhow!("rng failed"))?;
+                searches.insert(
+                    query_id,
+                    OriginSearch {
+                        target,
+                        expires: deadline,
+                        relays,
+                        links: branch.iter().map(|(link, _)| *link).collect(),
+                        answers: Vec::new(),
+                    },
+                );
+                requests.push((query_id, branch));
+            }
+        }
+        let mut sends = tokio::task::JoinSet::new();
+        for (query_id, links) in &requests {
+            let request = WireFrame::RouteFind {
+                query_id: *query_id,
+                origin: self.node_id(),
+                target,
+                hop_limit: relays,
+                visited: vec![self.node_id()],
+            };
+            for (_, link) in links {
+                let (node, link, request) = (self.clone(), link.clone(), request.clone());
+                sends.spawn(async move {
+                    let _ = node
+                        .send_service(
+                            &link,
+                            &request,
+                            false,
+                            TrafficBucket::PathMaintenance,
+                            ServiceAdmission::Essential,
+                        )
+                        .await;
+                });
+            }
+        }
+        tokio::time::sleep_until(deadline.into()).await;
+        drop(sends);
+        let mut searches = self.inner.pending_searches.lock().await;
+        Ok(requests
+            .into_iter()
+            .filter_map(|(id, _)| searches.remove(&id))
+            .flat_map(|search| search.answers)
+            .collect())
     }
 
     /// Run 6-stage route selection for `target` (typically an Exit node), applying honest
@@ -2510,7 +2663,7 @@ impl KeystoneNode {
                 .filter(|(exit, _, _)| *exit == target)
                 .map(|(_, p, generation)| (p.clone(), Some(*generation)))
                 .ok_or_else(|| anyhow!("requested exit is not active"))?,
-            _ => (self.resolve_path_for(target).await?, None),
+            _ => self.resolve_path_for(target).await?,
         };
         let prefer_datagram = matches!(
             msg,
@@ -2580,15 +2733,19 @@ impl KeystoneNode {
         .await
     }
 
-    async fn resolve_path_for(&self, target: NodeId) -> Result<PathCandidate> {
-        if let Some((active_target, path, _)) = self.inner.active_exit.lock().await.clone() {
+    async fn resolve_path_for(&self, target: NodeId) -> Result<(PathCandidate, Option<u64>)> {
+        if let Some((active_target, path, generation)) = self.inner.active_exit.lock().await.clone()
+        {
             if active_target == target {
-                return Ok(path);
+                return Ok((path, Some(generation)));
             }
         }
         // Check if target is a direct neighbor
         if let Some(entry) = self.inner.neighbors.lock().await.get(&target) {
-            return Ok(PathCandidate::direct(target, entry.link.kind()));
+            return Ok((
+                PathCandidate::direct(target, entry.link.kind()),
+                Some(entry.link_id),
+            ));
         }
         // Otherwise ask router for any live path to target
         let req = RouteRequirement {
@@ -2602,7 +2759,37 @@ impl KeystoneNode {
                 .await
                 .select_path(target, &req, now_secs(), now_ms())
         {
-            return Ok(d.primary);
+            return Ok((d.primary, None));
+        }
+        if !self.inner.discovery_pins.is_empty() {
+            let via = self
+                .inner
+                .return_neighbors
+                .lock()
+                .await
+                .get(&target)
+                .copied();
+            if let Some(via) = via {
+                let neighbors = self.inner.neighbors.lock().await;
+                if let Some(entry) = neighbors.get(&via) {
+                    let link = SearchLink {
+                        peer: via,
+                        generation: entry.link_id,
+                    };
+                    if let Some(hops) = self.inner.discovery_state.lock().await.reverse(
+                        target,
+                        link,
+                        Instant::now(),
+                        true,
+                    ) {
+                        let relays = std::iter::once(via)
+                            .chain(hops.into_iter().take_while(|peer| *peer != target))
+                            .collect();
+                        let path = PathCandidate::relayed(relays, target, entry.link.kind());
+                        return Ok((path, Some(entry.link_id)));
+                    }
+                }
+            }
         }
         // Fallback: if we have any live neighbor that knows how to forward, fail closed!
         bail!("no verified path to {target} (strict fail-closed, never leaking direct)")
@@ -2826,7 +3013,18 @@ impl KeystoneNode {
                 self.record_bytes(TrafficBucket::PathMaintenance, wire_bytes as u64, 0)
                     .await;
                 if hop_limit != 1 || visited.as_slice() != [origin] || origin != from_neighbor {
-                    return Ok(());
+                    return self
+                        .controlled_route_find(
+                            SearchLink {
+                                peer: from_neighbor,
+                                generation: source_link,
+                            },
+                            (origin, query_id),
+                            target,
+                            hop_limit,
+                            visited,
+                        )
+                        .await;
                 }
                 // Dedup & loop prevention!
                 if !self.inner.router.lock().await.mark_seen_query(query_id) {
@@ -2887,58 +3085,127 @@ impl KeystoneNode {
             } => {
                 self.record_bytes(TrafficBucket::PathMaintenance, wire_bytes as u64, 0)
                     .await;
-                let solicited = self
-                    .inner
-                    .pending_searches
-                    .lock()
-                    .await
-                    .get(&query_id)
-                    .is_some_and(|(wanted, deadline, queried)| {
-                        *wanted == target
-                            && *deadline > Instant::now()
-                            && queried.contains(&from_neighbor)
-                    });
-                if !solicited
-                    || origin != self.node_id()
-                    || !(2..=3).contains(&path.len())
-                    || path.first() != Some(&origin)
-                    || path.get(1) != Some(&from_neighbor)
+                let incoming = SearchLink {
+                    peer: from_neighbor,
+                    generation: source_link,
+                };
+                if path.first() != Some(&origin)
                     || path.last() != Some(&target)
+                    || !(2..=usize::from(AUTOMATIC_RELAYS) + 2).contains(&path.len())
                     || target_announcement
                         .as_ref()
-                        .is_some_and(|a| a.body.node_id != target)
+                        .is_some_and(|ann| ann.body.node_id != target)
+                {
+                    return Ok(());
+                }
+                if origin != self.node_id() {
+                    if self.discovery_pinned(origin)
+                        && self.effective_policy().await.transit.allowed
+                    {
+                        let upstream = self.inner.discovery_state.lock().await.reply(
+                            (origin, query_id),
+                            target,
+                            incoming,
+                            &path,
+                            Instant::now(),
+                        );
+                        if let Some(upstream) = upstream {
+                            if path.len() == 4 && path[1] == self.node_id() {
+                                // The origin may have joined after this adjacent relay
+                                // advertised. Send its signed role with bounded scope.
+                                let router = self.inner.router.lock().await;
+                                let announcement = router
+                                    .get_announcement(&from_neighbor)
+                                    .filter(|_| router.relay_current(&from_neighbor, now_secs()))
+                                    .cloned();
+                                drop(router);
+                                let Some(announcement) = announcement else {
+                                    return Ok(());
+                                };
+                                self.send_route_control(
+                                    upstream,
+                                    &WireFrame::Announce {
+                                        hop_limit: 0,
+                                        announcement,
+                                    },
+                                )
+                                .await?;
+                            }
+                            self.send_route_control(
+                                upstream,
+                                &WireFrame::RouteFound {
+                                    query_id,
+                                    origin,
+                                    target,
+                                    path,
+                                    target_announcement,
+                                },
+                            )
+                            .await?;
+                        }
+                    }
+                    return Ok(());
+                }
+                let relays = {
+                    let mut searches = self.inner.pending_searches.lock().await;
+                    let Some(search) = searches.get_mut(&query_id).filter(|search| {
+                        search.target == target
+                            && search.expires > Instant::now()
+                            && search.links.contains(&incoming)
+                            && path.len() <= usize::from(search.relays) + 2
+                            && path.get(1) == Some(&from_neighbor)
+                    }) else {
+                        return Ok(());
+                    };
+                    search.links.retain(|link| *link != incoming);
+                    search.relays
+                };
+                if !self.inner.discovery_pins.is_empty()
+                    && !path[1..path.len() - 1]
+                        .iter()
+                        .all(|id| self.discovery_pinned(*id))
+                {
+                    return Ok(());
+                }
+                let live = self.inner.neighbors.lock().await;
+                let Some(entry) = live
+                    .get(&from_neighbor)
+                    .filter(|entry| entry.link_id == source_link)
+                else {
+                    return Ok(());
+                };
+                let mut router = self.inner.router.lock().await;
+                if relays == AUTOMATIC_RELAYS
+                    && (target_announcement.is_none()
+                        || !path[1..path.len() - 1]
+                            .iter()
+                            .all(|peer| router.relay_current(peer, now_secs())))
                 {
                     return Ok(());
                 }
                 if let Some(ann) = target_announcement {
-                    let _ = self
-                        .inner
-                        .router
-                        .lock()
-                        .await
-                        .ingest_announcement(ann, now_secs());
+                    match router.ingest_announcement(ann, now_secs()) {
+                        Ok(_) | Err(keystone_proto::ProtoError::StaleSequence { .. }) => {}
+                        Err(_) => return Ok(()),
+                    }
                 }
-                if let Some(pos) = path.iter().position(|n| *n == self.node_id()) {
-                    let remaining = path[pos + 1..].to_vec();
-                    if !remaining.is_empty() && remaining.last() == Some(&target) {
-                        let live = self.inner.neighbors.lock().await;
-                        let Some(entry) = live
-                            .get(&remaining[0])
-                            .filter(|entry| entry.link_id == source_link)
-                        else {
-                            return Ok(());
-                        };
-                        let kind = entry.link.kind();
-                        let cand = if remaining.len() == 1 {
-                            PathCandidate::direct(target, kind)
-                        } else {
-                            PathCandidate::relayed(
-                                remaining[..remaining.len() - 1].to_vec(),
-                                target,
-                                kind,
-                            )
-                        };
-                        self.inner.router.lock().await.add_candidate(cand);
+                let candidate = if path.len() == 2 {
+                    PathCandidate::direct(target, entry.link.kind())
+                } else {
+                    PathCandidate::relayed(
+                        path[1..path.len() - 1].to_vec(),
+                        target,
+                        entry.link.kind(),
+                    )
+                };
+                let accepted = router.add_candidate(candidate.clone());
+                drop(router);
+                drop(live);
+                if accepted {
+                    if let Some(search) =
+                        self.inner.pending_searches.lock().await.get_mut(&query_id)
+                    {
+                        search.answers.push(candidate);
                     }
                 }
             }
@@ -2955,7 +3222,15 @@ impl KeystoneNode {
                 if dst == self.node_id() {
                     // Destination reached: record as OwnApp / Overhead and decrypt E2E!
                     let delivered = self
-                        .handle_e2e_delivery(from_neighbor, src, session_id, ciphertext)
+                        .handle_e2e_delivery(
+                            SearchLink {
+                                peer: from_neighbor,
+                                generation: source_link,
+                            },
+                            src,
+                            session_id,
+                            ciphertext,
+                        )
                         .await;
                     let bucket = delivered
                         .as_ref()
@@ -2981,6 +3256,157 @@ impl KeystoneNode {
                     .await?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    async fn send_route_control(&self, hop: SearchLink, frame: &WireFrame) -> Result<()> {
+        let link = self
+            .inner
+            .neighbors
+            .lock()
+            .await
+            .get(&hop.peer)
+            .filter(|entry| entry.link_id == hop.generation)
+            .map(|entry| entry.link.clone());
+        if let Some(link) = link {
+            let bucket = if matches!(frame, WireFrame::Announce { .. }) {
+                TrafficBucket::Announcement
+            } else {
+                TrafficBucket::PathMaintenance
+            };
+            self.send_service(&link, frame, false, bucket, ServiceAdmission::Background)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn controlled_route_find(
+        &self,
+        upstream: SearchLink,
+        query: (NodeId, [u8; 16]),
+        target: NodeId,
+        hop_limit: u8,
+        mut visited: Vec<NodeId>,
+    ) -> Result<()> {
+        let (origin, query_id) = query;
+        let local = self.node_id();
+        if !controlled_depth(&visited, hop_limit)
+            || visited.first() != Some(&origin)
+            || visited.last() != Some(&upstream.peer)
+            || visited.contains(&local)
+            || visited.contains(&target)
+            || !visited.iter().all(|peer| self.discovery_pinned(*peer))
+        {
+            return Ok(());
+        }
+        let terminal = target == local;
+        if !terminal
+            && (hop_limit == 0
+                || !self.discovery_pinned(target)
+                || !self.effective_policy().await.transit.allowed)
+        {
+            return Ok(());
+        }
+        let now = Instant::now();
+        if !self
+            .inner
+            .discovery_state
+            .lock()
+            .await
+            .admit(query, upstream, now)
+        {
+            return Ok(());
+        }
+        let downstream = {
+            let neighbors = self.inner.neighbors.lock().await;
+            if !neighbors
+                .get(&upstream.peer)
+                .is_some_and(|entry| entry.link_id == upstream.generation)
+            {
+                return Ok(());
+            }
+            let mut router = self.inner.router.lock().await;
+            if visited.len() > 1 && !router.relay_current(&upstream.peer, now_secs()) {
+                return Ok(());
+            }
+            if !router.mark_seen_query(query_id) {
+                return Ok(());
+            }
+            if terminal {
+                None
+            } else {
+                let mut downstream = neighbors
+                    .iter()
+                    .filter(|(peer, _)| {
+                        **peer == target
+                            || (hop_limit > 1
+                                && !visited.contains(peer)
+                                && self.discovery_pinned(**peer)
+                                && router.relay_current(peer, now_secs()))
+                    })
+                    .map(|(&peer, entry)| SearchLink {
+                        peer,
+                        generation: entry.link_id,
+                    })
+                    .collect::<Vec<_>>();
+                downstream.sort_by_key(|link| link.peer);
+                if let Some(target_link) = downstream.iter().find(|link| link.peer == target) {
+                    Some(*target_link)
+                } else if downstream.is_empty() {
+                    None
+                } else {
+                    let fingerprint = u16::from_be_bytes([query_id[0], query_id[1]]);
+                    Some(downstream[usize::from(fingerprint) % downstream.len()])
+                }
+            }
+        };
+        if terminal {
+            self.inner
+                .discovery_state
+                .lock()
+                .await
+                .remember_reverse(origin, upstream, &visited, now);
+            visited.push(local);
+            let announcement = self.build_signed_announcement().await?;
+            return self
+                .send_route_control(
+                    upstream,
+                    &WireFrame::RouteFound {
+                        query_id,
+                        origin,
+                        target,
+                        path: visited,
+                        target_announcement: Some(announcement),
+                    },
+                )
+                .await;
+        }
+        let Some(downstream) = downstream else {
+            return Ok(());
+        };
+        visited.push(local);
+        self.inner.discovery_state.lock().await.forward(
+            query,
+            TransitSearch {
+                target,
+                prefix: visited.clone(),
+                upstream,
+                downstream,
+            },
+        );
+        if self.effective_policy().await.transit.allowed {
+            self.send_route_control(
+                downstream,
+                &WireFrame::RouteFind {
+                    query_id,
+                    origin,
+                    target,
+                    hop_limit: hop_limit - 1,
+                    visited,
+                },
+            )
+            .await?;
         }
         Ok(())
     }
@@ -3155,11 +3581,12 @@ impl KeystoneNode {
 
     async fn handle_e2e_delivery(
         &self,
-        via_neighbor: NodeId,
+        incoming: SearchLink,
         src: NodeId,
         session_id: [u8; 16],
         raw_env: Vec<u8>,
     ) -> Result<TrafficBucket> {
+        let via_neighbor = incoming.peer;
         let env = E2eEnvelope::decode(&raw_env)?;
         match env {
             E2eEnvelope::HandshakeInit(init) => {
@@ -3282,6 +3709,13 @@ impl KeystoneNode {
                         message
                     }
                 };
+                if !self.inner.discovery_pins.is_empty() {
+                    self.inner.discovery_state.lock().await.refresh_reverse(
+                        src,
+                        incoming,
+                        Instant::now(),
+                    );
+                }
                 self.inner
                     .return_neighbors
                     .lock()
@@ -4208,18 +4642,33 @@ impl KeystoneNode {
         prefer_dg: bool,
         bucket: TrafficBucket,
     ) -> Result<()> {
-        let link = self
+        let (link, via) = self
             .inner
             .neighbors
             .lock()
             .await
             .get(&via_neighbor)
-            .map(|e| e.link.clone())
+            .map(|entry| {
+                (
+                    entry.link.clone(),
+                    SearchLink {
+                        peer: via_neighbor,
+                        generation: entry.link_id,
+                    },
+                )
+            })
             .ok_or_else(|| anyhow!("return neighbor {via_neighbor} offline"))?;
         let next_hops = if via_neighbor == dst {
             Vec::new()
-        } else {
+        } else if self.inner.discovery_pins.is_empty() {
             vec![dst]
+        } else {
+            self.inner
+                .discovery_state
+                .lock()
+                .await
+                .reverse(dst, via, Instant::now(), false)
+                .unwrap_or_else(|| vec![dst])
         };
         let frame = WireFrame::RelayPacket {
             packet_id: random_packet_id()?,

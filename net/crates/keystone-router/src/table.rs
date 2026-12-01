@@ -273,6 +273,14 @@ impl RoutingEngine {
         self.announcements.get(node_id)
     }
 
+    pub fn relay_current(&self, node_id: &NodeId, now_secs: u64) -> bool {
+        self.announcements.get(node_id).is_some_and(|ann| {
+            announcement_current(ann, now_secs)
+                && ann.body.roles.relay
+                && ann.body.capabilities.contains(Capabilities::RELAY)
+        })
+    }
+
     pub fn add_candidate(&mut self, candidate: PathCandidate) -> bool {
         if candidate.hops.is_empty()
             || candidate.hops.len() > self.cfg.max_hops.min(MAX_PATH_HOPS) + 1
@@ -401,13 +409,9 @@ impl RoutingEngine {
                 continue;
             }
             // Verify every intermediate relay hop has a verified non-expired RELAY announcement.
-            let relays_ok = c.hops[..c.hops.len() - 1].iter().all(|relay_id| {
-                self.announcements.get(relay_id).is_some_and(|r_ann| {
-                    announcement_current(r_ann, now_secs)
-                        && r_ann.body.roles.relay
-                        && r_ann.body.capabilities.contains(Capabilities::RELAY)
-                })
-            });
+            let relays_ok = c.hops[..c.hops.len() - 1]
+                .iter()
+                .all(|relay_id| self.relay_current(relay_id, now_secs));
             if !relays_ok {
                 continue;
             }

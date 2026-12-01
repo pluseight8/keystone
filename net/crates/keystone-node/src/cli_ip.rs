@@ -27,6 +27,9 @@ pub struct Client {
     /// Signed introduction with independently verified FULL_NODE_ID@FILE.
     #[arg(long, value_parser = super::cli_invite::load)]
     invite: Vec<StaticContact>,
+    /// Explicit operator pin for controlled multi-relay discovery. Repeat for each participant.
+    #[arg(long, value_parser = super::discovery_pin, value_name = "FULL_NODE_ID")]
+    discovery_pin: Vec<NodeId>,
     #[arg(long, conflicts_with = "linux_system_scope", hide = true)]
     scope_application: Option<String>,
     #[arg(long, hide = true)]
@@ -42,6 +45,9 @@ pub struct Gateway {
     state_dir: PathBuf,
     #[arg(long)]
     client_id: String,
+    /// Explicit operator pin for controlled multi-relay discovery. Repeat for each participant.
+    #[arg(long, value_parser = super::discovery_pin, value_name = "FULL_NODE_ID")]
+    discovery_pin: Vec<NodeId>,
     /// The pinned client's assigned source addresses. Repeat for dual stack.
     #[arg(long, required = true)]
     assigned: Vec<IpAddr>,
@@ -91,6 +97,7 @@ pub async fn client(args: Client) -> Result<()> {
     }
     cfg.static_contacts = args.contact;
     cfg.static_contacts.extend(args.invite);
+    cfg.discovery_pins = args.discovery_pin;
     ensure!(
         cfg.static_contacts.len() <= 8,
         "at most eight pinned bootstrap contacts"
@@ -139,6 +146,7 @@ pub async fn gateway(args: Gateway) -> Result<()> {
     );
     let (link, rx) = IpLink::internet_gateway(NodeId::from_hex(&args.client_id)?, args.assigned)?;
     let mut cfg = NodeConfig::test_participant("internet-gateway");
+    cfg.discovery_pins = args.discovery_pin;
     cfg.bind_quic = args.bind_quic;
     cfg.bind_tls_tcp = args.bind_tls_tcp;
     cfg.ip_link = Some(link);

@@ -85,6 +85,165 @@ async fn spawn_mock_dns(bind: &str) -> SocketAddr {
 }
 
 #[tokio::test]
+async fn controlled_discovery_measures_two_relays_and_recovers_from_remote_partition() {
+    let (service, opened) = spawn_tcp_echo("127.0.0.1:0").await;
+    let identities: Vec<_> = (1..=7)
+        .map(|seed| NodeIdentity::from_seed([seed; 32]).unwrap())
+        .collect();
+    let pins: Vec<_> = identities
+        .iter()
+        .take(6)
+        .map(NodeIdentity::node_id)
+        .collect();
+    let mut nodes = Vec::new();
+    for (index, identity) in identities.into_iter().enumerate() {
+        let mut cfg = NodeConfig::test_participant(format!("controlled-{index}"));
+        cfg.router.failover_consecutive_failures = 1;
+        if index < 6 {
+            cfg.discovery_pins = pins
+                .iter()
+                .copied()
+                .filter(|pin| *pin != identity.node_id())
+                .collect();
+        }
+        match index {
+            0 => cfg.policy.allowed_own_device_peers = vec![pins[5].to_hex()],
+            1..=4 | 6 => cfg.policy.roles = RoleFlags::RELAY_NODE,
+            5 => {
+                cfg.policy.allowed_own_device_peers = vec![pins[0].to_hex()];
+                cfg.policy.roles = RoleFlags::EXIT_NODE;
+                cfg.policy.exit_policy = Some(ExitPolicySummary::default());
+                cfg.exit_testbed_allowlist = vec![service];
+            }
+            _ => {}
+        }
+        nodes.push(KeystoneNode::start(identity, cfg).await.unwrap());
+    }
+    let peers = &nodes;
+    let connect = |src: usize, dst: usize| async move {
+        peers[src]
+            .connect_neighbor(
+                Some(peers[dst].node_id()),
+                None,
+                Some(peers[dst].tls_tcp_addr()),
+                SocketClass::Own,
+            )
+            .await
+            .unwrap();
+    };
+    // Both branches end at the same pin. Connect the origin to its anchors last,
+    // after their earlier announcements have already traversed the other links.
+    for (from, to) in [(2, 5), (4, 5), (1, 2), (3, 4), (0, 1), (0, 3), (0, 6)] {
+        connect(from, to).await;
+    }
+    let client = &nodes[0];
+    let exit = nodes[5].node_id();
+    let req = RouteRequirement {
+        require_exit: true,
+        require_tcp: true,
+        ..Default::default()
+    };
+    let peer = client.prepare_peer(exit).await.unwrap();
+    assert_eq!(peer.extra_hops(), 2);
+    // A prepared peer session and a signed exit claim still confer no exit selection.
+    assert!(client
+        .open_exit_tcp(exit, &service.ip().to_string(), service.port())
+        .await
+        .is_err());
+    client
+        .send_peer_data(exit, 7, b"peer request")
+        .await
+        .unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), nodes[5].recv_peer_data())
+            .await
+            .unwrap()
+            .unwrap(),
+        (client.node_id(), 7, b"peer request".to_vec())
+    );
+    nodes[5]
+        .send_peer_data(client.node_id(), 7, b"peer reply")
+        .await
+        .unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), client.recv_peer_data())
+            .await
+            .unwrap()
+            .unwrap(),
+        (exit, 7, b"peer reply".to_vec())
+    );
+    let initial = client.prepare_exit(exit, &req).await.unwrap();
+    assert_eq!(initial.primary.extra_hops(), 2);
+    let [backup] = initial.backups.as_slice() else {
+        panic!("expected one measured backup")
+    };
+    assert_eq!(backup.extra_hops(), 2);
+    assert_ne!(initial.primary.first_hop(), backup.first_hop());
+    assert!(!client.has_neighbor(exit).await);
+    assert_eq!(
+        nodes[6]
+            .snapshot()
+            .await
+            .accounting
+            .daily_path_maintenance
+            .total(),
+        0
+    );
+
+    let mut stream = client
+        .open_exit_tcp(exit, &service.ip().to_string(), service.port())
+        .await
+        .unwrap();
+    stream.write(b"original").await.unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), stream.read())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+        b"SVC:original"
+    );
+
+    let primary_leaf = nodes
+        .iter()
+        .position(|node| node.node_id() == initial.primary.hops[1])
+        .unwrap();
+    let backup_leaf = nodes
+        .iter()
+        .position(|node| node.node_id() == backup.hops[1])
+        .unwrap();
+    nodes[primary_leaf].disconnect_neighbor(exit).await;
+    let replacement = client.prepare_exit(exit, &req).await.unwrap();
+    assert_eq!(&replacement.primary, backup);
+    assert_eq!(replacement.flow_action, FlowChangeAction::KeepFlowsAlive);
+    stream.write(b"relay switch").await.unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), stream.read())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+        b"SVC:relay switch"
+    );
+    assert_eq!(opened.load(Ordering::Relaxed), 1);
+
+    nodes[backup_leaf].disconnect_neighbor(exit).await;
+    assert!(client.prepare_exit(exit, &req).await.is_err());
+    assert!(client
+        .open_exit_tcp(exit, &service.ip().to_string(), service.port())
+        .await
+        .is_err());
+    assert_eq!(opened.load(Ordering::Relaxed), 1);
+
+    connect(primary_leaf, 5).await;
+    let restored = client.prepare_exit(exit, &req).await.unwrap();
+    assert_eq!(restored.primary, initial.primary);
+    for node in &nodes {
+        node.shutdown().await;
+    }
+}
+
+#[tokio::test]
 async fn e2e_multi_hop_tcp_udp_dns_ipv6_and_blind_relay_proof() {
     let (tcp_v4_addr, tcp_hits) = spawn_tcp_echo("127.0.0.1:0").await;
     let udp_v4_addr = spawn_udp_echo("127.0.0.1:0").await;

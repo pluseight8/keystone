@@ -65,6 +65,9 @@ enum Cmd {
         /// Read a fresh signed peer invitation. Use an independently verified FULL_NODE_ID@FILE pin.
         #[arg(long, value_parser = cli_invite::load)]
         invite: Vec<StaticContact>,
+        /// Explicit operator pin for controlled multi-relay discovery. Repeat for each participant.
+        #[arg(long, value_parser = discovery_pin, value_name = "FULL_NODE_ID")]
+        discovery_pin: Vec<NodeId>,
         #[arg(long)]
         exit_id: String,
         #[arg(long)]
@@ -97,6 +100,9 @@ enum Cmd {
         /// Read a fresh signed peer invitation. Use an independently verified FULL_NODE_ID@FILE pin.
         #[arg(long, value_parser = cli_invite::load)]
         invite: Vec<StaticContact>,
+        /// Explicit operator pin for controlled multi-relay discovery. Repeat for each participant.
+        #[arg(long, value_parser = discovery_pin, value_name = "FULL_NODE_ID")]
+        discovery_pin: Vec<NodeId>,
         /// JSON ExitPolicySummary prepared by the operator.
         #[arg(long)]
         exit_policy: Option<PathBuf>,
@@ -185,6 +191,7 @@ async fn main() -> Result<()> {
         Cmd::Forward {
             mut contact,
             invite,
+            discovery_pin,
             exit_id,
             destination,
             local_port,
@@ -193,6 +200,7 @@ async fn main() -> Result<()> {
             contact.extend(invite);
             run_forward(
                 contact,
+                discovery_pin,
                 NodeId::from_hex(&exit_id)?,
                 destination,
                 local_port,
@@ -212,6 +220,7 @@ async fn main() -> Result<()> {
             exit,
             mut contact,
             invite,
+            discovery_pin,
             write_invite,
             deny_prefix,
             state_dir,
@@ -228,6 +237,7 @@ async fn main() -> Result<()> {
                 "at most eight pinned bootstrap contacts"
             );
             cfg.static_contacts = contact;
+            cfg.discovery_pins = discovery_pin;
             cfg.exit_dns_upstream = dns_upstream;
             cfg.exit_denied_prefixes = deny_prefix;
             ensure!(
@@ -278,6 +288,10 @@ fn local_identity(dir: Option<&PathBuf>) -> Result<NodeIdentity> {
     }
 }
 
+fn discovery_pin(value: &str) -> Result<NodeId> {
+    Ok(NodeId::from_hex(value)?)
+}
+
 fn contact(value: &str) -> Result<StaticContact> {
     let (id, addresses) = value.split_once('@').context("expected ID@QUIC,TLS")?;
     let (quic, tls) = addresses
@@ -309,6 +323,7 @@ fn contact(value: &str) -> Result<StaticContact> {
 
 async fn run_forward(
     contacts: Vec<StaticContact>,
+    discovery_pins: Vec<NodeId>,
     exit: NodeId,
     destination: SocketAddr,
     local_port: u16,
@@ -320,6 +335,7 @@ async fn run_forward(
     );
     let mut cfg = NodeConfig::test_participant("tcp-forward");
     cfg.initial_underlay = UnderlayState::unknown();
+    cfg.discovery_pins = discovery_pins;
     let node = KeystoneNode::start(local_identity(dir.as_ref())?, cfg).await?;
     let transfer = async {
         let mut connected = false;

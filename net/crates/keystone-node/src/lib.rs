@@ -7,6 +7,7 @@ pub mod control;
 mod exit_observation;
 pub mod ip_link;
 pub mod node;
+mod route_discovery;
 pub mod tun;
 
 pub use control::{start_control_server, ControlServerHandle};
