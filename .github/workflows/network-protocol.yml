@@ -1,0 +1,211 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+name: Network protocol
+
+on:
+  push:
+    paths: ['net/**', 'docs/network-protocol/**', '.github/workflows/network-protocol.yml']
+  pull_request:
+    paths: ['net/**', 'docs/network-protocol/**', '.github/workflows/network-protocol.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  core:
+    name: Rust and wire compatibility (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+        shell: bash
+      - name: Run workspace tests
+        run: cargo test --locked --manifest-path net/Cargo.toml --workspace
+      - name: Check frozen wire vectors with the reference codec
+        run: node net/conformance/check.mjs
+
+  security:
+    name: RustSec and source secret checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Audit the workspace, Android native and fuzz lockfiles
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=cargo-audit.tgz
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            --retry 3 --max-time 120 --output "$archive" \
+            https://github.com/RustSec/rustsec/releases/download/cargo-audit%2Fv0.23.0/cargo-audit-x86_64-unknown-linux-gnu-v0.23.0.tgz
+          printf '%s  %s\n' b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59 "$archive" \
+            | sha256sum --check
+          tool=cargo-audit-x86_64-unknown-linux-gnu-v0.23.0/cargo-audit
+          tar -xzf "$archive" "$tool"
+          git clone --quiet --depth=1 https://github.com/RustSec/advisory-db.git advisory-db
+          printf 'RustSec database revision %s\n' "$(git -C advisory-db rev-parse HEAD)"
+          result=0
+          for lockfile in net/Cargo.lock net/platforms/android/native/Cargo.lock net/fuzz/Cargo.lock; do
+            test -s "$GITHUB_WORKSPACE/$lockfile"
+            "./$tool" audit --db "$PWD/advisory-db" --no-fetch --file "$GITHUB_WORKSPACE/$lockfile" || result=1
+          done
+          exit "$result"
+      - name: Scan the committed protocol snapshot for secrets
+        if: ${{ !cancelled() }}
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=gitleaks.tar.gz
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            --retry 3 --max-time 120 --output "$archive" \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          printf '%s  %s\n' 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb "$archive" \
+            | sha256sum --check
+          tar -xzf "$archive" gitleaks
+          mkdir knp-snapshot
+          git -C "$GITHUB_WORKSPACE" ls-files -z -- net docs/network-protocol .github/workflows/network-protocol.yml \
+            | tar -C "$GITHUB_WORKSPACE" -cf - --null -T - \
+            | tar -xf - -C knp-snapshot
+          ./gitleaks dir --config "$GITHUB_WORKSPACE/net/gitleaks.toml" --redact=100 --no-banner \
+            --ignore-gitleaks-allow knp-snapshot
+
+  linux-packets:
+    name: Linux TUN and protocol parsing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install system tools and Rust
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nftables iproute2
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Build the node and kernel fixture
+        run: cargo build --locked --manifest-path net/Cargo.toml -p keystone-node --bins --example tun_lab
+      - name: Run isolated kernel network checks
+        shell: bash
+        run: |
+          test -c /dev/net/tun || sudo modprobe tun
+          test -c /dev/net/tun
+          # Ubuntu 24.04 can restrict nested user namespaces via AppArmor.
+          # Change only this disposable runner during the isolated fixture step.
+          knob=kernel.apparmor_restrict_unprivileged_userns
+          if [[ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+            previous=$(sysctl -n "$knob")
+            if [[ "$previous" != 0 ]]; then
+              sudo sysctl -w "$knob=0"
+              trap 'sudo sysctl -w "$knob=$previous"' EXIT
+            fi
+          fi
+          timeout --kill-after=10s 120s /usr/bin/python3 net/platforms/linux/cli_lab.py
+          timeout --kill-after=10s 180s /usr/bin/python3 net/platforms/linux/netns_lab.py --v6-underlay
+          timeout --kill-after=10s 240s /usr/bin/python3 net/platforms/linux/full_ip_lab.py
+          for outer in tls quic; do
+            timeout --kill-after=10s 160s /usr/bin/python3 net/platforms/linux/ipv6_pmtu_lab.py --outer "$outer"
+          done
+      - name: Exercise parser bounds under a fixed fuzz budget
+        run: timeout --kill-after=10s 600s net/fuzz/run.sh 100000
+
+  android:
+    name: Android debug package (arm64-v8a and x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install exact Android toolchain and Kotlin distribution
+        shell: bash
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add aarch64-linux-android x86_64-linux-android
+          archive="$RUNNER_TEMP/gradle-8.13-bin.zip"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            --retry 3 --max-time 180 --output "$archive" \
+            https://services.gradle.org/distributions/gradle-8.13-bin.zip
+          printf '%s  %s\n' 20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78 "$archive" \
+            | sha256sum --check
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+      - name: Build and verify the two-ABI APK
+        shell: bash
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          export KOTLIN_LIB="$RUNNER_TEMP/gradle-8.13/lib"
+          apk="$RUNNER_TEMP/keystone-debug.apk"
+          net/platforms/android/build.sh "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/keystone-apk-entries.txt"
+          for abi in arm64-v8a x86_64; do
+            grep -Fx "lib/$abi/libkeystone_android.so" "$RUNNER_TEMP/keystone-apk-entries.txt"
+          done
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+
+  windows-gnu:
+    name: Windows x64 GNU Rust and C adapters
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Windows cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add x86_64-pc-windows-gnu
+      - name: Build the Windows node, broker and participant
+        run: |
+          net/platforms/windows/build-gnu.sh
+          output=net/target/x86_64-pc-windows-gnu/release
+          for binary in keystone-node.exe keystone_ffi.dll neighbor-cost.exe wintun-broker.exe ip-participant.exe; do
+            test -s "$output/$binary"
+          done
+
+  apple-hosts:
+    name: Apple macOS and iOS unsigned host apps
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the project generator and Rust targets
+        run: |
+          gem install --user-install xcodeproj -v 1.27.0 --no-document
+          ruby net/platforms/apple/generate-project.rb
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add aarch64-apple-darwin aarch64-apple-ios
+      - name: Build the static Rust libraries
+        run: |
+          cargo build --locked --release --manifest-path net/Cargo.toml -p keystone-ffi --target aarch64-apple-darwin
+          cargo build --locked --release --manifest-path net/Cargo.toml -p keystone-ffi --target aarch64-apple-ios
+      - name: Build and link the macOS and iOS apps and extensions
+        run: |
+          xcodebuild -project net/platforms/apple/KeystonePeer.xcodeproj -target KeystoneMac -sdk macosx -configuration Release CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project net/platforms/apple/KeystonePeer.xcodeproj -target KeystoneiOS -sdk iphoneos -configuration Release CODE_SIGNING_ALLOWED=NO build
