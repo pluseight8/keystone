@@ -170,14 +170,30 @@ jobs:
     name: Windows x64 GNU Rust and C adapters
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      MINGW_CC: x86_64-w64-mingw32-gcc-win32
+      CC_x86_64_pc_windows_gnu: x86_64-w64-mingw32-gcc-win32
+      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc-win32
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the Windows cross toolchain
+      - name: Install MinGW Win32 compiler and headers
+        timeout-minutes: 18
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+          apt_options=(
+            -o Acquire::Retries=3
+            -o Acquire::http::Timeout=30
+            -o Acquire::https::Timeout=30
+            -o Acquire::Languages=none
+          )
+          sudo apt-get "${apt_options[@]}" update
+          sudo apt-get "${apt_options[@]}" install -y --no-install-recommends gcc-mingw-w64-x86-64-win32
+          "$MINGW_CC" --version
+      - name: Install Rust and the Windows GNU target
+        timeout-minutes: 5
+        run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           rustup target add x86_64-pc-windows-gnu
       - name: Build the Windows node, broker and participant
