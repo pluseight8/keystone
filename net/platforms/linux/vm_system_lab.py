@@ -38,6 +38,8 @@ DECOY_PORT = 19533
 DECOYS = (UNDERLAY, "2001:db8:11::2")
 RESPONSE = b"keystone-vm-untunneled-control"
 DNS_QUERY = bytes.fromhex("004201000001000000000000027634036b6e7004746573740000010001")
+GUARD_SERVICE = "keystone-system-guard"
+LOCKDOWN_SERVICE = "keystone-system-lockdown"
 
 
 def sysout(*args):
@@ -195,6 +197,27 @@ def transport_checks(also=None, expected=False):
         assert echo(None, None, live=stream) == expected
 
 
+@contextlib.contextmanager
+def probe_during_restart():
+    finished = threading.Event()
+    leaked = []
+
+    def worker():
+        while not finished.is_set():
+            for host in DECOYS:
+                if echo(host, socket.SOCK_DGRAM):
+                    leaked.append(host)
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        finished.set()
+        thread.join(2)
+    assert not thread.is_alive() and not leaked
+
+
 def ordinary_application(expected):
     if os.geteuid() == 0:
         raise PermissionError(
@@ -339,6 +362,16 @@ def exercise(work):
         stack.callback(os.close, gateway)
         stack.callback(os.close, service)
         gateway_proc, calls = configure(work, gateway, service, stack)
+        run("systemd-analyze", "verify", *(
+            f"/etc/systemd/system/{unit}.service" for unit in
+            (LOCKDOWN_SERVICE, GUARD_SERVICE, "keystone-system-client")
+        ))
+        run("nft", "add", "table", "inet", "knp_fixture_existing")
+        run(
+            "nft", "add", "chain", "inet", "knp_fixture_existing", "output",
+            "{ type filter hook output priority -15; policy accept; }",
+        )
+        original_filter = sysout("nft", "list", "table", "inet", "knp_fixture_existing")
         resolver = Path("/etc/resolv.conf")
         source_dns = hashlib.sha256(resolver.read_bytes()).hexdigest()
         rules = [sysout("ip", flag, "rule", "show") for flag in ("-4", "-6")]
@@ -350,8 +383,27 @@ def exercise(work):
         ]
         transport_checks(established, expected=True)
         control_path = Path("/run/keystone-system/control.json")
+        capture.set_phase("lockdown_enabling")
+        run("systemctl", "start", LOCKDOWN_SERVICE)
+        capture.set_phase("lockdown_active")
+        transport_checks(established)
+        assert not Path("/sys/class/net/ks0").exists()
+
+        configuration = Path("/etc/keystone/system-client.json")
+        offline_profile = configuration.with_suffix(".offline")
+        configuration.rename(offline_profile)
+        try:
+            attempt = subprocess.run(
+                ["systemctl", "start", GUARD_SERVICE], capture_output=True, check=False
+            )
+            assert attempt.returncode != 0
+            capture.set_phase("invalid_profile")
+            transport_checks(established)
+        finally:
+            offline_profile.rename(configuration)
+
         capture.set_phase("guard_installing")
-        run("systemctl", "start", "keystone-system-guard")
+        run("systemctl", "start", GUARD_SERVICE)
         capture.set_phase("guard_before_worker")
         transport_checks(established)
         # Keep the exit silent so the first worker cannot authenticate while the
@@ -400,6 +452,13 @@ def exercise(work):
             next(line for line in worker_status if line.startswith("Uid:")).split()[1]
             != "0"
         )
+        capture.set_phase("guard_restarted")
+        with probe_during_restart():
+            run("systemctl", "restart", GUARD_SERVICE)
+            wait_for(lambda: can_exchange(SERVICE4) and can_exchange(SERVICE6), 27)
+        assert int(sysout("systemctl", "show", "-p", "MainPID", "--value",
+                          "keystone-system-client")) != pid
+        transport_checks(established)
         capture.set_phase("worker_killed")
         run("systemctl", "kill", "-s", "KILL", "keystone-system-client")
         transport_checks(established)
@@ -438,12 +497,23 @@ def exercise(work):
         transport_checks(established)
         before_release = len(calls)
         assert before_release == 8, before_release
+        capture.set_phase("guards_stopped")
+        run("systemctl", "stop", GUARD_SERVICE, LOCKDOWN_SERVICE)
+        transport_checks(established)
+        capture.set_phase("guard_rules_removed")
+        run("systemctl", "start", LOCKDOWN_SERVICE)
+        run("nft", "flush", "table", "inet", "keystone_system")
+        attempt = subprocess.run(["systemctl", "start", GUARD_SERVICE], capture_output=True)
+        assert attempt.returncode != 0
+        transport_checks(established)
+        run("systemctl", "stop", GUARD_SERVICE, LOCKDOWN_SERVICE)
         capture.set_phase("restored")
-        run("systemctl", "stop", "keystone-system-guard")
+        run("/usr/local/lib/keystone/system_client.py", "restore")
         assert hashlib.sha256(resolver.read_bytes()).hexdigest() == source_dns
         assert rules == [sysout("ip", flag, "rule", "show") for flag in ("-4", "-6")]
         after = main_routes()
         assert routes == after, (routes, after)
+        assert sysout("nft", "list", "table", "inet", "knp_fixture_existing") == original_filter
         transport_checks(expected=True)
         phases, captured, dropped = capture.close()
         assert all(
@@ -454,7 +524,7 @@ def exercise(work):
         assert all(
             not data.get(key, 0)
             for phase, data in phases.items()
-            if phase not in {"positive", "guard_installing", "restored"}
+            if phase not in {"positive", "lockdown_enabling", "restored"}
             for key in ("ipv4_other", "ipv6_other", "ipv4_dns", "ipv6_dns")
         ), phases
         return {
@@ -465,6 +535,11 @@ def exercise(work):
             "capture_socket_dropped": dropped,
             "unprivileged_worker": True,
             "resolver_and_routes_restored": True,
+            "invalid_profile_stayed_locked": True,
+            "guard_restart_recovered": True,
+            "service_stop_preserved_filter": True,
+            "preexisting_firewall_preserved": True,
+            "changed_guard_rules_stayed_locked": True,
         }
 
 
@@ -475,11 +550,45 @@ def main_routes():
     ]
 
 
+def boot_lockdown(work):
+    def active_since(unit):
+        return int(sysout("systemctl", "show", "-p", "ActiveEnterTimestampMonotonic", "--value", unit))
+
+    lockdown_at = active_since(LOCKDOWN_SERVICE)
+    network_pre_at = active_since("network-pre.target")
+    assert 0 < lockdown_at <= network_pre_at, (lockdown_at, network_pre_at)
+    assert not Path("/sys/class/net/ks0").exists()
+    gateway, service = make_namespace(), make_namespace()
+    with contextlib.ExitStack() as stack:
+        stack.callback(os.close, gateway)
+        stack.callback(os.close, service)
+        _, calls = configure(work, gateway, service, stack)
+        capture = Capture()
+        capture.set_phase("boot_armed")
+        transport_checks()
+        assert not calls
+        capture.set_phase("restored")
+        run("systemctl", "stop", LOCKDOWN_SERVICE)
+        run("/usr/local/lib/keystone/system_client.py", "restore")
+        transport_checks(expected=True)
+        phases, captured, dropped = capture.close()
+        keys = ("ipv4_other", "ipv6_other", "ipv4_dns", "ipv6_dns")
+        assert all(phases["restored"].get(key, 0) > 0 for key in keys)
+        assert not any(phases.get("boot_armed", {}).get(key, 0) for key in keys)
+    return {
+        "lockdown_entered_before_network_pre": True,
+        "capture": phases,
+        "capture_socket_received": captured,
+        "capture_socket_dropped": dropped,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--ordinary", choices=("healthy", "blocked"), help=argparse.SUPPRESS
     )
+    parser.add_argument("--boot-lockdown", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.ordinary:
         return ordinary_application(args.ordinary == "healthy")
@@ -490,10 +599,9 @@ def main():
     for family in ("-4", "-6"):
         assert not sysout("ip", family, "route", "show", "default").strip()
     with tempfile.TemporaryDirectory(prefix="knp-vm-") as work:
-        print(
-            "KNP_VM_RESULT " + json.dumps(exercise(Path(work)), sort_keys=True),
-            flush=True,
-        )
+        scenario = boot_lockdown if args.boot_lockdown else exercise
+        label = "KNP_VM_BOOT_RESULT " if args.boot_lockdown else "KNP_VM_RESULT "
+        print(label + json.dumps(scenario(Path(work)), sort_keys=True), flush=True)
 
 
 if __name__ == "__main__":

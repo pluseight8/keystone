@@ -1,6 +1,7 @@
 [Unit]
 Description=Keystone pinned internet-exit worker (system IP scope)
 Requires=keystone-system-guard.service
+PartOf=keystone-system-guard.service
 After=keystone-system-guard.service
 
 [Service]

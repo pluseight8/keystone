@@ -3,6 +3,7 @@
 
 import argparse
 import fcntl
+import hashlib
 import ipaddress
 import json
 import os
@@ -19,6 +20,7 @@ TUN = "ks0"
 WORKER = "keystone-tunnel"
 TABLE = 43792
 GUARD = "keystone_system"
+LOCKDOWN = "keystone_system_lockdown"
 UNDERLAY_RULE = 9730
 PROTECTED_RULE = 9731
 RUN = Path("/run/keystone-system")
@@ -26,6 +28,8 @@ STATE = RUN / "guard.json"
 RESOLVER = RUN / "resolv.conf"
 NSS = RUN / "nsswitch.conf"
 CACHE = RUN / "empty-nscd"
+LOCKED = RUN.with_name("keystone-system-lockdown")
+LIFECYCLE_LOCK = RUN.with_suffix(".lock")
 
 
 def command(*args, **kwargs):
@@ -138,6 +142,13 @@ class Profile:
             ]
         )
 
+    def fingerprint(self):
+        canonical = json.dumps(
+            [self.interface, self.exit_id, list(map(str, self.assigned)),
+             list(map(str, self.resolvers)), self.contacts, self.worker_uid]
+        ).encode()
+        return hashlib.sha256(canonical).hexdigest()
+
 
 def family(ip):
     return f"-{ip.version}"
@@ -149,13 +160,13 @@ def owned_root():
     command("systemd-detect-virt", "--vm", "--quiet")
 
 
-def table_exists():
+def table_exists(name=GUARD):
     tables = json.loads(
         command("nft", "-j", "list", "tables", capture_output=True).stdout
     )["nftables"]
     return any(
         item.get("table", {}).get("family") == "inet"
-        and item["table"].get("name") == GUARD
+        and item["table"].get("name") == name
         for item in tables
     )
 
@@ -165,12 +176,73 @@ def priorities(flag):
     return {rule.get("priority") for rule in json.loads(rules.stdout)}
 
 
-def up(profile):
-    owned_root()
-    if RUN.exists():
-        raise FileExistsError(
-            "guard already has state; inspect or explicitly restore it"
+def arm():
+    if not LOCKED.exists():
+        if table_exists(LOCKDOWN):
+            raise FileExistsError("existing Keystone lockdown table")
+        LOCKED.touch(mode=0o600, exist_ok=False)
+    if not table_exists(LOCKDOWN):
+        command(
+            "nft", "-f", "-", text=True,
+            input=f'''table inet {LOCKDOWN} {{
+ chain output {{ type filter hook output priority -6; policy drop; oifname "lo" accept; }}
+ chain forward {{ type filter hook forward priority -6; policy drop; }}
+}}
+''',
         )
+
+
+def release_lockdown():
+    if LOCKED.exists():
+        if table_exists(LOCKDOWN):
+            command("nft", "delete", "table", "inet", LOCKDOWN)
+        LOCKED.unlink()
+
+
+def write_state(state):
+    draft = STATE.with_suffix(".new")
+    draft.write_text(json.dumps(state))
+    draft.replace(STATE)
+
+
+def filter_fingerprint():
+    rules = command("nft", "--stateless", "-j", "list", "table", "inet", GUARD,
+                    capture_output=True).stdout
+    return hashlib.sha256(rules).hexdigest()
+
+
+def matches_running_profile(profile):
+    if not STATE.exists() or not table_exists() or not Path(f"/sys/class/net/{TUN}").exists():
+        return False
+    state = json.loads(STATE.read_text())
+    if (not state.get("ready") or state.get("profile") != profile.fingerprint()
+            or state.get("filter") != filter_fingerprint()):
+        return False
+    for address in profile.assigned:
+        flag = family(address)
+        if not {UNDERLAY_RULE, PROTECTED_RULE} <= priorities(flag):
+            return False
+        routes = command(
+            "ip", flag, "-j", "route", "show", "table", TABLE, capture_output=True
+        )
+        if not any(
+            route.get("dst") == "default" and route.get("dev") == TUN
+            and route.get("prefsrc") == str(address)
+            for route in json.loads(routes.stdout)
+        ):
+            return False
+    return all(os.path.samefile(source, target) for source, target in state["binds"])
+
+
+def up(profile):
+    if RUN.exists():
+        if not matches_running_profile(profile):
+            raise FileExistsError(
+                "guard state differs from the profile; lockdown is retained until explicit restore"
+            )
+        release_lockdown()
+        print("Keystone system IP guard resumed with its existing rules", flush=True)
+        return
     command("ip", "link", "show", "dev", profile.interface, stdout=subprocess.DEVNULL)
     if Path(f"/sys/class/net/{TUN}").exists():
         raise FileExistsError(f"refusing to alter existing {TUN}")
@@ -197,7 +269,9 @@ def up(profile):
     if any(cache.is_dir() for cache in caches):
         CACHE.mkdir()
         binds += [[str(CACHE), str(cache)] for cache in caches if cache.is_dir()]
-    STATE.write_text(json.dumps({"binds": binds, "uid": profile.worker_uid}))
+    state = {"binds": binds, "uid": profile.worker_uid,
+             "profile": profile.fingerprint(), "ready": False}
+    write_state(state)
     RESOLVER.write_text("".join(f"nameserver {addr}\n" for addr in profile.resolvers))
     nss = Path("/etc/nsswitch.conf").read_text()
     nss, count = re.subn(r"(?m)^hosts:[^\n]*", "hosts: files dns", nss)
@@ -254,13 +328,27 @@ def up(profile):
         command("ip", flag, "rule", "add", "pref", PROTECTED_RULE, "lookup", TABLE)
     for source, destination in binds:
         command("mount", "--bind", source, destination)
+    state["ready"] = True
+    state["filter"] = filter_fingerprint()
+    write_state(state)
+    release_lockdown()
     print("Keystone system IP guard active", flush=True)
 
 
 def restore():
-    owned_root()
+    active = subprocess.run(
+        ["systemctl", "is-active", "--quiet", "keystone-system-client.service",
+         "keystone-system-guard.service", "keystone-system-lockdown.service"],
+        check=False,
+    )
+    if active.returncode == 0:
+        raise RuntimeError("stop the worker and both guard services before explicit restore")
+    if active.returncode not in (3, 4):
+        raise RuntimeError("could not verify that Keystone services are stopped")
     if not STATE.exists():
+        release_lockdown()
         return
+    arm()
     state = json.loads(STATE.read_text())
     for source, target in reversed(state["binds"]):
         if (
@@ -297,6 +385,7 @@ def restore():
     if table_exists():
         raise RuntimeError("protection filter is still present")
     shutil.rmtree(RUN)
+    release_lockdown()
     print("Keystone system guard released the original routes and resolver", flush=True)
 
 
@@ -329,7 +418,7 @@ def worker(profile, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("up", "restore", "worker"))
+    parser.add_argument("action", choices=("arm", "up", "restore", "worker"))
     parser.add_argument(
         "--config", type=Path, default=Path("/etc/keystone/system-client.json")
     )
@@ -342,14 +431,19 @@ def main():
     parser.add_argument("--control-port", type=int, default=17891)
     args = parser.parse_args()
     os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
-    if args.action == "restore":
-        restore()
-    else:
-        profile = Profile.load(args.config)
-        if args.action == "up":
-            up(profile)
+    if args.action == "worker":
+        worker(Profile.load(args.config), args)
+        return
+    owned_root()
+    flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
+    with os.fdopen(os.open(LIFECYCLE_LOCK, flags, 0o600), "r+") as lifecycle:
+        fcntl.flock(lifecycle, fcntl.LOCK_EX)
+        if args.action == "restore":
+            restore()
         else:
-            worker(profile, args)
+            arm()
+            if args.action == "up":
+                up(Profile.load(args.config))
 
 
 if __name__ == "__main__":

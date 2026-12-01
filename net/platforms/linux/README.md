@@ -51,7 +51,7 @@ Requirements are Linux, Python 3.12+, iproute2, nftables, util-linux, curl, Open
 
 ## Whole-system scope in a dedicated Linux VM
 
-The VM integration has two separately operated systemd units. The guard owns TUN creation, nftables, a dedicated IPv4/IPv6 policy table and temporary DNS/NSS file bindings. The worker attaches to that TUN as its dedicated UID with no capabilities. The original underlay route lookup is used only for that UID, and its physical sends must match a configured numeric endpoint and port on the nominated interface. The guard also permits loopback and limited adjacent IPv6 neighbor discovery. The scope covers local IP applications while the guard is active. The fixed-underlay profile expects the administrator to provide stable connectivity. It has no automatic handling of DHCP renewals, roaming physical interfaces, privileged packet generators or unrelated namespaces.
+The deny-first unit blocks outbound and forwarded IP before the guard reads its profile. The guard owns TUN creation, the dedicated nftables and IPv4/IPv6 policy tables, and temporary DNS/NSS bindings. Only after setup is complete does it remove the deny-first table and use the fully configured filter. The worker attaches to the TUN as its own UID with no capabilities. Physical worker sends must match a configured numeric endpoint and port on the nominated interface. The configured guard permits loopback and limited adjacent IPv6 neighbor discovery. The scope covers local IP applications in the guarded VM. The fixed-underlay profile needs administrator-provisioned static connectivity. DHCP renewal, interface roaming, privileged packet generators and unrelated namespaces are outside the profile.
 
 Install the following only in an explicitly designated, console-accessible VM. Keep a second console open for intentional restoration. Use a reserved worker UID created by the commands. Choose a root-owned reviewed configuration readable by that UID.
 
@@ -60,8 +60,8 @@ sudo useradd --system --no-create-home --user-group keystone-tunnel
 sudo install -d /etc/keystone /usr/local/lib/keystone
 sudo install -m755 net/target/release/keystone-node /usr/local/bin/keystone-node
 sudo install -m755 net/platforms/linux/system_client.py /usr/local/lib/keystone/
-sudo install -m644 net/platforms/linux/keystone-system-guard.service \
-  net/platforms/linux/keystone-system-client.service /etc/systemd/system/
+sudo install -m644 net/platforms/linux/keystone-system-lockdown.service \
+  net/platforms/linux/keystone-system-guard.service net/platforms/linux/keystone-system-client.service /etc/systemd/system/
 sudo install -m644 /path/to/reviewed-profile.json /etc/keystone/system-client.json
 sudo systemctl daemon-reload
 sudo systemctl start keystone-system-client
@@ -83,10 +83,13 @@ The addresses above belong to the acceptance fixture. Supply only authorized end
 
 ```sh
 sudo systemctl stop keystone-system-client
-sudo systemctl stop keystone-system-guard
+sudo systemctl stop keystone-system-guard keystone-system-lockdown
+sudo /usr/local/lib/keystone/system_client.py restore
 ```
 
-Stopping only the worker leaves the guard engaged. Stopping the guard explicitly restores original local routing and resolver bindings. A partial guard setup can be explicitly restored with `sudo /usr/local/lib/keystone/system_client.py restore` after inspecting failed unit status. The helper validates reserved resources and releases its nftables filter after restoring routing. Boot coverage begins when the guard installs its rules. The unit is not an early-boot lockdown guarantee.
+Stopping services leaves the kernel filter engaged. Explicit `restore` returns the original local routing and resolver while the deny-first table covers teardown. A guard restart reapplies the deny-first table and resumes the same configuration after checking the installed routes and resolver bindings. If startup fails after arming, the deny-first table remains engaged. Use the VM console to restore the previous network state before replacing a live profile or upgrading from the stage-three service.
+
+For boot protection on the dedicated fixed-underlay VM, enable `keystone-system-lockdown.service` and `keystone-system-client.service`. The lockdown unit is ordered before `network-pre.target`. Coverage begins when its kernel rules commit. The profile assumes that the guest network manager orders its work after that target. Initramfs networking and earlier software outside this systemd ordering require separate controls. Disabling the units changes future boot behavior. Use the explicit restoration sequence above to release the active filter.
 
 ## QEMU VM acceptance
 
@@ -102,7 +105,7 @@ qemu-system-x86_64 -accel kvm -machine q35 -cpu host -smp 2 -m 1200 \
   -drive file=/tmp/knp-system-seed.iso,media=cdrom,format=raw,readonly=on
 ```
 
-Debian's wait-online unit can take about two minutes with no QEMU NIC. The seed shuts down the guest after printing its result. Require `KNP_VM_FINISHED=0` and the JSON on the `KNP_VM_RESULT` line. The observer tests a reachable direct control before protection and records outgoing IPv4, IPv6 and DNS independently of Keystone. The guest is the system boundary for this test. [Stage-three report](../../../docs/network-protocol/verification-stage-three.md)
+Debian's wait-online unit can take about two minutes with no QEMU NIC. The seed shuts down the guest after printing its result. Require `KNP_VM_FINISHED=0` and the JSON on the `KNP_VM_RESULT` line for the lifecycle test. To run the separate reboot fixture, add `--check-boot-lockdown` when building the seed. It reboots the guest with the unit enabled and emits `KNP_VM_BOOT_RESULT` after comparing systemd ordering and running the independent IPv4, IPv6 and DNS capture with a reachable direct control. [Stage-four report](../../../docs/network-protocol/verification-stage-four.md)
 
 ## Mixed workload and progress
 

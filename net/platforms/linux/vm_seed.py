@@ -12,6 +12,7 @@ parser = argparse.ArgumentParser(
 parser.add_argument("--binary", type=Path, required=True)
 parser.add_argument("--offline-debs", type=Path, required=True)
 parser.add_argument("--output", type=Path, required=True)
+parser.add_argument("--check-boot-lockdown", action="store_true")
 args = parser.parse_args()
 repo = Path(__file__).resolve().parent
 output = args.output
@@ -27,6 +28,7 @@ with tempfile.TemporaryDirectory() as d:
         "vm_system_lab.py",
         "keystone-system-guard.service",
         "keystone-system-client.service",
+        "keystone-system-lockdown.service",
     ):
         shutil.copyfile(repo / fname, base / fname)
     shutil.copyfile(args.binary, base / "keystone-node")
@@ -42,6 +44,24 @@ with tempfile.TemporaryDirectory() as d:
         "instance-id: knp-system-scope-test\nlocal-hostname: knp-system-test\n"
     )
     (base / "network-config").write_text("version: 2\nethernets: {}\n")
+    if args.check_boot_lockdown:
+        (base / "knp-boot-proof.service").write_text("""[Unit]
+Description=Keystone isolated reboot acceptance probe
+Wants=network-pre.target
+After=network-pre.target
+Before=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/keystone/vm_system_lab.py --boot-lockdown
+ExecStopPost=/usr/bin/systemctl --no-block poweroff
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/ttyS0
+
+[Install]
+WantedBy=multi-user.target
+""")
     (base / "user-data").write_text("""#cloud-config
 package_update: false
 package_upgrade: false
@@ -66,6 +86,14 @@ install -m755 /mnt/knp-seed/*.py /usr/local/lib/keystone/
 install -m644 /mnt/knp-seed/*.service /etc/systemd/system/
 systemctl daemon-reload
 set +x
+if test -f /mnt/knp-seed/knp-boot-proof.service; then
+  systemctl enable keystone-system-lockdown.service knp-boot-proof.service
+  echo KNP_VM_REBOOT_DEFERRED >>"$log"
+  cat "$log" >/dev/ttyS0
+  systemctl --no-block reboot
+  trap - EXIT
+  exit 0
+fi
 /usr/bin/python3 /usr/local/lib/keystone/vm_system_lab.py || {
   systemctl status keystone-system-{guard,client} --no-pager || true
   journalctl -u keystone-system-guard -u keystone-system-client --no-pager -n 40 || true

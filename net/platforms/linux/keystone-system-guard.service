@@ -1,7 +1,8 @@
 [Unit]
 Description=Keystone system IP route and fail-closed guard
+Requires=keystone-system-lockdown.service
 Before=keystone-system-client.service
-After=network.target
+After=keystone-system-lockdown.service network.target
 
 [Service]
 Type=oneshot
@@ -10,7 +11,7 @@ UMask=0077
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_ADMIN
 NoNewPrivileges=yes
 ExecStart=/usr/local/lib/keystone/system_client.py up
-ExecStop=/usr/local/lib/keystone/system_client.py restore
 
 [Install]
 WantedBy=multi-user.target
+Also=keystone-system-lockdown.service
