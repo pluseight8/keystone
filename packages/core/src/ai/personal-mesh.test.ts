@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canonicalJson, SodiumCryptoProvider } from '../crypto.js';
 import { IdentityManager, type DeviceSessionKeys } from '../identity.js';
 import type { Envelope, EnvelopeSecurity, Transport } from '../transport.js';
@@ -40,7 +40,7 @@ describe('Personal AI Mesh', () => {
   const runtimes: RemoteLocalAIRuntime[] = [];
   afterEach(async () => { hosts.splice(0).forEach(host => host.close()); runtimes.splice(0).forEach(runtime => runtime.close()); await Promise.all(transports.splice(0).map(transport => transport.close())); });
 
-  async function setup() {
+  async function setup(discoveryTimeoutMs?: number) {
     const alice = await IdentityManager.generate();
     const laptop = await alice.sessionKeys('laptop');
     const phone = await alice.sessionKeys('phone');
@@ -61,11 +61,38 @@ describe('Personal AI Mesh', () => {
     const verifyAdvertisement = (value: any, signature: string) => new SodiumCryptoProvider().verify(canonicalJson(value), signature, laptop.publicKey);
     const host = new PersonalAIHost(laptopTransport, laptopSecurity, laptop, provider, { identityId: laptop.nodeId, isTrustedDevice: device => trusted.has(device), isRevoked: device => device === phone.nodeId && revoked, maxConcurrentRequests: 1, maxQueue: 8, signAdvertisement });
     hosts.push(host);
-    const makeRuntime = (local: DeviceSessionKeys, transport: MeshTransport, localSecurity: EnvelopeSecurity) => { const runtime = new RemoteLocalAIRuntime(transport, localSecurity, local, laptop.nodeId, { isTrustedDevice: device => device === laptop.nodeId && !revoked, isRevoked: () => false, verifyAdvertisement: (value, signature) => verifyAdvertisement(value, signature) }); runtimes.push(runtime); return runtime; };
+    const makeRuntime = (local: DeviceSessionKeys, transport: MeshTransport, localSecurity: EnvelopeSecurity) => { const runtime = new RemoteLocalAIRuntime(transport, localSecurity, local, laptop.nodeId, { discoveryTimeoutMs, isTrustedDevice: device => device === laptop.nodeId && !revoked, isRevoked: () => false, verifyAdvertisement: (value, signature) => verifyAdvertisement(value, signature) }); runtimes.push(runtime); return runtime; };
     const phoneRuntime = makeRuntime(phone, phoneTransport, phoneSecurity); const tabletRuntime = makeRuntime(tablet, tabletTransport, tabletSecurity);
     const bobRuntime = new RemoteLocalAIRuntime(bobTransport, bobSecurity, bob, laptop.nodeId, { isTrustedDevice: () => false }); runtimes.push(bobRuntime);
-    return { laptop, phone, tablet, bob, phoneRuntime, tabletRuntime, bobRuntime, host, captured, trusted, setRevoked: (value: boolean) => { revoked = value; } };
+    return { laptop, phone, tablet, bob, phoneTransport, phoneRuntime, tabletRuntime, bobRuntime, host, captured, trusted, setRevoked: (value: boolean) => { revoked = value; } };
   }
+
+  it('gives the host its full reply window after discovery dispatch', async () => {
+    const replyTimeoutMs = 5_000;
+    const { laptop, phoneRuntime, phoneTransport } = await setup(replyTimeoutMs);
+    const send = phoneTransport.send.bind(phoneTransport);
+    vi.spyOn(phoneTransport, 'send').mockImplementationOnce(async (peer, envelope) => {
+      await vi.advanceTimersByTimeAsync(replyTimeoutMs + 1);
+      vi.useRealTimers();
+      await send(peer, envelope);
+    });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await expect(phoneRuntime.discover()).resolves.toMatchObject({ deviceId: laptop.nodeId });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports a discovery dispatch error and allows a new request', async () => {
+    const { laptop, phoneRuntime, phoneTransport } = await setup();
+    const error = new Error('test transport unavailable');
+    vi.spyOn(phoneTransport, 'send').mockRejectedValueOnce(error);
+
+    await expect(phoneRuntime.discover()).rejects.toBe(error);
+    await expect(phoneRuntime.discover()).resolves.toMatchObject({ deviceId: laptop.nodeId });
+  });
 
   it('discovers only directly authorised compute and streams private context', async () => {
     const { phoneRuntime, captured } = await setup();

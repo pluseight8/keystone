@@ -192,7 +192,7 @@ interface HostSession {
 interface PendingDiscovery {
   resolve: (advertisement: AIComputeAdvertisement) => void;
   reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
+  timer?: ReturnType<typeof setTimeout>;
 }
 interface PendingControl {
   resolve: () => void;
@@ -520,13 +520,31 @@ export class RemoteLocalAIRuntime {
   async discover(): Promise<AIComputeAdvertisement> {
     if (this.disposed) throw new Error('Personal AI runtime is closed');
     if (!await authorized(this.options, this.peer)) throw new AIComputeAccessError();
+    if (this.disposed) throw new Error('Personal AI runtime is closed');
     const requestId = crypto.randomUUID();
     const advertisement = new Promise<AIComputeAdvertisement>((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(requestId); reject(new Error('Personal AI host discovery timed out')); }, this.discoveryTimeoutMs);
-      this.pending.set(requestId, { resolve, reject, timer });
+      this.pending.set(requestId, { resolve, reject });
     });
-    await this.transport.connect(this.peer);
-    await this.transport.send(this.peer, await makeEnvelope(this.transport, this.security, this.local, this.peer, AI_COMPUTE_DISCOVERY_REQUEST, { version: 1, requestId } satisfies WireDiscovery, this.now));
+    const dispatch = async (): Promise<void> => {
+      await this.transport.connect(this.peer);
+      const envelope = await makeEnvelope(this.transport, this.security, this.local, this.peer, AI_COMPUTE_DISCOVERY_REQUEST, { version: 1, requestId } satisfies WireDiscovery, this.now);
+      if (this.pending.has(requestId)) await this.transport.send(this.peer, envelope);
+    };
+    void dispatch().then(() => {
+      const pending = this.pending.get(requestId);
+      if (!pending) return;
+      // The transport can spend its own connection budget before a host can
+      // receive the request. A fast signed reply may already have arrived.
+      pending.timer = setTimeout(() => {
+        this.pending.delete(requestId);
+        pending.reject(new Error('Personal AI host discovery timed out'));
+      }, this.discoveryTimeoutMs);
+    }, (error: unknown) => {
+      const pending = this.pending.get(requestId);
+      if (!pending) return;
+      this.pending.delete(requestId);
+      pending.reject(error instanceof Error ? error : new Error(String(error)));
+    });
     return advertisement;
   }
 
