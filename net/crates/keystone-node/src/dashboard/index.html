@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keystone Network — Node Status</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <h1>Keystone Client</h1>
+    <div class="preferences">
+      <label><span data-copy="language">Language</span>
+        <select id="language"><option value="en" lang="en">English</option><option value="ru" lang="ru">Русский</option></select>
+      </label>
+      <label><span data-copy="theme">Appearance</span>
+        <select id="theme"><option value="system" data-copy="system">System</option><option value="light" data-copy="light">Light</option><option value="dark" data-copy="dark">Dark</option></select>
+      </label>
+    </div>
+  </header>
+  <main>
+    <section class="overview" aria-labelledby="protection">
+      <h2 id="protection" data-copy="protection">Traffic protection</h2>
+      <p class="lead" id="summary">Status unavailable</p>
+      <form class="credentials" id="credentials">
+        <label for="tok" data-copy="token">Local access token</label>
+        <input id="tok" type="password" spellcheck="false" autocomplete="off" required>
+        <button id="refresh" type="submit" data-copy="refresh">Refresh status</button>
+      </form>
+      <p id="status" role="status" aria-atomic="true">Enter the token issued by the local node.</p>
+    </section>
+    <div id="out" class="grid"></div>
+    <form id="settings" hidden>
+      <fieldset>
+        <legend data-copy="profile">Resource profile</legend>
+        <label><span data-copy="profile">Resource profile</span> <select id="profile"><option value="Economy" data-copy="Economy">Economy</option><option value="Normal" data-copy="Normal">Normal</option><option value="MaxAssist" data-copy="MaxAssist">MaxAssist</option></select></label>
+        <label class="check"><input id="latency" type="checkbox"><span data-copy="latency">Low latency</span></label>
+        <button type="button" id="save-profile" data-copy="saveProfile">Apply profile</button>
+      </fieldset>
+      <fieldset>
+        <legend data-copy="assistance">Network assistance</legend>
+        <label class="check"><input id="relay" type="checkbox"><span data-copy="relayRole">Relay encrypted traffic</span></label>
+        <label class="check"><input id="exit" type="checkbox"><span data-copy="exitRole">Operate an internet exit</span></label>
+        <button type="button" id="save-roles" data-copy="saveRoles">Apply roles</button>
+      </fieldset>
+    </form>
+    <details class="diagnostics" id="diagnostics">
+      <summary data-copy="diagnostics">Diagnostics</summary>
+      <pre id="hist" tabindex="0"></pre>
+    </details>
+  </main>
+</body>
+</html>

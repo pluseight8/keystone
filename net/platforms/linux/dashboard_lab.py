@@ -122,6 +122,27 @@ def exercise(binary):
         def text(selector):
             return run(element(selector) + "/text")
 
+        def verify_contrast():
+            ratios = run("/execute/sync", {"script": r"""
+                function luminance(rgb) {
+                    const v = rgb.match(/\d+/g).slice(0, 3).map(n => Number(n) / 255);
+                    return v.map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+                            .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+                }
+                function ratio(a, b) {
+                    const l = [luminance(a), luminance(b)].sort((x, y) => y - x);
+                    return (l[0] + 0.05) / (l[1] + 0.05);
+                }
+                const panel = getComputedStyle(document.querySelector('.overview'));
+                const button = getComputedStyle(document.getElementById('refresh'));
+                const token = getComputedStyle(document.getElementById('tok'));
+                const text = getComputedStyle(document.getElementById('status'));
+                return [ratio(text.color, panel.backgroundColor),
+                        ratio(button.color, button.backgroundColor),
+                        ratio(token.borderColor, panel.backgroundColor)];
+                """, "args": []})
+            assert ratios[0] >= 4.5 and ratios[1] >= 4.5 and ratios[2] >= 3, ratios
+
         policy = {
             "allow_tcp": True,
             "allow_udp": False,
@@ -161,11 +182,13 @@ def exercise(binary):
             assert result == "blocked"
             assert control(node, "status")["low_latency_mode"] is False
             run("/url", {"url": node["control_url"]})
-            click("#refresh")
-            until(lambda: "HTTP 401" in text("#hist"), "status accepted missing token")
             assert not run(element("#settings") + "/displayed")
-            run(element("#tok") + "/value", {"text": node["bearer_token"]})
+            run(element("#tok") + "/value", {"text": "invalid-fixture-token"})
             click("#refresh")
+            until(lambda: "HTTP 401" in text("#status"), "status accepted invalid token")
+            assert not run(element("#settings") + "/displayed")
+            run(element("#tok") + "/clear", {})
+            run(element("#tok") + "/value", {"text": node["bearer_token"] + "\ue007"})
             until(lambda: run(element("#settings") + "/displayed"), "status hidden")
             assert run("/title") == "Keystone Network — Node Status"
             assert (
@@ -180,6 +203,41 @@ def exercise(binary):
             assert "Economy" in text(
                 "#out"
             ) and "Awaiting an authenticated sample" in text("#out")
+            assert "OS protection unverified" == text("#summary")
+            click("#language option[value=ru]")
+            assert "Внешняя доступность" in text("#out")
+            assert "Экономия" in text("#out")
+            assert "состояние узла" in run("/title")
+            click("#theme option[value=dark]")
+            click("#diagnostics > summary")
+            assert "external" in text("#hist")
+            assert run("/execute/sync", {"script": """
+                const root = document.documentElement;
+                const token = document.getElementById('tok');
+                return root.lang === 'ru' && token.labels.length === 1 &&
+                       getComputedStyle(root).colorScheme === 'dark' &&
+                       document.querySelectorAll('main').length === 1 &&
+                       document.getElementById('status').getAttribute('role') === 'status';
+                """, "args": []})
+            verify_contrast()
+            run("/goog/cdp/execute", {"cmd": "Emulation.setDeviceMetricsOverride", "params": {
+                "width": 320, "height": 700, "deviceScaleFactor": 1, "mobile": False,
+            }})
+            assert run("/execute/sync", {"script": """
+                const root = document.documentElement;
+                return window.innerWidth === 320 && root.scrollWidth === root.clientWidth;
+                """, "args": []})
+            run("/goog/cdp/execute", {"cmd": "Emulation.clearDeviceMetricsOverride", "params": {}})
+            click("#theme option[value=light]")
+            assert run("/execute/sync", {"script": "return getComputedStyle(document.documentElement).colorScheme === 'light'", "args": []})
+            click("#language option[value=en]")
+            verify_contrast()
+            run(element("#tok") + "/value", {"text": "\ue004"})
+            assert run("/execute/sync", {"script": """
+                const focused = document.activeElement;
+                return focused.id === 'refresh' && focused.matches(':focus-visible') &&
+                       getComputedStyle(focused).outlineStyle !== 'none';
+                """, "args": []})
 
             # Only the node's local cost input changes. The namespace has no public route.
             underlay = control(node, "status")["underlay"]
@@ -219,7 +277,7 @@ def exercise(binary):
                 click("#exit")
                 click("#save-roles")
                 until(
-                    lambda: "Set an exit policy" in text("#hist"),
+                    lambda: "Set an exit policy" in text("#status"),
                     "missing exit-policy error",
                 )
                 assert control(node, "status")["roles"] == {
@@ -233,7 +291,7 @@ def exercise(binary):
                 run(element("#tok") + "/clear", {})
                 click("#save-profile")
                 until(
-                    lambda: "HTTP 401" in text("#hist"), "lost authorization not shown"
+                    lambda: "HTTP 401" in text("#status"), "lost authorization not shown"
                 )
                 assert not run(element("#settings") + "/displayed")
                 assert not run(
@@ -250,7 +308,7 @@ def exercise(binary):
                     click("#save-roles")
                     until(
                         lambda relay=relay, exit_enabled=exit_enabled: (
-                            f"Exit permitted: {str(exit_enabled).lower()}"
+                            ("Internet exit permitted" if exit_enabled else "Internet exit unavailable")
                             in text("#out")
                             and ("Relay permitted" in text("#out")) == relay
                         ),
@@ -262,7 +320,7 @@ def exercise(binary):
                         "exit": exit_enabled,
                     }
     print(
-        "Dashboard passed: cross-origin mutation blocked, authentication, six status cards, profile/latency, independent roles, saved checkbox state after a rejected exit and hidden controls after authorization loss"
+        "Dashboard passed: authentication and cross-origin boundary, keyboard submit and focus, EN/RU, theme contrast, 320 CSS px, settings authorization and diagnostics"
     )
 
 
