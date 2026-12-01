@@ -1,0 +1,136 @@
+{
+  "android": {
+    "apk_sha256": "b8dd7220d5a8f8a3522677fa087535a14ca85cfd9b0c7ea21051540ea77398a6",
+    "dual_stack_service_observations": 84,
+    "physical_device_tested": false,
+    "runtime": "isolated Android 15/API 35 x86_64 emulator",
+    "source_commit": "f4030dda96c4d18a6d724c79853d0294e210e622",
+    "version": "0.1.2-lab",
+    "version_code": 3
+  },
+  "debian_vm": {
+    "reboot": {
+      "capture": {
+        "restored": {
+          "arp": 1,
+          "ipv4_dns": 1,
+          "ipv4_other": 7,
+          "ipv6_dns": 1,
+          "ipv6_other": 7,
+          "neighbor_discovery": 1
+        }
+      },
+      "capture_socket_dropped": 0,
+      "capture_socket_received": 35,
+      "lockdown_entered_before_network_pre": true
+    },
+    "system": {
+      "capture": {
+        "guard_before_worker": {
+          "neighbor_discovery": 1
+        },
+        "guard_restarted": {
+          "allowed_knp_tcp": 75
+        },
+        "invalid_profile": {
+          "arp": 1
+        },
+        "physical_link_returned": {
+          "allowed_knp_tcp": 57,
+          "arp": 1
+        },
+        "positive": {
+          "arp": 1,
+          "ipv4_dns": 1,
+          "ipv4_other": 12,
+          "ipv6_dns": 1,
+          "ipv6_other": 12,
+          "neighbor_discovery": 1
+        },
+        "restored": {
+          "ipv4_dns": 1,
+          "ipv4_other": 7,
+          "ipv6_dns": 1,
+          "ipv6_other": 7,
+          "neighbor_discovery": 1
+        },
+        "starting": {
+          "allowed_knp_tcp": 60,
+          "neighbor_discovery": 2
+        },
+        "worker_killed": {
+          "allowed_knp_tcp": 34
+        },
+        "worker_stopped": {
+          "allowed_knp_tcp": 1
+        }
+      },
+      "capture_socket_dropped": 0,
+      "capture_socket_received": 564,
+      "changed_guard_rules_stayed_locked": true,
+      "guard_restart_recovered": true,
+      "guest": "13.8",
+      "guest_kernel": "6.12.118+deb13-cloud-amd64",
+      "invalid_profile_stayed_locked": true,
+      "preexisting_firewall_preserved": true,
+      "resolver_and_routes_restored": true,
+      "service_stop_preserved_filter": true,
+      "unprivileged_worker": true
+    }
+  },
+  "discovery_model": {
+    "controlled": {
+      "encoded_bytes": 18771238,
+      "routes": 7447
+    },
+    "node_count": 1536,
+    "queries": 8192,
+    "shallow": {
+      "encoded_bytes": 2957077,
+      "routes": 3332
+    }
+  },
+  "economy": {
+    "cellular": {
+      "denied_tcp_ipv4_bytes": 2276,
+      "foreign_app_bytes": 0,
+      "own_verified_bytes": 284672
+    },
+    "metered_wifi": {
+      "denied_tcp_ipv4_bytes": 2276,
+      "foreign_app_bytes": 0,
+      "own_verified_bytes": 285696
+    }
+  },
+  "linux": {
+    "binary_sha256": "1de1f7efdb8d00052ce9f88f8e60685ea5cc96a280f9a15ad3cf5325869bb306",
+    "direct_matches_to_two_service_ips": 0,
+    "ipv6_pmtu": {
+      "quic": {
+        "icmpv6_error_mtu": 1280,
+        "inner_mtu": 1280,
+        "kernel_router_ptb_verified": true,
+        "outer_transport": "QUIC/UDP/IPv6",
+        "outer_veth_mtu": 1280,
+        "tcp_downloaded_bytes": 1048576,
+        "tcp_uploaded_bytes": 1048576,
+        "udp_payload_bytes": 1232
+      },
+      "tls": {
+        "icmpv6_error_mtu": 1280,
+        "inner_mtu": 1280,
+        "kernel_router_ptb_verified": true,
+        "outer_transport": "TLS/TCP/IPv6",
+        "outer_veth_mtu": 1280,
+        "tcp_downloaded_bytes": 1048576,
+        "tcp_uploaded_bytes": 1048576,
+        "udp_payload_bytes": 1232
+      }
+    },
+    "observed_underlay_frames": 8845,
+    "source_commit": "68ebb9951d77025ca1dea0a9ff67acb041a0bb1a"
+  },
+  "protocol": "KNP 1.0",
+  "stage": 4,
+  "workspace_rust_tests": 77
+}

@@ -4,6 +4,8 @@ KNP is the experimental participant, relay and internet-exit protocol in this re
 
 Linux applications have exchanged TCP and DNS through an authenticated client, relay and consenting exit. A second relay has carried traffic after failure of the first. Linux and Android have a separate internet-exit mode that captures IPv4 and IPv6 default routes for their stated scope. Android retains its two-address participant mode. The Windows build has run under Wine. iOS and macOS have a shared packet provider and containing app. The verification record gives the exact scope of each result. [Stage-three checks](verification-stage-three.md) · [Stage-two checks](verification-stage-two.md) · [Historical baseline](verification-and-testbed.md) · [Platform matrix](platforms-and-ui.md)
 
+[Stage-four verification](verification-stage-four.md) · [Controlled discovery](discovery-stage-four.md) · [Security source review](security-stage-four.md) · [Performance audit](performance-stage-four.md) · [Update verification](updates-stage-four.md) · [Governance proposal](governance.md)
+
 ## Architecture and ownership
 
 | Boundary | Responsibility, admission and failure behavior |

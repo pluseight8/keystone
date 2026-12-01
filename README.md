@@ -2,23 +2,37 @@
 
 <img src="branding/logos/logo+text-of-logo.png" alt="Keystone" width="560">
 
-# Keystone
+# Keystone Network Protocol
 
-**A local-first P2P platform for identity, data, social computing and personal AI.**
+**An open reference protocol for authenticated IP transport between participants, relays and explicitly selected internet exits.**
 
-[Get started](#development) · [Product](docs/product.md) · [Architecture](docs/architecture.md) · [Keystone Network](docs/connectivity.md) · [Security](docs/security.md) · [Русская документация](docs/ru/README.md) · [Contributing](CONTRIBUTING.md)
+[Specification](docs/network-protocol/specification.md) · [Clients](net/platforms/README.md) · [Verification](docs/network-protocol/README.md) · [Русская документация](docs/ru/README.md) · [Super App](#super-app) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
-Keystone is your personal internet: a private layer for the things you do,
-know, create and share across your own devices. You do not move your life into
-Keystone. Keystone forms around your life.
+Each participant generates a local identity. Devices use the same KNP wire protocol across transports. Linux and Android can carry ordinary application IP through an explicitly pinned exit. Participants may opt into forwarding encrypted traffic. Exit operators set admission and egress policy separately. Authentication proves identity and route measurements establish reachability. Choosing to trust an endpoint or delegate internet traffic remains a local decision.
 
-It works with or without the Internet. Local data, identity, search, planning,
-documents and AI remain useful on hardware you control; the Internet and other
-providers are optional paths for the things that need them.
+| Starting point | Verified scope |
+| --- | --- |
+| [Linux](net/platforms/linux/README.md) | Dual-stack application isolation and a system guard for a dedicated fixed-underlay VM |
+| [Android](net/platforms/android/README.md) | Reference VPN client with Android 15 emulator handover, Always-on and Lockdown evidence |
+| [Windows](net/platforms/windows/README.md) and [Apple](net/platforms/apple/README.md) | Native Rust and build checks. The platform runbooks specify installation, signing and runtime checks still required |
+| [Protocol and research](docs/network-protocol/README.md) | Threat model, conformance vectors, bounded discovery, platform measurements and release criteria |
 
-## What Keystone is
+## Development
+
+```sh
+cargo test --locked --manifest-path net/Cargo.toml --workspace
+node net/conformance/check.mjs
+```
+
+See the [protocol verification guide](docs/network-protocol/assurance-stage-three.md) for controlled Linux, Android and VM checks. The [Network protocol workflow](.github/workflows/network-protocol.yml) tests Rust and wire compatibility, audits dependency locks and builds platform targets. The [open governance proposal](docs/network-protocol/governance.md) describes how to propose wire changes and validate independent clients.
+
+## Super App
+
+The original Keystone local-first application remains in this repository. It includes local identity, search, planning, documents and AI across hardware the user controls. Its application object network and host contracts remain documented alongside KNP.
+
+### Application model
 
 Keystone brings personal information and actions into one object-aware
 product. A captured thought can become a task or a Vault note. A web page can
@@ -35,7 +49,7 @@ Keystone adds messaging, calls, shared folders and spaces, collaboration,
 Nearby Exchange and bounded agent interaction. Come for the product. Stay for
 the network.
 
-## What works today
+### Available application surfaces
 
 - A local-first core for identity, signed objects, permissions, encrypted
   transport, durable state and offline reconciliation.
@@ -51,23 +65,7 @@ the network.
   availability is reported honestly; a validation result on one host is not a
   physical-support claim for every platform.
 
-## Keystone Network Protocol
-
-KNP is an experimental IP transport alongside Keystone's application and object
-network. Each device generates its own identity. An operator supplies the public
-identity of a trusted peer or an explicitly chosen internet exit. A consenting
-relay can forward encrypted traffic between them when a direct path is unavailable.
-Exit operators control admission and permitted egress. KNP needs no central
-account or activation service.
-
-Stage three exercised Linux application isolation, a fixed-underlay system
-profile in a dedicated Linux VM, and Android VPN recovery during virtual radio
-changes. The results identify the exact tested builds, the traffic each mode
-covers, and the checks that still need physical devices or separate networks.
-[Protocol and clients](docs/network-protocol/README.md) ·
-[Stage-three results](docs/network-protocol/verification-stage-three.md)
-
-## Core principles
+### Application principles
 
 - **Models propose. Policy decides. The user authorizes consequences.** Model
   output, remote content and imported data are untrusted until the relevant
@@ -86,7 +84,7 @@ covers, and the checks that still need physical devices or separate networks.
 - **No mandatory Keystone service.** Keystone has no required Keystone cloud,
   account service, telemetry collector, model vendor or central social graph.
 
-## Development
+### Application development
 
 The validated development environment is **Omarchy (Arch Linux-based
 distribution)** with Node `v22.23.2`, pnpm `9.15.0` and package engine
@@ -112,7 +110,7 @@ for iOS. Expo Go is not a supported substitute for the custom native modules.
 Focused suites, real-network evidence and platform release gates are described
 in [Development](docs/development.md) and [Release and evidence](docs/release.md).
 
-## Documentation
+### Application documentation
 
 Start with the product model, then use the owner document for the area you are
 working on:
@@ -136,7 +134,7 @@ working on:
 Technical references are linked from those canonical pages. The [Russian
 documentation index](docs/ru/README.md) follows the same structure.
 
-## Status
+### Application release status
 
 This repository contains the current Release 0 development snapshot. Release
 readiness is evidence-based and platform-specific; missing signing or provider

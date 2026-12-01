@@ -5,7 +5,13 @@
 API, схем, URI и фрагментов кода. Технические названия в обратных кавычках не
 переводятся.
 
-## Продукт
+## Keystone Network Protocol
+
+- [KNP и клиенты](../network-protocol/README.md) · [Спецификация](../network-protocol/specification.md)
+- [Результаты четвёртого этапа](../network-protocol/verification-stage-four.md) · [Результаты третьего этапа](../network-protocol/verification-stage-three.md)
+- [Лицензии](../network-protocol/licensing.md) · [Предложение по открытому управлению](../network-protocol/governance.md)
+
+## Super App
 
 - [Продукт Keystone](product.md) · [English](../product.md)
 - [Карты, места и навигация](maps.md) · [English](../maps.md)

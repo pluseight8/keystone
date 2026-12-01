@@ -1,0 +1,12 @@
+# KNP governance proposal
+
+The specification and interoperability tests define KNP behavior. Repository maintainers currently decide what ships in the reference implementation. The following process is proposed for a shared protocol and for implementations maintained independently.
+
+1. Open a protocol proposal describing the interoperability problem, trust boundaries, resource costs and deployment failure modes. Identify affected wire versions and the behavior of older peers before code review.
+2. Record the decision in the specification. Changes to required validation, cryptographic interpretation, or wire encoding need a distinct interoperable version or an explicitly negotiated feature with authenticated negotiation. Local policy and implementation optimizations can ship separately when they preserve wire behavior.
+3. Publish deterministic positive and negative vectors and an isolated interoperability fixture. Before declaring a new version stable, require independently reviewable implementations or interoperability proof from a separate implementation and document any gaps. Changes to golden vectors keep the previous version's fixtures available.
+4. Record the maintainers who reviewed each change, the checks they relied on and the remaining limitations. Give implementers a public comment period for incompatible changes. Use private vulnerability reporting for unresolved security defects, then coordinate a public advisory with the affected maintainers.
+
+Independent implementations can start from the wire specification, CC0 vectors and the independent JavaScript conformance check. An implementation needs to verify signatures, session transcripts, record authentication and failure behavior with another participant before claiming interoperability. Role consent, key storage, route capture and update installation also need their own platform review.
+
+The reference source is offered under `Apache-2.0 OR MIT`. Recipients can distribute proprietary modifications subject to the selected license. The proposal does not add a license condition or an essential-patent commitment. Maintainers can evaluate prospective reciprocal licensing separately from protocol participation and previously granted rights. [Licensing and provenance](licensing.md) · [Specification](specification.md) · [Conformance fixtures](../../net/conformance/v1.json)
