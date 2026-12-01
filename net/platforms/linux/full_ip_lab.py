@@ -188,6 +188,7 @@ def app_soak(directory, curl, soak):
                     failures += 1
                     if time.monotonic() >= until:
                         raise
+            udp_verified_ns = time.monotonic_ns()
             udp_ms = (time.monotonic() - trial) * 1000
             payload_exchange(stream, count, 2048)
             name = NAME4 if count % 2 else NAME6
@@ -209,6 +210,7 @@ def app_soak(directory, curl, soak):
                         "elapsed": round(trial - start, 3),
                         "dns_https_seconds": round(time.monotonic() - begin, 4),
                         "udp_ms_including_retries": round(udp_ms, 3),
+                        "udp_verified_monotonic_ns": udp_verified_ns,
                         "udp_timeouts": failures,
                         "bytes": len(payload),
                     }
@@ -467,7 +469,22 @@ def process_sample(pid):
     fields = process_files.joinpath("stat").read_text().split(") ", 1)[1].split()
     cpu_ms = 1000 * (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
     assert rss < 128 * 1024, rss
-    return {"rss_kib": rss, "cpu_ms": cpu_ms}
+    return {"rss_kib": rss, "cpu_ms": cpu_ms, "start_ticks": int(fields[19])}
+
+
+def first_udp_reply_after(journal, since_ns, offset):
+    if journal.exists():
+        with journal.open("rb") as records:
+            records.seek(offset)
+            while line := records.readline():
+                # The application may still be appending the next transaction.
+                if not line.endswith(b"\n"):
+                    break
+                offset = records.tell()
+                verified_ns = json.loads(line)["udp_verified_monotonic_ns"]
+                if verified_ns >= since_ns:
+                    return verified_ns, offset
+    return None, offset
 
 
 def sample_soak(
@@ -478,8 +495,17 @@ def sample_soak(
     next_policy = start + 120
     next_loss = start + (79.5 if seconds > 3600 else 75)
     loss_count = 0
+    loss_cleared_ns = None
+    journal_offset = 0
+    journal = work / "soak-transactions.jsonl"
+    recovery = {
+        "recovered_loss_periods": 0,
+        "last_underlay_recovery_ms": None,
+        "max_underlay_recovery_ms": None,
+    }
     rss_peak = 0
-    cpu_first = cpu_last = None
+    previous_process = None
+    worker_cpu_ms = 0.0
     samples = 0
     previous = None
     peak_neighbors = peak_queue = 0
@@ -489,7 +515,23 @@ def sample_soak(
     epoch_changes = 0
     previous_epoch = None
     status_path = result_path.with_suffix(".status.json") if result_path else None
-    while not (work / "soak").exists():
+    while True:
+        # The completion marker is written after the journal is closed.
+        finished = (work / "soak").exists()
+        if loss_cleared_ns is not None:
+            verified_ns, journal_offset = first_udp_reply_after(
+                journal, loss_cleared_ns, journal_offset
+            )
+            if verified_ns is not None:
+                duration = round((verified_ns - loss_cleared_ns) / 1_000_000, 3)
+                recovery["last_underlay_recovery_ms"] = duration
+                recovery["max_underlay_recovery_ms"] = max(
+                    duration, recovery["max_underlay_recovery_ms"] or 0
+                )
+                recovery["recovered_loss_periods"] += 1
+                loss_cleared_ns = None
+        if finished:
+            break
         now = time.monotonic()
         if now > start + seconds + 45:
             raise TimeoutError("mixed soak did not complete")
@@ -521,15 +563,17 @@ def sample_soak(
                 time.sleep(2)
             finally:
                 run("tc", "qdisc", "del", "dev", "under0", "root")
+                loss_cleared_ns = time.monotonic_ns()
             loss_count += 1
             next_loss += 180
         pid = process_pid(launcher)
         if pid:
             data = process_sample(pid)
             rss_peak = max(rss_peak, data["rss_kib"])
-            cpu_last = data["cpu_ms"]
-            if cpu_first is None:
-                cpu_first = cpu_last
+            process_identity = (pid, data["start_ticks"])
+            if previous_process is not None and previous_process[0] == process_identity:
+                worker_cpu_ms += max(0, data["cpu_ms"] - previous_process[1])
+            previous_process = (process_identity, data["cpu_ms"])
             samples += 1
             if samples % 5 == 1:
                 try:
@@ -550,15 +594,14 @@ def sample_soak(
                                 )
                             totals[name] += max(0, amount - before)
                     previous = account
-                    peak_neighbors = max(peak_neighbors, len(snapshot["neighbors"]))
-                    peak_queue = max(
-                        peak_queue,
-                        sum(
-                            value
-                            for key, value in snapshot["scheduler"].items()
-                            if key.startswith("current_")
-                        ),
-                    )
+                    neighbors = len(snapshot["neighbors"])
+                    peak_neighbors = max(peak_neighbors, neighbors)
+                    scheduler = snapshot["scheduler"]
+                    queues = {
+                        kind: scheduler[f"current_{kind}_bytes"]
+                        for kind in ("own", "control", "transit")
+                    }
+                    peak_queue = max(peak_queue, sum(queues.values()))
                     epoch = snapshot.get("exit_connectivity", {}).get("key_epoch")
                     if epoch is not None:
                         if previous_epoch is not None and epoch > previous_epoch:
@@ -574,17 +617,27 @@ def sample_soak(
                                 "elapsed_seconds": round(now - start),
                                 "planned_seconds": seconds,
                                 "peak_rss_kib": rss_peak,
+                                "worker_cpu_ms": round(worker_cpu_ms),
+                                "current_neighbors": neighbors,
+                                "peak_neighbors": peak_neighbors,
+                                "scheduler_queue_bytes": queues,
+                                "peak_scheduler_bytes": peak_queue,
+                                "sampled_knp_overhead_bytes": totals["daily_overhead"],
+                                "sampled_knp_path_maintenance_bytes": totals[
+                                    "daily_path_maintenance"
+                                ],
                                 "observed_epoch_steps": epoch_changes,
                                 "outer_loss_periods": loss_count,
+                                "underlay_recovery_pending": loss_cleared_ns is not None,
                                 "transit_policy_cycles": changes,
+                                **recovery,
                             },
                         )
         time.sleep(1)
     result = json.loads((work / "soak").read_text())
-    path = work / "soak-transactions.jsonl"
     if result_path:
-        shutil.copyfile(path, result_path.with_suffix(".transactions.jsonl"))
-    probes = [json.loads(line) for line in path.read_text().splitlines()]
+        shutil.copyfile(journal, result_path.with_suffix(".transactions.jsonl"))
+    probes = [json.loads(line) for line in journal.read_text().splitlines()]
     result.update(
         tcp_echoes=len(probes),
         started_at_utc=started,
@@ -601,8 +654,10 @@ def sample_soak(
         udp_timeouts=sum(p["udp_timeouts"] for p in probes),
         https_bytes=sum(p["bytes"] for p in probes),
         induced_loss_periods=loss_count,
+        underlay_recovery_pending=loss_cleared_ns is not None,
         peak_worker_rss_kib=rss_peak,
-        worker_cpu_ms=round(cpu_last - cpu_first) if cpu_first is not None else None,
+        worker_cpu_ms=round(worker_cpu_ms) if previous_process is not None else None,
+        **recovery,
     )
     return result
 

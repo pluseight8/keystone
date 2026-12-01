@@ -114,3 +114,5 @@ python3 net/platforms/linux/day_run.py \
 ```
 
 In a user systemd environment a transient one-shot unit can keep the process alive after the launching terminal closes. Monitor `lifecycle.json`, `mixed.status.json` and `mixed.log`; `mixed.json` is written only on successful fixture completion. A worker restart or underlay disruption affects the living TCP stream when recovery cannot preserve its existing state. The mix records any such failure as a failure or interruption. The process does not survive host shutdown.
+
+`mixed.status.json` reports the client's sampled CPU time, resident memory peak, current and peak neighbor counts, scheduler bytes by class, and sampled KNP overhead and path-maintenance bytes. Recovery time starts when the supervisor removes the loss rule and ends at the next verified reply to the existing scheduled IPv6 UDP probe. The measurement includes the wait for that scheduled probe. It adds no network requests. A pending observation stays explicit in the live status until a reply is recorded. Keep the per-transaction journal in the test environment when sharing aggregate results.
