@@ -18,7 +18,7 @@ use ring::digest;
 use ring::hkdf;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::identity::{verify_for_node, NodeId, NodeIdentity};
 use crate::{Capabilities, ProtoError, ProtocolVersion, Result, MAX_E2E_PAYLOAD_BYTES};
@@ -32,6 +32,7 @@ const KEY_INFO_REKEY: &[u8] = b"keystone:e2e-rekey:v1";
 /// Default packet threshold for automatic key rotation.
 pub const DEFAULT_REKEY_AFTER_PACKETS: u64 = 1 << 20;
 const REKEY_AFTER_AGE: Duration = Duration::from_secs(3600);
+const PREVIOUS_EPOCH_GRACE: Duration = Duration::from_secs(120);
 
 /// Outer packet type inside `WireFrame::RelayPacket::ciphertext`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,9 +240,13 @@ impl ReplayWindow {
 }
 
 struct EpochKeys {
-    epoch: u32,
     send_key: LessSafeKey,
-    recv_key: LessSafeKey,
+    receive: ReceiveEpoch,
+}
+
+struct ReceiveEpoch {
+    epoch: u32,
+    key: LessSafeKey,
     replay: ReplayWindow,
 }
 
@@ -254,7 +259,7 @@ pub struct E2eSession {
     pub negotiated_capabilities: Capabilities,
     is_initiator: bool,
     current: EpochKeys,
-    previous: Option<EpochKeys>,
+    previous: Option<ReceiveEpoch>,
     rekey_secret: [u8; 32],
     send_counter: u64,
     rekey_after_packets: u64,
@@ -512,10 +517,12 @@ impl E2eSession {
             negotiated_capabilities,
             is_initiator,
             current: EpochKeys {
-                epoch: 0,
                 send_key,
-                recv_key,
-                replay: ReplayWindow::default(),
+                receive: ReceiveEpoch {
+                    epoch: 0,
+                    key: recv_key,
+                    replay: ReplayWindow::default(),
+                },
             },
             previous: None,
             rekey_secret,
@@ -530,58 +537,68 @@ impl E2eSession {
     }
 
     pub fn epoch(&self) -> u32 {
-        self.current.epoch
+        self.current.receive.epoch
     }
 
     /// Ratchet forward to `epoch + 1` using HKDF-SHA256 over the current `rekey_secret`.
-    /// Keeps the previous epoch briefly for in-flight reordered packets.
+    /// Keeps the previous receive key briefly for in-flight reordered packets.
     pub fn rotate_keys(&mut self) -> Result<u32> {
         let (keys, secret) = self.next_epoch_keys()?;
         self.install_epoch(keys, secret);
-        Ok(self.current.epoch)
+        Ok(self.epoch())
     }
 
-    fn next_epoch_keys(&self) -> Result<(EpochKeys, [u8; 32])> {
+    fn next_epoch_keys(&self) -> Result<(EpochKeys, Zeroizing<[u8; 32]>)> {
         let next_epoch = self
-            .current
-            .epoch
+            .epoch()
             .checked_add(1)
             .ok_or(ProtoError::CryptoFailure)?;
-        let (k_i2r, k_r2i, next_secret) =
+        let (k_i2r, k_r2i, mut next_secret) =
             derive_epoch_keys(&self.rekey_secret, &self.session_id, &[], next_epoch)?;
+        let pending_secret = Zeroizing::new(next_secret);
+        next_secret.zeroize();
         let (mut send_raw, mut recv_raw) = if self.is_initiator {
             (k_i2r, k_r2i)
         } else {
             (k_r2i, k_i2r)
         };
         let next_keys = EpochKeys {
-            epoch: next_epoch,
             send_key: LessSafeKey::new(
                 UnboundKey::new(&CHACHA20_POLY1305, &send_raw)
                     .map_err(|_| ProtoError::CryptoFailure)?,
             ),
-            recv_key: LessSafeKey::new(
-                UnboundKey::new(&CHACHA20_POLY1305, &recv_raw)
-                    .map_err(|_| ProtoError::CryptoFailure)?,
-            ),
-            replay: ReplayWindow::default(),
+            receive: ReceiveEpoch {
+                epoch: next_epoch,
+                key: LessSafeKey::new(
+                    UnboundKey::new(&CHACHA20_POLY1305, &recv_raw)
+                        .map_err(|_| ProtoError::CryptoFailure)?,
+                ),
+                replay: ReplayWindow::default(),
+            },
         };
         send_raw.zeroize();
         recv_raw.zeroize();
-        Ok((next_keys, next_secret))
+        Ok((next_keys, pending_secret))
     }
 
-    fn install_epoch(&mut self, next_keys: EpochKeys, next_secret: [u8; 32]) {
+    fn install_epoch(&mut self, next_keys: EpochKeys, next_secret: Zeroizing<[u8; 32]>) {
         self.rekey_secret.zeroize();
-        self.rekey_secret = next_secret;
+        self.rekey_secret.copy_from_slice(&next_secret[..]);
         let old = std::mem::replace(&mut self.current, next_keys);
-        self.previous = Some(old);
+        self.previous = Some(old.receive);
         self.send_counter = 0;
         self.epoch_started_at = Instant::now();
     }
 
+    fn discard_expired_previous_epoch(&mut self) {
+        if self.previous.is_some() && self.epoch_started_at.elapsed() >= PREVIOUS_EPOCH_GRACE {
+            self.previous = None;
+        }
+    }
+
     /// Encrypt and authenticate an inner message for the remote participant.
     pub fn seal(&mut self, msg: &E2eInnerMessage) -> Result<E2eEnvelope> {
+        self.discard_expired_previous_epoch();
         msg.check_profile(self.negotiated_capabilities)?;
         let epoch_aged = self
             .negotiated_capabilities
@@ -598,7 +615,7 @@ impl E2eSession {
                 max: MAX_E2E_PAYLOAD_BYTES,
             });
         }
-        let epoch = self.current.epoch;
+        let epoch = self.epoch();
         let counter = self.send_counter;
         self.send_counter = self
             .send_counter
@@ -621,6 +638,7 @@ impl E2eSession {
 
     /// Decrypt, verify authentication tag, and enforce anti-replay protection.
     pub fn open(&mut self, env: &E2eEnvelope) -> Result<E2eInnerMessage> {
+        self.discard_expired_previous_epoch();
         let (epoch, counter, flags, ciphertext) = match env {
             E2eEnvelope::Data {
                 epoch,
@@ -638,12 +656,16 @@ impl E2eSession {
         }
 
         let aad = make_aad(&self.session_id, epoch, counter, flags);
-        let mut pending = None;
-        let keys = if epoch == self.current.epoch {
-            &mut self.current
-        } else if self.current.epoch.checked_add(1) == Some(epoch) {
-            pending = Some(self.next_epoch_keys()?);
-            &mut pending.as_mut().unwrap().0
+        let current_epoch = self.epoch();
+        let mut pending = if current_epoch.checked_add(1) == Some(epoch) {
+            Some(self.next_epoch_keys()?)
+        } else {
+            None
+        };
+        let keys = if epoch == current_epoch {
+            &mut self.current.receive
+        } else if let Some((keys, _)) = pending.as_mut() {
+            &mut keys.receive
         } else if let Some(keys) = self.previous.as_mut().filter(|keys| keys.epoch == epoch) {
             keys
         } else {
@@ -651,7 +673,7 @@ impl E2eSession {
         };
         let mut buf = ciphertext.clone();
         let plaintext = keys
-            .recv_key
+            .key
             .open_in_place(make_nonce(epoch, counter), Aad::from(&aad), &mut buf)
             .map_err(|_| ProtoError::DecryptionFailed)?;
         if !keys.replay.check_and_record(counter) {
@@ -754,6 +776,52 @@ fn full_transcript_hash(init: &E2eHandshakeInit, resp: &E2eHandshakeResp) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simultaneous_rotation_accepts_reordered_records_until_grace_expires() {
+        let initiator_id = NodeIdentity::from_seed([0xA1; 32]).unwrap();
+        let responder_id = NodeIdentity::from_seed([0xA2; 32]).unwrap();
+        let caps = Capabilities::new(Capabilities::KEY_ROTATION);
+        let (handshake, init) =
+            E2eHandshakeInitiator::start(&initiator_id, responder_id.node_id(), caps).unwrap();
+        let (mut responder, response) = respond_e2e_handshake(&responder_id, caps, &init).unwrap();
+        let mut initiator = handshake.finish(&response).unwrap();
+        let message = E2eInnerMessage::PeerData {
+            channel_id: 1,
+            data: vec![42],
+        };
+        let reordered = initiator.seal(&message).unwrap();
+        let expired = initiator.seal(&message).unwrap();
+        let reverse_reordered = responder.seal(&message).unwrap();
+
+        assert_eq!(initiator.rotate_keys().unwrap(), 1);
+        assert_eq!(responder.rotate_keys().unwrap(), 1);
+        assert_eq!(
+            responder.open(&initiator.seal(&message).unwrap()).unwrap(),
+            message
+        );
+        assert_eq!(
+            initiator.open(&responder.seal(&message).unwrap()).unwrap(),
+            message
+        );
+        assert_eq!(initiator.open(&reverse_reordered).unwrap(), message);
+        assert_eq!(responder.open(&reordered).unwrap(), message);
+        assert_eq!(
+            responder.open(&reordered),
+            Err(ProtoError::ReplayDetected {
+                epoch: 0,
+                counter: 0,
+            })
+        );
+
+        responder.epoch_started_at -= PREVIOUS_EPOCH_GRACE;
+        assert_eq!(responder.open(&expired), Err(ProtoError::DecryptionFailed));
+        assert!(responder.previous.is_none());
+        assert_eq!(
+            responder.open(&initiator.seal(&message).unwrap()).unwrap(),
+            message
+        );
+    }
 
     #[test]
     fn aged_idle_epoch_ratchets_on_application_send() {

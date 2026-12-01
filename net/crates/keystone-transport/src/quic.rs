@@ -82,31 +82,29 @@ impl QuicLink {
         let conn_dg = conn.clone();
         let tx_dg = tx.clone();
         tokio::spawn(async move {
-            while let Ok(dg) = conn_dg.read_datagram().await {
+            loop {
+                let result = tokio::select! {
+                    _ = tx_dg.closed() => return,
+                    result = conn_dg.read_datagram() => result,
+                };
+                let Ok(dg) = result else { return };
                 let len = dg.len();
                 let res = WireFrame::decode(&dg)
                     .map(|f| (f, len))
                     .map_err(TransportError::Proto);
                 if tx_dg.send(res).await.is_err() {
-                    break;
+                    return;
                 }
             }
         });
 
-        // Task 2: receive reliable length-prefixed frames from peer's ordered uni stream(s)
+        // Task 2: finish each reliable stream in order before accepting another.
+        // Apply bounded receive-channel backpressure to this one parser.
         let conn_st = conn.clone();
         let tx_st = tx;
         tokio::spawn(async move {
-            loop {
-                let mut recv = match conn_st.accept_uni().await {
-                    Ok(s) => s,
-                    Err(_) => {
-                        let _ = tx_st.send(Err(TransportError::Closed)).await;
-                        break;
-                    }
-                };
-                let tx_inner = tx_st.clone();
-                tokio::spawn(async move {
+            let receive_ordered = async {
+                while let Ok(mut recv) = conn_st.accept_uni().await {
                     loop {
                         let mut len_buf = [0u8; 4];
                         if recv.read_exact(&mut len_buf).await.is_err() {
@@ -114,7 +112,7 @@ impl QuicLink {
                         }
                         let frame_len = u32::from_be_bytes(len_buf) as usize;
                         if frame_len == 0 || frame_len > MAX_WIRE_FRAME_BYTES {
-                            let _ = tx_inner
+                            let _ = tx_st
                                 .send(Err(TransportError::Proto(ProtoError::FrameTooLarge {
                                     size: frame_len,
                                     max: MAX_WIRE_FRAME_BYTES,
@@ -129,11 +127,16 @@ impl QuicLink {
                         let res = WireFrame::decode(&buf)
                             .map(|f| (f, frame_len + 4))
                             .map_err(TransportError::Proto);
-                        if tx_inner.send(res).await.is_err() {
-                            break;
+                        if tx_st.send(res).await.is_err() {
+                            return;
                         }
                     }
-                });
+                }
+                let _ = tx_st.send(Err(TransportError::Closed)).await;
+            };
+            tokio::select! {
+                _ = tx_st.closed() => {},
+                _ = receive_ordered => {},
             }
         });
 
@@ -327,5 +330,68 @@ impl QuicListener {
 
     pub fn close(&self) {
         self.endpoint.close(VarInt::from_u32(0), b"shutdown");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reliable_frames_stay_ordered_across_consecutive_streams() {
+        let server_id = NodeIdentity::from_seed([0x61; 32]).unwrap();
+        let client_id = NodeIdentity::from_seed([0x62; 32]).unwrap();
+        let listener = QuicListener::bind(
+            &server_id,
+            "127.0.0.1:0".parse().unwrap(),
+            FaultProfile::none(),
+        )
+        .unwrap();
+        let first_stream_frames = 257;
+        let frame = |seq| WireFrame::Keepalive {
+            seq,
+            timestamp_ms: 0,
+        };
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (sender, receiver) = tokio::join!(
+                QuicLink::connect(
+                    &client_id,
+                    Some(server_id.node_id()),
+                    listener.local_addr(),
+                    SocketClass::Own,
+                    FaultProfile::none(),
+                ),
+                listener.accept(SocketClass::Own),
+            );
+            let sender = sender.unwrap();
+            let receiver = receiver.unwrap();
+            let write = async move {
+                for seq in 0..first_stream_frames {
+                    sender.send_frame(&frame(seq), false).await.unwrap();
+                }
+                let conn = sender.conn.clone();
+                // Close the first stream after its queued frames have been written.
+                drop(sender);
+                let mut next = conn.open_uni().await.unwrap();
+                let encoded = frame(first_stream_frames).encode().unwrap();
+                next.write_all(&(encoded.len() as u32).to_be_bytes())
+                    .await
+                    .unwrap();
+                next.write_all(&encoded).await.unwrap();
+                next.finish().unwrap();
+                next.stopped().await.unwrap();
+            };
+            let read = async {
+                for seq in 0..=first_stream_frames {
+                    let (received, wire_bytes) = receiver.recv_frame().await.unwrap();
+                    assert_eq!(received, frame(seq));
+                    assert_eq!(wire_bytes, received.encode().unwrap().len() + 4);
+                }
+            };
+            tokio::join!(write, read);
+        })
+        .await
+        .unwrap();
     }
 }
