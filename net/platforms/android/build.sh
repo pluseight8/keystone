@@ -28,8 +28,7 @@ java -cp "$KOTLIN_LIB/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
     -no-jdk -no-stdlib -no-reflect -jvm-target 1.8 -classpath "$android:$stdlib" \
     -d "$work/classes.jar" "$src"/KeystoneVpnService.kt "$src"/MainActivity.kt
 "$tools/d8" --min-api 29 --lib "$android" --output "$work" "$work/classes.jar" "$stdlib"
-"$tools/aapt2" link -I "$android" --manifest "$src/AndroidManifest.xml" \
-    --version-code 2 --version-name 0.1.1-lab -o "$work/unsigned.apk"
+"$tools/aapt2" link -I "$android" --manifest "$src/AndroidManifest.xml" -o "$work/unsigned.apk"
 (cd "$work" && zip -q -0 -r unsigned.apk classes.dex lib)
 "$tools/zipalign" -P 16 -f 4 "$work/unsigned.apk" "$work/aligned.apk"
 keytool -genkeypair -keystore "$work/test-signing.p12" -storepass android -keypass android \
