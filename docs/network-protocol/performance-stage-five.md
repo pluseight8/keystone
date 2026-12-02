@@ -39,6 +39,17 @@ A second series compared the same frozen stage-four executable with `df64e2c303c
 
 The final run reproduced the lower TCP goodput on the impaired QUIC link (4.791 → 1.969 Mbit/s). UDP goodput moved in opposite directions between series. Clean TLS had higher median TCP goodput in both. The consistently lower impaired TCP result warrants investigation before a performance release. Three additional loss seeds produced mixed results, with the candidate faster in six of twelve pairs. Neither series estimates a WAN or game latency improvement. [Additional seeds](allocations-stage-five.md#impaired-quic-with-other-loss-seeds)
 
+## Corrected TLS release
+
+The last series compared stage-four `0e7a328` with `ee7a5fdc416e8daa925aa083034d9482ccc4238f`. The latter drains decrypted TLS data after each rustls processing step. Four alternating pairs per condition used the same fixture and seed 27. Impaired QUIC TCP goodput in this series rose despite the prior series’ decrease. This spread limits conclusions about QUIC performance. The TLS burst correction addresses a separately reproduced failure to deliver every byte. [All 16 additional application trials](evidence/transport-corrected-stage-five.json) · [Cross-version burst checks](evidence/mixed-burst-stage-five.json)
+
+| Condition | RTT p50 / p95 / p99, ms | Jitter, ms | TCP / UDP, Mbit/s | Fixture CPU, s | DNS timeouts / 256 | UDP echoes / 256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| TLS clean, before | 0.297 / 0.523 / 0.738 | 0.213 | 166.659 / 186.065 | 0.272 | 0 | 256 |
+| TLS clean, after | 0.285 / 0.481 / 0.944 | 0.226 | 174.988 / 181.754 | 0.267 | 0 | 256 |
+| QUIC impaired, before | 8.581 / 14.947 / 37.581 | 3.628 | 3.141 / 0.847 | 0.404 | 5 | 250 |
+| QUIC impaired, after | 8.672 / 13.864 / 16.889 | 2.323 | 4.159 / 0.845 | 0.424 | 6 | 253 |
+
 ## Reproduction
 
 Build the example in separate checkouts at each source commit with Rust 1.99.1 and separate target directories. Run the same stage-five Python fixture for both executables in disposable network namespaces with TUN, iproute2 and nftables. Result paths must be unused.

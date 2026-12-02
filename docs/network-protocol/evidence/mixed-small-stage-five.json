@@ -1,0 +1,236 @@
+{
+  "protocol": "KNP 1.0",
+  "stage_four_sha256": "1de1f7efdb8d00052ce9f88f8e60685ea5cc96a280f9a15ad3cf5325869bb306",
+  "stage_five_sha256": "8aa02ef94def655a147b3c00e2681e408daa06ccda791bb03d2858df92e6dc39",
+  "tokio_worker_threads": 2,
+  "runs": [
+    {
+      "client": "four",
+      "relay": "five",
+      "gateway": "five",
+      "only_transport_offered_on_both_hops": "tls",
+      "verified_request_bytes": 2048,
+      "verified_reply_bytes": 2048,
+      "request_sha256": "9df4662d1443d9933201fa105bd00307c481e1b11097bbb308d18b2be85c50c2",
+      "reply_sha256": "59fc7d582c404d009bbe19460c41121ae026402dce28b9c0210b37f2045f3c28",
+      "forwarded_relay_packets": 12,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 9560,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 10232,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 10168,
+          "live_threads": 4
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true
+    },
+    {
+      "client": "five",
+      "relay": "four",
+      "gateway": "four",
+      "only_transport_offered_on_both_hops": "tls",
+      "verified_request_bytes": 2048,
+      "verified_reply_bytes": 2048,
+      "request_sha256": "9df4662d1443d9933201fa105bd00307c481e1b11097bbb308d18b2be85c50c2",
+      "reply_sha256": "59fc7d582c404d009bbe19460c41121ae026402dce28b9c0210b37f2045f3c28",
+      "forwarded_relay_packets": 12,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 9660,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 10064,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 10040,
+          "live_threads": 3
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true
+    },
+    {
+      "client": "four",
+      "relay": "four",
+      "gateway": "five",
+      "only_transport_offered_on_both_hops": "quic",
+      "verified_request_bytes": 2048,
+      "verified_reply_bytes": 2048,
+      "request_sha256": "9df4662d1443d9933201fa105bd00307c481e1b11097bbb308d18b2be85c50c2",
+      "reply_sha256": "59fc7d582c404d009bbe19460c41121ae026402dce28b9c0210b37f2045f3c28",
+      "forwarded_relay_packets": 12,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 9468,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 9952,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 10124,
+          "live_threads": 4
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true
+    },
+    {
+      "client": "five",
+      "relay": "five",
+      "gateway": "four",
+      "only_transport_offered_on_both_hops": "quic",
+      "verified_request_bytes": 2048,
+      "verified_reply_bytes": 2048,
+      "request_sha256": "9df4662d1443d9933201fa105bd00307c481e1b11097bbb308d18b2be85c50c2",
+      "reply_sha256": "59fc7d582c404d009bbe19460c41121ae026402dce28b9c0210b37f2045f3c28",
+      "forwarded_relay_packets": 11,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 9892,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 10432,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 9796,
+          "live_threads": 3
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true
+    },
+    {
+      "client": "four",
+      "relay": "five",
+      "gateway": "five",
+      "only_transport_offered_on_both_hops": "tls",
+      "verified_request_bytes": 2048,
+      "verified_reply_bytes": 2048,
+      "request_sha256": "9df4662d1443d9933201fa105bd00307c481e1b11097bbb308d18b2be85c50c2",
+      "reply_sha256": "59fc7d582c404d009bbe19460c41121ae026402dce28b9c0210b37f2045f3c28",
+      "forwarded_relay_packets": 11,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 12492,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 10340,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 10056,
+          "live_threads": 4
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true,
+      "instrumented_client_glibc_allocations": {
+        "total_heap_requested_bytes": 3692323,
+        "peak_tracked_heap_bytes": 3546591,
+        "malloc": {
+          "calls": 913,
+          "requested_bytes": 611090,
+          "failures": 0
+        },
+        "realloc": {
+          "calls": 279,
+          "requested_bytes": 65129,
+          "failures": 0
+        },
+        "calloc": {
+          "calls": 17,
+          "requested_bytes": 3016104,
+          "failures": 0
+        },
+        "most_frequent_size_bins": [
+          {
+            "glibc_bucket": "16-31",
+            "calls": 225
+          },
+          {
+            "glibc_bucket": "32-47",
+            "calls": 174
+          },
+          {
+            "glibc_bucket": "0-15",
+            "calls": 160
+          }
+        ]
+      }
+    },
+    {
+      "client": "five",
+      "relay": "four",
+      "gateway": "four",
+      "only_transport_offered_on_both_hops": "tls",
+      "verified_request_bytes": 2048,
+      "verified_reply_bytes": 2048,
+      "request_sha256": "9df4662d1443d9933201fa105bd00307c481e1b11097bbb308d18b2be85c50c2",
+      "reply_sha256": "59fc7d582c404d009bbe19460c41121ae026402dce28b9c0210b37f2045f3c28",
+      "forwarded_relay_packets": 12,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 12628,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 10256,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 9856,
+          "live_threads": 3
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true,
+      "instrumented_client_glibc_allocations": {
+        "total_heap_requested_bytes": 3699019,
+        "peak_tracked_heap_bytes": 3529787,
+        "malloc": {
+          "calls": 972,
+          "requested_bytes": 610394,
+          "failures": 0
+        },
+        "realloc": {
+          "calls": 282,
+          "requested_bytes": 72425,
+          "failures": 0
+        },
+        "calloc": {
+          "calls": 20,
+          "requested_bytes": 3016200,
+          "failures": 0
+        },
+        "most_frequent_size_bins": [
+          {
+            "glibc_bucket": "16-31",
+            "calls": 252
+          },
+          {
+            "glibc_bucket": "32-47",
+            "calls": 174
+          },
+          {
+            "glibc_bucket": "0-15",
+            "calls": 165
+          }
+        ]
+      }
+    }
+  ]
+}

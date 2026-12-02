@@ -1,0 +1,194 @@
+{
+  "protocol": "KNP 1.0",
+  "stage_four_sha256": "1de1f7efdb8d00052ce9f88f8e60685ea5cc96a280f9a15ad3cf5325869bb306",
+  "stage_five_sha256": "8aa02ef94def655a147b3c00e2681e408daa06ccda791bb03d2858df92e6dc39",
+  "tokio_worker_threads": 2,
+  "runs": [
+    {
+      "client": "four",
+      "relay": "five",
+      "gateway": "five",
+      "only_transport_offered_on_both_hops": "tls",
+      "request_bytes": 32768,
+      "reply_bytes": 49152,
+      "successful_client_exit": false,
+      "failure": {
+        "error": "received 16384 of 49152 bytes",
+        "relay_frames": 22,
+        "relay_policy_blocks": 0,
+        "queued_transit": 0,
+        "exit_usage": {
+          "rx_bytes": 49152,
+          "tx_bytes": 32768
+        }
+      }
+    },
+    {
+      "client": "five",
+      "relay": "four",
+      "gateway": "four",
+      "only_transport_offered_on_both_hops": "tls",
+      "request_bytes": 32768,
+      "reply_bytes": 49152,
+      "successful_client_exit": false,
+      "failure": {
+        "error": "received 23624 of 49152 bytes",
+        "relay_frames": 19,
+        "relay_policy_blocks": 0,
+        "queued_transit": 0,
+        "exit_usage": {
+          "rx_bytes": 49152,
+          "tx_bytes": 32768
+        }
+      }
+    },
+    {
+      "client": "four",
+      "relay": "four",
+      "gateway": "five",
+      "only_transport_offered_on_both_hops": "quic",
+      "verified_request_bytes": 32768,
+      "verified_reply_bytes": 49152,
+      "request_sha256": "32ecd7cf6879d4b6fc4c080b3147255f7e36b8f926632c64be3d2eae9c1a95f1",
+      "reply_sha256": "a924a2ba6507fb96cd66a042a49954bb33427f19f36c4ded47ac945d349ec6ea",
+      "forwarded_relay_packets": 25,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 9632,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 10140,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 10388,
+          "live_threads": 4
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true
+    },
+    {
+      "client": "five",
+      "relay": "five",
+      "gateway": "four",
+      "only_transport_offered_on_both_hops": "quic",
+      "verified_request_bytes": 32768,
+      "verified_reply_bytes": 49152,
+      "request_sha256": "32ecd7cf6879d4b6fc4c080b3147255f7e36b8f926632c64be3d2eae9c1a95f1",
+      "reply_sha256": "a924a2ba6507fb96cd66a042a49954bb33427f19f36c4ded47ac945d349ec6ea",
+      "forwarded_relay_packets": 24,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 9988,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 10560,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 9956,
+          "live_threads": 3
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true
+    },
+    {
+      "client": "four",
+      "relay": "four",
+      "gateway": "five",
+      "only_transport_offered_on_both_hops": "tls",
+      "request_bytes": 32768,
+      "reply_bytes": 49152,
+      "successful_client_exit": false,
+      "failure": {
+        "error": "received 23624 of 49152 bytes",
+        "relay_frames": 19,
+        "relay_policy_blocks": 0,
+        "queued_transit": 0,
+        "exit_usage": {
+          "rx_bytes": 49152,
+          "tx_bytes": 32768
+        }
+      }
+    },
+    {
+      "client": "five",
+      "relay": "five",
+      "gateway": "four",
+      "only_transport_offered_on_both_hops": "tls",
+      "verified_request_bytes": 32768,
+      "verified_reply_bytes": 49152,
+      "request_sha256": "32ecd7cf6879d4b6fc4c080b3147255f7e36b8f926632c64be3d2eae9c1a95f1",
+      "reply_sha256": "a924a2ba6507fb96cd66a042a49954bb33427f19f36c4ded47ac945d349ec6ea",
+      "forwarded_relay_packets": 25,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 9496,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 10284,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 9932,
+          "live_threads": 3
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true
+    },
+    {
+      "client": "four",
+      "relay": "four",
+      "gateway": "four",
+      "only_transport_offered_on_both_hops": "tls",
+      "request_bytes": 32768,
+      "reply_bytes": 49152,
+      "successful_client_exit": false,
+      "failure": {
+        "error": "received 8192 of 49152 bytes",
+        "relay_frames": 17,
+        "relay_policy_blocks": 0,
+        "queued_transit": 0,
+        "exit_usage": {
+          "rx_bytes": 49152,
+          "tx_bytes": 32768
+        }
+      },
+      "same_version_control": "stage-four-only"
+    },
+    {
+      "client": "five",
+      "relay": "five",
+      "gateway": "five",
+      "only_transport_offered_on_both_hops": "tls",
+      "verified_request_bytes": 32768,
+      "verified_reply_bytes": 49152,
+      "request_sha256": "32ecd7cf6879d4b6fc4c080b3147255f7e36b8f926632c64be3d2eae9c1a95f1",
+      "reply_sha256": "a924a2ba6507fb96cd66a042a49954bb33427f19f36c4ded47ac945d349ec6ea",
+      "forwarded_relay_packets": 26,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 9732,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 10404,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 10152,
+          "live_threads": 4
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true,
+      "same_version_control": "stage-five-only"
+    }
+  ]
+}
