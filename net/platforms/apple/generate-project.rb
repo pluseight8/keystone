@@ -16,7 +16,7 @@ files = {}
   [app, tunnel].each do |target|
     extension = target == tunnel
     swift = ['../ios/KeystoneDeviceIdentity.swift']
-    swift += extension ? ['../ios/KeystonePacketTunnelProvider.swift'] :
+    swift += extension ? ['../ios/KeystonePeerProfile.swift', '../ios/KeystonePacketTunnelProvider.swift'] :
                          ['KeystonePeerApp.swift', '../ios/KeystoneTunnelConfiguration.swift']
     target.add_file_references(swift.map { |path| files[path] ||= project.main_group.new_file(path) })
     %w[NetworkExtension Security SystemConfiguration].each do |name|

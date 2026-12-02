@@ -36,3 +36,10 @@ On a provisioned iOS or macOS test device, save the two inner IPv4 addresses. To
 4. Save an incomplete pair or wrong peer pin. Check that the profile or authentication is rejected before OS routes activate. Preserve only anonymized counts, route scope and application observations.
 
 A Linux loopback test sent and received IPv4 and IPv6 packets through one C ABI v2 handle and refused an extra host. It checks the Rust packet channel. Signed Apple packet delivery and route removal need the device procedure. [Apple IPv6 settings](https://developer.apple.com/documentation/networkextension/neipv6settings) · [Apple packet flow](https://developer.apple.com/documentation/networkextension/nepackettunnelflow)
+
+The macOS runner can instantiate the provider's actual NetworkExtension settings before signing. The executable checks the exact remote /32 and optional /128, MTU 1280, system DNS scope, serialization into the native peer configuration and rejection of an incomplete address pair or a full-network flag. Signed activation, packet delivery on a physical interface, sleep recovery and uninstall still require the provisioned-device procedure above.
+
+```sh
+xcrun swiftc -parse-as-library net/platforms/ios/KeystonePeerProfile.swift net/platforms/apple/peer_profile_check.swift -o /tmp/keystone-profile-check
+/tmp/keystone-profile-check
+```

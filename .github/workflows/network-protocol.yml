@@ -47,6 +47,25 @@ jobs:
           cargo clippy --locked --manifest-path net/Cargo.toml --workspace --all-targets
       - name: Run workspace tests
         run: cargo test --locked --manifest-path net/Cargo.toml --workspace
+      - name: Exercise the Windows broker classifier and dynamic BFE session
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $src = "$env:GITHUB_WORKSPACE\net\platforms\windows\tests"
+          Set-Location $env:RUNNER_TEMP
+          @"
+          @echo off
+          call "$vs\Common7\Tools\VsDevCmd.bat" -no_logo -arch=amd64 || exit /b 1
+          cl /nologo /std:c17 /W4 /Fe:host-pair.exe "$src\host_pair.c" || exit /b 1
+          cl /nologo /std:c17 /W4 /Fe:wfp-session.exe "$src\wfp_session.c" /link fwpuclnt.lib rpcrt4.lib uuid.lib || exit /b 1
+          "@ | Set-Content -Encoding ascii native-check.cmd
+          & cmd /c native-check.cmd
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\host-pair.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$src\wfp_session.ps1" -Executable "$env:RUNNER_TEMP\wfp-session.exe"
       - name: Exercise native handle lifetimes under AddressSanitizer
         if: runner.os == 'Linux'
         env:
@@ -255,6 +274,11 @@ jobs:
         run: |
           cargo build --locked --release --manifest-path net/Cargo.toml -p keystone-ffi --target aarch64-apple-darwin
           cargo build --locked --release --manifest-path net/Cargo.toml -p keystone-ffi --target aarch64-apple-ios
+      - name: Run the provider's NetworkExtension route configuration on macOS
+        run: |
+          xcrun swiftc -parse-as-library net/platforms/ios/KeystonePeerProfile.swift \
+            net/platforms/apple/peer_profile_check.swift -o "$RUNNER_TEMP/peer-profile"
+          "$RUNNER_TEMP/peer-profile"
       - name: Build and link the macOS and iOS apps and extensions
         run: |
           xcodebuild -project net/platforms/apple/KeystonePeer.xcodeproj -target KeystoneMac -sdk macosx -configuration Release CODE_SIGNING_ALLOWED=NO build

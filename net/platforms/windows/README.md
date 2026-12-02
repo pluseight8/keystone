@@ -118,3 +118,14 @@ The existing IPv4-only broker invocation remains available. To add IPv6 in the d
 Add both `"local_ipv6": "fd71::1"` and `"remote_ipv6": "fd71::2"` to the worker JSON. Confirm that `Find-NetRoute -RemoteIPAddress fd71::2` selects the test adapter and the numeric IPv4 neighbor selects the original underlay. Exchange distinct TCP and UDP application markers over each family. Repeat with IPv6 omitted from the broker while leaving it in the worker profile. The broker must drop IPv6 in that case. The filter only accepts the configured pair in the proper direction and direct TCP/UDP headers. It rejects IPv4 fragments and options, IPv6 extension/fragment headers and inconsistent packet or transport lengths. Stop both processes and remove the operator-created host routes after the test.
 
 The portable broker classifier was exercised on Linux under AddressSanitizer and UndefinedBehaviorSanitizer. The x64 PE broker and participant cross-built. The x64 Windows Rust FFI test also exchanged both assigned families and rejected an extra host under Wine in an isolated loopback namespace. The cross-build runs the classifier regression suite automatically on Linux. A signed native Wintun device, Windows routing and WFP remain target-host acceptance items.
+
+## Native filter lifetime check
+
+On a disposable elevated Windows VM with the Visual Studio x64 developer prompt and Windows SDK, compile the two checks below. The host-pair checker exercises the same packet classifier as the broker. The WFP check creates one uniquely identified dynamic filter, observes it from a second process, terminates the owning process and waits for BFE to remove it. Its scope is the test executable's own outbound IPv4 UDP to loopback port 9. It exercises BFE object ownership and crash cleanup. Production boot-time blocking, a signed Wintun driver, enforcement against bypass traffic, DNS, a service installer and privileged policy authorization remain acceptance gates. [BFE session and object lifetimes](https://learn.microsoft.com/en-us/windows/win32/fwp/object-management)
+
+```bat
+cl /std:c17 /Fe:host-pair.exe net\platforms\windows\tests\host_pair.c
+host-pair.exe
+cl /std:c17 /Fe:wfp-session.exe net\platforms\windows\tests\wfp_session.c /link fwpuclnt.lib rpcrt4.lib uuid.lib
+powershell -NoProfile -File net\platforms\windows\tests\wfp_session.ps1 -Executable "%CD%\wfp-session.exe"
+```
