@@ -23,9 +23,13 @@ use crate::cert::{
 };
 use crate::{FaultProfile, Result, TransportError};
 
+const SOCKET_READ_BYTES: usize = 16_384;
+type ReceivedFrame = Result<(WireFrame, usize)>;
+
 struct TlsIo {
     stream: TcpStream,
     conn: Connection,
+    plaintext: Vec<u8>,
 }
 
 impl TlsIo {
@@ -54,24 +58,98 @@ impl TlsIo {
     }
 
     async fn pump_tls_read(&mut self) -> Result<()> {
-        let mut buf = [0u8; 16_384];
+        let mut buf = [0u8; SOCKET_READ_BYTES];
         let n = self.stream.read(&mut buf).await?;
         if n == 0 {
             return Err(TransportError::Closed);
         }
-        let mut slice: &[u8] = &buf[..n];
-        while !slice.is_empty() {
-            let read = self
+        self.ingest_tls(&buf[..n])
+    }
+
+    fn ingest_tls(&mut self, mut input: &[u8]) -> Result<()> {
+        while !input.is_empty() {
+            if self
                 .conn
-                .read_tls(&mut slice)
-                .map_err(|e| TransportError::Tls(e.to_string()))?;
-            if read == 0 {
+                .read_tls(&mut input)
+                .map_err(|e| TransportError::Tls(e.to_string()))?
+                == 0
+            {
                 break;
             }
-            self.conn
+            let ready = self
+                .conn
                 .process_new_packets()
-                .map_err(|e| TransportError::Tls(e.to_string()))?;
+                .map_err(|e| TransportError::Tls(e.to_string()))?
+                .plaintext_bytes_to_read();
+            // rustls can stop accepting encrypted input while decrypted records are
+            // pending. Drain after *each* process step, including the final handshake flight.
+            // One unfinished frame plus one socket read and one partial TLS record can coexist.
+            let start = self.plaintext.len();
+            let end = start + ready;
+            let max = 4 + MAX_WIRE_FRAME_BYTES + 2 * SOCKET_READ_BYTES;
+            if end > max {
+                return Err(TransportError::Proto(ProtoError::FrameTooLarge {
+                    size: end,
+                    max,
+                }));
+            }
+            self.plaintext.resize(end, 0);
+            self.conn
+                .reader()
+                .read_exact(&mut self.plaintext[start..])?;
         }
+        Ok(())
+    }
+
+    async fn deliver_frames(&mut self, tx: &mpsc::Sender<ReceivedFrame>) -> Result<()> {
+        let mut consumed = 0;
+        while self.plaintext.len() - consumed >= 4 {
+            let frame = &self.plaintext[consumed..];
+            let length =
+                u32::from_be_bytes(frame[..4].try_into().expect("four-byte prefix")) as usize;
+            if length == 0 || length > MAX_WIRE_FRAME_BYTES {
+                return Err(TransportError::Proto(ProtoError::FrameTooLarge {
+                    size: length,
+                    max: MAX_WIRE_FRAME_BYTES,
+                }));
+            }
+            if frame.len() < 4 + length {
+                break;
+            }
+            let message = WireFrame::decode(&frame[4..4 + length])?;
+            tx.send(Ok((message, 4 + length)))
+                .await
+                .map_err(|_| TransportError::Closed)?;
+            consumed += 4 + length;
+        }
+        self.plaintext.drain(..consumed);
+        Ok(())
+    }
+
+    async fn run(
+        mut self,
+        mut outgoing: mpsc::Receiver<Vec<u8>>,
+        incoming: &mpsc::Sender<ReceivedFrame>,
+        closed: &std::sync::atomic::AtomicBool,
+    ) -> Result<()> {
+        let mut raw = [0u8; SOCKET_READ_BYTES];
+        self.deliver_frames(incoming).await?;
+        while !closed.load(std::sync::atomic::Ordering::Relaxed) {
+            tokio::select! {
+                frame = outgoing.recv() => {
+                    let Some(frame) = frame else { break; };
+                    self.write_plaintext(&frame).await?;
+                }
+                n = self.stream.read(&mut raw) => {
+                    let n = n?;
+                    if n == 0 { return Err(TransportError::Closed); }
+                    self.ingest_tls(&raw[..n])?;
+                    self.flush_tls_write().await?;
+                    self.deliver_frames(incoming).await?;
+                }
+            }
+        }
+        self.stream.shutdown().await?;
         Ok(())
     }
 
@@ -102,164 +180,27 @@ pub struct TlsTcpLink {
     socket_class: SocketClass,
     faults: Arc<FaultProfile>,
     tx: mpsc::Sender<Vec<u8>>,
-    rx: Arc<Mutex<mpsc::Receiver<Result<(WireFrame, usize)>>>>,
+    rx: Arc<Mutex<mpsc::Receiver<ReceivedFrame>>>,
     closed: Arc<std::sync::atomic::AtomicBool>,
     io_task: tokio::task::AbortHandle,
 }
 
 impl TlsTcpLink {
     fn spawn_io(
-        mut tls: TlsIo,
+        tls: TlsIo,
         peer_id: NodeId,
         remote_addr: SocketAddr,
         socket_class: SocketClass,
         faults: Arc<FaultProfile>,
     ) -> Self {
-        let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(256);
-        let (in_tx, in_rx) = mpsc::channel::<Result<(WireFrame, usize)>>(256);
+        let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>(256);
+        let (in_tx, in_rx) = mpsc::channel::<ReceivedFrame>(256);
         let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let closed_task = closed.clone();
 
         let io_task = tokio::spawn(async move {
-            let mut pending_read_buf = Vec::<u8>::new();
-            let mut raw_buf = [0u8; 16_384];
-
-            // Drain any application plaintext that arrived coalesced with the final TLS handshake flight!
-            let _ = tls.flush_tls_write().await;
-            {
-                let mut pt = [0u8; 16_384];
-                loop {
-                    match tls.conn.reader().read(&mut pt) {
-                        Ok(0) => break,
-                        Ok(k) => pending_read_buf.extend_from_slice(&pt[..k]),
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-                        Err(_) => break,
-                    }
-                }
-                while pending_read_buf.len() >= 4 {
-                    let len = u32::from_be_bytes([
-                        pending_read_buf[0],
-                        pending_read_buf[1],
-                        pending_read_buf[2],
-                        pending_read_buf[3],
-                    ]) as usize;
-                    if len == 0 || len > MAX_WIRE_FRAME_BYTES {
-                        let _ = in_tx
-                            .send(Err(TransportError::Proto(ProtoError::FrameTooLarge {
-                                size: len,
-                                max: MAX_WIRE_FRAME_BYTES,
-                            })))
-                            .await;
-                        return;
-                    }
-                    if pending_read_buf.len() < 4 + len {
-                        break;
-                    }
-                    let frame_bytes = pending_read_buf[4..4 + len].to_vec();
-                    pending_read_buf.drain(..4 + len);
-                    let decoded = WireFrame::decode(&frame_bytes)
-                        .map(|f| (f, 4 + len))
-                        .map_err(TransportError::Proto);
-                    if in_tx.send(decoded).await.is_err() {
-                        return;
-                    }
-                }
-            }
-
-            loop {
-                if closed_task.load(std::sync::atomic::Ordering::Relaxed) {
-                    let _ = tls.stream.shutdown().await;
-                    break;
-                }
-                tokio::select! {
-                    maybe_out = out_rx.recv() => {
-                        match maybe_out {
-                            Some(framed) => {
-                                if tls.write_plaintext(&framed).await.is_err() {
-                                    let _ = in_tx.send(Err(TransportError::Closed)).await;
-                                    break;
-                                }
-                            }
-                            None => {
-                                let _ = tls.stream.shutdown().await;
-                                break;
-                            }
-                        }
-                    }
-                    read_res = tls.stream.read(&mut raw_buf) => {
-                        match read_res {
-                            Ok(0) | Err(_) => {
-                                let _ = in_tx.send(Err(TransportError::Closed)).await;
-                                break;
-                            }
-                            Ok(n) => {
-                                let mut slice: &[u8] = &raw_buf[..n];
-                                let mut tls_ok = true;
-                                while !slice.is_empty() {
-                                    match tls.conn.read_tls(&mut slice) {
-                                        Ok(0) => break,
-                                        Ok(_) => {
-                                            if let Err(e) = tls.conn.process_new_packets() {
-                                                let _ = in_tx.send(Err(TransportError::Tls(e.to_string()))).await;
-                                                tls_ok = false;
-                                                break;
-                                            }
-                                        }
-                                        Err(e) => {
-                                            let _ = in_tx.send(Err(TransportError::Tls(e.to_string()))).await;
-                                            tls_ok = false;
-                                            break;
-                                        }
-                                    }
-                                }
-                                if !tls_ok {
-                                    break;
-                                }
-                                // Flush any TLS key-update/alert responses
-                                let _ = tls.flush_tls_write().await;
-
-                                // Drain decrypted plaintext into pending buffer
-                                let mut pt = [0u8; 16_384];
-                                loop {
-                                    match tls.conn.reader().read(&mut pt) {
-                                        Ok(0) => break,
-                                        Ok(k) => pending_read_buf.extend_from_slice(&pt[..k]),
-                                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-                                        Err(_) => break,
-                                    }
-                                }
-
-                                // Extract complete length-prefixed WireFrames
-                                while pending_read_buf.len() >= 4 {
-                                    let len = u32::from_be_bytes([
-                                        pending_read_buf[0],
-                                        pending_read_buf[1],
-                                        pending_read_buf[2],
-                                        pending_read_buf[3],
-                                    ]) as usize;
-                                    if len == 0 || len > MAX_WIRE_FRAME_BYTES {
-                                        let _ = in_tx.send(Err(TransportError::Proto(ProtoError::FrameTooLarge {
-                                            size: len,
-                                            max: MAX_WIRE_FRAME_BYTES,
-                                        }))).await;
-                                        return;
-                                    }
-                                    if pending_read_buf.len() < 4 + len {
-                                        break;
-                                    }
-                                    let frame_bytes = pending_read_buf[4..4 + len].to_vec();
-                                    pending_read_buf.drain(..4 + len);
-                                    let decoded = WireFrame::decode(&frame_bytes)
-                                        .map(|f| (f, 4 + len))
-                                        .map_err(TransportError::Proto);
-                                    if in_tx.send(decoded).await.is_err() {
-                                        return;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            if let Err(error) = tls.run(out_rx, &in_tx, &closed_task).await {
+                let _ = in_tx.send(Err(error)).await;
             }
         });
 
@@ -314,6 +255,7 @@ impl TlsTcpLink {
         let mut tls = TlsIo {
             stream,
             conn: Connection::Client(conn),
+            plaintext: Vec::new(),
         };
         tokio::time::timeout(std::time::Duration::from_secs(3), tls.drive_handshake())
             .await
@@ -423,6 +365,7 @@ impl TlsTcpListener {
         let mut tls = TlsIo {
             stream,
             conn: Connection::Server(conn),
+            plaintext: Vec::new(),
         };
         tokio::time::timeout(std::time::Duration::from_secs(3), tls.drive_handshake())
             .await
@@ -444,6 +387,76 @@ mod tests {
     use crate::{dial_with_fallback, QuicListener};
     use keystone_proto::wire::TransportKind;
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn coalesced_tls_records_deliver_each_large_frame_in_order() {
+        use keystone_proto::wire::TrafficClass;
+        let server_id = NodeIdentity::generate().unwrap();
+        let server_material = NodeTlsMaterial::from_identity(&server_id).unwrap();
+        let client_material =
+            NodeTlsMaterial::from_identity(&NodeIdentity::generate().unwrap()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (client_socket, server_socket) = tokio::join!(
+            TcpStream::connect(listener.local_addr().unwrap()),
+            listener.accept()
+        );
+        let client_config =
+            build_client_tls_config(&client_material, Some(server_id.node_id())).unwrap();
+        let server_config = build_server_tls_config(&server_material).unwrap();
+        let mut client = TlsIo {
+            stream: client_socket.unwrap(),
+            conn: Connection::Client(
+                ClientConnection::new(
+                    Arc::new(client_config),
+                    ServerName::try_from("peer.keystone.invalid").unwrap(),
+                )
+                .unwrap(),
+            ),
+            plaintext: Vec::new(),
+        };
+        let mut server = TlsIo {
+            stream: server_socket.unwrap().0,
+            conn: Connection::Server(ServerConnection::new(Arc::new(server_config)).unwrap()),
+            plaintext: Vec::new(),
+        };
+        let (a, b) = tokio::join!(client.drive_handshake(), server.drive_handshake());
+        a.unwrap();
+        b.unwrap();
+
+        let mut wire = Vec::new();
+        let mut expected = Vec::new();
+        for seq in 0u8..24 {
+            let frame = WireFrame::RelayPacket {
+                packet_id: [seq; 12],
+                src: NodeId([1; 32]),
+                dst: server_id.node_id(),
+                hop_limit: 1,
+                next_hops: Vec::new(),
+                session_id: [2; 16],
+                traffic_class: TrafficClass::Bulk,
+                ciphertext: vec![seq; 8192],
+            };
+            let encoded = frame.encode().unwrap();
+            let mut plain = (encoded.len() as u32).to_be_bytes().to_vec();
+            plain.extend_from_slice(&encoded);
+            client.conn.writer().write_all(&plain).unwrap();
+            while client.conn.wants_write() {
+                client.conn.write_tls(&mut wire).unwrap();
+            }
+            expected.push((frame, plain.len()));
+        }
+        let (tx, mut rx) = mpsc::channel(expected.len());
+        // TCP segmentation is arbitrary. One read here ends inside one TLS record
+        // and the next contains its tail plus one complete application record.
+        for chunk in wire.chunks(SOCKET_READ_BYTES) {
+            server.ingest_tls(chunk).unwrap();
+            server.deliver_frames(&tx).await.unwrap();
+        }
+        assert!(server.plaintext.is_empty());
+        for packet in expected {
+            assert_eq!(rx.try_recv().unwrap().unwrap(), packet);
+        }
+    }
 
     #[tokio::test]
     async fn quic_datagram_primary_and_tls_tcp_fallback_when_udp_blocked() {
