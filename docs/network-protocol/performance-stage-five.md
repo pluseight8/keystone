@@ -24,7 +24,7 @@ The first series alternated frozen stage four `0e7a32890f469471554998dfbf2f67120
 | QUIC impaired, before | 8.582 / 13.175 / 27.419 | 2.343 | 2.435 / 2.237 | 0.368 | 6 | 249 |
 | QUIC impaired, after | 8.545 / 12.328 / 28.718 | 2.045 | 1.454 / 0.829 | 0.343 | 7 | 252 |
 
-Both conditions use one relay. The impaired fixture applies 2 ms netem delay and 1% random outer packet loss with seed 27. Scheduler timing determines which packets encounter loss. A timeout within a short echo burst materially changes measured goodput. Full-path memory allocations, individual async task lifetimes, head-of-line blocking and physical radio energy still need instrumentation. The in-process cipher measurement is recorded separately. [Record cost](crypto-stage-five.md#record-processing-cost)
+Both conditions use one relay. The impaired fixture applies 2 ms netem delay and 1% random outer packet loss with seed 27. Scheduler timing determines which packets encounter loss. A timeout within a short echo burst materially changes measured goodput. Full-path individual async task lifetimes, head-of-line blocking and physical radio energy still need instrumentation. A separate four-node process profile measures heap allocations, resident memory and kernel threads. [Allocation and loss-seed measurements](allocations-stage-five.md) The in-process cipher measurement is recorded separately. [Record cost](crypto-stage-five.md#record-processing-cost)
 
 ## Release-candidate comparison
 
@@ -37,7 +37,7 @@ A second series compared the same frozen stage-four executable with `df64e2c303c
 | QUIC impaired, before | 8.701 / 14.203 / 39.310 | 3.005 | 4.791 / 0.842 | 0.453 | 13 | 499 |
 | QUIC impaired, after | 8.640 / 13.263 / 32.468 | 2.055 | 1.969 / 2.517 | 0.396 | 10 | 504 |
 
-The final run reproduced the lower TCP goodput on the impaired QUIC link (4.791 → 1.969 Mbit/s). UDP goodput moved in opposite directions between series. Clean TLS had higher median TCP goodput in both. The consistently lower impaired TCP result warrants investigation before a performance release. Neither series estimates a WAN or game latency improvement.
+The final run reproduced the lower TCP goodput on the impaired QUIC link (4.791 → 1.969 Mbit/s). UDP goodput moved in opposite directions between series. Clean TLS had higher median TCP goodput in both. The consistently lower impaired TCP result warrants investigation before a performance release. Three additional loss seeds produced mixed results, with the candidate faster in six of twelve pairs. Neither series estimates a WAN or game latency improvement. [Additional seeds](allocations-stage-five.md#impaired-quic-with-other-loss-seeds)
 
 ## Reproduction
 
