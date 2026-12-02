@@ -1,0 +1,81 @@
+{
+  "model": "net/conformance/models/pinned_handshake.pv",
+  "model_sha256": "7ccf98a6380bca94aab5b84db2653ef82da91576eb1a3a7d93820fb0e1cdf1d7",
+  "model_last_changed_in": "8a39cb95aa4c3fc17b2466fdd16163bb330087a9",
+  "tested_checkout": "110d8f55e62db4373a57d5be0047a3cf2ac5d062",
+  "tool": {
+    "name": "ProVerif",
+    "version": "2.05",
+    "source": "https://proverif.inria.fr/proverif2.05.tar.gz",
+    "checksum_record": "https://opam.ocaml.org/packages/proverif/proverif.2.05/",
+    "source_sha256": "4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4",
+    "native_executable_sha256": "b59c8da76a7ff1bb7ad1e8412c56dac527ea8d2718f45f262a9f10b29c43a401",
+    "build_command": "./build -nointeract native",
+    "compiler": "Arch Linux ocaml 5.5.0-1 x86_64",
+    "compiler_package_sha256": "01c1e12fc2c7a19be2e89e470fe33670a7b1a92e0f2ce18be00aa25c30f788d4"
+  },
+  "command": "proverif net/conformance/models/pinned_handshake.pv",
+  "start_utc": "2026-12-02T19:47:23.062837+00:00",
+  "finish_utc": "2026-12-02T19:47:23.327207+00:00",
+  "exit_code": 0,
+  "query_count": 8,
+  "results": [
+    {
+      "description": "initiator-direction secrecy",
+      "query": "query attacker(initiatorData).",
+      "predicate_reported": "not attacker(initiatorData[])",
+      "holds": true,
+      "positive_control": false
+    },
+    {
+      "description": "responder-direction secrecy",
+      "query": "query attacker(responderData).",
+      "predicate_reported": "not attacker(responderData[])",
+      "holds": true,
+      "positive_control": false
+    },
+    {
+      "description": "fresh session future epoch secrecy",
+      "query": "query attacker(freshEpochData).",
+      "predicate_reported": "not attacker(freshEpochData[])",
+      "holds": true,
+      "positive_control": false
+    },
+    {
+      "description": "disclosed ratchet future epoch reachable",
+      "query": "query attacker(exposedEpochData).",
+      "predicate_reported": "not attacker(exposedEpochData[])",
+      "holds": false,
+      "positive_control": true
+    },
+    {
+      "description": "initiator verifies a genuine response",
+      "query": "query t:bitstring; event(verifiedReply(t)) ==> event(replied(t)).",
+      "predicate_reported": "event(verifiedReply(t_4)) ==> event(replied(t_4))",
+      "holds": true,
+      "positive_control": false
+    },
+    {
+      "description": "responder installation has a matching proof",
+      "query": "query t:bitstring; event(responderInstalled(t)) ==> event(sentProof(t)).",
+      "predicate_reported": "event(responderInstalled(t_4)) ==> event(sentProof(t_4))",
+      "holds": true,
+      "positive_control": false
+    },
+    {
+      "description": "establishment returns after responder installation",
+      "query": "query t:bitstring; event(ready(t)) ==> event(responderInstalled(t)).",
+      "predicate_reported": "event(ready(t_4)) ==> event(responderInstalled(t_4))",
+      "holds": true,
+      "positive_control": false
+    },
+    {
+      "description": "handshake completion reachable",
+      "query": "query t:bitstring; event(ready(t)).",
+      "predicate_reported": "not event(ready(t_4))",
+      "holds": false,
+      "positive_control": true
+    }
+  ],
+  "scope": "Symbolic two-party model with pinned honest signing keys, fresh contributions and ideal primitives. These results concern this model and its explicit exposure control."
+}

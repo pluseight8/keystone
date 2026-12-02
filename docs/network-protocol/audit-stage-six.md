@@ -1,6 +1,6 @@
 # External review packet for KNP 1.0
 
-The frozen stage-six Linux and Android sources include both the cutover fix and a follow-up that keeps ready-but-unpolled provisional keys under the retirement timer. [Frozen audit tree](https://github.com/pluseight8/keystone/tree/4b91c8b5ad8664e624ce68ad0b8511681833c711) · [Initial cutover change](https://github.com/pluseight8/keystone/commit/a7f80f954f72a934499c403894981c4302b8547d) · [Key ownership correction](https://github.com/pluseight8/keystone/commit/d9ded9b) The threat model assumes pinned signing identities and independently authorized peers and exits. A relay or transport can delay, reorder, discard or replay records. A transient disclosure of a session ratchet and theft of an identity signing key require different recovery procedures. [Wire specification](specification.md) · [Threat model](threat-model.md) · [Reference encoding and independent checker](../../net/conformance)
+The stage-six source at `1c14897` includes the bounded session cutover, retirement of unconsumed provisional keys and the per-packet authorization check for a cached internet exit. [Frozen audit tree](https://github.com/pluseight8/keystone/tree/1c148979e7e6fa24a4e219cd344068b83e2d4191) · [Initial cutover change](https://github.com/pluseight8/keystone/commit/a7f80f954f72a934499c403894981c4302b8547d) · [Key ownership correction](https://github.com/pluseight8/keystone/commit/d9ded9b) The threat model assumes pinned signing identities and independently authorized peers and exits. A relay or transport can delay, reorder, discard or replay records. A transient disclosure of a session ratchet and theft of an identity signing key require different recovery procedures. [Wire specification](specification.md) · [Threat model](threat-model.md) · [Reference encoding and independent checker](../../net/conformance)
 
 | Review question | Source and evidence |
 | --- | --- |
@@ -11,7 +11,7 @@ The frozen stage-six Linux and Android sources include both the cutover fix and 
 
 ## Secrecy and identity
 
-The existing ProVerif 2.05 model assumes ideal cryptography, fixed pinned signing keys and fresh DH contributions. A full handshake is reachable. A disclosed symmetric ratchet exposes its own next epoch. The previous run kept the new independently established session secret under its assumptions and established three non-injective authentication correspondences. Inspect each query and its positive controls. Actual memory erasure, key theft, RNG behavior and parser correctness require implementation review. [Stage-five queries and results](crypto-stage-five.md)
+The existing ProVerif 2.05 model assumes ideal cryptography, fixed pinned signing keys and fresh DH contributions. A full handshake is reachable. A disclosed symmetric ratchet exposes its own next epoch. A new stage-six run of ProVerif 2.05 reproduced three secrecy properties, three non-injective authentication correspondences and both reachable positive controls. The receipt includes input, source archive and verifier hashes and the eight answers. [Independent tool rerun](evidence/proverif-stage-six.json) Actual memory erasure, key theft, RNG behavior and parser correctness require implementation review. [Stage-five queries and results](crypto-stage-five.md)
 
 ## Local timers, loss and concurrency
 
@@ -40,3 +40,14 @@ cargo test --locked --manifest-path net/Cargo.toml -p keystone-proto -p keystone
 4. Evaluate the residual loss of connection continuity for real applications and whether a future negotiated change is needed before enabling periodic fresh ECDHE. Periodic replacement remains disabled by default.
 
 IKEv2 discusses simultaneous rekey and separate security associations. QUIC describes the effect of acknowledgment loss on key transitions. These provide engineering comparisons for this independent protocol. External cryptographic review remains open. [RFC 7296 §2.8](https://www.rfc-editor.org/rfc/rfc7296.html#section-2.8) · [RFC 9001 §6](https://www.rfc-editor.org/rfc/rfc9001.html#section-6)
+
+## Offline review copy
+
+From a clean checkout, set `REVIEW_COMMIT` to the full Git SHA in the accompanying verification record. The following archive contains the committed protocol workspace, its licenses, the independent wire checker, the models, the test runners and the published evidence. The commit embedded in the tar header identifies the tree. Device artifacts, build directories and personal profiles are outside this source archive.
+
+```sh
+git archive --format=tar --prefix=keystone-audit/ "$REVIEW_COMMIT" \
+  README.md LICENSE.md net docs/network-protocol .github/workflows/network-protocol.yml | gzip -n > keystone-audit.tar.gz
+gzip -dc keystone-audit.tar.gz | git get-tar-commit-id
+sha256sum keystone-audit.tar.gz
+```
