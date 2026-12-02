@@ -339,15 +339,60 @@ class Emulator:
     def probe(self, action, expected, port=0, timeout=35):
         return self.probe_result(self.probe_start(action, port), expected, timeout)
 
-    def tunnel(self, present, seconds=25):
-        def routes():
-            v4 = self.shell("ip", "route", "show", "table", "all")
-            v6 = self.shell("ip", "-6", "route", "show", "table", "all")
-            return ("default dev tun" in v4) == present and (
-                "default dev tun" in v6
-            ) == present
+    def tunnel_routes(self):
+        return tuple(
+            "default dev tun" in self.shell("ip", *family, "route", "show", "table", "all")
+            for family in ((), ("-6",))
+        )
 
-        ExitFixture.wait(routes, seconds)
+    def tunnel(self, present, seconds=25):
+        ExitFixture.wait(lambda: self.tunnel_routes() == (present, present), seconds)
+
+    def reconnect(self, pin, *, after_forget=False):
+        self.click("Connect", scroll=True)
+        actions = set()
+
+        def advance():
+            tree = self.nodes()
+            routes = self.tunnel_routes()
+            if after_forget and any(routes):
+                raise RuntimeError("VPN routes reappeared without fresh Android approval")
+
+            def button(package, resource, label):
+                return next((n for n in tree if n.get("package") == package
+                             and n.get("class") == "android.widget.Button"
+                             and n.get("resource-id") == "android:id/" + resource
+                             and n.get("text", "").casefold() == label), None)
+
+            exit_approval = button(APP, "button1", "use internet exit")
+            if exit_approval is not None:
+                if not any(n.get("package") == APP and
+                           pin in n.get("text", "").splitlines() for n in tree):
+                    raise RuntimeError("exit approval did not identify the expected fixture")
+                if "exit" not in actions:
+                    self.tap(exit_approval)
+                    actions.add("exit")
+                return False
+            vpn = "com.android.vpndialogs"
+            if any(n.get("package") == vpn for n in tree):
+                action = button(vpn, "button2", "cancel") if after_forget else button(vpn, "button1", "ok")
+                if action is None:
+                    raise RuntimeError("unrecognized Android VPN consent dialog")
+                if "android" not in actions:
+                    self.tap(action)
+                    actions.add("android")
+                return False
+            if after_forget:
+                return "android" in actions and any(n.get("package") == APP for n in tree)
+            return all(routes)
+
+        try:
+            ExitFixture.wait(advance, 30)
+        except TimeoutError as error:
+            expected = "fresh Android VPN consent" if after_forget else "both VPN routes"
+            raise RuntimeError(f"reconnect did not reach {expected}") from error
+        if after_forget:
+            self.tunnel(False)
 
     def settings(self):
         self.shell(
@@ -432,7 +477,7 @@ class Emulator:
 
         ExitFixture.wait(read_only_echo, 40)
 
-    def verify_lockdown(self, fixture):
+    def verify_lockdown(self, fixture, offline_boot=False):
         self.lockdown(True)
         self.tunnel(True)
         self.ready()
@@ -446,12 +491,19 @@ class Emulator:
         try:
             self.tunnel(True, seconds=4)
         except TimeoutError:
-            self.click("Connect", scroll=True)
-            self.tunnel(True)
+            self.reconnect(fixture.pin)
         self.ready()
         self.probe("suite", "PASS suite", timeout=60)
+        if offline_boot:
+            from emulator_handover import select_radio
+            select_radio(self, "Offline")
         self.reboot()
         self.tunnel(True)
+        if offline_boot:
+            self.probe("socket", "FAIL", fixture.direct_port)
+            assert len(fixture.direct_connections) == 1
+            select_radio(self, "Wifi")
+            print("Always-on VPN armed after offline boot; restored the fixture Wi-Fi underlay", flush=True)
         # Android can move the VPN to another physical network while its boot
         # connectivity detection settles. These are read-only readiness echoes.
         self.ready(stable_checks=3)
@@ -466,10 +518,9 @@ class Emulator:
         )
         self.lockdown(False)
 
-    def verify_revoke(self, direct_port):
+    def verify_revoke(self, direct_port, pin):
         self.start_app()
-        self.click("Connect", scroll=True)
-        self.tunnel(True)
+        self.reconnect(pin)
         self.probe("socket", "FAIL", direct_port)
         self.settings()
         self.click("Forget VPN")
@@ -488,14 +539,7 @@ class Emulator:
         self.tunnel(False)
         self.probe("socket", "PASS direct socket", direct_port)
         self.start_app()
-        self.click("Connect", scroll=True)
-        self.click("Use internet exit")
-        if not any(
-            node.get("package") == "com.android.vpndialogs" for node in self.nodes()
-        ):
-            raise RuntimeError("revoked VPN unexpectedly bypassed Android consent")
-        self.click("Cancel")
-        self.tunnel(False)
+        self.reconnect(pin, after_forget=True)
         print(
             "Android Forget VPN removed both default routes, restored ordinary routing and required fresh Android consent",
             flush=True,
@@ -531,7 +575,10 @@ def main():
     )
     parser.add_argument("--check-backup", action="store_true",
                         help="import a signed alternative using DocumentsUI and recover from an unreachable primary")
+    parser.add_argument("--offline-boot", action="store_true", help="boot under lockdown with both virtual radios off, then restore fixture Wi-Fi")
     args = parser.parse_args()
+    if args.offline_boot and not args.check_lockdown:
+        parser.error("--offline-boot requires --check-lockdown")
     if args.focus_lockdown and not args.check_lockdown:
         parser.error("--focus-lockdown requires --check-lockdown")
     default4 = subprocess.check_output(["ip", "route", "show", "default"])
@@ -652,7 +699,7 @@ def main():
             guest.ready()
             guest.probe("suite", "PASS suite", timeout=60)
         if args.check_lockdown:
-            guest.verify_lockdown(fixture)
+            guest.verify_lockdown(fixture, args.offline_boot)
         guest.start_app()
         guest.click("Disconnect", scroll=True)
         guest.tunnel(False)
@@ -665,7 +712,7 @@ def main():
             flush=True,
         )
         if args.check_revoke:
-            guest.verify_revoke(fixture.direct_port)
+            guest.verify_revoke(fixture.direct_port, fixture.pin)
             assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 3
 
 
