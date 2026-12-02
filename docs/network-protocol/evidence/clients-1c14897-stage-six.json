@@ -226,5 +226,44 @@
         "default_android_network_replaced": false
       }
     ]
+  },
+  "linux_voluntary_relay_control": {
+    "source_commit": "1c148979e7e6fa24a4e219cd344068b83e2d4191",
+    "example_binary_sha256": "c8efe3090d2a65367e9bd0b75224bdf63a0d9dbe367499d1c8b494c96dd9e966",
+    "fixture": "net/platforms/linux/metered_underlay_lab.py",
+    "cases": {
+      "cellular": {
+        "profile": "Economy",
+        "own_application_bytes": 266240,
+        "foreign_application_bytes": 0,
+        "relay_frames": 0,
+        "metered_transit_bytes": 0,
+        "observed_foreign_egress_ipv4_bytes": 0
+      },
+      "metered_wifi": {
+        "profile": "Economy",
+        "own_application_bytes": 266240,
+        "foreign_application_bytes": 0,
+        "relay_frames": 0,
+        "metered_transit_bytes": 0,
+        "observed_foreign_egress_ipv4_bytes": 0
+      },
+      "wifi_after": {
+        "profile": "Normal",
+        "own_application_bytes": 267264,
+        "foreign_application_bytes": 258048,
+        "relay_frames": 506,
+        "metered_transit_bytes": 0,
+        "observed_foreign_egress_ipv4_bytes": 369775
+      },
+      "wifi_before": {
+        "profile": "Normal",
+        "own_application_bytes": 272384,
+        "foreign_application_bytes": 262144,
+        "relay_frames": 514,
+        "metered_transit_bytes": 0,
+        "observed_foreign_egress_ipv4_bytes": 375441
+      }
+    }
   }
 }
