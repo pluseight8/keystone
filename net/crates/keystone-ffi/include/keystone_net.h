@@ -8,6 +8,45 @@
 extern "C" {
 #endif
 
+/* ABI v2 for new clients. Handles are process-local identifiers. Zero is
+ * invalid. Use a live native thread outside an entered Tokio runtime. Close
+ * before thread/process destruction. An incompatible thread context returns
+ * -6 from handle operations or 0 from constructors, leaving the node live.
+ * Up to 16 v2 constructors, live nodes and closing nodes share one limit.
+ * Provide initialized, readable, immutable input bytes for the call. Output
+ * must be separate, exclusively writable for the supplied capacity. Length
+ * validation cannot validate the accessibility of caller memory.
+ * No calls retain these buffers or schedule foreign callbacks. No returned
+ * buffers require freeing. Counted text never includes a trailing NUL. */
+typedef uint64_t KeystoneHandleV2;
+
+/* A nonempty UTF-8 name (<=128 bytes), without control characters. */
+KeystoneHandleV2 ks_v2_node_start(const uint8_t* name, size_t len);
+/* UnderlayState JSON (1..4096 bytes). */
+int32_t ks_v2_set_underlay_json(KeystoneHandleV2 node, const uint8_t* json, size_t len);
+/* Returns byte count or -5 for insufficient space, without a partial write.
+ * A caller may grow its own bounded buffer and take another snapshot. */
+int32_t ks_v2_get_status_json(KeystoneHandleV2 node, uint8_t* output, size_t capacity);
+/* 32-byte device seed, 64 output ASCII hex digits. */
+int32_t ks_v2_ip_id(const uint8_t* seed, size_t len, uint8_t* output, size_t capacity);
+/* Same pinned IP configuration as ks_ip_connect, with 1..1024 bytes of JSON. */
+KeystoneHandleV2 ks_v2_ip_connect(const uint8_t* seed, size_t seed_len,
+                                  const uint8_t* config, size_t config_len);
+/* One sender and one reader may operate concurrently. Send admits 1..1280
+ * bytes, read needs >=1280 writable bytes. Send 0 or read >0 means success.
+ * -1 invalid input/mode, -2 another same-direction call, -3 stopped/closed,
+ * -4 delivery failed. A send error does not authorize replay. */
+int32_t ks_v2_ip_send(KeystoneHandleV2 node, const uint8_t* packet, size_t len);
+int32_t ks_v2_ip_read(KeystoneHandleV2 node, uint8_t* output, size_t capacity);
+int32_t ks_v2_ip_interrupt(KeystoneHandleV2 node);
+/* Exactly one close returns 0 after draining admitted operations. Concurrent
+ * or repeated close returns -3. Late calls cannot reach a replacement node.
+ * The embedding must independently retire and join its own callbacks. */
+int32_t ks_v2_node_stop(KeystoneHandleV2 node);
+
+/* Pointer ABI v1 for existing embeddings. The caller must guarantee an
+ * accessible NUL terminator for either C-string input, and keep the handle
+ * live until all of its worker threads and callbacks have quiesced. */
 typedef struct KeystoneHandle KeystoneHandle;
 
 /** Start a compact participant node (ephemeral identity, one network worker). */

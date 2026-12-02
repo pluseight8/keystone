@@ -13,7 +13,9 @@ use keystone_proto::identity::NodeIdentity;
 use tokio::runtime::Runtime;
 
 mod ip;
+mod v2;
 pub use ip::{ks_ip_connect, ks_ip_id, ks_ip_interrupt, ks_ip_read, ks_ip_send};
+pub use v2::*;
 
 pub struct KeystoneHandle {
     rt: Runtime,
@@ -42,25 +44,20 @@ pub unsafe extern "C" fn ks_node_start(name_utf8: *const c_char) -> *mut Keyston
             Err(_) => return ptr::null_mut(),
         }
     };
-    let rt = match runtime() {
-        Ok(r) => r,
-        Err(_) => return ptr::null_mut(),
-    };
-    let identity = match NodeIdentity::generate() {
-        Ok(id) => id,
-        Err(_) => return ptr::null_mut(),
-    };
+    start_participant(&name).map_or(ptr::null_mut(), |h| Box::into_raw(Box::new(h)))
+}
+
+fn start_participant(name: &str) -> Option<KeystoneHandle> {
+    let rt = runtime().ok()?;
+    let identity = NodeIdentity::generate().ok()?;
     let mut cfg = NodeConfig::test_participant(name);
     cfg.initial_underlay = UnderlayState::unknown();
-    let node = match rt.block_on(KeystoneNode::start(identity, cfg)) {
-        Ok(n) => n,
-        Err(_) => return ptr::null_mut(),
-    };
-    Box::into_raw(Box::new(KeystoneHandle {
+    let node = rt.block_on(KeystoneNode::start(identity, cfg)).ok()?;
+    Some(KeystoneHandle {
         rt,
         node,
         packets: None,
-    }))
+    })
 }
 
 /// Update OS-observed underlay state (JSON-encoded `UnderlayState`).

@@ -6,7 +6,7 @@
 
 typedef struct {
     Bridge bridge;
-    KeystoneHandle *node;
+    KeystoneHandleV2 node;
 } Participant;
 
 static int unelevated(void)
@@ -35,16 +35,16 @@ static DWORD read_file(const char *path, BYTE *buf, DWORD capacity)
     return n;
 }
 
-static KeystoneHandle *connect_peer(const char *config_path, const char *identity_path)
+static KeystoneHandleV2 connect_peer(const char *config_path, const char *identity_path)
 {
     BYTE config[1024], ciphertext[4096];
     DWORD config_len = read_file(config_path, config, sizeof(config));
     DATA_BLOB input = {read_file(identity_path, ciphertext, sizeof(ciphertext)), ciphertext};
     DATA_BLOB seed = {0};
     if (!config_len || !input.cbData || !CryptUnprotectData(&input, NULL, NULL, NULL, NULL,
-                                                            CRYPTPROTECT_UI_FORBIDDEN, &seed)) return NULL;
-    KeystoneHandle *node = seed.cbData == 32
-        ? ks_ip_connect(seed.pbData, seed.cbData, config, config_len) : NULL;
+                                                            CRYPTPROTECT_UI_FORBIDDEN, &seed)) return 0;
+    KeystoneHandleV2 node = seed.cbData == 32
+        ? ks_v2_ip_connect(seed.pbData, seed.cbData, config, config_len) : 0;
     SecureZeroMemory(seed.pbData, seed.cbData);
     LocalFree(seed.pbData);
     return node;
@@ -57,7 +57,7 @@ static DWORD WINAPI to_network(void *ctx)
     DWORD size;
     while (WaitForSingleObject(s->bridge.stop, 0) == WAIT_TIMEOUT &&
            ReadFile(s->bridge.pipe, ip, sizeof(ip), &size, NULL)) {
-        if (!size || ks_ip_send(s->node, ip, size) != 0) break;
+        if (!size || ks_v2_ip_send(s->node, ip, size) != 0) break;
     }
     return 0;
 }
@@ -67,7 +67,7 @@ static DWORD WINAPI from_network(void *ctx)
     Participant *s = ctx;
     BYTE ip[IP_MTU];
     while (WaitForSingleObject(s->bridge.stop, 0) == WAIT_TIMEOUT) {
-        int32_t n = ks_ip_read(s->node, ip, sizeof(ip));
+        int32_t n = ks_v2_ip_read(s->node, ip, sizeof(ip));
         if (n <= 0 || n > IP_MTU || !write_packet(s->bridge.pipe, ip, (DWORD)n)) break;
     }
     return 0;
@@ -75,7 +75,7 @@ static DWORD WINAPI from_network(void *ctx)
 
 static void interrupt(void *ctx)
 {
-    ks_ip_interrupt(((Participant *)ctx)->node);
+    ks_v2_ip_interrupt(((Participant *)ctx)->node);
 }
 
 int main(int argc, char **argv)
@@ -100,6 +100,6 @@ int main(int argc, char **argv)
             result = run_pumps(&s.bridge, to_network, from_network, &s, interrupt);
         CloseHandle(s.bridge.pipe);
     }
-    ks_node_stop(s.node);
+    ks_v2_node_stop(s.node);
     return result;
 }

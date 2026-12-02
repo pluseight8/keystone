@@ -27,14 +27,14 @@ struct Config {
 pub(crate) struct Packets {
     from_peer: Mutex<mpsc::Receiver<Vec<u8>>>,
     send_gate: Mutex<()>,
-    stop: watch::Sender<bool>,
+    pub(super) stop: watch::Sender<bool>,
 }
 
-fn identity(seed: &[u8]) -> Option<NodeIdentity> {
+pub(super) fn identity(seed: &[u8]) -> Option<NodeIdentity> {
     NodeIdentity::from_seed(seed.try_into().ok()?).ok()
 }
 
-unsafe fn input<'a>(p: *const u8, len: usize, max: usize) -> Option<&'a [u8]> {
+pub(super) unsafe fn input<'a>(p: *const u8, len: usize, max: usize) -> Option<&'a [u8]> {
     if p.is_null() || len == 0 || len > max {
         return None;
     }
@@ -53,7 +53,7 @@ pub unsafe extern "C" fn ks_ip_id(seed: *const u8, seed_len: usize) -> *mut c_ch
         .map_or(ptr::null_mut(), CString::into_raw)
 }
 
-fn connect(seed: &[u8], config: &[u8]) -> Option<KeystoneHandle> {
+pub(super) fn connect(seed: &[u8], config: &[u8]) -> Option<KeystoneHandle> {
     let identity = identity(seed)?;
     let config: Config = serde_json::from_slice(config).ok()?;
     let peer = NodeId::from_hex(&config.peer_id).ok()?;
@@ -155,6 +155,10 @@ pub unsafe extern "C" fn ks_ip_send(
     }) else {
         return -1;
     };
+    send(h, bytes)
+}
+
+pub(super) fn send(h: &KeystoneHandle, bytes: &[u8]) -> i32 {
     let Some(io) = &h.packets else {
         return -1;
     };
@@ -188,6 +192,10 @@ pub unsafe extern "C" fn ks_ip_read(
     let Some(h) = (unsafe { handle.as_ref() }) else {
         return -1;
     };
+    unsafe { read(h, output, capacity) }
+}
+
+pub(super) unsafe fn read(h: &KeystoneHandle, output: *mut u8, capacity: usize) -> i32 {
     let Some(io) = &h.packets else {
         return -1;
     };
@@ -221,7 +229,13 @@ pub unsafe extern "C" fn ks_ip_read(
 /// Handle must be live. Foreign callers join active calls before freeing the node.
 #[no_mangle]
 pub unsafe extern "C" fn ks_ip_interrupt(handle: *mut KeystoneHandle) {
-    if let Some(io) = unsafe { handle.as_ref() }.and_then(|h| h.packets.as_ref()) {
+    if let Some(h) = unsafe { handle.as_ref() } {
+        interrupt(h);
+    }
+}
+
+pub(super) fn interrupt(h: &KeystoneHandle) {
+    if let Some(io) = &h.packets {
         io.stop.send_replace(true);
     }
 }

@@ -42,7 +42,7 @@ private struct PeerProfile {
 // Lifecycle and packetFlow calls use the provider's serial queue. I/O completion
 // releases its group references before the native handle can be freed.
 private final class PacketChannel {
-    let handle: OpaquePointer
+    let handle: KeystoneHandleV2
     let readers = DispatchQueue(label: "org.keystone.net.receive")
     let writers = DispatchQueue(label: "org.keystone.net.send")
     let io = DispatchGroup()
@@ -50,17 +50,17 @@ private final class PacketChannel {
     init(profile: PeerProfile) throws {
         let result = try KeystoneDeviceIdentity.withSeed { seed, length in
             profile.configJSON.withUnsafeBytes { bytes in
-                ks_ip_connect(seed, length, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+                ks_v2_ip_connect(seed, length, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
             }
         }
-        guard let handle = result else { throw TunnelError.peerUnavailable }
-        self.handle = handle
+        guard result != 0 else { throw TunnelError.peerUnavailable }
+        self.handle = result
     }
 
     func stop(on queue: DispatchQueue, completion: @escaping () -> Void) {
-        ks_ip_interrupt(handle)
+        ks_v2_ip_interrupt(handle)
         io.notify(queue: queue) { [self] in
-            ks_node_stop(handle)
+            ks_v2_node_stop(handle)
             completion()
         }
     }
@@ -71,9 +71,22 @@ final class KeystonePacketTunnelProvider: NEPacketTunnelProvider {
     private var active: PacketChannel?
     private var startCompletion: ((Error?) -> Void)?
 
+    // A second OS stop joins the same drain. The next start must wait until
+    // callbacks that already entered native I/O have returned.
+    private var stopWaiters: [() -> Void]?
+
+    private func drain(_ channel: PacketChannel, completion: @escaping () -> Void) {
+        stopWaiters = [completion]
+        channel.stop(on: state) {
+            let waiters = self.stopWaiters ?? []
+            self.stopWaiters = nil
+            waiters.forEach { $0() }
+        }
+    }
+
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         state.async {
-            guard self.active == nil, self.startCompletion == nil else {
+            guard self.active == nil, self.startCompletion == nil, self.stopWaiters == nil else {
                 completionHandler(TunnelError.profile)
                 return
             }
@@ -88,7 +101,7 @@ final class KeystonePacketTunnelProvider: NEPacketTunnelProvider {
                         self.startCompletion = nil
                         if let error = error {
                             self.active = nil
-                            channel.stop(on: self.state) { complete(error) }
+                            self.drain(channel) { complete(error) }
                             return
                         }
                         self.receive(channel)
@@ -109,7 +122,7 @@ final class KeystonePacketTunnelProvider: NEPacketTunnelProvider {
             var buffer = [UInt8](repeating: 0, count: 1280)
             while true {
                 let size = buffer.withUnsafeMutableBufferPointer {
-                    ks_ip_read(channel.handle, $0.baseAddress, $0.count)
+                    ks_v2_ip_read(channel.handle, $0.baseAddress, $0.count)
                 }
                 if size <= 0 {
                     self.state.async {
@@ -148,7 +161,7 @@ final class KeystonePacketTunnelProvider: NEPacketTunnelProvider {
                     defer { channel.io.leave() }
                     for packet in admitted {
                         let result = packet.withUnsafeBytes {
-                            ks_ip_send(channel.handle, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+                            ks_v2_ip_send(channel.handle, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
                         }
                         if result == -3 { return }
                     }
@@ -166,9 +179,15 @@ final class KeystonePacketTunnelProvider: NEPacketTunnelProvider {
             self.startCompletion = nil
             let channel = self.active
             self.active = nil
-            starting?(TunnelError.cancelled)
+            if self.stopWaiters != nil {
+                self.stopWaiters?.append(completionHandler)
+                return
+            }
             guard let channel = channel else { completionHandler(); return }
-            channel.stop(on: self.state, completion: completionHandler)
+            self.drain(channel) {
+                starting?(TunnelError.cancelled)
+                completionHandler()
+            }
         }
     }
 }

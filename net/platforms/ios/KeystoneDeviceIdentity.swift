@@ -53,9 +53,12 @@ enum KeystoneDeviceIdentity {
     // The containing app can display the public pin before either side starts.
     static func publicNodeID() throws -> String {
         try withSeed { raw, count in
-            guard let id = ks_ip_id(raw, count) else { throw Failure.invalidSeed }
-            defer { ks_string_free(id) }
-            return String(cString: id)
+            var id = [UInt8](repeating: 0, count: 64)
+            let written = id.withUnsafeMutableBufferPointer {
+                ks_v2_ip_id(raw, count, $0.baseAddress, $0.count)
+            }
+            guard written == id.count else { throw Failure.invalidSeed }
+            return String(decoding: id, as: UTF8.self)
         }
     }
 }
