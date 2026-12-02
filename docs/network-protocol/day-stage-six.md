@@ -1,0 +1,30 @@
+# Linux mixed-workload acceptance
+
+Stage five could return success when the child exited zero and left no final JSON. The regression uses a child that does exactly that. The controller now returns 1 and records `failed`. CI and operators should use the controller's exit code and its `--status` command for a particular output directory.
+
+```sh
+python3 net/platforms/linux/test_day_run.py
+python3 net/platforms/linux/day_run.py --binary /path/to/keystone-node --output /private/new-run --seconds 300
+python3 net/platforms/linux/day_run.py --status --output /private/new-run
+```
+
+The supported durations are 1 to 259,200 seconds. Allocate 7,500 seconds or more for two hourly epoch transitions across the scheduled client restart, 86,400 for a day or 259,200 for three days. Each invocation requires a new or empty directory owned by the operator with private permissions. The controller copies the binary and the nine fixture source/configuration files before launch, records their SHA-256 digests, and runs the copies. Child Python assertions are enabled. The ordinary Linux fixture requires user namespaces, TUN, iproute2, nftables, GNU timeout and the [system-IP fixture dependencies](../../net/platforms/linux/full_ip_lab.py).
+
+## Acceptance and status
+
+Completion requires a successful fixture exit and a bounded, well-formed final receipt. Both monotonic controller elapsed time and measured application duration must reach the requested duration. The controller checks the initial connected/external observations, the two 2 MiB HTTPS probes, independent service observations for TCP, UDP, DNS, DNS over HTTPS, HTTPS and the larger transfer, and a nonempty underlay observation with zero dropped or plain service packets. Each completed workload set requires an echo over the held TCP stream, IPv4 UDP and IPv6 UDP. HTTPS bytes, latency, worker samples, memory, threads, sockets, file descriptors, neighbors, CPU and scheduler counters are validated. Runs of at least 30 seconds must include an idle interval. Runs of at least 300 seconds also require a verified relay failover, worker restart, voluntary transit-policy cycle and recovery from induced underlay loss. A run of at least 7,500 seconds requires two observed epoch advances.
+
+| Status query | Exit | Meaning |
+| --- | ---: | --- |
+| `completed` | 0 | Terminal record and independent final JSON agree and pass validation. |
+| `starting`, `running` | 3 | Supervisor holds the run lock and is starting or has a recent heartbeat. |
+| `stalled` | 4 | Run remains locked with an expired heartbeat. |
+| `failed`, `interrupted`, `unverified` | Nonzero | Recorded failure, lost supervision, historical format or invalid evidence. A handled SIGTERM yields 143 and SIGINT yields 130. |
+
+The supervisor writes and fsyncs a temporary lifecycle file, renames it and fsyncs the containing directory. It enforces 180 seconds to obtain fixture progress, 60 seconds between advancing samples and an absolute deadline of the requested duration plus 240 seconds. It refreshes its own heartbeat every 10 seconds. An independent timeout runs inside a private PID namespace. Killing the supervisor or namespace owner tears down descendants including workloads that created new sessions. A SIGKILL or reboot can prevent a terminal write. The next status query reconciles an unlocked running record to `interrupted`, identifying a changed boot by a per-run salted boot fingerprint. It records the reconciliation time. A disk write failure returns a nonzero process status and may leave an older or unreadable record. An unlocked or unreadable record cannot establish success without a valid completed lifecycle and matching receipt. Historical schema-less records are left intact and reported as unverified. The fixture’s `mixed.status.json` is a workload checkpoint and can retain the final live sample after the run ends.
+
+## Verification
+
+Ten test methods cover valid completion, missing/corrupt/early evidence, malformed fields, abnormal child exit, startup and progress stalls, output reuse, terminal write failure and a kernel-enforced file size limit. SIGTERM and SIGKILL are delivered to live controllers owning detached descendants. Reacquiring a lock held by the descendant checks cleanup. A distinct boot fingerprint exercises reboot reconciliation. No physical reboot or power cut was performed.
+
+A 12-second private Linux smoke run used stage-five binary SHA-256 `8aa02ef94def655a147b3c00e2681e408daa06ccda791bb03d2858df92e6dc39` with the stage-six fixture snapshot. It completed two mixed transactions in 24.524 seconds of controller wall time including setup and teardown. The observer counted 12,584 underlay packets, zero capture drops and zero plain service packets. This run checks controller integration. Day-scale acceptance requires a full terminal receipt from the identified candidate build.
