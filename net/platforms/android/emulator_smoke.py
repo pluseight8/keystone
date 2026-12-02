@@ -42,24 +42,70 @@ def main():
         shell("uiautomator", "dump", xml_path)
         return list(ET.fromstring(shell("cat", xml_path)).iter("node"))
 
+    def bounds(node):
+        match = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", node.get("bounds", ""))
+        if match is None:
+            raise RuntimeError("UI element has no screen bounds")
+        x1, y1, x2, y2 = map(int, match.groups())
+        if x1 >= x2 or y1 >= y2:
+            raise RuntimeError("UI element is outside the visible screen")
+        return x1, y1, x2, y2
+
     def tap(node):
-        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+        x1, y1, x2, y2 = bounds(node)
         shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
 
     def text_node(tree, label):
         return next(n for n in tree if n.get("text", "").casefold() == label.casefold())
 
+    def viewport(tree):
+        return next(n for n in tree if n.get("class") == "android.widget.ScrollView" and n.get("package") == app)
+
+    def swipe(tree, down):
+        x1, y1, x2, y2 = bounds(viewport(tree))
+        x = str((x1 + x2) // 2)
+        margin = (y2 - y1) // 5
+        upper, lower = str(y1 + margin), str(y2 - margin)
+        start, end = (lower, upper) if down else (upper, lower)
+        shell("input", "swipe", x, start, x, end, "350")
+
+    def find_visible(predicate, down, description, attempts=8):
+        for attempt in range(attempts):
+            tree = nodes()
+            node = next((n for n in tree if n.get("package") == app and predicate(n)), None)
+            if node is not None:
+                bounds(node)
+                return node
+            if attempt + 1 < attempts:
+                swipe(tree, down)
+        raise RuntimeError(f"Android UI never showed {description}")
+
     def wait_text(label):
-        for _ in range(6):
-            if any(n.get("text") == label for n in nodes()):
-                return
-        raise RuntimeError(f"status did not reach {label!r}")
+        find_visible(lambda n: n.get("text") == label, False, repr(label))
 
     def wait_profile(fragment):
-        for _ in range(12):
-            if any(fragment in n.get("text", "") for n in nodes()):
-                return
-        raise RuntimeError(f"Android UI never reported {fragment}")
+        find_visible(lambda n: fragment in n.get("text", ""), True, fragment, attempts=12)
+
+    def action_row(tree, connected):
+        scroller = viewport(tree)
+        content_bounds = bounds(scroller)
+        buttons = [text_node(tree, label) for label in ("Connect", "Disconnect")]
+        for button, enabled in zip(buttons, (not connected, connected)):
+            if (button in scroller.iter() or button.get("class") != "android.widget.Button"
+                    or button.get("clickable") != "true" or (button.get("enabled") == "true") != enabled):
+                raise RuntimeError("unexpected action placement or enabled state")
+        left, right = map(bounds, buttons)
+        if not (content_bounds[0] <= left[0] < left[2] <= right[0] < right[2] <= content_bounds[2]
+                and content_bounds[3] <= left[1] == right[1] and left[3] == right[3]):
+            raise RuntimeError(f"buttons are outside their common bottom row: {left}, {right}")
+        return left, right
+
+    def keyboard_visible():
+        return bool(re.search(r"\bmInputShown=true\b", shell("dumpsys", "input_method")))
+
+    def hide_keyboard():
+        if keyboard_visible():
+            shell("input", "keyevent", "KEYCODE_BACK")
 
     def reconnect_echo():
         started = time.monotonic()
@@ -77,6 +123,14 @@ def main():
         if not values:
             raise RuntimeError("no authenticated binding generation in the disposable emulator log")
         return int(values[-1])
+
+    def select_fixture_wifi(metered=False):
+        # This isolated SSID has no public Internet. Android may require an explicit
+        # association after leaving it, even when the Wi-Fi radio is enabled.
+        shell("svc", "wifi", "enable")
+        if 'Wifi is connected to "AndroidWifi"' not in shell("cmd", "wifi", "status").splitlines():
+            flags = ["-m"] if metered else []
+            shell("cmd", "wifi", "connect-network", "AndroidWifi", "open", *flags)
 
     def set_metered(value):
         # Android 15 shell returns 255 on some successful wifi policy writes.
@@ -98,10 +152,14 @@ def main():
                 print(f"{proto} to {addr}: authenticated peer returned test payload", flush=True)
 
     def disconnect():
-        tap(text_node(nodes(), "Disconnect"))
+        tree = nodes()
+        action_row(tree, connected=True)
+        tap(text_node(tree, "Disconnect"))
         for _ in range(40):
             if "dev tun0" not in shell("ip", "route", "show", "table", "all"):
-                print("Disconnect removed guest TUN routes", flush=True)
+                wait_text("Stopped")
+                action_row(nodes(), connected=False)
+                print("Disconnect removed guest TUN routes and restored Connect", flush=True)
                 return
             time.sleep(.15)
         raise RuntimeError("guest TUN routes survived manual disconnect")
@@ -114,21 +172,57 @@ def main():
     shell("wm", "dismiss-keyguard")
     shell("am", "start", "-W", "-n", app+"/.MainActivity")
     tree = nodes()
-    scope = next(n for n in tree if n.get("text", "").startswith("Keystone carries TCP and UDP"))
-    heading = text_node(tree, "Keystone")
-    def bounds(node):
-        return tuple(map(int, re.findall(r"\d+", node.get("bounds"))))
-
-    stack = [bounds(n) for n in (heading, scope, text_node(tree, "Connect"), text_node(tree, "Disconnect"))]
-    if not all(b[2] > b[0] and b[3] > b[1] for b in stack) or not (
-        0 < stack[0][1] < stack[0][3] <= stack[1][1] < stack[1][3] <= stack[2][1] < stack[3][1]
-    ):
-        raise RuntimeError(f"scope disclosure or controls are obscured: {stack}")
+    peer_scope = ("Profile scope when connected: TCP and UDP to the paired device at "
+                  "192.0.2.2 and 2001:db8:1::2. DNS uses system routes.")
+    exit_scope = "Profile scope when connected: IPv4, IPv6 and system DNS through the selected exit."
+    mode_label = "Internet through a chosen exit"
+    heading = bounds(text_node(tree, "Keystone"))
+    scope = bounds(text_node(tree, peer_scope))
+    initial_row = action_row(tree, connected=False)
+    if not (bounds(viewport(tree))[1] <= heading[1] < heading[3] <= scope[1] < scope[3] <= initial_row[0][1]):
+        raise RuntimeError("pre-connect heading or split-route disclosure is obscured")
     if args.layout_shot:
         with args.layout_shot.open("wb") as target:
             subprocess.run(adb + ["exec-out", "screencap", "-p"], check=True, stdout=target, timeout=8)
-    print("Pre-connect heading, complete split-route description and both buttons visible in order", flush=True)
     device_id = next(n.get("text") for n in tree if re.fullmatch("[a-f0-9]{64}", n.get("text","")))
+
+    tap(text_node(tree, mode_label))
+    wait_text(exit_scope)
+    tree = nodes()
+    if viewport(tree).get("scrollable") == "true":
+        swipe(tree, down=True)
+        tree = nodes()
+        if any(n.get("text") == "Keystone" and bounds(n) == heading for n in tree):
+            raise RuntimeError("swipe left the form at its starting position")
+        if action_row(tree, connected=False) != initial_row:
+            raise RuntimeError("connection controls moved with the form")
+        print("Exit form scrolled while Connect and Disconnect kept their screen positions", flush=True)
+    else:
+        print("Exit form fits the display; scrolling was not exercised", flush=True)
+    find_visible(lambda n: n.get("text", "").casefold() == "android vpn settings", True, "VPN settings")
+    tap(find_visible(lambda n: n.get("text") == mode_label, False, mode_label))
+    wait_text(peer_scope)
+    pin_hint, contact_hint = "64 hexadecimal digits", "Numeric IP and port"
+
+    def field(hint):
+        return find_visible(lambda n: n.get("class") == "android.widget.EditText" and
+                            hint in (n.get("text"), n.get("hint")), True, hint)
+
+    tap(field(pin_hint))
+    tree = nodes()
+    editing_row = action_row(tree, connected=False)
+    if keyboard_visible():
+        if editing_row[0][3] >= initial_row[0][3]:
+            raise RuntimeError("bottom actions did not move above the soft keyboard")
+        print("Bottom actions remain reachable above the visible soft keyboard", flush=True)
+    else:
+        print("No soft keyboard was visible during entry", flush=True)
+    tap(text_node(tree, "Connect"))
+    dialog = nodes()
+    text_node(dialog, "Enter a full 64-digit NodeId")
+    tap(text_node(dialog, "OK"))
+    hide_keyboard()
+    print("Both profile disclosures and empty-pin validation through Connect passed", flush=True)
     helper = Path(__file__).with_name("emulator_peer.py")
     peer = subprocess.Popen([str(helper), "--binary", str(args.binary.resolve()), "--device-id", device_id],
                             stdout=subprocess.PIPE, start_new_session=True, text=True)
@@ -137,40 +231,65 @@ def main():
             sel.register(peer.stdout, selectors.EVENT_READ)
             if not sel.select(8): raise TimeoutError("peer did not start")
         cfg = json.loads(peer.stdout.readline())
-        fields = [n for n in tree if n.get("class") == "android.widget.EditText"]
-        tap(fields[0]); shell("input", "text", cfg["node_id"])
-        shell("input", "keyevent", "4")
-        tap(fields[1]); shell("input", "text", "10.0.2.2:" + cfg["tls"].split(":")[-1])
-        shell("input", "keyevent", "4")
+        tap(field(pin_hint))
+        shell("input", "text", cfg["node_id"])
+        hide_keyboard()
+        tap(field(contact_hint))
+        shell("input", "text", "10.0.2.2:" + cfg["tls"].split(":")[-1])
+        hide_keyboard()
         tap(text_node(nodes(), "Connect"))
         consent = nodes()
         if not any(n.get("package") == "com.android.vpndialogs" for n in consent):
             raise RuntimeError("expected the Android system VPN consent dialog")
         tap(text_node(consent, "OK"))
         wait_text("Authenticated peer route")
+        action_row(nodes(), connected=True)
         print("System consent, pinned TLS connection and authenticated E2E probe succeeded", flush=True)
         check_data()
         if args.check_metered_wifi:
-            if args.cost_settle_seconds:
-                time.sleep(args.cost_settle_seconds)
-                reconnect_echo()
             records = shell("cmd", "netpolicy", "list", "wifi-networks").splitlines()
             if "AndroidWifi;none" not in records:
                 raise RuntimeError("cost test requires default AndroidWifi in the disposable AVD")
-            before = binding_generation() if args.expect_cost_generation_stable else None
+            # Keep the Wi-Fi network identity constant while changing only its cost.
+            # With two eligible radios Android may prefer cellular when Wi-Fi becomes metered.
+            data_setting = shell("settings", "get", "global", "mobile_data").strip()
+            if data_setting not in ("0", "1"):
+                raise RuntimeError("could not identify the emulator's initial mobile-data setting")
             try:
+                if data_setting == "1":
+                    shell("svc", "data", "disable")
+                select_fixture_wifi()
+                wait_profile("Normal · Wifi · unmetered")
+                if args.cost_settle_seconds:
+                    time.sleep(args.cost_settle_seconds)
+                reconnect_echo()
+                before = binding_generation()
                 set_metered("true")
-                wait_profile("Economy · Wifi · metered")
+                try:
+                    wait_profile("Economy · Wifi · metered")
+                except RuntimeError:
+                    if 'Wifi is connected to "AndroidWifi"' in shell("cmd", "wifi", "status").splitlines():
+                        raise
+                    print("Billing override disconnected the fixture Wi-Fi; selecting the same metered SSID", flush=True)
+                    select_fixture_wifi(metered=True)
+                    wait_profile("Economy · Wifi · metered")
                 print("Same emulator Wi-Fi changed to metered: Economy active", flush=True)
                 # Reconnect checks use fresh, read-only echo transactions.
                 reconnect_echo()
                 check_data()
-                if before is not None:
-                    if binding_generation() != before:
-                        raise RuntimeError("a cost-only event retired the authenticated own socket")
+                after = binding_generation()
+                if after != before:
+                    print("Wi-Fi billing override was followed by an authenticated rebind", flush=True)
+                    if args.expect_cost_generation_stable:
+                        raise RuntimeError("Wi-Fi billing override did not preserve the authenticated generation")
+                else:
                     print(f"Cost-only update kept authenticated generation {before}", flush=True)
             finally:
-                set_metered("undefined")
+                try:
+                    set_metered("undefined")
+                finally:
+                    if data_setting == "1":
+                        shell("svc", "data", "enable")
         if args.check_sleep:
             shell("input", "keyevent", "KEYCODE_SLEEP")
             try:
@@ -196,7 +315,7 @@ def main():
                 reconnect_echo()
                 check_data()
             finally:
-                shell("svc", "wifi", "enable")
+                select_fixture_wifi()
             wait_profile("Normal · Wifi")
             reconnect_echo()
             check_data()
@@ -228,10 +347,10 @@ def main():
             tree = nodes()
             if "dev tun0" in shell("ip", "route", "show", "table", "all"):
                 raise RuntimeError("unexpected automatically installed peer route")
-            for value in ["Stopped", device_id, cfg["node_id"]]:
-                if not any(n.get("text") == value for n in tree):
-                    raise RuntimeError("profile or initial state changed across Android reboot")
-            tap(text_node(tree, "Connect"))
+            wait_text("Stopped")
+            for value in (device_id, cfg["node_id"]):
+                find_visible(lambda n: n.get("text") == value, True, "saved identity")
+            tap(text_node(nodes(), "Connect"))
             wait_text("Authenticated peer route")
             check_data()
             print("Emulator reboot: retained identity and pin, stopped until manual reconnect", flush=True)

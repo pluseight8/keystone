@@ -194,6 +194,37 @@
       "force_stop_blocked_underlay_decoy": true,
       "manual_disconnect_restored_routing": true,
       "forget_requires_new_consent": true
-    }
+    },
+    "peer_acceptance": {
+      "fixed_actions_during_scroll": true,
+      "fixed_actions_above_keyboard": true,
+      "profile_scope_and_validation": true,
+      "metered_wifi_economy": true,
+      "acknowledged_wifi_rebind": true,
+      "screen_sleep_wake": true,
+      "cellular_handover": true,
+      "restored_wifi": true,
+      "process_restart_identity": true,
+      "peer_reboot_and_manual_reconnect": true,
+      "disconnection_removed_routes": true
+    },
+    "earlier_billing_trials": [
+      "Both radios eligible: the guest selected metered cellular instead of metered Wi-Fi.",
+      "Wi-Fi unassociated: radio enabled alone did not establish the isolated SSID.",
+      "Changing Wi-Fi billing removed the first authenticated binding. The strict generation-preservation check failed.",
+      "Rejoining an unvalidated SSID without preserving its billing flag restored an unmetered Wi-Fi configuration."
+    ],
+    "billing_control_without_vpn": [
+      {
+        "pre_and_post_direct_tcp": true,
+        "cellular_agent_present": false,
+        "default_android_network_replaced": true
+      },
+      {
+        "pre_and_post_direct_tcp": true,
+        "cellular_agent_present": true,
+        "default_android_network_replaced": false
+      }
+    ]
   }
 }
