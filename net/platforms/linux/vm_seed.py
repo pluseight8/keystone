@@ -12,7 +12,10 @@ parser = argparse.ArgumentParser(
 parser.add_argument("--binary", type=Path, required=True)
 parser.add_argument("--offline-debs", type=Path, required=True)
 parser.add_argument("--output", type=Path, required=True)
-parser.add_argument("--check-boot-lockdown", action="store_true")
+scenarios = parser.add_mutually_exclusive_group()
+scenarios.add_argument("--check-boot-lockdown", action="store_true")
+scenarios.add_argument("--check-managed-underlay", action="store_true",
+                       help="test dynamic DHCP/RA on two isolated links; needs dnsmasq-base debs")
 args = parser.parse_args()
 repo = Path(__file__).resolve().parent
 output = args.output
@@ -27,6 +30,7 @@ with tempfile.TemporaryDirectory() as d:
         "network_status.py",
         "system_client.py",
         "vm_system_lab.py",
+        "vm_managed_underlay.py",
         "keystone-system-guard.service",
         "keystone-system-client.service",
         "keystone-system-lockdown.service",
@@ -45,6 +49,8 @@ with tempfile.TemporaryDirectory() as d:
         "instance-id: knp-system-scope-test\nlocal-hostname: knp-system-test\n"
     )
     (base / "network-config").write_text("version: 2\nethernets: {}\n")
+    if args.check_managed_underlay:
+        (base / "knp-managed-underlay").write_text("disconnected QEMU guest test\n")
     if args.check_boot_lockdown:
         (base / "knp-boot-proof.service").write_text("""[Unit]
 Description=Keystone isolated reboot acceptance probe
@@ -93,6 +99,10 @@ if test -f /mnt/knp-seed/knp-boot-proof.service; then
   cat "$log" >/dev/ttyS0
   systemctl --no-block reboot
   trap - EXIT
+  exit 0
+fi
+if test -f /mnt/knp-seed/knp-managed-underlay; then
+  /usr/bin/python3 /usr/local/lib/keystone/vm_managed_underlay.py
   exit 0
 fi
 /usr/bin/python3 /usr/local/lib/keystone/vm_system_lab.py || {

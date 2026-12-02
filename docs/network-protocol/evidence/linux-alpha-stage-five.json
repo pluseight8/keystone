@@ -1,0 +1,149 @@
+{
+  "application_scope": {
+    "alternate_relay_verified": true,
+    "held_tcp_seconds": 4.822,
+    "observed_ipv4_pmtu": 1100,
+    "plain_outer_service_packets": 0,
+    "recovery_seconds": {
+      "destination-failed": 0.753,
+      "destination-recovered": 0.077,
+      "egress-failed": 2.858,
+      "egress-recovered": 0.078,
+      "exit-failed": 2.887,
+      "exit-recovered": 7.385,
+      "partition-failed": 2.857,
+      "partition-recovered": 6.631,
+      "pmtu": 0.076,
+      "same-tcp": 0.828,
+      "tun-failed": 0.09,
+      "worker-recovered": 2.931
+    },
+    "saved_profile": true,
+    "service_observations": {
+      "dns": 10,
+      "doh": 2,
+      "https": 1,
+      "https-bulk": 2,
+      "tcp": 9,
+      "udp": 5
+    },
+    "status": {
+      "egress_lost": "Connected",
+      "egress_lost_external": "observed",
+      "initial": "Connected",
+      "initial_external": "observed",
+      "partition": "ProtectedTrafficStopped"
+    },
+    "traffic": {
+      "v4.knp.test": {
+        "https_bytes": 2097152,
+        "seconds": 0.100447
+      },
+      "v6.knp.test": {
+        "https_bytes": 2097152,
+        "seconds": 0.095367
+      }
+    },
+    "underlay_capture_dropped": 0,
+    "underlay_capture_packets": 9192,
+    "underlay_counts_scope": "service-address matches on both fixture families"
+  },
+  "debian_fixed_guard": {
+    "capture": {
+      "guard_before_worker": {
+        "neighbor_discovery": 1
+      },
+      "guard_restarted": {
+        "allowed_knp_tcp": 78
+      },
+      "invalid_profile": {
+        "arp": 1
+      },
+      "physical_link_returned": {
+        "allowed_knp_tcp": 63,
+        "arp": 1
+      },
+      "positive": {
+        "arp": 1,
+        "ipv4_dns": 1,
+        "ipv4_other": 12,
+        "ipv6_dns": 1,
+        "ipv6_other": 13,
+        "neighbor_discovery": 1
+      },
+      "restored": {
+        "ipv4_dns": 1,
+        "ipv4_other": 7,
+        "ipv6_dns": 1,
+        "ipv6_other": 7,
+        "neighbor_discovery": 1
+      },
+      "starting": {
+        "allowed_knp_tcp": 60,
+        "neighbor_discovery": 2
+      },
+      "worker_killed": {
+        "allowed_knp_tcp": 33
+      },
+      "worker_stopped": {
+        "allowed_knp_tcp": 1
+      }
+    },
+    "capture_socket_dropped": 0,
+    "capture_socket_received": 585,
+    "changed_guard_rules_stayed_locked": true,
+    "guard_restart_recovered": true,
+    "guest": "13.8",
+    "guest_kernel": "6.12.118+deb13-cloud-amd64",
+    "guest_result": 0,
+    "invalid_profile_stayed_locked": true,
+    "network_status_observed": [
+      "service_active",
+      "guard_table",
+      "tun",
+      "carrier_loss",
+      "service_stopped",
+      "restored_routes_rules_resolver"
+    ],
+    "preexisting_firewall_preserved": true,
+    "resolver_and_routes_restored": true,
+    "service_stop_preserved_filter": true,
+    "unprivileged_worker": true
+  },
+  "debian_managed_links": {
+    "changed_kernel_observations": [
+      "global_addresses",
+      "links",
+      "ipv4_default_routes",
+      "ipv6_default_routes"
+    ],
+    "controller": "systemd-networkd",
+    "dhcpv4_defaults_verified": 2,
+    "dhcpv4_dns_updates_verified": 2,
+    "dhcpv4_leases_verified": 2,
+    "disjoint_virtual_links": 2,
+    "guest_image_sha256": "9f9426098bc304df13ad8e5009529264f99f2ea5a3c9f0fda9759f74d25ee5a0",
+    "guest_result": 0,
+    "isolated_server": "dnsmasq-base 2.91-1+deb13u2",
+    "qemu_attached_nic": false,
+    "qemu_runtime": "11.1.3",
+    "ra_defaults_verified": 2,
+    "ra_dns_updates_verified": 2,
+    "ra_prefixes_verified": 2
+  },
+  "gtk_virtual_display": {
+    "authenticated_connected_state": true,
+    "dual_stack_udp_verified": true,
+    "exit_loss_reported_blocked": true,
+    "external_reply_shown": true,
+    "gtk": "4.24",
+    "libadwaita": "1.10",
+    "measured_median_rtt_shown": true,
+    "own_usage_shown": true,
+    "stop_released_scope": true
+  },
+  "protocol": "KNP 1.0",
+  "worker_sha256": "efce15ea9d86f173dca987516932904b492b0c29a7393604d5b614226ce88c08",
+  "worker_source": "df64e2c303cf3daf07117545543b56101f224cb7",
+  "worker_version": "0.1.0"
+}

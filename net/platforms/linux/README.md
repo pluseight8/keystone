@@ -143,6 +143,10 @@ qemu-system-x86_64 -accel kvm -machine q35 -cpu host -smp 2 -m 1200 \
 
 Debian's wait-online unit can take about two minutes with no QEMU NIC. The seed shuts down the guest after printing its result. Require `KNP_VM_FINISHED=0` and the JSON on the `KNP_VM_RESULT` line for the lifecycle test. To run the separate reboot fixture, add `--check-boot-lockdown` when building the seed. It reboots the guest with the unit enabled and emits `KNP_VM_BOOT_RESULT` after comparing systemd ordering and running the independent IPv4, IPv6 and DNS capture with a reachable direct control. [Stage-four report](../../../docs/network-protocol/verification-stage-four.md)
 
+### Dynamic underlay observation in the Debian guest
+
+Use the same disconnected QEMU image with `--check-managed-underlay` on the seed command. Include Debian's `dnsmasq-base`, `libnetfilter-conntrack3`, `libnfnetlink0` and their installed/runtime dependencies in the offline package directory. The dedicated guest scenario creates a temporary systemd-networkd configuration and two successive veth uplinks. Each has a DHCPv4/IPv6 RA server constrained to its own otherwise disconnected namespace. The test verifies real leases, default routes, SLAAC prefixes, DHCP DNS and RDNSS changes as seen by networkd. Require `KNP_MANAGED_UNDERLAY` and `KNP_VM_FINISHED=0`. Run the fixed-interface guard matrix with the default seed separately. [Managed-link fixture](vm_managed_underlay.py)
+
 ## Mixed workload and progress
 
 The 24-hour runner records version identity, UTC start, final exit and observable progress. Use an unused output directory for each run. Its private test topology has no public destination.

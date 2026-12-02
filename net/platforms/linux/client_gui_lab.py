@@ -140,6 +140,11 @@ def main():
         time.sleep(75)
         return
     if args.drive:
+        # Keep even direct invocation of this internal entry point away from
+        # the caller's network. Xvfb remains reachable on its private file socket.
+        os.unshare(os.CLONE_NEWNET | os.CLONE_NEWNS)
+        subprocess.run(["mount", "--make-rprivate", "/"], check=True)
+        subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
         with network(args.binary, args.drive) as (endpoint, worker):
             drive(args.binary, args.drive, endpoint, worker)
         return
