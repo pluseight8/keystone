@@ -172,7 +172,22 @@ async fn controlled_discovery_measures_two_relays_and_recovers_from_remote_parti
             .unwrap(),
         (exit, 7, b"peer reply".to_vec())
     );
+    let maintenance = || async {
+        client
+            .snapshot()
+            .await
+            .accounting
+            .daily_path_maintenance
+            .total()
+    };
+    let before = maintenance().await;
+    client.prepare_exit(exit, &req).await.unwrap();
+    let cold_bytes = maintenance().await - before;
+    let before = maintenance().await;
     let initial = client.prepare_exit(exit, &req).await.unwrap();
+    let warm_bytes = maintenance().await - before;
+    eprintln!("origin path maintenance, cold {cold_bytes} bytes, warm {warm_bytes} bytes");
+    assert!(warm_bytes < cold_bytes);
     assert_eq!(initial.primary.extra_hops(), 2);
     let [backup] = initial.backups.as_slice() else {
         panic!("expected one measured backup")

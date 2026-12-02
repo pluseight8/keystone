@@ -421,6 +421,33 @@ impl RoutingEngine {
         eligible
     }
 
+    /// Reuse only fresh, independently measured branches allowed by this search policy.
+    /// The caller must challenge both paths again before suppressing route discovery.
+    pub fn recent_path_pair(
+        &self,
+        eligible: &[PathCandidate],
+        sorted_pins: &[NodeId],
+        now_ms: u64,
+    ) -> Option<[PathCandidate; 2]> {
+        let max_age = self.cfg.measurement_stale_ms.min(10_000);
+        let mut proven = eligible.iter().filter(|path| {
+            path.hops
+                .iter()
+                .take(path.extra_hops())
+                .all(|hop| sorted_pins.binary_search(hop).is_ok())
+                && self.metrics.get(*path).is_some_and(|metrics| {
+                    metrics.ewma_rtt_ms().is_some()
+                        && metrics.consecutive_failures() == 0
+                        && now_ms
+                            .checked_sub(metrics.last_success_ms())
+                            .is_some_and(|age| age <= max_age)
+                })
+        });
+        let primary = proven.next()?;
+        let backup = proven.find(|path| path.first_hop() != primary.first_hop())?;
+        Some([primary.clone(), backup.clone()])
+    }
+
     /// Execute the 6-stage route selection for `target`.
     pub fn select_path(
         &mut self,

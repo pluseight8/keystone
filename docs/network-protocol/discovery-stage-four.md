@@ -25,3 +25,9 @@ The real loopback TLS fixture formed two independent paths with two relays each.
 | Aggregate scheduled search windows, ms | 3,668,400 | 7,134,300 |
 
 The model measures discovery and encoding with deterministic topology changes. Its windows are a budget model, and encoded bytes are at the KNP layer. They do not measure transport retransmissions, process RSS, host CPU or user throughput. One modeled terminal saw two transit and two reverse entries at its peak. Base entry sizes were 192 and 56 bytes respectively before hash-table and variable storage. For real timing and throughput on existing paths, see the [performance report](performance-stage-four.md).
+
+## Stage five reuse of measured routes
+
+When the origin already has two policy-eligible paths through different first hops and a session to the selected exit, it can verify both before issuing another discovery query. Both paths need successful local end-to-end measurements within the last ten seconds (or the configured shorter freshness limit), no subsequent failure and approved intermediate pins. The origin sends fresh encrypted challenges over each route. An unsuccessful challenge returns immediately to ordinary bounded discovery in the same request. Replacing the first link discards its measurements. This spends up to two extra challenges on a stale pair. It removes both 450 ms search windows when both paths still work.
+
+Run the real TLS test below with `--nocapture`. In one controlled run the origin accounted for 2,010 path-maintenance bytes on the first exit preparation after peer setup and 650 on the next preparation. Both produced a primary and a backup. The test subsequently disconnects an interior link, continues an existing TCP stream, cuts the other path and verifies recovery. The counters cover the origin's KNP maintenance traffic, excluding underlay headers and other nodes' traffic.

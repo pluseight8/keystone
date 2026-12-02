@@ -1731,6 +1731,31 @@ impl KeystoneNode {
         if !req.require_exit {
             bail!("exit role is required");
         }
+        // A healthy primary and independent backup already cover the search objective.
+        // Confirm both over this session. A stale interior hop immediately falls through
+        // to normal discovery, even when its authenticated first hop is still alive.
+        if !self.inner.discovery_pins.is_empty() {
+            let has_session = if internet {
+                self.has_ip_session(exit).await
+            } else {
+                self.inner.e2e_sessions.lock().await.contains_key(&exit)
+            };
+            if has_session {
+                let eligible = self.search_eligible(exit, req, internet).await;
+                let pair = self.inner.router.lock().await.recent_path_pair(
+                    &eligible,
+                    &self.inner.discovery_pins,
+                    now_ms(),
+                );
+                if let Some([first, second]) = pair {
+                    if self.probe_candidate(exit, &first, false).await.is_ok()
+                        && self.probe_candidate(exit, &second, true).await.is_ok()
+                    {
+                        return self.select_and_activate_exit(exit, req).await;
+                    }
+                }
+            }
+        }
         let candidates = self.search_paths(exit, req, internet).await?;
         let mut reachable = false;
         for (index, candidate) in candidates.iter().enumerate() {
