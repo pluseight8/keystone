@@ -1,0 +1,15 @@
+pkgname=keystone-scope
+pkgver=@VERSION@
+pkgrel=@RELEASE@
+pkgdesc='Keystone Alpha application-scoped network client'
+arch=('x86_64')
+url='https://github.com/pluseight8/keystone'
+license=('Apache-2.0 OR MIT')
+depends=('glibc' 'gcc-libs' 'python>=3.12' 'python-gobject' 'gtk4' 'libadwaita' 'iproute2' 'nftables' 'util-linux')
+options=('!strip' '!debug')
+source=('payload.tar')
+sha256sums=('@DIGEST@')
+
+package() {
+    cp -a -- "$srcdir/usr" "$pkgdir/"
+}

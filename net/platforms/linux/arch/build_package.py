@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Build a local Arch/Omarchy package for the scoped launcher and a verified worker."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[3]
+TARGET = "x86_64-unknown-linux-gnu"
+
+
+def output(*args):
+    return subprocess.check_output(args, cwd=REPO, text=True).strip()
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def copy(source, destination, mode=0o644):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, destination)
+    destination.chmod(mode)
+
+
+def notices(dest, source):
+    cargo = ["--manifest-path", str(source / "net/Cargo.toml"), "--locked", "--offline"]
+    packages = json.loads(
+        output(
+            "cargo",
+            "metadata",
+            *cargo,
+            "--format-version",
+            "1",
+            "--filter-platform",
+            TARGET,
+        )
+    )["packages"]
+    tree = output(
+        "cargo",
+        "tree",
+        *cargo,
+        "-p",
+        "keystone-node",
+        "--target",
+        TARGET,
+        "--edges",
+        "normal,build",
+        "--no-dedupe",
+        "--prefix",
+        "none",
+        "--format",
+        "{p}",
+    )
+    used = {tuple(line.split()[:2]) for line in tree.splitlines()}
+    inventory = []
+    for package in sorted(packages, key=lambda p: (p["name"], p["version"])):
+        name, version = package["name"], package["version"]
+        if not package["source"] or (name, f"v{version}") not in used:
+            continue
+        crate = Path(package["manifest_path"]).parent
+        license_dir = dest / "crates" / f"{name}-{version}"
+        inputs = [
+            p
+            for p in crate.rglob("*")
+            if p.is_file()
+            and p.name.lower().startswith(
+                ("license", "licence", "copyright", "notice", "copying")
+            )
+        ]
+        if package["license_file"]:
+            inputs.append(crate / package["license_file"])
+        if not inputs:
+            raise ValueError(f"review missing dependency notice for {name} {version}")
+        for path in inputs:
+            relative = path.resolve().relative_to(crate.resolve())
+            copy(path, license_dir / relative)
+        inventory.append(
+            {"name": name, "version": version, "license": package["license"]}
+        )
+    (dest / "crates.json").write_text(json.dumps(inventory, indent=2) + "\n")
+    rust_docs = Path(output("rustc", "--print", "sysroot")) / "share/doc/rust"
+    copy(rust_docs / "COPYRIGHT-library.html", dest / "rust/COPYRIGHT-library.html")
+    for path in (rust_docs / "licenses").glob("*.txt"):
+        copy(path, dest / "rust/licenses" / path.name)
+    copy(source / "net/LICENSE.md", dest / "LICENSE.md")
+    for path in (source / "net/licenses").glob("*.txt"):
+        copy(path, dest / "licenses" / path.name)
+
+
+def build(args):
+    if not re.fullmatch(r"[a-f0-9]{40}", args.worker_commit) or not re.fullmatch(
+        r"[a-f0-9]{64}", args.worker_sha256
+    ):
+        raise ValueError("supply the complete source commit and SHA-256")
+    if args.release < 1:
+        raise ValueError("release must be positive")
+    # Copy the exact supplied ELF before checking its bytes or handing it to makepkg.
+    with tempfile.TemporaryDirectory(prefix="keystone-package-") as tmp:
+        work = Path(tmp)
+        payload = work / "payload"
+        binary = payload / "usr/bin/keystone-node"
+        copy(args.binary, binary, 0o755)
+        if digest(binary) != args.worker_sha256:
+            raise ValueError("worker SHA-256 mismatch")
+        with binary.open("rb") as stream:
+            header = stream.read(20)
+        if header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\x3e\x00":
+            raise ValueError("the worker must be a little-endian x86-64 ELF")
+        for module in (
+            "client_gui",
+            "app_profile",
+            "ip_client",
+            "ip_gateway",
+            "netns_lab",
+        ):
+            copy(
+                HERE.parent / f"{module}.py",
+                payload / f"usr/lib/keystone-scope/{module}.py",
+            )
+        for command, module in (
+            ("keystone-scope", "client_gui"),
+            ("keystone-scope-profile", "ip_client"),
+        ):
+            launcher = binary.parent / command
+            launcher.write_text(
+                f"#!/bin/sh\nexec /usr/bin/python3 -EsB /usr/lib/keystone-scope/{module}.py "
+                '--binary /usr/bin/keystone-node "$@"\n'
+            )
+            launcher.chmod(0o755)
+        desktop = HERE / "org.keystone.Network.Scope.desktop"
+        subprocess.run(["desktop-file-validate", desktop], check=True)
+        copy(desktop, payload / "usr/share/applications" / desktop.name)
+        # Resolve the dependency tree from the specified worker revision even
+        # when the checkout has moved on to different features or dependencies.
+        source = work / "worker-source"
+        archive = work / "worker-source.tar"
+        subprocess.run(
+            [
+                "git",
+                "archive",
+                "--format=tar",
+                "-o",
+                archive,
+                args.worker_commit,
+                "net/Cargo.toml",
+                "net/Cargo.lock",
+                "net/crates",
+                "net/LICENSE.md",
+                "net/licenses",
+            ],
+            cwd=REPO,
+            check=True,
+        )
+        with tarfile.open(archive, "r:") as tree:
+            tree.extractall(source, filter="data")
+        notices(payload / "usr/share/licenses/keystone-scope", source)
+        metadata = payload / "usr/share/keystone-scope/BUILD.json"
+        metadata.parent.mkdir(parents=True)
+        metadata.write_text(
+            json.dumps(
+                {
+                    "worker_commit": args.worker_commit,
+                    "worker_sha256": args.worker_sha256,
+                    "scripts_sha256": {
+                        p.name: digest(p)
+                        for p in sorted(
+                            (payload / "usr/lib/keystone-scope").glob("*.py")
+                        )
+                    },
+                    "notice_toolchain": output("rustc", "--version"),
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+        count = output("git", "rev-list", "--count", args.worker_commit)
+        version = f"0.1.0.r{count}.g{args.worker_commit[:12]}"
+        epoch = output("git", "show", "-s", "--format=%ct", args.worker_commit)
+        archive = work / "payload.tar"
+        subprocess.run(
+            [
+                "tar",
+                "--sort=name",
+                f"--mtime=@{epoch}",
+                "--owner=0",
+                "--group=0",
+                "-cf",
+                archive,
+                "-C",
+                payload,
+                "usr",
+            ],
+            check=True,
+        )
+        recipe = (HERE / "PKGBUILD.in").read_text().replace("@DIGEST@", digest(archive))
+        (work / "PKGBUILD").write_text(
+            recipe.replace("@VERSION@", version).replace("@RELEASE@", str(args.release))
+        )
+        args.output.mkdir(parents=True, exist_ok=True)
+        out = args.output.resolve()
+        env = {
+            **os.environ,
+            "PACKAGER": "Keystone local build",
+            "PKGDEST": str(out),
+            "SOURCE_DATE_EPOCH": epoch,
+        }
+        package_paths = subprocess.check_output(
+            ["makepkg", "--packagelist"], cwd=work, env=env, text=True
+        ).splitlines()
+        if len(package_paths) != 1 or Path(package_paths[0]).resolve().parent != out:
+            raise ValueError(
+                "makepkg configuration selects an unexpected package location"
+            )
+        subprocess.run(
+            ["makepkg", "--clean", "--noconfirm", "--nosign"],
+            cwd=work,
+            env=env,
+            check=True,
+        )
+        return Path(package_paths[0]).resolve()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", required=True, type=Path)
+    parser.add_argument("--worker-commit", required=True)
+    parser.add_argument("--worker-sha256", required=True)
+    parser.add_argument("--release", type=int, default=1)
+    parser.add_argument("--output", required=True, type=Path)
+    package = build(parser.parse_args())
+    print(json.dumps({"file": package.name, "sha256": digest(package)}))

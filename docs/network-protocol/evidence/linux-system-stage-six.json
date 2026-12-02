@@ -1,0 +1,161 @@
+{
+  "arch_package": {
+    "altered_files": 0,
+    "build": {
+      "notice_toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+      "scripts_sha256": {
+        "app_profile.py": "30936478fc0b675ccfb874103f09e22223fd488165e1d6ecd13ba72b47192a6b",
+        "client_gui.py": "e13600a4252d3d805cfd2c873300504b7b955bd5dcbae72aa78c8f59e3207c83",
+        "ip_client.py": "b4b274d7ebc1462b40cee69681bae291099e79084451fd111e74adb89db892fc",
+        "ip_gateway.py": "e954017dddc9bf580af4c9c5e1ca21ba1f2f0573a41568af1decb5e0b4bb7248",
+        "netns_lab.py": "97e4bb8403daae61766d332bd15e442967922b39d1b71739b9bcf3dd38832556"
+      },
+      "worker_commit": "a7f80f954f72a934499c403894981c4302b8547d",
+      "worker_sha256": "0b348a0001f1bd53ad399b765ca45628bfc6255de73b5d4291601bdd00bf1879"
+    },
+    "bytes": 3638402,
+    "database": "separate temporary root",
+    "filename": "keystone-scope-0.1.0.r74.ga7f80f954f72-1-x86_64.pkg.tar.zst",
+    "initial_lab_failure": "The initial fixture invoked unsupported --version. The corrected test executes test-vectors and parses JSON.",
+    "isolated_installed_commands": [
+      "keystone-node test-vectors",
+      "keystone-scope --help",
+      "keystone-scope-profile --help"
+    ],
+    "normal_and_build_dependency_crate_entries": 118,
+    "package_releases_tested": [
+      1,
+      2
+    ],
+    "packaged_gtk": [
+      "launch",
+      "dual_stack_udp",
+      "observed_rtt_and_external_reply",
+      "exit_stopped",
+      "stop"
+    ],
+    "pacman_integrity_files_per_version": 393,
+    "private_profile_preserved": true,
+    "removed": true,
+    "runtime": "Omarchy 4.6.0rc3",
+    "sha256": "c1746f1a298c75275eb44c8b3fbef6d7086cfa49996da26fe812a09f7631e31e"
+  },
+  "guest_cases": {
+    "managed_underlay": {
+      "qemu_exit": 0,
+      "result": {
+        "changed_kernel_observations": [
+          "global_addresses",
+          "links",
+          "ipv4_default_routes",
+          "ipv6_default_routes"
+        ],
+        "dhcpv4_defaults_verified": 2,
+        "dhcpv4_dns_updates_verified": 2,
+        "dhcpv4_leases_verified": 2,
+        "disjoint_virtual_links": 2,
+        "ra_defaults_verified": 2,
+        "ra_dns_updates_verified": 2,
+        "ra_prefixes_verified": 2
+      },
+      "source_medium_sha256": "bf18ebb5741a5188a725a2ac311953fcc0baaac00b57f3759950c02ed287ead2"
+    },
+    "reboot": {
+      "qemu_exit": 0,
+      "result": {
+        "capture": {
+          "restored": {
+            "arp": 1,
+            "ipv4_dns": 1,
+            "ipv4_other": 7,
+            "ipv6_dns": 1,
+            "ipv6_other": 6,
+            "neighbor_discovery": 1
+          }
+        },
+        "capture_socket_dropped": 0,
+        "capture_socket_received": 33,
+        "lockdown_entered_before_network_pre": true
+      },
+      "source_medium_sha256": "888b9b6469467bff80a02a2c5b92e193e8d416f9436062cab92713c2d26dde1e"
+    },
+    "runtime": {
+      "qemu_exit": 0,
+      "result": {
+        "capture": {
+          "guard_before_worker": {
+            "neighbor_discovery": 1
+          },
+          "guard_restarted": {
+            "allowed_knp_tcp": 81
+          },
+          "invalid_profile": {
+            "arp": 1
+          },
+          "lockdown_enabling": {
+            "ipv6_other": 1
+          },
+          "physical_link_returned": {
+            "allowed_knp_tcp": 61,
+            "arp": 1
+          },
+          "positive": {
+            "arp": 1,
+            "ipv4_dns": 1,
+            "ipv4_other": 13,
+            "ipv6_dns": 1,
+            "ipv6_other": 12,
+            "neighbor_discovery": 2
+          },
+          "restored": {
+            "ipv4_dns": 1,
+            "ipv4_other": 7,
+            "ipv6_dns": 1,
+            "ipv6_other": 7,
+            "neighbor_discovery": 1
+          },
+          "starting": {
+            "allowed_knp_tcp": 57,
+            "neighbor_discovery": 2
+          },
+          "worker_killed": {
+            "allowed_knp_tcp": 34
+          },
+          "worker_stopped": {
+            "allowed_knp_tcp": 1
+          }
+        },
+        "capture_socket_dropped": 0,
+        "capture_socket_received": 584,
+        "changed_guard_rules_stayed_locked": true,
+        "guard_restart_recovered": true,
+        "guest": "13.8",
+        "guest_kernel": "6.12.118+deb13-cloud-amd64",
+        "invalid_profile_stayed_locked": true,
+        "network_status_observed": [
+          "service_active",
+          "guard_table",
+          "tun",
+          "carrier_loss",
+          "service_stopped",
+          "restored_routes_rules_resolver"
+        ],
+        "preexisting_firewall_preserved": true,
+        "resolver_and_routes_restored": true,
+        "service_stop_preserved_filter": true,
+        "unprivileged_worker": true
+      },
+      "source_medium_sha256": "3bbf38f4d80600b5a56387fcac8666c2f77f136b1a416402c58d0e7801e5ace1"
+    }
+  },
+  "guest_image_sha256": "9f9426098bc304df13ad8e5009529264f99f2ea5a3c9f0fda9759f74d25ee5a0",
+  "qemu": {
+    "accel": "KVM",
+    "arch": "x86_64",
+    "nic": "none",
+    "release": "11.1.3",
+    "snapshot": true
+  },
+  "worker_commit": "a7f80f954f72a934499c403894981c4302b8547d",
+  "worker_sha256": "0b348a0001f1bd53ad399b765ca45628bfc6255de73b5d4291601bdd00bf1879"
+}
