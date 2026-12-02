@@ -91,7 +91,7 @@ def service(ipv4_only):
         for index, family in enumerate((socket.AF_INET, socket.AF_INET6)):
             if ipv4_only and index == 1:
                 continue
-            for typ, port in [(socket.SOCK_STREAM, 8080), (socket.SOCK_DGRAM, 53)]:
+            for typ, port in [(socket.SOCK_STREAM, 8080), (socket.SOCK_DGRAM, 53), (socket.SOCK_DGRAM, 8080)]:
                 sock = stack.enter_context(socket.socket(family, typ))
                 sock.bind((SERVICE[index], port))
                 if typ == socket.SOCK_STREAM:
@@ -108,6 +108,10 @@ def service(ipv4_only):
                         addr,
                     )
                     key.fileobj.sendto(data[:2] + DNS_ANSWER[2:], addr)
+                elif key.fileobj.type == socket.SOCK_DGRAM:
+                    data, addr = key.fileobj.recvfrom(1024)
+                    assert addr[0] == GATEWAY[index] and len(data) == 960
+                    key.fileobj.sendto(data, addr)
                 else:
                     conn, addr = key.fileobj.accept()
                     with conn:
@@ -196,6 +200,27 @@ def measure():
     def pct(fraction):
         return round(ordered[math.ceil(fraction * len(ordered)) - 1], 3)
 
+    # Eight small bursts with at most eight datagrams in flight. Validate the
+    # whole echo and count each sequence once, including a deadline in lost bursts.
+    udp_start = time.monotonic()
+    udp_received = 0
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.connect((SERVICE[0], 8080))
+        for burst in range(8):
+            packets = {i.to_bytes(2, "big") + PAYLOAD[:958] for i in range(8 * burst, 8 * burst + 8)}
+            for payload in sorted(packets):
+                sock.send(payload)
+            deadline = time.monotonic() + 0.5
+            while packets and (left := deadline - time.monotonic()) > 0:
+                sock.settimeout(left)
+                try:
+                    reply = sock.recv(1024)
+                except TimeoutError:
+                    break
+                if reply in packets:
+                    packets.remove(reply)
+                    udp_received += 1
+    udp_seconds = time.monotonic() - udp_start
     print(
         json.dumps(
             {
@@ -210,6 +235,9 @@ def measure():
                     ),
                     3,
                 ),
+                "udp_echoes_received": udp_received,
+                "udp_echoes_sent": 64,
+                "udp_verified_return_Mbit_s": round(udp_received * 960 * 8 / udp_seconds / 1e6, 3),
                 "tcp_payload_bytes_both_directions": byte_count,
                 "transfer_seconds": round(elapsed, 4),
                 "tcp_goodput_Mbit_s": round(byte_count * 8 / elapsed / 1e6, 3),
@@ -368,8 +396,8 @@ table inet lab {
         type filter hook forward priority filter; policy drop;
         iifname "ks0" oifname "egress" ip saddr 192.0.2.1 ip daddr 198.51.100.2 tcp dport 8080 accept
         iifname "ks0" oifname "egress" ip6 saddr 2001:db8:1::1 ip6 daddr 2001:db8:2::2 tcp dport 8080 accept
-        iifname "ks0" oifname "egress" ip saddr 192.0.2.1 ip daddr 198.51.100.2 udp dport 53 accept
-        iifname "ks0" oifname "egress" ip6 saddr 2001:db8:1::1 ip6 daddr 2001:db8:2::2 udp dport 53 accept
+        iifname "ks0" oifname "egress" ip saddr 192.0.2.1 ip daddr 198.51.100.2 udp dport { 53, 8080 } accept
+        iifname "ks0" oifname "egress" ip6 saddr 2001:db8:1::1 ip6 daddr 2001:db8:2::2 udp dport { 53, 8080 } accept
         iifname "egress" oifname "ks0" ct state established accept
     }
     chain post {

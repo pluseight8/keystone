@@ -1,0 +1,226 @@
+[
+  {
+    "topology": "regional",
+    "seed": 17,
+    "nodes": 96,
+    "ticks": 96,
+    "full": {
+      "backup": 145,
+      "capacity_refusal": 2965,
+      "challenge_hop_attempts": 1152,
+      "discovery_hops": 12987,
+      "query_hops": 12097,
+      "reply_hops": 890,
+      "searches": 2601,
+      "success": 430
+    },
+    "reuse": {
+      "backup": 179,
+      "capacity_refusal": 2837,
+      "challenge_hop_attempts": 1279,
+      "discovery_hops": 12467,
+      "query_hops": 11739,
+      "reply_hops": 728,
+      "reuse": 82,
+      "searches": 2601,
+      "stale_pair": 14,
+      "success": 436
+    }
+  },
+  {
+    "topology": "regional",
+    "seed": 83,
+    "nodes": 96,
+    "ticks": 96,
+    "full": {
+      "backup": 188,
+      "capacity_refusal": 3119,
+      "challenge_hop_attempts": 1314,
+      "discovery_hops": 14613,
+      "query_hops": 13606,
+      "reply_hops": 1007,
+      "searches": 2783,
+      "success": 471
+    },
+    "reuse": {
+      "backup": 233,
+      "capacity_refusal": 2926,
+      "challenge_hop_attempts": 1451,
+      "discovery_hops": 13840,
+      "query_hops": 13074,
+      "reply_hops": 766,
+      "reuse": 127,
+      "searches": 2783,
+      "stale_pair": 9,
+      "success": 479
+    }
+  },
+  {
+    "topology": "regional",
+    "seed": 419,
+    "nodes": 96,
+    "ticks": 96,
+    "full": {
+      "backup": 167,
+      "capacity_refusal": 3103,
+      "challenge_hop_attempts": 1127,
+      "discovery_hops": 13410,
+      "query_hops": 12525,
+      "reply_hops": 885,
+      "searches": 2727,
+      "success": 410
+    },
+    "reuse": {
+      "backup": 204,
+      "capacity_refusal": 2958,
+      "challenge_hop_attempts": 1277,
+      "discovery_hops": 12869,
+      "query_hops": 12159,
+      "reply_hops": 710,
+      "reuse": 97,
+      "searches": 2727,
+      "stale_pair": 10,
+      "success": 430
+    }
+  },
+  {
+    "topology": "regional",
+    "seed": 877,
+    "nodes": 96,
+    "ticks": 96,
+    "full": {
+      "backup": 175,
+      "capacity_refusal": 2694,
+      "challenge_hop_attempts": 1193,
+      "discovery_hops": 14003,
+      "query_hops": 13072,
+      "reply_hops": 931,
+      "searches": 2738,
+      "success": 436
+    },
+    "reuse": {
+      "backup": 207,
+      "capacity_refusal": 2552,
+      "challenge_hop_attempts": 1288,
+      "discovery_hops": 13416,
+      "query_hops": 12700,
+      "reply_hops": 716,
+      "reuse": 93,
+      "searches": 2738,
+      "stale_pair": 14,
+      "success": 433
+    }
+  },
+  {
+    "topology": "chordal",
+    "seed": 17,
+    "nodes": 96,
+    "ticks": 96,
+    "full": {
+      "backup": 66,
+      "capacity_refusal": 3835,
+      "challenge_hop_attempts": 841,
+      "discovery_hops": 15867,
+      "query_hops": 15249,
+      "reply_hops": 618,
+      "searches": 2603,
+      "success": 333
+    },
+    "reuse": {
+      "backup": 84,
+      "capacity_refusal": 3785,
+      "challenge_hop_attempts": 900,
+      "discovery_hops": 15576,
+      "query_hops": 15043,
+      "reply_hops": 533,
+      "reuse": 47,
+      "searches": 2603,
+      "stale_pair": 5,
+      "success": 335
+    }
+  },
+  {
+    "topology": "chordal",
+    "seed": 83,
+    "nodes": 96,
+    "ticks": 96,
+    "full": {
+      "backup": 61,
+      "capacity_refusal": 3445,
+      "challenge_hop_attempts": 765,
+      "discovery_hops": 15602,
+      "query_hops": 15036,
+      "reply_hops": 566,
+      "searches": 2585,
+      "success": 305
+    },
+    "reuse": {
+      "backup": 83,
+      "capacity_refusal": 3309,
+      "challenge_hop_attempts": 770,
+      "discovery_hops": 15241,
+      "query_hops": 14809,
+      "reply_hops": 432,
+      "reuse": 52,
+      "searches": 2585,
+      "stale_pair": 3,
+      "success": 290
+    }
+  },
+  {
+    "topology": "chordal",
+    "seed": 419,
+    "nodes": 96,
+    "ticks": 96,
+    "full": {
+      "backup": 61,
+      "capacity_refusal": 3493,
+      "challenge_hop_attempts": 787,
+      "discovery_hops": 15704,
+      "query_hops": 15100,
+      "reply_hops": 604,
+      "searches": 2611,
+      "success": 329
+    },
+    "reuse": {
+      "backup": 72,
+      "capacity_refusal": 3420,
+      "challenge_hop_attempts": 892,
+      "discovery_hops": 15525,
+      "query_hops": 14959,
+      "reply_hops": 566,
+      "reuse": 34,
+      "searches": 2611,
+      "stale_pair": 4,
+      "success": 345
+    }
+  },
+  {
+    "topology": "chordal",
+    "seed": 877,
+    "nodes": 96,
+    "ticks": 96,
+    "full": {
+      "backup": 68,
+      "capacity_refusal": 3178,
+      "challenge_hop_attempts": 831,
+      "discovery_hops": 16425,
+      "query_hops": 15790,
+      "reply_hops": 635,
+      "searches": 2659,
+      "success": 334
+    },
+    "reuse": {
+      "backup": 80,
+      "capacity_refusal": 3101,
+      "challenge_hop_attempts": 909,
+      "discovery_hops": 16232,
+      "query_hops": 15651,
+      "reply_hops": 581,
+      "reuse": 42,
+      "searches": 2659,
+      "stale_pair": 5,
+      "success": 343
+    }
+  }
+]
