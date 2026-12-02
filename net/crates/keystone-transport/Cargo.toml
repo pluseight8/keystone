@@ -4,6 +4,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+benchmark-observer = []
+
+[[example]]
+name = "transport_observe"
+required-features = ["benchmark-observer"]
+
 [dependencies]
 bytes.workspace = true
 keystone-policy = { path = "../keystone-policy" }

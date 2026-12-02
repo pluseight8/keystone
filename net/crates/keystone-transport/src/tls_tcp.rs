@@ -425,7 +425,17 @@ mod tests {
 
         let mut wire = Vec::new();
         let mut expected = Vec::new();
-        for seq in 0u8..24 {
+        let sizes = [64, 511, 1199, 4096, 8191, 12000, 16300];
+        let mut mixed_start = 0;
+        for seq in 0u8..48 {
+            if seq == 24 {
+                mixed_start = wire.len();
+            }
+            let size = if seq < 24 {
+                8192
+            } else {
+                sizes[usize::from(seq - 24) % sizes.len()]
+            };
             let frame = WireFrame::RelayPacket {
                 packet_id: [seq; 12],
                 src: NodeId([1; 32]),
@@ -434,7 +444,7 @@ mod tests {
                 next_hops: Vec::new(),
                 session_id: [2; 16],
                 traffic_class: TrafficClass::Bulk,
-                ciphertext: vec![seq; 8192],
+                ciphertext: vec![seq; size],
             };
             let encoded = frame.encode().unwrap();
             let mut plain = (encoded.len() as u32).to_be_bytes().to_vec();
@@ -448,9 +458,22 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(expected.len());
         // TCP segmentation is arbitrary. One read here ends inside one TLS record
         // and the next contains its tail plus one complete application record.
-        for chunk in wire.chunks(SOCKET_READ_BYTES) {
+        for chunk in wire[..mixed_start].chunks(SOCKET_READ_BYTES) {
             server.ingest_tls(chunk).unwrap();
             server.deliver_frames(&tx).await.unwrap();
+        }
+        let mut tail = &wire[mixed_start..];
+        for fragment in [1, 3, 73, 1399, 8192, SOCKET_READ_BYTES]
+            .into_iter()
+            .cycle()
+        {
+            if tail.is_empty() {
+                break;
+            }
+            let (part, rest) = tail.split_at(fragment.min(tail.len()));
+            server.ingest_tls(part).unwrap();
+            server.deliver_frames(&tx).await.unwrap();
+            tail = rest;
         }
         assert!(server.plaintext.is_empty());
         for packet in expected {

@@ -1,0 +1,292 @@
+//! Link echo workload for the isolated transport_lab.py fixture.
+use keystone_policy::SocketClass;
+use keystone_proto::identity::{NodeId, NodeIdentity};
+use keystone_proto::wire::{TrafficClass, WireFrame};
+use keystone_transport::{
+    FaultProfile, NeighborLink, QuicLink, QuicListener, TlsTcpLink, TlsTcpListener,
+};
+use std::error::Error;
+use std::io::{self, Write};
+use std::net::SocketAddr;
+use std::time::Duration;
+use tokio::time::{sleep, sleep_until, timeout_at, Instant};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+fn ready(addr: SocketAddr, identity: &NodeIdentity) -> Result<()> {
+    println!("READY {addr} {}", identity.node_id().to_hex());
+    io::stdout().flush()?;
+    Ok(())
+}
+
+async fn server(addr: SocketAddr, mode: &str, pause_us: u64) -> Result<()> {
+    let identity = NodeIdentity::generate()?;
+    if mode == "tls" {
+        let listener = TlsTcpListener::bind(&identity, addr, FaultProfile::none()).await?;
+        ready(listener.local_addr(), &identity)?;
+        echo(
+            NeighborLink::TlsTcp(listener.accept(SocketClass::Own).await?),
+            mode,
+            pause_us,
+        )
+        .await
+    } else {
+        let listener = QuicListener::bind(&identity, addr, FaultProfile::none())?;
+        ready(listener.local_addr(), &identity)?;
+        echo(
+            NeighborLink::Quic(listener.accept(SocketClass::Own).await?),
+            mode,
+            pause_us,
+        )
+        .await
+    }
+}
+
+async fn echo(link: NeighborLink, mode: &str, pause_us: u64) -> Result<()> {
+    while let Ok((frame, _)) = link.recv_frame().await {
+        if pause_us > 0 {
+            sleep(Duration::from_micros(pause_us)).await;
+        }
+        link.send_frame(&frame, mode == "datagram").await?;
+    }
+    Ok(())
+}
+
+fn payload_len(seq: usize, bulk: usize) -> usize {
+    if seq % 20 == 0 {
+        64
+    } else {
+        bulk
+    }
+}
+
+fn frame(seq: usize, size: usize, timestamp: u64, src: NodeId, dst: NodeId) -> WireFrame {
+    let mut packet_id = [0; 12];
+    packet_id[..8].copy_from_slice(&(seq as u64).to_be_bytes());
+    let mut ciphertext = vec![seq as u8; size];
+    ciphertext[..8].copy_from_slice(&timestamp.to_be_bytes());
+    WireFrame::RelayPacket {
+        packet_id,
+        src,
+        dst,
+        hop_limit: 1,
+        next_hops: Vec::new(),
+        session_id: [0; 16],
+        traffic_class: TrafficClass::Bulk,
+        ciphertext,
+    }
+}
+
+fn distribution(name: &str, mut values: Vec<u64>) {
+    values.sort_unstable();
+    if values.is_empty() {
+        println!("DISTR {name} 0 0 0 0 0");
+    } else {
+        let q = |percent: usize| values[(values.len() * percent).div_ceil(100) - 1];
+        println!(
+            "DISTR {name} {} {} {} {} {}",
+            values.len(),
+            q(50usize),
+            q(95),
+            q(99),
+            values[values.len() - 1]
+        );
+    }
+}
+
+fn counters(link: &NeighborLink, phase: &str) {
+    if let NeighborLink::Quic(link) = link {
+        let s = link.connection_stats();
+        println!(
+            "QUINN {phase} {} {} {} {} {} {} {} {} {} {} {} {}",
+            s.path.sent_packets,
+            s.path.lost_packets,
+            s.path.lost_bytes,
+            s.path.congestion_events,
+            s.frame_tx.datagram,
+            s.frame_rx.datagram,
+            s.frame_tx.stream,
+            s.frame_rx.stream,
+            s.udp_tx.bytes,
+            s.udp_rx.bytes,
+            s.path.cwnd,
+            s.path.rtt.as_micros()
+        );
+    }
+}
+
+struct Plan {
+    seconds: usize,
+    rate: usize,
+    bulk: usize,
+}
+
+async fn probe(
+    link: NeighborLink,
+    own: NodeId,
+    peer: NodeId,
+    mode: &str,
+    plan: Plan,
+) -> Result<()> {
+    let count = plan.seconds * plan.rate;
+    let start = Instant::now();
+    let stop = start + Duration::from_secs(plan.seconds as u64);
+    let (done, mut completed) = tokio::sync::oneshot::channel();
+    counters(&link, "start");
+    let send = async {
+        let mut queued = Vec::with_capacity(count);
+        let mut lateness = Vec::with_capacity(count);
+        for seq in 0..count {
+            let due = start + Duration::from_nanos((seq as u64 * 1_000_000_000) / plan.rate as u64);
+            sleep_until(due).await;
+            let now = Instant::now();
+            if now >= stop {
+                break;
+            }
+            let payload = frame(
+                seq,
+                payload_len(seq, plan.bulk),
+                (now - start).as_nanos() as u64,
+                own,
+                peer,
+            );
+            let before = Instant::now();
+            match timeout_at(stop, link.send_frame(&payload, mode == "datagram")).await {
+                Ok(result) => {
+                    result?;
+                }
+                Err(_) => break,
+            }
+            queued.push(before.elapsed().as_micros() as u64);
+            lateness.push((now - due).as_micros() as u64);
+        }
+        let sent = queued.len();
+        let _ = done.send(sent);
+        Ok::<_, Box<dyn Error>>((sent, queued, lateness))
+    };
+    let receive = async {
+        let mut remaining = None;
+        let deadline = stop + Duration::from_secs(3);
+        let mut seen = vec![false; count];
+        let mut latencies = Vec::with_capacity(count);
+        let mut controls = Vec::new();
+        let mut jitter = Vec::new();
+        let mut previous = None::<u64>;
+        let mut high_seq = 0;
+        let mut reordered = 0;
+        let mut bytes_in_window = 0;
+        let mut last_arrival = start;
+        let mut max_gap_us = 0;
+        loop {
+            if remaining == Some(latencies.len()) {
+                break;
+            }
+            tokio::select! {
+                _ = sleep_until(deadline) => break,
+                sent = &mut completed, if remaining.is_none() => { remaining = Some(sent?); }
+                result = link.recv_frame() => {
+                    let (received, _) = result?;
+                    let now = Instant::now();
+                    let WireFrame::RelayPacket { packet_id, ciphertext, src, dst, .. } = received else {
+                        return Err("unexpected echo frame".into());
+                    };
+                    let seq = usize::try_from(u64::from_be_bytes(packet_id[..8].try_into()?))?;
+                    if seq >= count || seen[seq] || src != own || dst != peer ||
+                       ciphertext.len() != payload_len(seq, plan.bulk) ||
+                       ciphertext[8..].iter().any(|b| *b != seq as u8) {
+                        return Err("invalid or duplicate echo".into());
+                    }
+                    seen[seq] = true;
+                    if seq < high_seq { reordered += 1; }
+                    high_seq = high_seq.max(seq);
+                    let stamp = u64::from_be_bytes(ciphertext[..8].try_into()?);
+                    let rtt = ((now - start).as_nanos() as u64).checked_sub(stamp).ok_or("invalid timestamp")? / 1000;
+                    latencies.push(rtt);
+                    if seq % 20 == 0 { controls.push(rtt); }
+                    if let Some(prior) = previous { jitter.push(prior.abs_diff(rtt)); }
+                    previous = Some(rtt);
+                    max_gap_us = max_gap_us.max((now - last_arrival).as_micros() as u64);
+                    last_arrival = now;
+                    if now <= stop { bytes_in_window += ciphertext.len(); }
+                }
+            }
+        }
+        Ok::<_, Box<dyn Error>>((
+            latencies,
+            controls,
+            jitter,
+            bytes_in_window,
+            reordered,
+            max_gap_us,
+        ))
+    };
+    let ((sent, enqueue, late), (rtt, controls, jitter, bytes, reordered, gap)) =
+        tokio::try_join!(send, receive)?;
+    counters(&link, "end");
+    println!(
+        "TOTAL {count} {sent} {} {bytes} {reordered} {gap}",
+        rtt.len()
+    );
+    distribution("rtt_us", rtt);
+    distribution("small_rtt_us", controls);
+    distribution("abs_rtt_change_us", jitter);
+    distribution("send_call_us", enqueue);
+    distribution("schedule_lag_us", late);
+    link.close("fixture complete");
+    Ok(())
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<()> {
+    let a: Vec<_> = std::env::args().skip(1).collect();
+    if a.len() < 4 || !matches!(a[1].as_str(), "tls" | "stream" | "datagram") {
+        return Err(
+            "expected serve MODE ADDR PAUSE_US or probe MODE ADDR PIN SECONDS RATE BULK".into(),
+        );
+    }
+    let mode = a[1].as_str();
+    let addr: SocketAddr = a[2].parse()?;
+    match (a[0].as_str(), a.len()) {
+        ("serve", 4) => server(addr, mode, a[3].parse()?).await,
+        ("probe", 7) => {
+            let peer = NodeId::from_hex(&a[3])?;
+            let identity = NodeIdentity::generate()?;
+            let plan = Plan {
+                seconds: a[4].parse()?,
+                rate: a[5].parse()?,
+                bulk: a[6].parse()?,
+            };
+            if !(1..=600).contains(&plan.seconds)
+                || !(1..=4000).contains(&plan.rate)
+                || !(64..=16384).contains(&plan.bulk)
+            {
+                return Err("workload outside fixture bounds".into());
+            }
+            let link = if mode == "tls" {
+                NeighborLink::TlsTcp(
+                    TlsTcpLink::connect(
+                        &identity,
+                        Some(peer),
+                        addr,
+                        SocketClass::Own,
+                        FaultProfile::none(),
+                    )
+                    .await?,
+                )
+            } else {
+                NeighborLink::Quic(
+                    QuicLink::connect(
+                        &identity,
+                        Some(peer),
+                        addr,
+                        SocketClass::Own,
+                        FaultProfile::none(),
+                    )
+                    .await?,
+                )
+            };
+            probe(link, identity.node_id(), peer, mode, plan).await
+        }
+        _ => Err("invalid fixture arguments".into()),
+    }
+}

@@ -206,6 +206,11 @@ impl QuicLink {
         self.conn.remote_address()
     }
 
+    #[cfg(feature = "benchmark-observer")]
+    pub fn connection_stats(&self) -> quinn::ConnectionStats {
+        self.conn.stats()
+    }
+
     pub async fn send_frame(&self, frame: &WireFrame, prefer_datagram: bool) -> Result<usize> {
         if self
             .faults
