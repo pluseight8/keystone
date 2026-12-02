@@ -1,49 +1,14 @@
 //! Transfer a short-lived signed reachability record using an operator-chosen channel.
 use std::fs::File;
 use std::io::{Read, Write};
-use std::net::SocketAddr;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result};
+use keystone_node::invitation::{endpoints, verify_invitation, MAX_INVITATION_BYTES};
 use keystone_node::StaticContact;
-use keystone_proto::identity::NodeId;
-use keystone_proto::wire::{NodeAnnouncement, TransportKind};
-
-const MAX_JSON: u64 = 32 * 1024;
-
-fn endpoints(announcement: &NodeAnnouncement) -> Result<StaticContact> {
-    let mut quic_addr = None;
-    let mut tls_tcp_addr = None;
-    for ep in &announcement.body.transports {
-        let addr: SocketAddr = ep
-            .addr
-            .parse()
-            .context("invite needs a numeric socket address")?;
-        ensure!(
-            addr.port() != 0 && !addr.ip().is_unspecified() && !addr.ip().is_multicast(),
-            "invite requires a concrete unicast address and nonzero port"
-        );
-        let slot = match ep.kind {
-            TransportKind::QuicDatagram => &mut quic_addr,
-            TransportKind::TlsTcp => &mut tls_tcp_addr,
-        };
-        ensure!(
-            slot.replace(addr).is_none(),
-            "multiple invite endpoints of the same kind"
-        );
-    }
-    ensure!(
-        quic_addr.is_some() || tls_tcp_addr.is_some(),
-        "invite has no supported endpoint"
-    );
-    Ok(StaticContact {
-        node_id: Some(announcement.body.node_id),
-        quic_addr,
-        tls_tcp_addr,
-        label: String::new(),
-    })
-}
+use keystone_proto::identity::{NodeId, NodeIdentity};
+use keystone_proto::wire::NodeAnnouncement;
 
 pub fn load(value: &str) -> Result<StaticContact> {
     let (pin, path) = value
@@ -52,13 +17,13 @@ pub fn load(value: &str) -> Result<StaticContact> {
     let pin = NodeId::from_hex(pin)?;
     let mut bytes = Vec::new();
     File::open(path)?
-        .take(MAX_JSON + 1)
+        .take(MAX_INVITATION_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 <= MAX_JSON, "invite too large");
-    let announcement: NodeAnnouncement = serde_json::from_slice(&bytes)?;
-    ensure!(announcement.body.node_id == pin, "invite pin mismatch");
-    announcement.verify(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())?;
-    endpoints(&announcement)
+    verify_invitation(
+        &bytes,
+        pin,
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
+    )
 }
 
 pub fn save(path: &Path, announcement: &NodeAnnouncement) -> Result<()> {
@@ -74,4 +39,28 @@ pub fn save(path: &Path, announcement: &NodeAnnouncement) -> Result<()> {
     tmp.persist_noclobber(path)
         .context("writing a new invite file")?;
     Ok(())
+}
+
+pub fn issue(identity: &NodeIdentity, endpoint: std::net::SocketAddr, path: &Path) -> Result<()> {
+    use keystone_proto::wire::{NodeAnnouncementBody, RoleFlags, TransportEndpoint, TransportKind};
+    use keystone_proto::{Capabilities, ProtocolVersion};
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let body = NodeAnnouncementBody {
+        version: ProtocolVersion::CURRENT,
+        node_id: identity.node_id(),
+        public_key: identity.public_key(),
+        seq_no: 0,
+        issued_at_secs: now,
+        expires_at_secs: now + 300,
+        capabilities: Capabilities::new(Capabilities::PARTICIPANT | Capabilities::TLS_TCP),
+        roles: RoleFlags::PARTICIPANT_ONLY,
+        transports: vec![TransportEndpoint {
+            kind: TransportKind::TlsTcp,
+            addr: endpoint.to_string(),
+            mtu: 1280,
+        }],
+        exit_policy: None,
+        advertised_capacity_hint_kbps: None,
+    };
+    save(path, &NodeAnnouncement::sign(identity, body)?)
 }

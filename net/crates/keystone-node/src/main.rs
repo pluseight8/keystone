@@ -36,6 +36,15 @@ enum Cmd {
         #[arg(long)]
         state_dir: Option<PathBuf>,
     },
+    /// Sign a five-minute invitation for an operator-supplied (possibly NAT-mapped) TLS address.
+    Invite {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        tls_endpoint: SocketAddr,
+        #[arg(long)]
+        output: PathBuf,
+    },
     /// Serve one assigned personal IP link on a preconfigured, nonblocking Linux TUN descriptor (stdin).
     #[cfg(target_os = "linux")]
     Peer {
@@ -134,6 +143,15 @@ async fn main() -> Result<()> {
                     "note": "Private seed was generated locally via OS CSPRNG and intentionally omitted from stdout."
                 }))?
             );
+        }
+        Cmd::Invite {
+            state_dir,
+            tls_endpoint,
+            output,
+        } => {
+            let identity = local_identity(Some(&state_dir))?;
+            cli_invite::issue(&identity, tls_endpoint, &output)?;
+            println!("{}", identity.node_id().to_hex());
         }
         Cmd::TestVectors => {
             let v = generate_test_vectors()?;

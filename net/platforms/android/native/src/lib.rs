@@ -62,6 +62,41 @@ pub extern "system" fn Java_org_keystone_net_Bridge_identity(
         .map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
 
+#[no_mangle]
+pub extern "system" fn Java_org_keystone_net_Bridge_invitation(
+    mut env: JNIEnv,
+    _: JObject,
+    bytes: JByteArray,
+    expected: JString,
+) -> jstring {
+    let parse = |env: &mut JNIEnv| -> Result<String> {
+        ensure!(
+            env.get_array_length(&bytes)? as usize
+                <= keystone_node::invitation::MAX_INVITATION_BYTES
+        );
+        let pin: String = env.get_string(&expected)?.into();
+        let contact = keystone_node::invitation::verify_invitation(
+            &env.convert_byte_array(&bytes)?,
+            NodeId::from_hex(&pin)?,
+            SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
+        )?;
+        Ok(contact
+            .tls_tcp_addr
+            .ok_or_else(|| anyhow::anyhow!("TLS endpoint required"))?
+            .to_string())
+    };
+    parse(&mut env)
+        .ok()
+        .and_then(|endpoint| env.new_string(endpoint).ok())
+        .map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
+#[derive(serde::Deserialize)]
+struct Contact {
+    pin: String,
+    endpoint: SocketAddr,
+}
+
 #[derive(serde::Deserialize)]
 struct Profile {
     target: String,
@@ -69,6 +104,10 @@ struct Profile {
     endpoint: SocketAddr,
     internet: bool,
     assigned: Vec<IpAddr>,
+    #[serde(default)]
+    backups: Vec<Contact>,
+    #[serde(default)]
+    mode: String,
 }
 
 struct ProtectedTransport {
@@ -77,13 +116,17 @@ struct ProtectedTransport {
 }
 
 impl ProtectedTransport {
-    fn protect(&self, socket: &TcpSocket, generation: i64) -> Result<()> {
+    fn protect(&self, socket: &TcpSocket, generation: i64, contact_index: usize) -> Result<()> {
         let mut env = self.vm.attach_current_thread()?;
         let result = env.call_method(
             self.service.as_obj(),
             "protectTransport",
-            "(IJ)Z",
-            &[JValue::Int(socket.as_raw_fd()), JValue::Long(generation)],
+            "(IJI)Z",
+            &[
+                JValue::Int(socket.as_raw_fd()),
+                JValue::Long(generation),
+                JValue::Int(contact_index as jint),
+            ],
         );
         // A platform exception fails this particular dial; do not leave it pending on
         // a JVM thread attached to the long-lived Rust runtime.
@@ -137,9 +180,24 @@ fn start(
         endpoint.port() != 0 && !endpoint.ip().is_unspecified() && !endpoint.ip().is_multicast()
     );
     let internet = profile.internet;
+    ensure!(profile.backups.len() <= 3, "too many backup contacts");
+    let mut contacts = vec![(first_hop, endpoint)];
+    for backup in &profile.backups {
+        let pin = NodeId::from_hex(&backup.pin)?;
+        let addr = backup.endpoint;
+        ensure!(
+            internet || pin == target,
+            "personal routes require the selected peer"
+        );
+        ensure!(addr.port() != 0 && !addr.ip().is_unspecified() && !addr.ip().is_multicast());
+        ensure!(!contacts.contains(&(pin, addr)), "duplicate contact");
+        contacts.push((pin, addr));
+    }
     let (link, inbound) = if internet {
         ensure!(
-            profile.assigned.iter().all(|addr| *addr != endpoint.ip()),
+            contacts
+                .iter()
+                .all(|(_, endpoint)| !profile.assigned.contains(&endpoint.ip())),
             "underlay overlaps tunnel"
         );
         IpLink::internet_client(target, profile.assigned)?
@@ -159,9 +217,9 @@ fn start(
             },
         ];
         ensure!(
-            pairs
+            pairs.iter().all(|p| contacts
                 .iter()
-                .all(|p| endpoint.ip() != p.remote && endpoint.ip() != p.local),
+                .all(|(_, ep)| ep.ip() != p.remote && ep.ip() != p.local)),
             "underlay overlaps tunnel"
         );
         IpLink::new(target, pairs)?
@@ -171,6 +229,13 @@ fn start(
         .enable_all()
         .build()?;
     let mut cfg = NodeConfig::test_participant("Android");
+    match profile.mode.as_str() {
+        "" | "Normal" => {}
+        "Economy" => cfg.policy.preferred_profile = keystone_policy::ResourceProfile::Economy,
+        "Low Latency" => cfg.policy.low_latency_mode = true,
+        _ => anyhow::bail!("unknown profile mode"),
+    }
+    cfg.router.low_latency_mode = cfg.policy.low_latency_mode;
     cfg.initial_underlay = UnderlayState::unknown();
     cfg.ip_link = Some(link);
     if internet {
@@ -204,6 +269,7 @@ fn start(
     let connect = runtime.spawn(async move {
         let mut backoff = 2;
         let mut next_dial = tokio::time::Instant::now();
+        let mut contact_index = 0;
         loop {
             let opened = *changes.borrow_and_update();
             if !opened.ready {
@@ -227,6 +293,7 @@ fn start(
             next_dial = tokio::time::Instant::now() + Duration::from_secs(2);
             // Every stage is cancellable on a binding change, even if a stale
             // socket is still connecting or waiting for the old peer to reply.
+            let (first_hop, endpoint) = contacts[contact_index];
             let mut failed_stage = "socket-create-failed";
             transport.event(opened.generation, "dial");
             let dial = async {
@@ -236,7 +303,7 @@ fn start(
                     TcpSocket::new_v6()?
                 };
                 failed_stage = "protect-or-bind-failed";
-                transport.protect(&sock, opened.generation)?;
+                transport.protect(&sock, opened.generation, contact_index)?;
                 failed_stage = "tcp-connect-failed";
                 let stream = sock.connect(endpoint).await?;
                 failed_stage = "neighbor-verification-failed";
@@ -317,6 +384,9 @@ fn start(
             }
             *path_status.lock().unwrap() = recovering;
             worker.disconnect_neighbor(first_hop).await;
+            contact_index = (contact_index + 1) % contacts.len();
+            // Try the remaining authenticated contacts before lengthening the retry delay.
+            let retry_delay = if contact_index == 0 { backoff } else { 2 };
             if *changes.borrow() != opened {
                 backoff = 2;
                 continue;
@@ -327,9 +397,13 @@ fn start(
                     if !open { return; }
                     true
                 }
-                _ = tokio::time::sleep(Duration::from_secs(backoff)) => false,
+                _ = tokio::time::sleep(Duration::from_secs(retry_delay)) => false,
             };
-            backoff = if woke { 2 } else { (backoff * 2).min(120) };
+            if woke {
+                backoff = 2;
+            } else if contact_index == 0 {
+                backoff = (backoff * 2).min(120);
+            }
         }
     });
 

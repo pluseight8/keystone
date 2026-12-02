@@ -31,6 +31,7 @@ import java.util.concurrent.Executors
 object Bridge {
     init { System.loadLibrary("keystone_android") }
     external fun identity(seed: ByteArray): String?
+    external fun invitation(bytes: ByteArray, expected: String): String?
     external fun start(fd: Int, seed: ByteArray, profile: String, ledger: String, service: KeystoneVpnService): Int
     external fun stop()
     external fun underlay(json: String, generation: Long)
@@ -40,12 +41,13 @@ object Bridge {
 
 data class VpnProfile(
     val internet: Boolean, val target: String, val firstHop: String, val endpoint: String,
-    val assigned: List<InetAddress>, val resolvers: List<InetAddress>
+    val assigned: List<InetAddress>, val resolvers: List<InetAddress>,
+    val backups: List<Pair<String, String>> = emptyList(), val mode: String = "Normal"
 ) {
     companion object {
         private fun id(pin: String): String {
             require(pin.matches(Regex("[a-fA-F0-9]{64}"))) { "Enter a full 64-digit NodeId" }
-            return pin
+            return pin.lowercase(java.util.Locale.ROOT)
         }
         private fun address(value: String): InetAddress {
             require(value.isNotEmpty() && '%' !in value) { "Enter a numeric, unscoped address" }
@@ -82,12 +84,30 @@ data class VpnProfile(
             }
             return VpnProfile(true, pin, if (firstHop.isBlank()) pin else id(firstHop), contact, listOf(v4, v6), resolvers)
         }
+        fun contacts(prefs: SharedPreferences, target: String): List<Pair<String, String>> {
+            val data = JSONArray(prefs.getString("contacts-" + id(target), "[]"))
+            require(data.length() <= 3) { "Too many backup contacts" }
+            return List(data.length()) { i ->
+                val row = data.getJSONObject(i)
+                id(row.getString("pin")) to endpoint(row.getString("endpoint"))
+            }.distinct()
+        }
+        fun saveContacts(prefs: SharedPreferences, target: String, rows: List<Pair<String, String>>): Boolean {
+            require(rows.size <= 3)
+            val array = JSONArray()
+            rows.forEach { (pin, addr) -> array.put(JSONObject().put("pin", id(pin)).put("endpoint", endpoint(addr))) }
+            return prefs.edit().putString("contacts-" + id(target), array.toString()).commit()
+        }
         fun saved(prefs: SharedPreferences): VpnProfile = parse(
             prefs.getBoolean("internet", false), prefs.getString("id", "") ?: "",
             prefs.getString("first_hop", "") ?: "", prefs.getString("endpoint", "") ?: "",
             prefs.getString("local4", "") ?: "", prefs.getString("local6", "") ?: "",
             prefs.getString("dns", "") ?: ""
-        )
+        ).let { profile ->
+            profile.copy(backups = contacts(prefs, profile.target).filter { (pin, addr) ->
+                (profile.internet || pin == profile.target) && (pin != profile.firstHop || addr != profile.endpoint)
+            }, mode = prefs.getString("resource_mode", "Normal") ?: "Normal")
+        }
     }
 
     fun wire(): String = JSONObject().apply {
@@ -95,6 +115,10 @@ data class VpnProfile(
         put("first_hop", firstHop)
         put("endpoint", endpoint)
         put("internet", internet)
+        put("mode", mode)
+        put("backups", JSONArray().apply {
+            backups.forEach { (pin, addr) -> put(JSONObject().put("pin", pin).put("endpoint", addr)) }
+        })
         put("assigned", JSONArray(assigned.map { it.hostAddress }))
     }.toString()
 }
@@ -113,7 +137,7 @@ class KeystoneVpnService : VpnService() {
     private val available = LinkedHashMap<Network, ObservedLink>()
     @Volatile private var binding: Binding? = null
     private var bindingGeneration = 0L
-    private var endpoint: InetAddress? = null
+    @Volatile private var endpoints = emptyList<InetAddress>()
     private var running = false
     private var stopping = false
     private var registered = false
@@ -136,9 +160,11 @@ class KeystoneVpnService : VpnService() {
 
     // Only the pinned TLS transport socket is exempt. Duplicating the descriptor
     // updates the shared socket without making Java responsible for Rust's descriptor.
-    fun protectTransport(fd: Int, expectedGeneration: Long): Boolean {
+    fun protectTransport(fd: Int, expectedGeneration: Long, contactIndex: Int): Boolean {
         val selected = binding ?: return false
-        if (selected.generation != expectedGeneration || !protect(fd)) return false
+        val destination = endpoints.getOrNull(contactIndex) ?: return false
+        if (selected.generation != expectedGeneration ||
+            selected.path.routes.none { it.matches(destination) } || !protect(fd)) return false
         return try {
             ParcelFileDescriptor.fromFd(fd).use { selected.path.network.bindSocket(it.fileDescriptor) }
             binding?.generation == expectedGeneration
@@ -160,7 +186,7 @@ class KeystoneVpnService : VpnService() {
     }
 
     private fun updateUnderlay() {
-        val contact = endpoint ?: return
+        if (endpoints.isEmpty()) return
         if (!running || stopping) return
         val choice = available.mapNotNull { (network, observed) ->
             val caps = observed.capabilities ?: return@mapNotNull null
@@ -169,9 +195,9 @@ class KeystoneVpnService : VpnService() {
                 !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED) ||
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
             ) return@mapNotNull null
-            val routes = props.routes.filter { it.matches(contact) }.toSet()
+            val routes = props.routes.filter { route -> endpoints.any { route.matches(it) } }.toSet()
             val addresses = props.linkAddresses.filter {
-                (it.address is Inet6Address) == (contact is Inet6Address) && !it.address.isLinkLocalAddress
+                !it.address.isLinkLocalAddress && endpoints.any { ep -> (it.address is Inet6Address) == (ep is Inet6Address) }
             }.toSet()
             if (routes.isEmpty() || addresses.isEmpty()) return@mapNotNull null
             SocketPath(network, addresses, routes) to caps
@@ -286,12 +312,12 @@ class KeystoneVpnService : VpnService() {
             return START_NOT_STICKY
         }
         internet = profile.internet
-        endpoint = InetAddresses.parseNumericAddress(
-            profile.endpoint.substringBeforeLast(':').removeSurrounding("[", "]")
-        )
+        endpoints = (listOf(profile.endpoint) + profile.backups.map { it.second }).map { addr ->
+            InetAddresses.parseNumericAddress(addr.substringBeforeLast(':').removeSurrounding("[", "]"))
+        }
         val tun = try {
             val builder = Builder().setSession(if (internet) "Keystone internet exit" else "Keystone peer")
-                .setMtu(1280).setBlocking(false).setMetered(false)
+                .setMtu(1280).setBlocking(false).setMetered(profile.mode == "Economy")
                 .setUnderlyingNetworks(emptyArray())
             if (internet) {
                 builder.addAddress(profile.assigned[0], 32).addAddress(profile.assigned[1], 128)
@@ -372,7 +398,7 @@ class KeystoneVpnService : VpnService() {
     }
 
     override fun onRevoke() { handler.post {
-        getSharedPreferences("peer", Context.MODE_PRIVATE).edit().putBoolean("resume", false).commit()
+        getSharedPreferences("peer", Context.MODE_PRIVATE).edit().putBoolean("resume", false).remove("approved_profile").commit()
         finishTunnel()
     } }
 

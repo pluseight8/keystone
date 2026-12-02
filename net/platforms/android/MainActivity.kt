@@ -16,6 +16,8 @@ import android.util.AtomicFile
 import android.view.View
 import android.view.WindowInsets
 import android.widget.ScrollView
+import android.widget.ArrayAdapter
+import android.widget.Spinner
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -87,8 +89,102 @@ class MainActivity : Activity() {
             handler.postDelayed(this, 1500)
         }
     }
+    private lateinit var primaryEndpoint: EditText
+    private lateinit var primaryRelay: EditText
+    private lateinit var selectedTarget: EditText
+    private lateinit var internetMode: CheckBox
+    private var importTarget = ""
+    private var importPin = ""
+    private fun words(en: String, ru: String): String =
+        if (resources.configuration.locales[0].language == "ru") ru else en
+
+    private fun message(text: String) {
+        AlertDialog.Builder(this).setMessage(text).setPositiveButton(android.R.string.ok, null).show()
+    }
+
+    private fun manageContacts(target: String) {
+        val prefs = getSharedPreferences("peer", MODE_PRIVATE)
+        val rows = runCatching { VpnProfile.contacts(prefs, target) }.getOrElse {
+            message(words("Enter the full destination identity first.", "Сначала укажите полный идентификатор назначения."))
+            return
+        }
+        val choices = rows.map { (id, addr) -> "${id.take(12)}…   $addr" } +
+            if (rows.size < 3) listOf(words("Import signed invitation…", "Импорт подписанного приглашения…")) else emptyList()
+        AlertDialog.Builder(this).setTitle(words("Backup contacts for this destination", "Резервные контакты для этого узла"))
+            .setItems(choices.toTypedArray()) { _, index ->
+                if (index < rows.size) {
+                    val (id, addr) = rows[index]
+                    AlertDialog.Builder(this).setMessage("$id\n$addr")
+                        .setPositiveButton(words("Remove", "Удалить")) { _, _ ->
+                            if (!VpnProfile.saveContacts(prefs, target, rows.filterIndexed { i, _ -> i != index }))
+                                message(words("Could not save contacts", "Не удалось сохранить контакты"))
+                        }.setNegativeButton(android.R.string.cancel, null).show()
+                } else {
+                    val pin = EditText(this).apply { hint = words("Full NodeId from the operator", "Полный NodeId от владельца"); setSingleLine() }
+                    AlertDialog.Builder(this).setTitle(words("Verify the contact identity", "Проверка идентификатора контакта"))
+                        .setView(pin).setPositiveButton(words("Choose file", "Выбрать файл")) { _, _ ->
+                            val expected = pin.text.toString().trim().lowercase(java.util.Locale.ROOT)
+                            if (!expected.matches(Regex("[0-9a-f]{64}"))) {
+                                message(words("A full 64-digit NodeId is required.", "Нужны все 64 цифры NodeId."))
+                            } else {
+                                importTarget = target
+                                importPin = expected
+                                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                    addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"
+                                }, 32)
+                            }
+                        }.setNegativeButton(android.R.string.cancel, null).show()
+                }
+            }.setNegativeButton(android.R.string.cancel, null).show()
+    }
+
+    private fun importContact(uri: android.net.Uri, target: String, pin: String) {
+        Thread {
+            val endpoint = runCatching {
+                val bytes = ByteArray(32769)
+                val count = contentResolver.openInputStream(uri)!!.use { stream ->
+                    var n = 0
+                    while (n < bytes.size) {
+                        val read = stream.read(bytes, n, bytes.size - n)
+                        if (read < 0) break
+                        require(read > 0)
+                        n += read
+                    }
+                    n
+                }
+                require(count in 1..32768)
+                Bridge.invitation(bytes.copyOf(count), pin)
+            }.getOrNull()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (endpoint == null) {
+                    message(words("Check the invitation signature, expiry, NodeId and TLS address.",
+                        "Проверьте подпись, срок действия, NodeId и TLS-адрес приглашения."))
+                } else {
+                    AlertDialog.Builder(this).setTitle(words("Allow this neighbor?", "Разрешить этого соседа?"))
+                        .setMessage("$pin\n$endpoint\n\n" + words("Destination", "Назначение") + "\n$target")
+                        .setNeutralButton(words("Use as primary", "Сделать основным")) { _, _ ->
+                            if (selectedTarget.text.toString().trim() == target && (pin == target.lowercase() || internetMode.isChecked)) {
+                                primaryEndpoint.setText(endpoint)
+                                primaryRelay.setText(if (pin == target.lowercase()) "" else pin)
+                            } else message(words("Check the selected destination and exit mode.", "Проверьте выбранное назначение и режим выхода."))
+                        }
+                        .setPositiveButton(words("Allow contact", "Разрешить")) { _, _ ->
+                            val prefs = getSharedPreferences("peer", MODE_PRIVATE)
+                            val rows = VpnProfile.contacts(prefs, target)
+                            if (rows.size >= 3 || !VpnProfile.saveContacts(prefs, target, (rows + (pin to endpoint)).distinct()))
+                                message(words("Could not add this contact.", "Не удалось добавить контакт."))
+                        }.setNegativeButton(android.R.string.cancel, null).show()
+                }
+            }
+        }.start()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        importTarget = savedInstanceState?.getString("import_target").orEmpty()
+        importPin = savedInstanceState?.getString("import_pin").orEmpty()
         val prefs = getSharedPreferences("peer", MODE_PRIVATE)
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val pad = (16 * resources.displayMetrics.density + 0.5f).toInt()
@@ -123,24 +219,91 @@ class MainActivity : Activity() {
         }
         label("Keystone").textSize = 24f
         val scope = label("")
-        label("This device's NodeId")
+        label(words("This device's NodeId", "NodeId этого устройства"))
         val own = runCatching { val seed = DeviceKey.load(this); try { Bridge.identity(seed) } finally { seed.fill(0) } }.getOrNull()
         hasKey = own != null
         label(own ?: "Device key unavailable").setTextIsSelectable(true)
         val mode = CheckBox(this).apply {
-            text = "Internet through a chosen exit"
+            text = words("Internet through a chosen exit", "Интернет через выбранный выход")
             isChecked = prefs.getBoolean("internet", false)
         }
         column.addView(mode)
         editable.add(mode)
-        val peer = input("Peer or exit NodeId", "64 hexadecimal digits", "id")
-        val endpoint = input("Contact TLS endpoint", "Numeric IP and port", "endpoint")
+        val peer = input(words("Peer or exit NodeId", "NodeId участника или выхода"), "64 hexadecimal digits", "id")
+        val endpoint = input(words("Contact TLS endpoint", "TLS-адрес контакта"), "Numeric IP and port", "endpoint")
         val settings = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         column.addView(settings)
-        val firstHop = input("Relay NodeId (optional)", "Leave empty for direct exit", "first_hop", settings)
-        val local4 = input("Assigned tunnel IPv4", "IPv4 from exit operator", "local4", settings)
-        val local6 = input("Assigned tunnel IPv6", "IPv6 from exit operator", "local6", settings)
-        val dns = input("Tunnel DNS addresses", "One or two numeric IPs, comma-separated", "dns", settings)
+        val firstHop = input(words("Relay NodeId (optional)", "NodeId ретранслятора (необязательно)"), "Leave empty for direct exit", "first_hop", settings)
+        selectedTarget = peer
+        primaryEndpoint = endpoint
+        primaryRelay = firstHop
+        internetMode = mode
+        val local4 = input(words("Assigned tunnel IPv4", "Назначенный IPv4"), "IPv4 from exit operator", "local4", settings)
+        val local6 = input(words("Assigned tunnel IPv6", "Назначенный IPv6"), "IPv6 from exit operator", "local6", settings)
+        val dns = input(words("Tunnel DNS addresses", "DNS-адреса туннеля"), "One or two numeric IPs, comma-separated", "dns", settings)
+        val modes = listOf("Normal", "Economy", "Low Latency")
+        val modeLabel = label(words("Resource mode", "Режим расхода ресурсов"))
+        val resourceMode = Spinner(this).apply {
+            id = View.generateViewId()
+            modeLabel.labelFor = id
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, modes)
+            setSelection(modes.indexOf(prefs.getString("resource_mode", "Normal")).coerceAtLeast(0))
+        }
+        column.addView(resourceMode)
+        editable.add(resourceMode)
+        val manage = Button(this).apply {
+            text = words("Manage backup contacts", "Резервные контакты")
+            setOnClickListener { manageContacts(peer.text.toString().trim()) }
+        }
+        column.addView(manage)
+        editable.add(manage)
+        val named = getSharedPreferences("named-profiles", MODE_PRIVATE)
+        val fields = listOf(peer, endpoint, firstHop, local4, local6, dns)
+        val profiles = Button(this).apply {
+            text = words("Saved profiles", "Сохранённые профили")
+            setOnClickListener {
+                val names = named.all.keys.sorted()
+                val actions = names + if (names.size < 8) listOf(words("Save current settings…", "Сохранить текущие настройки…")) else emptyList()
+                AlertDialog.Builder(this@MainActivity).setTitle(text)
+                    .setItems(actions.toTypedArray()) { _, index ->
+                        if (index == names.size) {
+                            val values = fields.map { it.text.toString().trim() }
+                            if (runCatching { VpnProfile.parse(mode.isChecked, values[0], values[2], values[1], values[3], values[4], values[5]) }.isFailure) {
+                                message(words("Complete the connection fields first.", "Заполните данные подключения."))
+                            } else {
+                                val name = EditText(this@MainActivity).apply { setSingleLine(); hint = words("Profile name", "Имя профиля") }
+                                AlertDialog.Builder(this@MainActivity).setView(name).setPositiveButton(words("Save", "Сохранить")) { _, _ ->
+                                    val key = name.text.toString().trim()
+                                    val record = org.json.JSONObject().put("fields", org.json.JSONArray(values))
+                                        .put("internet", mode.isChecked).put("mode", modes[resourceMode.selectedItemPosition])
+                                    if (key.isEmpty() || key.length > 40 || named.contains(key) ||
+                                        !named.edit().putString(key, record.toString()).commit())
+                                        message(words("Choose a new name (1–40 characters).", "Выберите новое имя (1–40 символов)."))
+                                }.setNegativeButton(android.R.string.cancel, null).show()
+                            }
+                        } else {
+                            val key = names[index]
+                            AlertDialog.Builder(this@MainActivity).setTitle(key)
+                                .setPositiveButton(words("Load profile", "Выбрать профиль")) { _, _ ->
+                                    val result = runCatching {
+                                        val r = org.json.JSONObject(named.getString(key, "")!!)
+                                        val values = r.getJSONArray("fields")
+                                        require(values.length() == fields.size)
+                                        val strings = List(fields.size) { values.getString(it) }
+                                        VpnProfile.parse(r.getBoolean("internet"), strings[0], strings[2], strings[1], strings[3], strings[4], strings[5])
+                                        fields.zip(strings).forEach { (field, value) -> field.setText(value) }
+                                        mode.isChecked = r.getBoolean("internet")
+                                        resourceMode.setSelection(modes.indexOf(r.getString("mode")).coerceAtLeast(0))
+                                    }
+                                    if (result.isFailure) message(words("Profile unavailable.", "Профиль недоступен."))
+                                }.setNeutralButton(words("Remove", "Удалить")) { _, _ -> named.edit().remove(key).commit() }
+                                .setNegativeButton(android.R.string.cancel, null).show()
+                        }
+                    }.setNegativeButton(android.R.string.cancel, null).show()
+            }
+        }
+        column.addView(profiles)
+        editable.add(profiles)
         fun updateMode() {
             settings.visibility = if (mode.isChecked) View.VISIBLE else View.GONE
             scope.text = if (mode.isChecked) {
@@ -157,7 +320,7 @@ class MainActivity : Activity() {
             if (intent != null) startActivityForResult(intent, 31) else startTunnel()
         }
         connect = Button(this).apply {
-            text = "Connect"
+            text = words("Connect", "Подключиться")
             isEnabled = own != null
             setOnClickListener {
                 val pin = peer.text.toString().trim()
@@ -174,35 +337,34 @@ class MainActivity : Activity() {
                         .setPositiveButton("OK", null).show()
                     return@setOnClickListener
                 }
+                val approval = selected.wire() + org.json.JSONArray(selected.resolvers.map { it.hostAddress }).toString()
                 fun save() {
                     if (prefs.edit().putString("id", pin).putString("endpoint", contact)
                             .putString("first_hop", relay).putString("local4", ipv4).putString("local6", ipv6)
                             .putString("dns", resolvers).putBoolean("internet", selected.internet)
-                            .putBoolean("resume", false).commit()) consent()
+                            .putString("resource_mode", modes[resourceMode.selectedItemPosition])
+                            .putString("approved_profile", approval).putBoolean("resume", false).commit()) consent()
+                    else message(words("Could not save this profile", "Не удалось сохранить профиль"))
                 }
-                if (selected.internet) {
-                    AlertDialog.Builder(this@MainActivity).setTitle("Use the selected exit?")
-                        .setMessage("The exit handles your device's internet traffic and DNS. It can read traffic that apps leave unencrypted. App TLS certificate verification still applies.")
-                        .setPositiveButton("Use internet exit") { _, _ -> save() }.setNegativeButton("Cancel", null).show()
+                if (selected.internet && prefs.getString("approved_profile", "") != approval) {
+                    AlertDialog.Builder(this@MainActivity).setTitle(words("Use the selected exit?", "Использовать выбранный выход?"))
+                        .setMessage("$pin\n\n" + words("The exit handles your device's internet traffic and DNS. It can read traffic that apps leave unencrypted. App TLS certificate verification still applies.", "Выход обрабатывает интернет-трафик и DNS устройства. Открытый трафик виден оператору выхода. Приложения по-прежнему проверяют сертификаты TLS."))
+                        .setPositiveButton(words("Use internet exit", "Разрешить интернет-выход")) { _, _ -> save() }.setNegativeButton("Cancel", null).show()
                 } else save()
             }
         }
         column.addView(connect)
-        disconnect = Button(this).apply { text = "Disconnect"; setOnClickListener {
+        disconnect = Button(this).apply { text = words("Disconnect", "Отключиться"); setOnClickListener {
             startService(Intent(this@MainActivity, KeystoneVpnService::class.java).setAction(KeystoneVpnService.DISCONNECT))
         } }
         column.addView(disconnect)
         systemPolicy = label("")
-        column.addView(Button(this).apply { text = "Android VPN settings"; setOnClickListener {
+        column.addView(Button(this).apply { text = words("Android VPN settings", "Настройки VPN Android"); setOnClickListener {
             startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
         } })
         details = label("")
         setContentView(scroll)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.insetsController?.setSystemBarsAppearance(
-                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
-                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)
-        }
+
         scroll.requestApplyInsets()
     }
     private fun startTunnel() {
@@ -212,6 +374,13 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 31 && resultCode == RESULT_OK) startTunnel()
+        if (requestCode == 32 && resultCode == RESULT_OK && importTarget.isNotBlank() && importPin.isNotBlank())
+            data?.data?.let { importContact(it, importTarget, importPin) }
+    }
+    override fun onSaveInstanceState(out: Bundle) {
+        out.putString("import_target", importTarget)
+        out.putString("import_pin", importPin)
+        super.onSaveInstanceState(out)
     }
     override fun onResume() { super.onResume(); refresh.run() }
     override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }

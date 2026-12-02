@@ -31,9 +31,16 @@ java -cp "$KOTLIN_LIB/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
 "$tools/aapt2" link -I "$android" --manifest "$src/AndroidManifest.xml" -o "$work/unsigned.apk"
 (cd "$work" && zip -q -0 -r unsigned.apk classes.dex lib)
 "$tools/zipalign" -P 16 -f 4 "$work/unsigned.apk" "$work/aligned.apk"
-keytool -genkeypair -keystore "$work/test-signing.p12" -storepass android -keypass android \
-    -alias lab -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Keystone Local Test" >/dev/null
-"$tools/apksigner" sign --ks "$work/test-signing.p12" --ks-pass pass:android --out "$work/signed.apk" "$work/aligned.apk"
+if [[ -n ${KEYSTONE_ANDROID_KEYSTORE:-} ]]; then
+    : "${KEYSTONE_ANDROID_KEY_ALIAS:?Choose the owner-controlled signing alias}"
+    : "${KEYSTONE_ANDROID_STORE_PASS_FILE:?Private file containing the keystore password}"
+    "$tools/apksigner" sign --ks "$KEYSTONE_ANDROID_KEYSTORE" --ks-key-alias "$KEYSTONE_ANDROID_KEY_ALIAS" \
+        --ks-pass "file:$KEYSTONE_ANDROID_STORE_PASS_FILE" --out "$work/signed.apk" "$work/aligned.apk"
+else
+    keytool -genkeypair -keystore "$work/test-signing.p12" -storepass android -keypass android \
+        -alias lab -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Keystone Local Test" >/dev/null
+    "$tools/apksigner" sign --ks "$work/test-signing.p12" --ks-pass pass:android --out "$work/signed.apk" "$work/aligned.apk"
+fi
 "$tools/apksigner" verify --verbose "$work/signed.apk"
 cp -- "$work/signed.apk" "$out"
 sha256sum "$out"

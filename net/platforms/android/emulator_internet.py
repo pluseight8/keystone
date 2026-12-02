@@ -447,7 +447,6 @@ class Emulator:
             self.tunnel(True, seconds=4)
         except TimeoutError:
             self.click("Connect", scroll=True)
-            self.click("Use internet exit")
             self.tunnel(True)
         self.ready()
         self.probe("suite", "PASS suite", timeout=60)
@@ -470,7 +469,6 @@ class Emulator:
     def verify_revoke(self, direct_port):
         self.start_app()
         self.click("Connect", scroll=True)
-        self.click("Use internet exit")
         self.tunnel(True)
         self.probe("socket", "FAIL", direct_port)
         self.settings()
@@ -531,6 +529,8 @@ def main():
         action="store_true",
         help="exercise repeat radio changes, a kept TCP socket, both radios down and screen lock",
     )
+    parser.add_argument("--check-backup", action="store_true",
+                        help="import a signed alternative using DocumentsUI and recover from an unreachable primary")
     args = parser.parse_args()
     if args.focus_lockdown and not args.check_lockdown:
         parser.error("--focus-lockdown requires --check-lockdown")
@@ -576,12 +576,37 @@ def main():
         guest.click("Internet through a chosen exit")
         for label, value in (
             ("64 hexadecimal digits", fixture.pin),
-            ("Numeric IP and port", f"10.0.2.2:{fixture.protected_port}"),
+            ("Numeric IP and port", f"10.0.2.2:{1 if args.check_backup else fixture.protected_port}"),
             ("IPv4 from exit operator", LOCAL4),
             ("IPv6 from exit operator", LOCAL6),
             ("One or two numeric IPs, comma-separated", SERVICE4 + "," + SERVICE6),
         ):
             guest.enter(label, value)
+        if args.check_backup:
+            guest.click("Saved profiles", scroll=True)
+            guest.click("Save current settings…")
+            guest.enter("Profile name", "Fixture")
+            guest.click("Save")
+            guest.click("Saved profiles", scroll=True)
+            guest.click("Fixture")
+            guest.click("Load profile")
+            invite = Path(work, "keystone-approved.json")
+            pin = subprocess.check_output(worker_command(args.binary.resolve(), "invite", "--state-dir", Path(work, "exit"),
+                "--tls-endpoint", f"10.0.2.2:{fixture.protected_port}", "--output", invite), text=True).strip()
+            assert pin == fixture.pin
+            guest.run("push", str(invite), "/sdcard/Download/keystone-approved.json")
+            guest.click("Manage backup contacts", scroll=True)
+            guest.click("Import signed invitation…")
+            guest.enter("Full NodeId from the operator", pin)
+            guest.click("Choose file")
+            # Open Downloads using the system file picker.
+            tree = guest.nodes()
+            if not any(n.get("text") == "keystone-approved.json" for n in tree):
+                menu = next(n for n in tree if n.get("content-desc") in ("Show roots", "Open navigation drawer"))
+                guest.tap(menu)
+                guest.click("Downloads")
+            guest.click("keystone-approved.json")
+            guest.click("Allow contact")
         if args.check_handover:
             fixture.stop(fixture.node)
         guest.click("Connect", scroll=True)

@@ -6,6 +6,7 @@
 mod admission;
 pub mod control;
 mod exit_observation;
+pub mod invitation;
 pub mod ip_link;
 pub mod node;
 mod route_discovery;
