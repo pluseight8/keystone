@@ -1,0 +1,38 @@
+# Stage six endpoint session recovery
+
+Stage five could strand two reachable endpoints on different active session IDs after the responder's final authenticated echo was lost. Stage six retries the confirmation within the original handshake. When the result stays uncertain, the initiator stops using its old keys and either endpoint can request a fresh handshake to the same pinned identity. Periodic ephemeral replacement stays disabled. KNP 1.0 uses the existing signed offers, signed responses and encrypted probes throughout.
+
+## Transitions
+
+| Event | Initiator | Responder |
+| --- | --- | --- |
+| Start or receive a signed handshake | Reserve one candidate for the pinned peer. Remember the local baseline ID. An existing session remains usable. | Verify the signed offer, enforce admission limits and the baseline security floor. Reserve a candidate tied to the current local baseline. |
+| Receive a matching signed response | Check the candidate and arm its encrypted probe. Before a proof can leave, give any existing active keys a nonrenewable three-second deadline. Refuse new protocol TCP streams during uncertainty. | Continue using the old active session pending key possession. |
+| Receive a candidate record | Accept only a small authenticated echo with the candidate session ID, probe ID and original timestamp. | Check that the local baseline still matches the one recorded for the offer. Open the record using the candidate replay window. Promote the candidate and answer a proof request with the new active keys. An older KNP 1.0 initiator may send an authenticated application record as its first proof. |
+| Confirmation is delayed or lost | Send at most three copies of the logical probe, 800 ms apart after an unanswered send, with an absolute 2.4 s proof budget. Each send uses a fresh AEAD counter and outer packet ID. A matching echo for any copy can finish the attempt. | A previously promoted session accepts subsequent fresh-counter requests and returns a fresh authenticated echo. A byte-for-byte replay fails the record replay check. |
+| Receive a matching echo | Verify the same first-hop generation, the original baseline and the live reservation. Install the fresh keys and drop the old keys. Retransmitted probes contribute no ambiguous RTT sample. | Continue on the promoted session. |
+| All echoes lost, caller cancelled, or a send failed after arming | Drop the candidate when the caller ends. Refuse old-key access at the deadline even if the retirement task has yet to run. The idle task drops the key allocation and keeps the nonsecret continuity floor. | May have promoted the candidate. A previously confirmed session can continue to exist at this endpoint until a fresh handshake, process shutdown or another replacement. |
+| A caller prepares a pinned peer or exit again | An endpoint missing active keys can initiate afresh. With active keys, failure to prove the existing session over the eligible paths permits one additional handshake for that unchanged baseline in that preparation. | Independently verify the new offer, identity, security floor and fresh key possession. |
+
+The initial signed exchange has a three-second timeout. At most one outbound candidate per peer and 128 total can exist. The existing timer also reaps abandoned outbound slots after six seconds from creation, even when a caller leaves its future unpolled. An inbound proof keeps its existing 12-second limit. The lower endpoint ID wins overlapping authenticated outbound attempts. When multiple incoming offers were based on the same baseline, a later proof for an obsolete baseline cannot displace the winner. [Initiator state](../../net/crates/keystone-node/src/initiation.rs) · [Responder admission](../../net/crates/keystone-node/src/admission.rs)
+
+A retired peer occupies its previous slot in the 256-entry session table. The slot carries the endpoint identities, previous session ID, negotiated version and capabilities. The next session must retain the previous major version, meet the prior minor-version floor and retain an established key-rotation requirement. Recovery keys come from a fresh signed ephemeral exchange and start with independent counters and replay windows. The floor is local to the running process. Restart uses the configured pin and policy. As with the preceding active-session table, peers that never return can continue to occupy slots until shutdown. [Key constraints](../../net/crates/keystone-proto/src/session.rs) · [Retirement and key ownership](../../net/crates/keystone-node/src/session_lifecycle.rs)
+
+Delivery and steady scheduling remain necessary for recovery. A finite exchange cannot guarantee atomic two-host cutover against arbitrary final-message loss. Either party can prepare the connection again after connectivity returns. A suspended process performs key cleanup when scheduled. Old-key lookups check the local monotonic deadline themselves. A stage-five initiator still performs its older single confirmation attempt.
+
+## Application effects
+
+- Existing KNP exit TCP stream handles bar locally initiated replacement at either end. A verified fresh session from a restarted stream owner can still revoke its orphaned upstream sockets. No stream contents are resubmitted.
+- A raw Internet IPv4 or IPv6 return flow requires an admitted request under the active session ID. An old tuple cannot authorize a reply on the new session. A new outbound packet can admit the tuple again. The final receive-side flow update and enqueue check the session under the same lock as replacement. OS queues, NAT, TCP retransmission inside IP and any application retries have their own lifecycles.
+- A protocol UDP request or DNS query can already have reached its destination when the session changes. Its exit reply is sealed only on the originating session, and the original waiter can time out. The recovery path sends control probes and fresh signed handshake messages. It does not resubmit application requests. A caller that needs transactional application semantics must supply them.
+
+## Verification
+
+The loopback tests establish authenticated sockets and exercise a lost proof request, a lost final response, cancellation after responder promotion, sustained loss, recovery initiated by either endpoint, crossed offers, and stale candidate records. The timer test advances the local clock, proves the old keys are actually dropped, rejects a lower security floor and shows that repeatedly marking the baseline cannot extend its deadline. The Internet TUN regression checks IPv4 and IPv6 UDP return tuples across replacement. The multi-hop exit test holds a real TCP stream open during a refused refresh and then transfers more bytes on that stream. [Session boundary tests](../../net/crates/keystone-node/src/session_boundary_tests.rs) · [Internet IP tests](../../net/crates/keystone-node/tests/internet_tun.rs) · [Multi-hop application tests](../../net/crates/keystone-node/tests/e2e_verification.rs)
+
+```sh
+cargo test --locked --offline --manifest-path net/Cargo.toml -p keystone-proto -p keystone-node
+node net/conformance/check.mjs
+```
+
+IKEv2 discusses independent counters for new security associations and how simultaneous rekeys can briefly create multiple candidates. QUIC describes the effect of acknowledgment loss on transition timing and bounded old receive-key retention. KNP follows its own endpoint handshake and counter rules. These standards supplied design comparisons. Independent cryptographic audit and physical mobility tests remain open. [RFC 7296 sections 1.3.2 and 2.8](https://www.rfc-editor.org/rfc/rfc7296.html#section-2.8) · [RFC 9001 section 6](https://www.rfc-editor.org/rfc/rfc9001.html#section-6)

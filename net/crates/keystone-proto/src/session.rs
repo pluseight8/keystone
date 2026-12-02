@@ -306,6 +306,35 @@ pub struct E2eSession {
     epoch_started_at: Instant,
 }
 
+/// Nonsecret constraints that survive retirement of uncertain traffic keys.
+pub struct SessionContinuity {
+    local_id: NodeId,
+    remote_id: NodeId,
+    pub session_id: [u8; 16],
+    negotiated_version: ProtocolVersion,
+    negotiated_capabilities: Capabilities,
+}
+
+impl SessionContinuity {
+    pub fn check_replacement(&self, candidate: &E2eSession) -> Result<()> {
+        if self.local_id != candidate.local_id
+            || self.remote_id != candidate.remote_id
+            || self.session_id == candidate.session_id
+            || self.negotiated_version.major != candidate.negotiated_version.major
+            || self.negotiated_version > candidate.negotiated_version
+            || (self
+                .negotiated_capabilities
+                .contains(Capabilities::KEY_ROTATION)
+                && !candidate
+                    .negotiated_capabilities
+                    .contains(Capabilities::KEY_ROTATION))
+        {
+            return Err(ProtoError::DowngradeDetected);
+        }
+        Ok(())
+    }
+}
+
 /// Initiator handshake state awaiting `E2eHandshakeResp`.
 pub struct E2eHandshakeInitiator {
     ephemeral: Option<EphemeralPrivateKey>,
@@ -603,24 +632,19 @@ impl E2eSession {
         None
     }
 
-    /// Enforce continuity of the authenticated endpoint and security profile
-    /// during a live replacement. Service roles retain separate local consent.
-    pub fn check_replacement(&self, candidate: &Self) -> Result<()> {
-        if self.local_id != candidate.local_id
-            || self.remote_id != candidate.remote_id
-            || self.session_id == candidate.session_id
-            || self.negotiated_version.major != candidate.negotiated_version.major
-            || self.negotiated_version > candidate.negotiated_version
-            || (self
-                .negotiated_capabilities
-                .contains(Capabilities::KEY_ROTATION)
-                && !candidate
-                    .negotiated_capabilities
-                    .contains(Capabilities::KEY_ROTATION))
-        {
-            return Err(ProtoError::DowngradeDetected);
+    pub fn continuity(&self) -> SessionContinuity {
+        SessionContinuity {
+            local_id: self.local_id,
+            remote_id: self.remote_id,
+            session_id: self.session_id,
+            negotiated_version: self.negotiated_version,
+            negotiated_capabilities: self.negotiated_capabilities,
         }
-        Ok(())
+    }
+
+    /// Enforce continuity of the authenticated endpoint and security profile.
+    pub fn check_replacement(&self, candidate: &Self) -> Result<()> {
+        self.continuity().check_replacement(candidate)
     }
 
     /// Encrypt and authenticate an inner message for the remote participant.

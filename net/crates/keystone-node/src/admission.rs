@@ -23,6 +23,7 @@ const PROOF_TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_SEEN: usize = 4096;
 
 struct Proof {
+    baseline: Option<[u8; 16]>,
     _replacement: Option<crate::initiation::UseGuard>,
     session: E2eSession,
     ingress: NodeId,
@@ -132,6 +133,7 @@ impl ResponderAdmission {
     pub(crate) fn confirm(
         &self,
         key: FlightKey,
+        active_baseline: Option<[u8; 16]>,
         env: &E2eEnvelope,
     ) -> Result<(E2eSession, E2eInnerMessage)> {
         let mut s = self.state.lock().unwrap();
@@ -146,6 +148,10 @@ impl ResponderAdmission {
             .proofs
             .get_mut(&key)
             .ok_or_else(|| anyhow!("data session mismatch"))?;
+        if proof.baseline != active_baseline {
+            s.proofs.remove(&key);
+            bail!("original session changed before responder proof");
+        }
         let msg = proof.session.open(env)?;
         let confirmed = s.proofs.remove(&key).expect("confirmed proof held");
         s.proofs
@@ -216,6 +222,7 @@ impl Flight {
     pub(crate) fn install(
         mut self,
         session: E2eSession,
+        baseline: Option<[u8; 16]>,
         replacement: Option<crate::initiation::UseGuard>,
     ) -> Result<PendingReply> {
         let mut s = self.gate.state.lock().unwrap();
@@ -235,6 +242,7 @@ impl Flight {
         s.proofs.insert(
             self.key,
             Proof {
+                baseline,
                 _replacement: replacement,
                 session,
                 ingress: self.ingress,
@@ -339,6 +347,42 @@ mod tests {
     }
 
     #[test]
+    fn second_valid_proof_cannot_replace_the_session_selected_by_the_first_proof() {
+        let client = NodeIdentity::generate().unwrap();
+        let server = NodeIdentity::generate().unwrap();
+        let caps = Capabilities::new(Capabilities::PARTICIPANT | Capabilities::E2E_PROBE);
+        let gate = Arc::new(ResponderAdmission::default());
+        let make = |probe_id| {
+            let (offer, init) =
+                E2eHandshakeInitiator::start(&client, server.node_id(), caps).unwrap();
+            let (response, signed) = respond_e2e_handshake(&server, caps, &init).unwrap();
+            let mut candidate = offer.finish(&signed).unwrap();
+            let key = (client.node_id(), init.session_id);
+            gate.reserve(key, client.node_id())
+                .unwrap()
+                .install(response, None, None)
+                .unwrap()
+                .sent();
+            let packet = candidate
+                .seal(&E2eInnerMessage::ProbeReq {
+                    probe_id,
+                    sent_ms: 0,
+                    pad_bytes: 0,
+                })
+                .unwrap();
+            (key, packet)
+        };
+        let (first, proof1) = make(1);
+        let (second, proof2) = make(2);
+        let (winner, _) = gate.confirm(first, None, &proof1).unwrap();
+        assert_eq!(winner.session_id, first.1);
+        assert!(gate
+            .confirm(second, Some(winner.session_id), &proof2)
+            .is_err());
+        assert_eq!(gate.proof_count(), 0);
+    }
+
+    #[test]
     fn provisional_capacity_remains_charged_until_proof_or_cleanup() {
         let gate = Arc::new(ResponderAdmission::default());
         let start = Instant::now();
@@ -350,7 +394,7 @@ mod tests {
             let permit = gate
                 .reserve_at(proof_key, ingress, || start + WINDOW * u32::from(n / 32))
                 .unwrap();
-            permit.install(session, None).unwrap().sent();
+            permit.install(session, None, None).unwrap().sent();
             if n == 120 {
                 assert!(gate
                     .reserve_at(key(700), ingress, || start + WINDOW * 3)
@@ -377,7 +421,7 @@ mod tests {
         let second = gate.reserve(same_endpoint, id(4)).unwrap();
         assert!(gate.reserve((key.0, [1; 16]), id(5)).is_err());
         drop(second);
-        let reply = original.install(session, None).unwrap();
+        let reply = original.install(session, None, None).unwrap();
         assert!(gate.has_proof(key));
         drop(reply); // cancelled/failing response transmission
         assert!(!gate.has_proof(key));
@@ -386,7 +430,7 @@ mod tests {
         let (key, session) = proof();
         gate.reserve(key, ingress)
             .unwrap()
-            .install(session, None)
+            .install(session, None, None)
             .unwrap()
             .sent();
         gate.state

@@ -250,7 +250,8 @@ async fn provisional_keys_require_the_exact_return_and_late_proof_cannot_replace
         .await
         .unwrap();
     let peer = remote.node_id();
-    node.inner.e2e_sessions.lock().await.insert(peer, old);
+    node.install_session(&mut *node.inner.e2e_sessions.lock().await, old)
+        .unwrap();
     let (attempt, result) = node
         .inner
         .initiations
@@ -381,20 +382,18 @@ async fn simultaneous_crossed_handshakes_converge_on_the_lower_initiator() {
     b.shutdown().await;
 }
 
-#[tokio::test]
-async fn lost_confirmations_keep_the_initiator_on_its_previous_session() {
+async fn connected_endpoints() -> (KeystoneNode, KeystoneNode, PathCandidate) {
     let a = KeystoneNode::start(
         NodeIdentity::generate().unwrap(),
         NodeConfig::test_participant("initiator"),
     )
     .await
     .unwrap();
-    let b = KeystoneNode::start(
-        NodeIdentity::generate().unwrap(),
-        NodeConfig::test_participant("responder"),
-    )
-    .await
-    .unwrap();
+    let mut cfg = NodeConfig::test_participant("responder");
+    cfg.policy.allowed_own_device_peers = vec![a.node_id().to_hex()];
+    let b = KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg)
+        .await
+        .unwrap();
     a.connect_neighbor(
         Some(b.node_id()),
         None,
@@ -405,47 +404,104 @@ async fn lost_confirmations_keep_the_initiator_on_its_previous_session() {
     .unwrap();
     let path = PathCandidate::direct(b.node_id(), TransportKind::TlsTcp);
     a.establish_e2e_session(b.node_id(), &path).await.unwrap();
-    let original = a.inner.e2e_sessions.lock().await[&b.node_id()].session_id;
+    (a, b, path)
+}
 
-    // Signed first flight goes through; the request for key confirmation is lost.
-    a.faults().drop_every_n.store(2, Ordering::Relaxed);
-    assert!(a
-        .establish_e2e_session(b.node_id(), &path)
-        .await
-        .unwrap_err()
-        .to_string()
-        .contains("confirmation timed out"));
-    a.faults().drop_every_n.store(0, Ordering::Relaxed);
-    assert_eq!(
-        a.inner.e2e_sessions.lock().await[&b.node_id()].session_id,
-        original
-    );
-    assert_eq!(
-        b.inner.e2e_sessions.lock().await[&a.node_id()].session_id,
-        original
-    );
-    a.probe_path(b.node_id(), &path).await.unwrap();
-
-    // If only the last reply is lost, the responder has already received a
-    // valid proof. KNP 1.0 makes no atomic two-host cutover guarantee.
-    b.faults().drop_every_n.store(2, Ordering::Relaxed);
-    assert!(a
-        .establish_e2e_session(b.node_id(), &path)
-        .await
-        .unwrap_err()
-        .to_string()
-        .contains("confirmation timed out"));
-    b.faults().drop_every_n.store(0, Ordering::Relaxed);
-    assert_eq!(
-        a.inner.e2e_sessions.lock().await[&b.node_id()].session_id,
-        original
-    );
-    assert_ne!(
-        b.inner.e2e_sessions.lock().await[&a.node_id()].session_id,
-        original
-    );
-    a.establish_e2e_session(b.node_id(), &path).await.unwrap();
-    a.probe_path(b.node_id(), &path).await.unwrap();
+#[tokio::test]
+async fn a_lost_proof_or_final_echo_recovers_inside_the_same_attempt() {
+    let (a, b, path) = connected_endpoints().await;
+    for drop_on in [&a, &b] {
+        let original = a.inner.e2e_sessions.lock().await[&b.node_id()].session_id;
+        // First signed flight passes, the second frame on this side is lost.
+        drop_on.faults().drop_every_n.store(2, Ordering::Relaxed);
+        a.establish_e2e_session(b.node_id(), &path).await.unwrap();
+        drop_on.faults().drop_every_n.store(0, Ordering::Relaxed);
+        let fresh = a.inner.e2e_sessions.lock().await[&b.node_id()].session_id;
+        assert_ne!(original, fresh);
+        assert_eq!(
+            b.inner.e2e_sessions.lock().await[&a.node_id()].session_id,
+            fresh
+        );
+        a.send_peer_data(b.node_id(), 7, b"single application write")
+            .await
+            .unwrap();
+        peer_payload(&b, a.node_id(), b"single application write").await;
+        assert!(b.peer_inbox_rx.lock().await.try_recv().is_err());
+    }
     a.shutdown().await;
     b.shutdown().await;
+}
+
+async fn lose_all_final_echoes(cancel: bool) {
+    let (a, b, path) = connected_endpoints().await;
+    let original = a.inner.e2e_sessions.lock().await[&b.node_id()].session_id;
+    b.faults().drop_every_n.store(2, Ordering::Relaxed);
+    let dst = b.node_id();
+    let worker = tokio::spawn({
+        let a = a.clone();
+        let path = path.clone();
+        async move { a.establish_e2e_session(dst, &path).await }
+    });
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while b.inner.e2e_sessions.lock().await[&a.node_id()].session_id == original {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // The first echo is lost by construction. Drop later echoes too, or
+    // cancel the caller after proving receipt at the responder.
+    b.faults().blackout.store(true, Ordering::Relaxed);
+    if cancel {
+        worker.abort();
+        assert!(worker.await.unwrap_err().is_cancelled());
+    } else {
+        assert!(worker
+            .await
+            .unwrap()
+            .unwrap_err()
+            .to_string()
+            .contains("confirmation timed out"));
+    }
+    tokio::time::timeout(Duration::from_secs(4), async {
+        while a.inner.e2e_sessions.lock().await.contains_key(&dst) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        a.inner.e2e_sessions.lock().await.baseline(&dst),
+        Some(original)
+    );
+    assert!(a.probe_path(dst, &path).await.is_err());
+    assert!(a.send_peer_data(dst, 7, b"expired session").await.is_err());
+
+    b.faults().drop_every_n.store(0, Ordering::Relaxed);
+    b.faults().blackout.store(false, Ordering::Relaxed);
+    if cancel {
+        // This peer still owns the fresh session. Its normal preparation API
+        // can recover when the other side has already retired its baseline.
+        b.prepare_peer(a.node_id()).await.unwrap();
+    } else {
+        a.prepare_peer(dst).await.unwrap();
+    }
+    a.probe_path(dst, &path).await.unwrap();
+    a.send_peer_data(dst, 7, b"application resumed")
+        .await
+        .unwrap();
+    peer_payload(&b, a.node_id(), b"application resumed").await;
+    assert!(b.peer_inbox_rx.lock().await.try_recv().is_err());
+    a.shutdown().await;
+    b.shutdown().await;
+}
+
+#[tokio::test]
+async fn permanently_lost_echoes_retire_uncertain_keys_and_a_fresh_handshake_recovers() {
+    lose_all_final_echoes(false).await;
+}
+
+#[tokio::test]
+async fn cancellation_after_responder_promotion_still_retires_uncertain_keys() {
+    lose_all_final_echoes(true).await;
 }

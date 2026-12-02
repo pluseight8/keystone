@@ -13,6 +13,10 @@ use keystone_proto::{
     session::{E2eEnvelope, E2eHandshakeInitiator, E2eHandshakeResp, E2eInnerMessage, E2eSession},
 };
 use tokio::sync::oneshot;
+use tokio::time::Instant as Deadline;
+
+pub(crate) const PROOF_BUDGET: Duration = Duration::from_millis(2400);
+const INITIATION_LIFETIME: Duration = Duration::from_secs(6);
 
 type SessionId = [u8; 16];
 
@@ -26,6 +30,7 @@ enum Phase {
         candidate: E2eSession,
         probe: u64,
         sent_ms: u64,
+        expires: Deadline,
         tx: oneshot::Sender<E2eSession>,
     },
     PreparingProof,
@@ -34,6 +39,7 @@ enum Phase {
 
 struct Slot {
     id: SessionId,
+    expires: Deadline,
     phase: Mutex<Phase>,
 }
 
@@ -63,6 +69,7 @@ impl Initiations {
             peer,
             Arc::new(Slot {
                 id,
+                expires: Deadline::now() + INITIATION_LIFETIME,
                 phase: Mutex::new(Phase::Offer {
                     initiator: offer,
                     tx,
@@ -99,7 +106,7 @@ impl Initiations {
             .lock()
             .unwrap()
             .get(&peer)
-            .filter(|s| s.id == id)
+            .filter(|s| s.id == id && Deadline::now() < s.expires)
             .cloned()
     }
 
@@ -163,11 +170,13 @@ impl Initiations {
             candidate,
             probe,
             sent_ms,
+            expires,
             ..
         } = &mut *phase
         else {
             bail!("unexpected provisional session record");
         };
+        ensure!(Deadline::now() < *expires, "confirmation expired");
         ensure!(
             matches!(env, E2eEnvelope::Data { ciphertext, .. } if ciphertext.len() <= 64),
             "oversize session confirmation"
@@ -185,6 +194,12 @@ impl Initiations {
         };
         let _ = tx.send(candidate);
         Ok(true)
+    }
+
+    pub(crate) fn reap(&self, now: Deadline) -> Option<Deadline> {
+        let mut table = self.0.lock().unwrap();
+        table.retain(|_, slot| now < slot.expires);
+        table.values().map(|slot| slot.expires).min()
     }
 
     pub(crate) fn clear(&self) {
@@ -217,15 +232,46 @@ impl Attempt {
             candidate,
             probe,
             sent_ms,
+            expires: Deadline::now() + PROOF_BUDGET,
             tx,
         };
         Ok(rx)
+    }
+
+    /// Re-encrypting this control operation consumes a new counter. A delayed
+    /// valid echo may win the lock before the next transmission is prepared.
+    pub(crate) fn proof_request(&self) -> Result<Option<Vec<u8>>> {
+        let slot = self
+            .book
+            .slot(self.peer, self.id)
+            .ok_or_else(|| anyhow!("superseded handshake"))?;
+        let mut phase = slot.phase.lock().unwrap();
+        match &mut *phase {
+            Phase::Proof {
+                candidate,
+                probe,
+                sent_ms,
+                expires,
+                ..
+            } if Deadline::now() < *expires => Ok(Some(
+                candidate
+                    .seal(&E2eInnerMessage::ProbeReq {
+                        probe_id: *probe,
+                        sent_ms: *sent_ms,
+                        pad_bytes: 0,
+                    })?
+                    .encode()?,
+            )),
+            Phase::Confirmed => Ok(None),
+            _ => bail!("incorrect provisional phase"),
+        }
     }
 
     pub(crate) fn finish(&self) -> Result<()> {
         let mut table = self.book.0.lock().unwrap();
         ensure!(
             table.get(&self.peer).is_some_and(|slot| slot.id == self.id
+                && Deadline::now() < slot.expires
                 && matches!(*slot.phase.lock().unwrap(), Phase::Confirmed)),
             "handshake superseded before promotion"
         );

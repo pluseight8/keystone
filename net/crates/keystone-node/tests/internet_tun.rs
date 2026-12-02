@@ -157,6 +157,22 @@ async fn internet_profiles_enforce_dual_stack_round_trip_and_recover_to_pinned_e
         assert_eq!(await_packet(&mut client_events).await, reply);
     }
 
+    // Replacement does not transfer authorization for either IP version's old
+    // UDP return tuple. Each new user request independently admits its reply.
+    client
+        .establish_e2e_session(exit_id, &decision.primary)
+        .await
+        .unwrap();
+    for (i, port) in [443, 53].into_iter().enumerate() {
+        let reply = udp(SERVICE_IPS[i], CLIENT_IPS[i], port, 43120);
+        assert!(exit.send_ip_packet(reply.clone()).await.is_err());
+        let req = udp(CLIENT_IPS[i], SERVICE_IPS[i], 43120, port);
+        client.send_ip_packet(req.clone()).await.unwrap();
+        assert_eq!(await_packet(&mut exit_events).await, req);
+        exit.send_ip_packet(reply.clone()).await.unwrap();
+        assert_eq!(await_packet(&mut client_events).await, reply);
+    }
+
     // Revoking underlay permission drops the already admitted tuple and any later request.
     exit.set_underlay_state(UnderlayState::cellular_metered())
         .await;
