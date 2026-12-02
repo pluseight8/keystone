@@ -31,6 +31,8 @@ To release a running scope, select **Stop** and close the scoped application. It
 
 The Alpha worker for these receipts was built from `a7f80f954f72a934499c403894981c4302b8547d` and has SHA-256 `0b348a0001f1bd53ad399b765ca45628bfc6255de73b5d4291601bdd00bf1879`. The local release-1 Arch package has SHA-256 `c1746f1a298c75275eb44c8b3fbef6d7086cfa49996da26fe812a09f7631e31e`. Its build record also identifies the launcher module hashes. These results belong to this binary. [Worker source](https://github.com/pluseight8/keystone/commit/a7f80f954f72a934499c403894981c4302b8547d) · [Aggregate results](evidence/linux-system-stage-six.json)
 
+A subsequent package uses the final worker from `4b91c8b5ad8664e624ce68ad0b8511681833c711` (worker SHA-256 `9d8187b634f782a8a4bf93cd51e3c46622af28b7c3bb947bccff74931cd5fce2`). Its local package SHA-256 is `77bcedf3514fac84d4b79a136b5f8cd5e5cf382c783fe10c571eabc23f32d6a3`. A separate pacman transaction upgraded the earlier r74 version to r83, checked both versions and removed r83 while preserving the private profile. The final package's GTK and worker also passed the dual-stack and stopped-exit test. [Final package receipt](evidence/arch-package-release-stage-six.json)
+
 | Exercise | Environment and observations |
 | --- | --- |
 | Native installation, upgrade and removal | Omarchy 4.6.0rc3 x86-64, rootless mount and network namespaces and a separate temporary pacman root. pacman installed release 1, upgraded to release 2 and verified 393 entries with zero changes each time. The installed worker generated vectors, both launcher commands loaded and the desktop entry validated. Removal preserved a pre-existing private fixture file. |
@@ -59,3 +61,26 @@ python3 "$KNP_GUI_TEST/usr/lib/keystone-scope/client_gui_lab.py" \
 ```
 
 The three Debian tests use distinct seed ISOs. Run the default fixture, then independently add `--check-boot-lockdown` and `--check-managed-underlay`. Keep QEMU snapshot mode and `-nic none` for every run. The latter case additionally needs dnsmasq-base and its runtime dependencies in the offline package directory. The VM-only system guard remains in effect. Physical Arch/Omarchy sleep and roaming, live NetworkManager/Wi-Fi cutover, native Ubuntu and Fedora boot policy and interaction with a live user's firewall remain acceptance items. [VM commands](../../net/platforms/linux/README.md#qemu-vm-acceptance)
+
+## Recovery when system routing policy changes
+
+The dedicated-VM guard now verifies the effective selectors on its two reserved rules for both address families. Priority 9730 must match exactly the worker UID and look up the main table. Priority 9731 must be an unconditional lookup of table 43792. Each must occur exactly once for a running profile. That table must contain only the configured direct default route over `ks0` with its assigned source address. The check rejects extra selectors, actions, gateways, more-specific routes and competing entries at the same priority. A transient link-down flag on an otherwise correct tunnel route is permitted.
+
+Previously the restart check accepted any rule at those priorities together with a matching default somewhere in the table. The focused negative control replaced the worker rule with a more restrictive `unreachable` rule and the old adapter accepted it. This demonstrates erroneous acceptance of a changed configuration. The firewall is a separate layer of protection. [Guard implementation](../../net/platforms/linux/system_client.py) · [Routing comparison regressions](../../net/platforms/linux/test_system_routing.py)
+
+With the final worker and corrected guard, two disconnected Debian guests exercised an incorrect worker rule, an incorrect IPv6 rule action, a competing rule at the same priority and an extra route in the protected table. In both guests the guard refused restart, retained lockdown and left the conflicting entries available for inspection. After the fixture reconciled those entries, restart and explicit restoration succeeded. The first guest preserved a separately installed kernel rule and observed 590 frames. In the second, systemd-networkd installed its own rule from a `.network` file on a separate interface. That rule and an unrelated nftables table survived the entire test, with 583 frames observed. A third guest confirmed lockdown before `network-pre.target` on reboot, with 35 frames observed. All three observers reported zero socket drops. The aggregate record includes the old-adapter negative control and two unsuccessful fixture preparations. [Runtime and reboot observations](evidence/linux-guard-stage-six.json)
+
+Restart first recreates the owned deny-first table in a single nftables transaction. An unexpected routing policy leaves that table active. Explicit restoration validates both address families before unmounting DNS or deleting owned rules. It accepts a missing owned entry to recover a partially installed profile. A conflicting reserved rule or route causes restoration to stop with the protection filter in place. Rules outside the reserved priorities and unrelated firewall tables remain under the control of their administrators. Linux routing rules expose their selectors but have no persistent per-application owner identity. Identical rules recreated by another privileged process cannot be distinguished by this comparison. Simultaneous changes by another privileged writer can also race separate netlink operations. Rules ahead of the reserved priorities still participate in kernel routing. Validation runs during installation, restart and explicit restoration. A firewall manager that changes both protection tables while the services are running needs separate coordination and native reload testing.
+
+**From the VM console**, stop the three services and arm the deny-first table before reconciling a conflict. Inspect both families. The commands below read only the reserved routing configuration after arming.
+
+```sh
+sudo systemctl stop keystone-system-client keystone-system-guard keystone-system-lockdown
+sudo /usr/local/lib/keystone/system_client.py arm
+ip -4 -N -j rule show
+ip -6 -N -j rule show
+ip -4 -N -j route show table 43792
+ip -6 -N -j route show table 43792
+```
+
+If a network manager has claimed a reserved entry, quiesce its changes and reconcile that entry in its own configuration. Leave unrelated routing and firewall policy intact. To intentionally exit the protected system scope, run `sudo /usr/local/lib/keystone/system_client.py restore` after the conflict is resolved. To resume protection, start the lockdown, guard and client services using the fixed-underlay procedure. Restoration is an explicit release of the filter and may restore ordinary network access. [Console guide](../../net/platforms/linux/README.md#whole-system-scope-in-a-dedicated-linux-vm)

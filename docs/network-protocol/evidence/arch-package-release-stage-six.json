@@ -1,0 +1,28 @@
+{
+  "altered_files": 0,
+  "build": {
+    "notice_toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "scripts_sha256": {
+      "app_profile.py": "30936478fc0b675ccfb874103f09e22223fd488165e1d6ecd13ba72b47192a6b",
+      "client_gui.py": "e13600a4252d3d805cfd2c873300504b7b955bd5dcbae72aa78c8f59e3207c83",
+      "ip_client.py": "b4b274d7ebc1462b40cee69681bae291099e79084451fd111e74adb89db892fc",
+      "ip_gateway.py": "e954017dddc9bf580af4c9c5e1ca21ba1f2f0573a41568af1decb5e0b4bb7248",
+      "netns_lab.py": "97e4bb8403daae61766d332bd15e442967922b39d1b71739b9bcf3dd38832556"
+    },
+    "worker_commit": "4b91c8b5ad8664e624ce68ad0b8511681833c711",
+    "worker_sha256": "9d8187b634f782a8a4bf93cd51e3c46622af28b7c3bb947bccff74931cd5fce2"
+  },
+  "bytes": 3651094,
+  "checks": [
+    "package installation and actual version upgrade in private root",
+    "chroot execution of frozen worker test-vectors and GTK/CLI help",
+    "packaged GTK with private display and bus: protected application launch, IPv4/IPv6 UDP and externally observed replies",
+    "KNP exit stopped, protection failure reported, then Stop completed"
+  ],
+  "installed_package_version": "0.1.0.r83.g4b91c8b5ad86-1",
+  "package": "keystone-scope-0.1.0.r83.g4b91c8b5ad86-1-x86_64.pkg.tar.zst",
+  "package_sha256": "77bcedf3514fac84d4b79a136b5f8cd5e5cf382c783fe10c571eabc23f32d6a3",
+  "pacman_checked_entries_each": 393,
+  "previous_package_version": "0.1.0.r74.ga7f80f954f72-1",
+  "profile_preserved_after_removal": true
+}

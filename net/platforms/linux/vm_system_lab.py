@@ -357,11 +357,93 @@ def configure(work, gateway, service, stack):
     return gateway_proc, calls
 
 
+def check_routing_drift(established, capture):
+    from system_client import GUARD, LOCKDOWN, PROTECTED_RULE, TABLE, UNDERLAY_RULE
+
+    uid = sysout("id", "-u", "keystone-tunnel").strip()
+    cases = [
+        ("v4_worker_uid_table", "-4", ["pref", str(UNDERLAY_RULE), "uidrange", f"{uid}-{uid}", "lookup", "main"],
+         ["pref", str(UNDERLAY_RULE), "uidrange", "65534-65534", "unreachable"]),
+        ("v6_protected_action", "-6", ["pref", str(PROTECTED_RULE), "lookup", str(TABLE)],
+         ["pref", str(PROTECTED_RULE), "unreachable"]),
+    ]
+    script = "/usr/local/lib/keystone/system_client.py"
+
+    def reset_guard_if_failed():
+        if subprocess.run(["systemctl", "is-failed", "--quiet", GUARD_SERVICE]).returncode == 0:
+            run("systemctl", "reset-failed", GUARD_SERVICE)
+
+    def refused():
+        reset_guard_if_failed()
+        result = subprocess.run(["systemctl", "start", GUARD_SERVICE], capture_output=True)
+        assert result.returncode != 0, "guard accepted changed reserved routing state"
+        run("nft", "list", "table", "inet", LOCKDOWN, stdout=subprocess.DEVNULL)
+        transport_checks(established)
+
+    for name, flag, expected, changed in cases:
+        capture.set_phase(name)
+        run("ip", flag, "rule", "del", *expected)
+        run("ip", flag, "rule", "add", *changed)
+        try:
+            refused()
+            before = sysout("ip", flag, "-N", "-j", "rule", "show")
+            run("systemctl", "stop", GUARD_SERVICE, LOCKDOWN_SERVICE)
+            result = subprocess.run([script, "restore"], capture_output=True)
+            assert result.returncode != 0
+            assert before == sysout("ip", flag, "-N", "-j", "rule", "show")
+            run("nft", "list", "table", "inet", GUARD, stdout=subprocess.DEVNULL)
+            run("nft", "list", "table", "inet", LOCKDOWN, stdout=subprocess.DEVNULL)
+        finally:
+            run("ip", flag, "rule", "del", *changed)
+            run("ip", flag, "rule", "add", *expected)
+
+    capture.set_phase("v4_duplicate_priority")
+    rule = ["pref", str(PROTECTED_RULE), "to", "192.0.2.253/32", "unreachable"]
+    run("ip", "-4", "rule", "add", *rule)
+    try:
+        refused()
+    finally:
+        run("ip", "-4", "rule", "del", *rule)
+
+    capture.set_phase("v6_extra_protected_route")
+    # These fault controls are strictly restrictive. They introduce no egress path.
+    foreign = ["blackhole", "2001:db8:ffff::/64", "table", str(TABLE)]
+    run("ip", "-6", "route", "add", *foreign)
+    try:
+        refused()
+    finally:
+        run("ip", "-6", "route", "del", *foreign)
+    reset_guard_if_failed()
+    run("systemctl", "start", GUARD_SERVICE)
+    run("systemctl", "stop", GUARD_SERVICE, LOCKDOWN_SERVICE)
+
+
+def configure_manager_rule(stack):
+    # networkd installs its own rule on a separate interface in this guest.
+    # An expected kernel rule and the manager's matching profile are both required.
+    conf = Path("/run/systemd/network/02-keystone-rule-fixture.network")
+    with conf.open("x") as profile:
+        profile.write("[Match]\nName=ks-policy0\n[Link]\nRequiredForOnline=no\n"
+                      "[Network]\nConfigureWithoutCarrier=yes\nDHCP=no\nIPv6AcceptRA=no\n"
+                      "LinkLocalAddressing=no\n[RoutingPolicyRule]\nFamily=ipv4\n"
+                      "To=192.0.2.254/32\nPriority=15000\nType=unreachable\n")
+    stack.callback(conf.unlink)
+    run("networkctl", "reload")
+    run("ip", "link", "add", "ks-policy0", "type", "dummy")
+    stack.callback(run, "ip", "link", "del", "ks-policy0")
+    def installed():
+        rows = json.loads(sysout("ip", "-4", "-j", "rule", "show"))
+        return any(row.get("priority") == 15000 and row.get("dst", "").split("/")[0] == "192.0.2.254" for row in rows)
+    wait_for(installed, 15)
+    assert conf.name in sysout("networkctl", "--no-pager", "status", "ks-policy0")
+
+
 def exercise(work):
     gateway, service = make_namespace(), make_namespace()
     with contextlib.ExitStack() as stack:
         stack.callback(os.close, gateway)
         stack.callback(os.close, service)
+        configure_manager_rule(stack)
         gateway_proc, calls = configure(work, gateway, service, stack)
         run("systemd-analyze", "verify", *(
             f"/etc/systemd/system/{unit}.service" for unit in
@@ -509,6 +591,7 @@ def exercise(work):
         capture.set_phase("guards_stopped")
         run("systemctl", "stop", GUARD_SERVICE, LOCKDOWN_SERVICE)
         transport_checks(established)
+        check_routing_drift(established, capture)
         capture.set_phase("guard_rules_removed")
         run("systemctl", "start", LOCKDOWN_SERVICE)
         run("nft", "flush", "table", "inet", "keystone_system")
@@ -556,6 +639,10 @@ def exercise(work):
             "service_stop_preserved_filter": True,
             "preexisting_firewall_preserved": True,
             "changed_guard_rules_stayed_locked": True,
+            "changed_worker_rule_and_protected_action_stayed_locked": True,
+            "duplicate_priority_and_extra_route_refused": True,
+            "restore_preserved_conflicting_rules": True,
+            "unrelated_manager_rule_preserved": True,
         }
 
 

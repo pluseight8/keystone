@@ -171,9 +171,56 @@ def table_exists(name=GUARD):
     )
 
 
+def ip_rows(flag, *arguments):
+    return json.loads(command("ip", flag, "-N", "-j", *arguments, capture_output=True).stdout)
+
+
 def priorities(flag):
-    rules = command("ip", flag, "-j", "rule", "show", capture_output=True)
-    return {rule.get("priority") for rule in json.loads(rules.stdout)}
+    return {row.get("priority") for row in ip_rows(flag, "rule", "show")}
+
+
+def owned_routing(flag, uid, address, *, partial=False):
+    """Match complete rules and the exclusive table, permitting missing entries during recovery."""
+    expected = [
+        {"priority": UNDERLAY_RULE, "src": "all", "uid_start": uid, "uid_end": uid, "table": "254"},
+        {"priority": PROTECTED_RULE, "src": "all", "table": str(TABLE)},
+    ]
+    for row in ip_rows(flag, "rule", "show"):
+        if row.get("priority") not in (UNDERLAY_RULE, PROTECTED_RULE):
+            continue
+        row["table"] = str(row.get("table"))
+        if row not in expected:
+            return False
+        expected.remove(row)
+    if expected and not partial:
+        return False
+
+    # "table all" distinguishes a missing table from a failed kernel query.
+    routes = [r for r in ip_rows(flag, "route", "show", "table", "all")
+              if str(r.get("table")) == str(TABLE)]
+    if not routes:
+        return partial
+    if len(routes) != 1:
+        return False
+    route = routes[0]
+    source = route.get("prefsrc")
+    if route.get("dst") != "default" or route.get("dev") != TUN or not source:
+        return False
+    if address is not None and source != str(address):
+        return False
+    # A previous installation's recovery state may lack the saved addresses.
+    # A source on the owned TUN still distinguishes its direct default route.
+    if address is None and not any(
+        item.get("local") == source for dev in ip_rows(flag, "addr", "show", "dev", TUN)
+        for item in dev.get("addr_info", [])
+    ):
+        return False
+    defaults = {"type": 1, "protocol": 3, "scope": 253 if flag == "-4" else 0,
+                "metric": 0 if flag == "-4" else 1024, "pref": "medium"}
+    if set(route) - {"dst", "dev", "table", "prefsrc", "flags"} - defaults.keys():
+        return False
+    return (all(str(route.get(key, value)) == str(value) for key, value in defaults.items())
+            and set(route.get("flags", ())) <= {"linkdown"})
 
 
 def arm():
@@ -181,15 +228,17 @@ def arm():
         if table_exists(LOCKDOWN):
             raise FileExistsError("existing Keystone lockdown table")
         LOCKED.touch(mode=0o600, exist_ok=False)
-    if not table_exists(LOCKDOWN):
-        command(
-            "nft", "-f", "-", text=True,
-            input=f'''table inet {LOCKDOWN} {{
+    # Refresh the owned lockdown even if a firewall manager flushed its chains.
+    # Deletion and creation in one nft transaction keep denial atomic.
+    replace = f"delete table inet {LOCKDOWN}\n" if table_exists(LOCKDOWN) else ""
+    command(
+        "nft", "-f", "-", text=True,
+        input=replace + f'''table inet {LOCKDOWN} {{
  chain output {{ type filter hook output priority -6; policy drop; oifname "lo" accept; }}
  chain forward {{ type filter hook forward priority -6; policy drop; }}
 }}
 ''',
-        )
+    )
 
 
 def release_lockdown():
@@ -219,17 +268,7 @@ def matches_running_profile(profile):
             or state.get("filter") != filter_fingerprint()):
         return False
     for address in profile.assigned:
-        flag = family(address)
-        if not {UNDERLAY_RULE, PROTECTED_RULE} <= priorities(flag):
-            return False
-        routes = command(
-            "ip", flag, "-j", "route", "show", "table", TABLE, capture_output=True
-        )
-        if not any(
-            route.get("dst") == "default" and route.get("dev") == TUN
-            and route.get("prefsrc") == str(address)
-            for route in json.loads(routes.stdout)
-        ):
+        if not owned_routing(family(address), profile.worker_uid, address):
             return False
     return all(os.path.samefile(source, target) for source, target in state["binds"])
 
@@ -269,7 +308,7 @@ def up(profile):
     if any(cache.is_dir() for cache in caches):
         CACHE.mkdir()
         binds += [[str(CACHE), str(cache)] for cache in caches if cache.is_dir()]
-    state = {"binds": binds, "uid": profile.worker_uid,
+    state = {"binds": binds, "uid": profile.worker_uid, "assigned": list(map(str, profile.assigned)),
              "profile": profile.fingerprint(), "ready": False}
     write_state(state)
     RESOLVER.write_text("".join(f"nameserver {addr}\n" for addr in profile.resolvers))
@@ -328,6 +367,8 @@ def up(profile):
         command("ip", flag, "rule", "add", "pref", PROTECTED_RULE, "lookup", TABLE)
     for source, destination in binds:
         command("mount", "--bind", source, destination)
+    if not all(owned_routing(family(address), profile.worker_uid, address) for address in profile.assigned):
+        raise RuntimeError("installed routing state differs; lockdown is retained")
     state["ready"] = True
     state["filter"] = filter_fingerprint()
     write_state(state)
@@ -350,6 +391,10 @@ def restore():
         return
     arm()
     state = json.loads(STATE.read_text())
+    addresses = {family(ip): ip for ip in map(ipaddress.ip_address, state.get("assigned", []))}
+    for flag in ("-4", "-6"):
+        if not owned_routing(flag, state["uid"], addresses.get(flag), partial=True):
+            raise RuntimeError("conflicting reserved routing state; resolve it at the VM console before restore")
     for source, target in reversed(state["binds"]):
         if (
             Path(target).exists()

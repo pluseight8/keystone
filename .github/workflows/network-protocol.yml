@@ -45,6 +45,7 @@ jobs:
             cargo fmt --manifest-path "$manifest" --all -- --check
           done
           cargo clippy --locked --manifest-path net/Cargo.toml --workspace --all-targets
+          cargo check --locked --manifest-path net/Cargo.toml -p keystone-transport --features benchmark-observer --example transport_observe
       - name: Run workspace tests
         run: cargo test --locked --manifest-path net/Cargo.toml --workspace
       - name: Exercise the Windows broker classifier and dynamic BFE session
@@ -82,10 +83,11 @@ jobs:
       - name: Check loss, stale proof and simultaneous offer model controls
         if: runner.os == 'Linux'
         run: python3 net/conformance/models/confirmation_loss.py
-      - name: Check the UDP observation journal
+      - name: Check the UDP observation journal and VM policy rule matching
         if: runner.os == 'Linux'
         run: |
           python3 net/platforms/linux/test_udp_observation.py
+          python3 net/platforms/linux/test_system_routing.py
       - name: Check frozen wire vectors with the reference codec
         run: node net/conformance/check.mjs
 
@@ -171,6 +173,12 @@ jobs:
           timeout --kill-after=10s 180s /usr/bin/python3 net/platforms/linux/netns_lab.py --v6-underlay
           timeout 30s /usr/bin/python3 net/platforms/linux/network_status_lab.py
           timeout --kill-after=10s 240s /usr/bin/python3 net/platforms/linux/full_ip_lab.py --saved-profile
+          knp_worker="$PWD/net/target/debug/keystone-node"
+          run_dir="$RUNNER_TEMP/knp-receipt"
+          timeout --kill-after=10s 240s /usr/bin/python3 net/platforms/linux/day_run.py \
+            --binary "$knp_worker" --output "$run_dir" --seconds 12
+          digest=$(sha256sum "$knp_worker" | cut -d' ' -f1)
+          /usr/bin/python3 net/platforms/linux/public_day_status.py --output "$run_dir" --binary-sha256 "$digest"
           for outer in tls quic; do
             timeout --kill-after=10s 160s /usr/bin/python3 net/platforms/linux/ipv6_pmtu_lab.py --outer "$outer"
           done

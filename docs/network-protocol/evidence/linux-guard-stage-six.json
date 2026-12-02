@@ -1,0 +1,203 @@
+{
+  "corrected_guard_sha256": "3fd39a4d57bd4f2756e1a9bfcc4c13ade28bf9e4ac498622a3003620bc2a6a2a",
+  "disconnected_vm": {
+    "accel": "KVM",
+    "nic": "none",
+    "qemu": "11.1.3",
+    "snapshot": true
+  },
+  "failed_observations": [
+    {
+      "guest_finish": 1,
+      "observation": "Old adapter accepted the restrictive replacement for its reserved worker rule.",
+      "result": "failed",
+      "seed_sha256": "a0fbe4396e9cfecaa6a60fd689aed7aed8dfd644f46cc95c047aef1d240a736c"
+    },
+    {
+      "guest_finish": 1,
+      "observation": "First fixture tried to add a byte-identical duplicate rule; kernel refused EEXIST. UID and IPv6 drift checks had completed.",
+      "result": "failed",
+      "seed_sha256": "1c9751fe1f07d70dafca8b664bf1f1984ce272b7f33ddad03464129e40c6e43c"
+    },
+    {
+      "guest_finish": 1,
+      "observation": "Revised fixture requested reset-failed for an inactive and unloaded systemd unit.",
+      "result": "failed",
+      "seed_sha256": "97bd95ecba2e5888d465090459dc48114071d1817be9d20f5a50646d9b700ad2"
+    }
+  ],
+  "old_guard": {
+    "python_sha256": "98b26a32ce646bcea17129d705c7793053f80a21f1dcaa001198c6e40669f3db",
+    "source_commit": "a7f80f954f72a934499c403894981c4302b8547d"
+  },
+  "reboot": {
+    "qemu_exit": 0,
+    "result": {
+      "capture": {
+        "restored": {
+          "arp": 1,
+          "ipv4_dns": 1,
+          "ipv4_other": 7,
+          "ipv6_dns": 1,
+          "ipv6_other": 7,
+          "neighbor_discovery": 1
+        }
+      },
+      "capture_socket_dropped": 0,
+      "capture_socket_received": 35,
+      "lockdown_entered_before_network_pre": true
+    },
+    "seed_sha256": "e1583efb1a95305412b205755097577527360f31571efac9c94ee9613d021ab1"
+  },
+  "runtime": {
+    "guest_finish": 0,
+    "qemu_exit": 0,
+    "result": {
+      "capture": {
+        "guard_before_worker": {
+          "neighbor_discovery": 1
+        },
+        "guard_restarted": {
+          "allowed_knp_tcp": 81
+        },
+        "invalid_profile": {
+          "arp": 1
+        },
+        "lockdown_enabling": {
+          "ipv6_other": 1
+        },
+        "physical_link_returned": {
+          "allowed_knp_tcp": 61,
+          "arp": 1
+        },
+        "positive": {
+          "arp": 1,
+          "ipv4_dns": 1,
+          "ipv4_other": 12,
+          "ipv6_dns": 1,
+          "ipv6_other": 11,
+          "neighbor_discovery": 1
+        },
+        "restored": {
+          "ipv4_dns": 1,
+          "ipv4_other": 7,
+          "ipv6_dns": 1,
+          "ipv6_other": 7,
+          "neighbor_discovery": 1
+        },
+        "starting": {
+          "allowed_knp_tcp": 58,
+          "neighbor_discovery": 2
+        },
+        "worker_killed": {
+          "allowed_knp_tcp": 35
+        },
+        "worker_stopped": {
+          "allowed_knp_tcp": 1
+        }
+      },
+      "capture_socket_dropped": 0,
+      "capture_socket_received": 590,
+      "changed_guard_rules_stayed_locked": true,
+      "changed_worker_rule_and_protected_action_stayed_locked": true,
+      "duplicate_priority_and_extra_route_refused": true,
+      "guard_restart_recovered": true,
+      "guest": "13.8",
+      "guest_kernel": "6.12.118+deb13-cloud-amd64",
+      "invalid_profile_stayed_locked": true,
+      "network_status_observed": [
+        "service_active",
+        "guard_table",
+        "tun",
+        "carrier_loss",
+        "service_stopped",
+        "restored_routes_rules_resolver"
+      ],
+      "preexisting_firewall_preserved": true,
+      "resolver_and_routes_restored": true,
+      "restore_preserved_conflicting_rules": true,
+      "service_stop_preserved_filter": true,
+      "unprivileged_worker": true,
+      "unrelated_manager_rule_preserved": true
+    },
+    "rule_origin": "separately added kernel fixture rule",
+    "seed_sha256": "8b98ea99897acdfe90af65d45b2369e496dbd04d4c249ed6dbcb55626e839371"
+  },
+  "runtime_networkd": {
+    "fixture_sha256": "9cffc3687347d38fb7f80ba5d15861bddea43adf4502fc2125929236648beb94",
+    "guest_finish": 0,
+    "qemu_exit": 0,
+    "result": {
+      "capture": {
+        "guard_before_worker": {
+          "neighbor_discovery": 1
+        },
+        "guard_restarted": {
+          "allowed_knp_tcp": 78
+        },
+        "invalid_profile": {
+          "arp": 1
+        },
+        "lockdown_enabling": {
+          "neighbor_discovery": 1
+        },
+        "physical_link_returned": {
+          "allowed_knp_tcp": 61,
+          "arp": 1
+        },
+        "positive": {
+          "arp": 1,
+          "ipv4_dns": 1,
+          "ipv4_other": 12,
+          "ipv6_dns": 1,
+          "ipv6_other": 12,
+          "neighbor_discovery": 1
+        },
+        "restored": {
+          "ipv4_dns": 1,
+          "ipv4_other": 7,
+          "ipv6_dns": 1,
+          "ipv6_other": 7,
+          "neighbor_discovery": 1
+        },
+        "starting": {
+          "allowed_knp_tcp": 57,
+          "neighbor_discovery": 2
+        },
+        "worker_killed": {
+          "allowed_knp_tcp": 35
+        },
+        "worker_stopped": {
+          "allowed_knp_tcp": 1
+        }
+      },
+      "capture_socket_dropped": 0,
+      "capture_socket_received": 583,
+      "changed_guard_rules_stayed_locked": true,
+      "changed_worker_rule_and_protected_action_stayed_locked": true,
+      "duplicate_priority_and_extra_route_refused": true,
+      "guard_restart_recovered": true,
+      "guest": "13.8",
+      "guest_kernel": "6.12.118+deb13-cloud-amd64",
+      "invalid_profile_stayed_locked": true,
+      "network_status_observed": [
+        "service_active",
+        "guard_table",
+        "tun",
+        "carrier_loss",
+        "service_stopped",
+        "restored_routes_rules_resolver"
+      ],
+      "preexisting_firewall_preserved": true,
+      "resolver_and_routes_restored": true,
+      "restore_preserved_conflicting_rules": true,
+      "service_stop_preserved_filter": true,
+      "unprivileged_worker": true,
+      "unrelated_manager_rule_preserved": true
+    },
+    "rule_origin": "systemd-networkd .network policy on a separate guest dummy interface, verified using networkctl and kernel state",
+    "seed_sha256": "f457a7591f7b76599253548218e34ef440726005172d33f911cf0a0a7419be31"
+  },
+  "worker_sha256": "9d8187b634f782a8a4bf93cd51e3c46622af28b7c3bb947bccff74931cd5fce2",
+  "worker_source": "4b91c8b5ad8664e624ce68ad0b8511681833c711"
+}
