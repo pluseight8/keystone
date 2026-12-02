@@ -488,7 +488,7 @@ def first_udp_reply_after(journal, since_ns, offset):
 
 
 def sample_soak(
-    work, launcher, seconds, result_path, client_details, change_transit=None
+    work, client, seconds, result_path, client_details, change_transit=None
 ):
     start = time.monotonic()
     started = datetime.now(UTC).isoformat()
@@ -532,6 +532,11 @@ def sample_soak(
                 loss_cleared_ns = None
         if finished:
             break
+        if client.poll() is not None:
+            # The workload may exit between checking the marker and reaping the launcher.
+            if (work / "soak").exists():
+                break
+            raise RuntimeError(f"workload exited before soak completion (status {client.returncode})")
         now = time.monotonic()
         if now > start + seconds + 45:
             raise TimeoutError("mixed soak did not complete")
@@ -566,7 +571,7 @@ def sample_soak(
                 loss_cleared_ns = time.monotonic_ns()
             loss_count += 1
             next_loss += 180
-        pid = process_pid(launcher)
+        pid = process_pid(client.pid)
         if pid:
             data = process_sample(pid)
             rss_peak = max(rss_peak, data["rss_kib"])
@@ -885,7 +890,7 @@ def verify(args, work, gateway, service, stack):
 
         summary["soak"] = sample_soak(
             work,
-            client.pid,
+            client,
             args.soak,
             args.result,
             client_details,
@@ -979,7 +984,7 @@ def verify(args, work, gateway, service, stack):
     assert client_details["node_id"] == old_client_id
     if args.soak:
         summary["soak"] = sample_soak(
-            work, client.pid, args.soak, args.result, client_details
+            work, client, args.soak, args.result, client_details
         )
     action("exit-stopped", "exit-failed", lambda: kill(exit_proc))
 
