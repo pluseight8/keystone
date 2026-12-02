@@ -14,7 +14,20 @@ import { CONNECTIVITY_USE_INVENTORY, FABRIC_APPLICATION_MODULES, LOW_LEVEL_PROVI
 
 class InjectableProvider extends ControlledTransportProvider {
   inject(frame: OpaqueDeliveryEnvelope): void {
-    (this as unknown as { emit: (value: OpaqueDeliveryEnvelope) => void }).emit(frame);
+    this.emit(frame);
+  }
+}
+
+async function expectOneDeliveryAndOneDuplicate(fabric: ConnectivityFabric, injectBoth: () => void): Promise<void> {
+  let deliveries = 0;
+  let duplicates = 0;
+  fabric.onOpaqueEnvelope(() => { deliveries += 1; });
+  fabric.onDuplicateOpaqueEnvelope(() => { duplicates += 1; });
+  try {
+    injectBoth();
+    await expect.poll(() => ({ deliveries, duplicates })).toEqual({ deliveries: 1, duplicates: 1 });
+  } finally {
+    await fabric.stop();
   }
 }
 
@@ -23,9 +36,10 @@ describe('R0P75 connectivity security red team invariants', () => {
     const provider = new InjectableProvider('red-team-provider');
     const fabric = new ConnectivityFabric(); fabric.registerProvider(provider); await fabric.start();
     const value = await createOpaqueDeliveryEnvelope({ destination: 'red-team-destination', ciphertext: new TextEncoder().encode('ciphertext'), replayNonce: 'red-team-nonce', expiresAt: new Date(Date.now() + 60_000).toISOString(), requirement: { profile: 'INTERACTIVE' } });
-    let deliveries = 0; fabric.onOpaqueEnvelope(() => { deliveries += 1; });
-    provider.inject(value); provider.inject({ ...value }); await new Promise(resolve => setTimeout(resolve, 0));
-    expect(deliveries).toBe(1); await fabric.stop();
+    await expectOneDeliveryAndOneDuplicate(fabric, () => {
+      provider.inject(value);
+      provider.inject({ ...value });
+    });
   });
 
   it('deduplicates one semantic envelope arriving through primary and failover providers', async () => {
@@ -33,9 +47,10 @@ describe('R0P75 connectivity security red team invariants', () => {
     const failover = new InjectableProvider('red-team-failover');
     const fabric = new ConnectivityFabric(); fabric.registerProvider(primary); fabric.registerProvider(failover); await fabric.start();
     const value = await createOpaqueDeliveryEnvelope({ destination: 'cross-layer-destination', ciphertext: new TextEncoder().encode('cross-layer-ciphertext'), replayNonce: 'cross-layer-nonce', expiresAt: new Date(Date.now() + 60_000).toISOString(), requirement: { profile: 'INTERACTIVE' } });
-    let deliveries = 0; fabric.onOpaqueEnvelope(() => { deliveries += 1; });
-    primary.inject(value); failover.inject({ ...value }); await new Promise(resolve => setTimeout(resolve, 0));
-    expect(deliveries).toBe(1); await fabric.stop();
+    await expectOneDeliveryAndOneDuplicate(fabric, () => {
+      primary.inject(value);
+      failover.inject({ ...value });
+    });
   });
 
   it('bounds hostile connection/frame pressure and escalates only local resource state', () => {
