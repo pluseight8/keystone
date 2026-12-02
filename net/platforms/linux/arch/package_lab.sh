@@ -27,13 +27,30 @@ pm=(pacman --root "$root" --dbpath "$root/var/lib/pacman" --config "$lab/pacman.
 
 # Dependencies are checked at packaging time against the real installed Arch
 # runtime. This temporary package database deliberately starts empty.
+check_payload_modes() {
+    python3 - "$root/usr" <<'PY'
+from pathlib import Path
+from stat import S_IMODE
+import sys
+
+root = Path(sys.argv[1])
+commands = {root / "bin" / name for name in ("keystone-node", "keystone-scope", "keystone-scope-profile")}
+for path in [root, *root.rglob("*")]:
+    expected = 0o755 if path.is_dir() or path in commands else 0o644
+    actual = S_IMODE(path.stat().st_mode)
+    if actual != expected:
+        raise SystemExit(f"unexpected mode for {path.relative_to(root)}: {actual:o}, expected {expected:o}")
+PY
+}
 "${pm[@]}" -Udd "$package" >/dev/null
+check_payload_modes
 "${pm[@]}" -Qkk keystone-scope
 if [[ -n "$upgrade" ]]; then
     previous=$("${pm[@]}" -Q keystone-scope)
     "${pm[@]}" -Udd "$upgrade" >/dev/null
     current=$("${pm[@]}" -Q keystone-scope)
     test "$(vercmp "${current#* }" "${previous#* }")" -gt 0
+    check_payload_modes
     "${pm[@]}" -Qkk keystone-scope
 fi
 

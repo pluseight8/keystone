@@ -104,6 +104,23 @@ def build(args):
         raise ValueError("supply the complete source commit and SHA-256")
     if args.release < 1:
         raise ValueError("release must be positive")
+    package_commit = args.package_commit or output("git", "rev-parse", "HEAD")
+    if not re.fullmatch(r"[a-f0-9]{40}", package_commit):
+        raise ValueError("supply the complete packaging commit")
+    modules = ("client_gui", "app_profile", "ip_client", "ip_gateway", "netns_lab")
+    # A separate packaging revision identifies the actual launcher and recipe.
+    inputs = [
+        HERE / name
+        for name in (
+            "build_package.py",
+            "PKGBUILD.in",
+            "org.keystone.Network.Scope.desktop",
+        )
+    ]
+    inputs.extend(HERE.parent / f"{module}.py" for module in modules)
+    subprocess.run(
+        ["git", "diff", "--quiet", package_commit, "--", *inputs], cwd=REPO, check=True
+    )
     # Copy the exact supplied ELF before checking its bytes or handing it to makepkg.
     with tempfile.TemporaryDirectory(prefix="keystone-package-") as tmp:
         work = Path(tmp)
@@ -116,13 +133,7 @@ def build(args):
             header = stream.read(20)
         if header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\x3e\x00":
             raise ValueError("the worker must be a little-endian x86-64 ELF")
-        for module in (
-            "client_gui",
-            "app_profile",
-            "ip_client",
-            "ip_gateway",
-            "netns_lab",
-        ):
+        for module in modules:
             copy(
                 HERE.parent / f"{module}.py",
                 payload / f"usr/lib/keystone-scope/{module}.py",
@@ -169,6 +180,7 @@ def build(args):
         metadata.write_text(
             json.dumps(
                 {
+                    "package_commit": package_commit,
                     "worker_commit": args.worker_commit,
                     "worker_sha256": args.worker_sha256,
                     "scripts_sha256": {
@@ -183,14 +195,15 @@ def build(args):
             )
             + "\n"
         )
-        count = output("git", "rev-list", "--count", args.worker_commit)
-        version = f"0.1.0.r{count}.g{args.worker_commit[:12]}"
-        epoch = output("git", "show", "-s", "--format=%ct", args.worker_commit)
+        count = output("git", "rev-list", "--count", package_commit)
+        version = f"0.1.0.r{count}.g{package_commit[:12]}"
+        epoch = output("git", "show", "-s", "--format=%ct", package_commit)
         archive = work / "payload.tar"
         subprocess.run(
             [
                 "tar",
                 "--sort=name",
+                "--mode=u=rwX,go=rX",
                 f"--mtime=@{epoch}",
                 "--owner=0",
                 "--group=0",
@@ -225,6 +238,7 @@ def build(args):
             ["makepkg", "--clean", "--noconfirm", "--nosign"],
             cwd=work,
             env=env,
+            umask=0o022,
             check=True,
         )
         return Path(package_paths[0]).resolve()
@@ -234,6 +248,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--worker-commit", required=True)
+    parser.add_argument(
+        "--package-commit", help="separate source revision of the launcher and recipe"
+    )
     parser.add_argument("--worker-sha256", required=True)
     parser.add_argument("--release", type=int, default=1)
     parser.add_argument("--output", required=True, type=Path)

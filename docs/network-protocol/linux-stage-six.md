@@ -16,6 +16,8 @@ pacman -Qlp "$KNP_PACKAGE"
 
 Set `KNP_PACKAGE` to the exact archive printed by the builder before the pacman commands. The builder checks the copied ELF architecture and bytes. It resolves the worker's dependency inventory against its committed Cargo workspace, includes dependency license and notice files and records the hashes of the packaged Python modules. Arch's normal `.BUILDINFO` also records installed build-host packages. This is an unsigned local package. Public distribution requires an independent clean build, notice review and a trusted signing and delivery channel. [Builder and recipe](../../net/platforms/linux/arch)
 
+The package version and its build record identify the launcher and recipe revision. This defaults to the current checkout's `HEAD` and can be pinned with `--package-commit "$KNP_PACKAGE_COMMIT"`. The builder verifies the packaging inputs against that commit. Installed directories and commands have mode 0755, and data files have mode 0644. The builder applies those modes to the archive payload while its temporary workspace remains private.
+
 For an installation on a machine you administer, use the local package policy already configured in pacman. Install a replacement with the same command after checking its provenance. Avoid changing the system's signature policy just to install an unsigned archive.
 
 ```sh
