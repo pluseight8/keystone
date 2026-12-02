@@ -11,7 +11,9 @@ use std::{net::SocketAddr, path::PathBuf};
 
 use anyhow::{ensure, Context, Result};
 use clap::{Parser, Subcommand};
-use keystone_node::{start_control_server, KeystoneNode, NodeConfig, StaticContact};
+use keystone_node::{
+    start_control_server, IntroductionRule, KeystoneNode, NodeConfig, StaticContact,
+};
 use keystone_policy::UnderlayState;
 use keystone_proto::identity::{NodeId, NodeIdentity};
 use keystone_proto::vectors::generate_test_vectors;
@@ -85,6 +87,12 @@ enum Cmd {
         /// Explicit operator pin for controlled multi-relay discovery. Repeat for each participant.
         #[arg(long, value_parser = discovery_pin, value_name = "FULL_NODE_ID")]
         discovery_pin: Vec<NodeId>,
+        /// Allow a signed endpoint from a named introducer within a narrow numeric address and port scope.
+        #[arg(
+            long,
+            value_name = "direct|relay,INTRODUCER_ID,SUBJECT_ID,PREFIX,TLS_PORT"
+        )]
+        introduction: Vec<IntroductionRule>,
         #[arg(long)]
         exit_id: String,
         #[arg(long)]
@@ -120,6 +128,12 @@ enum Cmd {
         /// Explicit operator pin for controlled multi-relay discovery. Repeat for each participant.
         #[arg(long, value_parser = discovery_pin, value_name = "FULL_NODE_ID")]
         discovery_pin: Vec<NodeId>,
+        /// Allow a signed endpoint from a named introducer within a narrow numeric address and port scope.
+        #[arg(
+            long,
+            value_name = "direct|relay,INTRODUCER_ID,SUBJECT_ID,PREFIX,TLS_PORT"
+        )]
+        introduction: Vec<IntroductionRule>,
         /// JSON ExitPolicySummary prepared by the operator.
         #[arg(long)]
         exit_policy: Option<PathBuf>,
@@ -220,6 +234,7 @@ async fn main() -> Result<()> {
             mut contact,
             invite,
             discovery_pin,
+            introduction,
             exit_id,
             destination,
             local_port,
@@ -229,6 +244,7 @@ async fn main() -> Result<()> {
             run_forward(
                 contact,
                 discovery_pin,
+                introduction,
                 NodeId::from_hex(&exit_id)?,
                 destination,
                 local_port,
@@ -249,6 +265,7 @@ async fn main() -> Result<()> {
             mut contact,
             invite,
             discovery_pin,
+            introduction,
             write_invite,
             deny_prefix,
             state_dir,
@@ -266,6 +283,7 @@ async fn main() -> Result<()> {
             );
             cfg.static_contacts = contact;
             cfg.discovery_pins = discovery_pin;
+            cfg.introductions = introduction;
             cfg.exit_dns_upstream = dns_upstream;
             cfg.exit_denied_prefixes = deny_prefix;
             ensure!(
@@ -352,6 +370,7 @@ fn contact(value: &str) -> Result<StaticContact> {
 async fn run_forward(
     contacts: Vec<StaticContact>,
     discovery_pins: Vec<NodeId>,
+    introductions: Vec<IntroductionRule>,
     exit: NodeId,
     destination: SocketAddr,
     local_port: u16,
@@ -364,6 +383,7 @@ async fn run_forward(
     let mut cfg = NodeConfig::test_participant("tcp-forward");
     cfg.initial_underlay = UnderlayState::unknown();
     cfg.discovery_pins = discovery_pins;
+    cfg.introductions = introductions;
     let node = KeystoneNode::start(local_identity(dir.as_ref())?, cfg).await?;
     let transfer = async {
         let mut connected = false;

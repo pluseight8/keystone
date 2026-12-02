@@ -7,7 +7,9 @@ use std::time::Duration;
 use anyhow::{ensure, Context, Result};
 use clap::Args;
 use keystone_node::ip_link::{drive_linux_tun, IpLink};
-use keystone_node::{start_control_server, KeystoneNode, NodeConfig, StaticContact};
+use keystone_node::{
+    start_control_server, IntroductionRule, KeystoneNode, NodeConfig, StaticContact,
+};
 use keystone_policy::{LinkType, UnderlayState};
 use keystone_proto::identity::NodeId;
 use keystone_proto::wire::{ExitPolicySummary, RoleFlags};
@@ -30,6 +32,12 @@ pub struct Client {
     /// Explicit operator pin for controlled multi-relay discovery. Repeat for each participant.
     #[arg(long, value_parser = super::discovery_pin, value_name = "FULL_NODE_ID")]
     discovery_pin: Vec<NodeId>,
+    /// Optional scoped permission for introduced peers during route preparation.
+    #[arg(
+        long,
+        value_name = "direct|relay,INTRODUCER_ID,SUBJECT_ID,PREFIX,TLS_PORT"
+    )]
+    introduction: Vec<IntroductionRule>,
     #[arg(long, conflicts_with = "linux_system_scope", hide = true)]
     scope_application: Option<String>,
     #[arg(long, hide = true)]
@@ -48,6 +56,12 @@ pub struct Gateway {
     /// Explicit operator pin for controlled multi-relay discovery. Repeat for each participant.
     #[arg(long, value_parser = super::discovery_pin, value_name = "FULL_NODE_ID")]
     discovery_pin: Vec<NodeId>,
+    /// Optional scoped permission for introduced peers during route preparation.
+    #[arg(
+        long,
+        value_name = "direct|relay,INTRODUCER_ID,SUBJECT_ID,PREFIX,TLS_PORT"
+    )]
+    introduction: Vec<IntroductionRule>,
     /// The pinned client's assigned source addresses. Repeat for dual stack.
     #[arg(long, required = true)]
     assigned: Vec<IpAddr>,
@@ -98,6 +112,7 @@ pub async fn client(args: Client) -> Result<()> {
     cfg.static_contacts = args.contact;
     cfg.static_contacts.extend(args.invite);
     cfg.discovery_pins = args.discovery_pin;
+    cfg.introductions = args.introduction;
     ensure!(
         cfg.static_contacts.len() <= 8,
         "at most eight pinned bootstrap contacts"
@@ -147,6 +162,7 @@ pub async fn gateway(args: Gateway) -> Result<()> {
     let (link, rx) = IpLink::internet_gateway(NodeId::from_hex(&args.client_id)?, args.assigned)?;
     let mut cfg = NodeConfig::test_participant("internet-gateway");
     cfg.discovery_pins = args.discovery_pin;
+    cfg.introductions = args.introduction;
     cfg.bind_quic = args.bind_quic;
     cfg.bind_tls_tcp = args.bind_tls_tcp;
     cfg.ip_link = Some(link);

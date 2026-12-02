@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::admission::ResponderAdmission;
+use crate::introductions::{IntroductionBook, IntroductionRule};
 use crate::ip_link::IpLink;
 use anyhow::{anyhow, bail, Context, Result};
 use keystone_policy::{
@@ -73,6 +74,7 @@ pub struct NodeConfig {
     /// Operator pins allowed to participate in bounded multi-relay discovery. Dialing,
     /// forwarding permission, and trust in the selected endpoint are separate.
     pub discovery_pins: Vec<NodeId>,
+    pub introductions: Vec<IntroductionRule>,
     pub ip_link: Option<IpLink>,
     pub protection_scope: ProtectionScope,
     /// Explicit isolated testbed allowlist for Exit mode (empty in production).
@@ -95,6 +97,7 @@ impl NodeConfig {
             ledger_path: None,
             static_contacts: Vec::new(),
             discovery_pins: Vec::new(),
+            introductions: Vec::new(),
             ip_link: None,
             protection_scope: ProtectionScope::Unverified,
             exit_testbed_allowlist: Vec::new(),
@@ -299,6 +302,7 @@ struct NodeInner {
     return_neighbors: Mutex<HashMap<NodeId, NodeId>>,
     pending_searches: Mutex<HashMap<[u8; 16], OriginSearch>>,
     discovery_pins: Vec<NodeId>,
+    introductions: IntroductionBook,
     discovery_state: Mutex<DiscoveryState>,
     path_watch: Mutex<Option<(NodeId, RouteRequirement, Vec<PathCandidate>)>>,
     selection_gate: Mutex<()>,
@@ -462,6 +466,7 @@ impl KeystoneNode {
                 "provide at most {MAX_DISCOVERY_PINS} distinct discovery pins other than this node"
             );
         }
+        let introductions = IntroductionBook::new(identity.node_id(), cfg.introductions)?;
         let identity = Arc::new(identity);
         let faults = FaultProfile::none();
 
@@ -571,6 +576,7 @@ impl KeystoneNode {
             path_watch: Mutex::new(None),
             pending_searches: Mutex::new(HashMap::new()),
             discovery_pins: cfg.discovery_pins,
+            introductions,
             discovery_state: Mutex::new(DiscoveryState::default()),
             selection_gate: Mutex::new(()),
             ip_prepare_gate: Mutex::new(()),
@@ -1417,7 +1423,9 @@ impl KeystoneNode {
         let Some(first) = candidate.first_hop().and_then(|id| live.get(&id)) else {
             return false;
         };
-        if first.link.kind() != candidate.transport {
+        if !self.relay_path_allowed(candidate.target, candidate.hops.iter().copied())
+            || first.link.kind() != candidate.transport
+        {
             return false;
         }
         self.inner.router.lock().await.add_candidate(candidate)
@@ -1808,6 +1816,59 @@ impl KeystoneNode {
         self.inner.discovery_pins.binary_search(&id).is_ok()
     }
 
+    async fn dial_introduction_for(&self, target: NodeId) {
+        let book = &self.inner.introductions;
+        if !book.enabled() {
+            return;
+        }
+        let Ok(_slot) = book.dial.try_acquire() else {
+            return;
+        };
+        let mut policy_change = self.inner.passive_revision.subscribe();
+        let auxiliary = self.effective_policy().await.active_profile != ResourceProfile::Economy
+            && !self.inner.underlay.lock().await.is_cost_sensitive();
+        let live = self
+            .inner
+            .neighbors
+            .lock()
+            .await
+            .keys()
+            .copied()
+            .collect::<Vec<_>>();
+        let candidate = {
+            let router = self.inner.router.lock().await;
+            book.next(
+                target,
+                &live,
+                auxiliary,
+                now_secs(),
+                Instant::now(),
+                |id, signature| {
+                    router
+                        .get_announcement(&id)
+                        .is_some_and(|ann| ann.signature.as_slice() == signature)
+                },
+            )
+        };
+        if let Some((peer, addr)) = candidate {
+            let dial = self.connect_neighbor(Some(peer), None, Some(addr), SocketClass::Own);
+            tokio::select! {
+                biased;
+                _ = policy_change.changed() => {},
+                _ = tokio::time::timeout(Duration::from_secs(3), dial) => {},
+            }
+        }
+    }
+
+    fn relay_path_allowed(
+        &self,
+        destination: NodeId,
+        mut path: impl Iterator<Item = NodeId>,
+    ) -> bool {
+        !self.inner.introductions.enabled()
+            || path.all(|id| id == destination || self.inner.introductions.relay_allowed(id))
+    }
+
     async fn search_paths(
         &self,
         target: NodeId,
@@ -1817,6 +1878,7 @@ impl KeystoneNode {
         if target == self.node_id() {
             bail!("cannot discover a route to this node");
         }
+        self.dial_introduction_for(target).await;
         let opted_in = !self.inner.discovery_pins.is_empty();
         let mut neighbors = self
             .inner
@@ -1825,7 +1887,8 @@ impl KeystoneNode {
             .await
             .iter()
             .filter(|(id, entry)| {
-                (!opted_in || **id == target || self.discovery_pinned(**id))
+                (**id == target || self.inner.introductions.relay_allowed(**id))
+                    && (!opted_in || **id == target || self.discovery_pinned(**id))
                     && (req.allow_udp_transport || entry.link.kind() != TransportKind::QuicDatagram)
             })
             .map(|(&peer, entry)| {
@@ -2849,6 +2912,9 @@ impl KeystoneNode {
         prefer_datagram: bool,
         expected_link: Option<u64>,
     ) -> Result<()> {
+        if !self.relay_path_allowed(dst, path.hops.iter().copied()) {
+            bail!("introduced neighbor lacks relay permission");
+        }
         let first_hop = path
             .first_hop()
             .ok_or_else(|| anyhow!("empty path to {dst}"))?;
@@ -2928,12 +2994,19 @@ impl KeystoneNode {
             } => {
                 self.record_bytes(TrafficBucket::Announcement, wire_bytes as u64, 0)
                     .await;
-                let inserted = self
-                    .inner
-                    .router
-                    .lock()
-                    .await
-                    .ingest_announcement(announcement.clone(), now_secs());
+                let inserted = {
+                    let wall = now_secs();
+                    let mut router = self.inner.router.lock().await;
+                    let result = router.ingest_announcement(announcement.clone(), wall);
+                    let book = &self.inner.introductions;
+                    if book.accepts_from(from_neighbor, announcement.body.node_id)
+                        && router.get_announcement(&announcement.body.node_id)
+                            == Some(&announcement)
+                    {
+                        book.observe(from_neighbor, &announcement, wall);
+                    }
+                    result
+                };
                 if inserted.is_ok()
                     && self
                         .internet_client()
@@ -3202,6 +3275,9 @@ impl KeystoneNode {
                     search.links.retain(|link| *link != incoming);
                     search.relays
                 };
+                if !self.relay_path_allowed(target, path.iter().skip(1).copied()) {
+                    return Ok(());
+                }
                 if !self.inner.discovery_pins.is_empty()
                     && !path[1..path.len() - 1]
                         .iter()
@@ -3261,6 +3337,13 @@ impl KeystoneNode {
                 traffic_class,
                 ciphertext,
             } => {
+                if (src != from_neighbor && !self.inner.introductions.relay_allowed(from_neighbor))
+                    || !self.relay_path_allowed(dst, next_hops.iter().copied())
+                {
+                    self.record_bytes(TrafficBucket::Overhead, wire_bytes as u64, 0)
+                        .await;
+                    return Ok(());
+                }
                 if dst == self.node_id() {
                     // Destination reached: record as OwnApp / Overhead and decrypt E2E!
                     let delivered = self
@@ -4693,6 +4776,12 @@ impl KeystoneNode {
                 .reverse(dst, via, Instant::now(), false)
                 .unwrap_or_else(|| vec![dst])
         };
+        if !self.relay_path_allowed(
+            dst,
+            std::iter::once(via_neighbor).chain(next_hops.iter().copied()),
+        ) {
+            bail!("introduced neighbor lacks return relay permission");
+        }
         let frame = WireFrame::RelayPacket {
             packet_id: random_packet_id()?,
             src: self.node_id(),
