@@ -28,3 +28,13 @@ The supervisor writes and fsyncs a temporary lifecycle file, renames it and fsyn
 Ten test methods cover valid completion, missing/corrupt/early evidence, malformed fields, abnormal child exit, startup and progress stalls, output reuse, terminal write failure and a kernel-enforced file size limit. SIGTERM and SIGKILL are delivered to live controllers owning detached descendants. Reacquiring a lock held by the descendant checks cleanup. A distinct boot fingerprint exercises reboot reconciliation. No physical reboot or power cut was performed.
 
 A 12-second private Linux smoke run used stage-five binary SHA-256 `8aa02ef94def655a147b3c00e2681e408daa06ccda791bb03d2858df92e6dc39` with the stage-six fixture snapshot. It completed two mixed transactions in 24.524 seconds of controller wall time including setup and teardown. The observer counted 12,584 underlay packets, zero capture drops and zero plain service packets. This run checks controller integration. Day-scale acceptance requires a full terminal receipt from the identified candidate build.
+
+## Publishing a live or terminal snapshot
+
+Use the release receipt's exact digest. The exporter reuses the supervisor's status check and preserves its exit status. It emits selected aggregate counters, UTC times, the verified binary digest and a digest over the fixture filename/hash manifest. A running export contains a timestamped workload sample. A completed export contains checked application and independent capture counters. Private journal lines, controller identifiers, local paths and arbitrary failure strings stay in the local receipt.
+
+```sh
+python3 net/platforms/linux/public_day_status.py --output "$RUN_DIR" --binary-sha256 "$EXPECTED_SHA256"
+```
+
+For sequential acceptance, run the same frozen source and worker with durations 300, 9000 and 86400 seconds in three empty directories. For a fourth trial use 259200 seconds. Advance only after both the controller and its terminal status verifier return zero. A changed binary begins a new series.

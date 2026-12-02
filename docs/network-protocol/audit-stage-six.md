@@ -1,6 +1,6 @@
 # External review packet for KNP 1.0
 
-Review the stage-six endpoint implementation at [a7f80f9](https://github.com/pluseight8/keystone/tree/a7f80f9). The threat model assumes pinned signing identities and independently authorized peers and exits. A relay or transport can delay, reorder, discard or replay records. A transient disclosure of a session ratchet and theft of an identity signing key require different recovery procedures. [Wire specification](specification.md) · [Threat model](threat-model.md) · [Reference encoding and independent checker](../../net/conformance)
+The frozen stage-six Linux and Android sources include both the cutover fix and a follow-up that keeps ready-but-unpolled provisional keys under the retirement timer. [Frozen audit tree](https://github.com/pluseight8/keystone/tree/4b91c8b5ad8664e624ce68ad0b8511681833c711) · [Initial cutover change](https://github.com/pluseight8/keystone/commit/a7f80f954f72a934499c403894981c4302b8547d) · [Key ownership correction](https://github.com/pluseight8/keystone/commit/d9ded9b) The threat model assumes pinned signing identities and independently authorized peers and exits. A relay or transport can delay, reorder, discard or replay records. A transient disclosure of a session ratchet and theft of an identity signing key require different recovery procedures. [Wire specification](specification.md) · [Threat model](threat-model.md) · [Reference encoding and independent checker](../../net/conformance)
 
 | Review question | Source and evidence |
 | --- | --- |
