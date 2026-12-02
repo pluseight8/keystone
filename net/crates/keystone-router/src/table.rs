@@ -366,59 +366,73 @@ impl RoutingEngine {
         req: &RouteRequirement,
         now_secs: u64,
     ) -> Vec<PathCandidate> {
-        // Stage 1 & 2: Target must have a verified, non-expired, policy-compatible announcement.
-        let Some(ann) = self.announcements.get(&target) else {
-            return Vec::new();
-        };
-        if !announcement_current(ann, now_secs) {
+        if !self.target_authorized(target, req, now_secs) {
             return Vec::new();
         }
-        if req.require_exit {
-            if !ann.body.roles.exit
-                || (req.require_tcp && !ann.body.capabilities.contains(Capabilities::EXIT_TCP))
-                || (req.require_udp && !ann.body.capabilities.contains(Capabilities::EXIT_UDP))
-                || (req.require_dns && !ann.body.capabilities.contains(Capabilities::EXIT_DNS))
-            {
-                return Vec::new();
-            }
-            let Some(ep) = ann.body.exit_policy.as_ref() else {
-                return Vec::new();
-            };
-            if !exit_policy_matches(ep, req) {
-                return Vec::new();
-            }
-        }
-
-        // Stage 3: Filter candidates by reachability (first hop must be live neighbor),
-        // relay role authorization (intermediate hops must advertise `relay`), and transport policy.
-        let Some(raw_candidates) = self.candidates.get(&target) else {
-            return Vec::new();
-        };
-        let mut eligible: Vec<PathCandidate> = Vec::new();
-        for c in raw_candidates {
-            if c.has_loop(self.local_id) || c.extra_hops() > self.cfg.max_hops {
-                continue;
-            }
-            if c.transport == TransportKind::QuicDatagram && !req.allow_udp_transport {
-                continue;
-            }
-            let Some(first_hop) = c.first_hop() else {
-                continue;
-            };
-            if !self.direct_neighbors.contains(&first_hop) {
-                continue;
-            }
-            // Verify every intermediate relay hop has a verified non-expired RELAY announcement.
-            let relays_ok = c.hops[..c.hops.len() - 1]
-                .iter()
-                .all(|relay_id| self.relay_current(relay_id, now_secs));
-            if !relays_ok {
-                continue;
-            }
-            eligible.push(c.clone());
-        }
+        let mut eligible: Vec<_> = self
+            .candidates
+            .get(&target)
+            .into_iter()
+            .flatten()
+            .filter(|path| self.hops_authorized(path, req, now_secs))
+            .cloned()
+            .collect();
         eligible.sort_by_key(|path| path.extra_hops());
         eligible
+    }
+
+    fn target_authorized(&self, target: NodeId, req: &RouteRequirement, now_secs: u64) -> bool {
+        self.announcements.get(&target).is_some_and(|ann| {
+            announcement_current(ann, now_secs)
+                && (!req.require_exit
+                    || (ann.body.roles.exit
+                        && (!req.require_tcp
+                            || ann.body.capabilities.contains(Capabilities::EXIT_TCP))
+                        && (!req.require_udp
+                            || ann.body.capabilities.contains(Capabilities::EXIT_UDP))
+                        && (!req.require_dns
+                            || ann.body.capabilities.contains(Capabilities::EXIT_DNS))
+                        && ann
+                            .body
+                            .exit_policy
+                            .as_ref()
+                            .is_some_and(|ep| exit_policy_matches(ep, req))))
+        })
+    }
+
+    // Only retained candidates are passed here. add_candidate enforces their
+    // immutable hop bound, endpoint placement and absence of routing loops.
+    fn hops_authorized(&self, path: &PathCandidate, req: &RouteRequirement, now_secs: u64) -> bool {
+        (path.transport != TransportKind::QuicDatagram || req.allow_udp_transport)
+            && path
+                .first_hop()
+                .is_some_and(|first| self.direct_neighbors.contains(&first))
+            && path.hops[..path.extra_hops()]
+                .iter()
+                .all(|id| self.relay_current(id, now_secs))
+    }
+
+    fn measurement_current(&self, path: &PathCandidate, now_ms: u64) -> bool {
+        self.metrics.get(path).is_some_and(|m| {
+            m.ewma_rtt_ms().is_some()
+                && m.consecutive_failures() < self.cfg.failover_consecutive_failures.max(1)
+                && now_ms.saturating_sub(m.last_success_ms()) <= self.cfg.measurement_stale_ms
+        })
+    }
+
+    /// Check a previously selected path at local admission, without rescoring
+    /// alternatives or re-verifying the signatures already checked at ingestion.
+    pub fn path_authorized(
+        &self,
+        path: &PathCandidate,
+        req: &RouteRequirement,
+        now_secs: u64,
+        now_ms: u64,
+    ) -> bool {
+        self.measurement_current(path, now_ms)
+            && self.knows_candidate(path)
+            && self.target_authorized(path.target, req, now_secs)
+            && self.hops_authorized(path, req, now_secs)
     }
 
     /// Reuse only fresh, independently measured branches allowed by this search policy.
@@ -457,16 +471,7 @@ impl RoutingEngine {
         now_ms: u64,
     ) -> Option<PathDecision> {
         let mut eligible = self.eligible_candidates(target, req, now_secs);
-        eligible.retain(|c| {
-            self.metrics.get(c).is_some_and(|metrics| {
-                metrics.consecutive_failures() < self.cfg.failover_consecutive_failures.max(1)
-                    && now_ms.saturating_sub(metrics.last_success_ms())
-                        <= self.cfg.measurement_stale_ms
-                    && metrics
-                        .quality_score(self.cfg.low_latency_mode, c.extra_hops())
-                        .is_some()
-            })
-        });
+        eligible.retain(|c| self.measurement_current(c, now_ms));
         // Probes and authenticated handshakes may visit unmeasured candidates.
         // Application traffic must use a recently verified end-to-end path.
         let score_of = |c: &PathCandidate| {
@@ -794,6 +799,70 @@ mod tests {
             .is_empty());
         assert!(router.add_candidate(path.clone()));
         assert!(router.select_path(other.node_id(), &req, 1100, 8).is_none());
+    }
+
+    #[test]
+    fn selected_path_rechecks_intermediate_authority_without_reselection() {
+        let local = NodeIdentity::generate().unwrap().node_id();
+        let first = NodeIdentity::generate().unwrap();
+        let middle = NodeIdentity::generate().unwrap();
+        let exit = NodeIdentity::generate().unwrap();
+        let mut router = RoutingEngine::new(local, RouterConfig::default());
+        let path = PathCandidate::relayed(
+            vec![first.node_id(), middle.node_id()],
+            exit.node_id(),
+            TransportKind::TlsTcp,
+        );
+        let req = RouteRequirement {
+            require_exit: true,
+            require_tcp: true,
+            target_port: Some(443),
+            ..Default::default()
+        };
+        router.register_neighbor(first.node_id());
+        for relay in [&first, &middle] {
+            router
+                .ingest_announcement(make_ann(relay, 1, RoleFlags::RELAY_NODE, None, None), 1100)
+                .unwrap();
+        }
+        let exit_ann = |seq, denied_ports| {
+            make_ann(
+                &exit,
+                seq,
+                RoleFlags::EXIT_NODE,
+                Some(ExitPolicySummary {
+                    denied_ports,
+                    ..Default::default()
+                }),
+                None,
+            )
+        };
+        router
+            .ingest_announcement(exit_ann(1, vec![]), 1100)
+            .unwrap();
+        assert!(router.add_candidate(path.clone()));
+        router.record_e2e_rtt(&path, 12.0, true, 7000);
+        assert!(router.path_authorized(&path, &req, 1100, 7000));
+        assert!(!router.path_authorized(&path, &req, 1500, 7001));
+        assert!(!router.path_authorized(&path, &req, 1100, 120_000));
+        router
+            .ingest_announcement(
+                make_ann(&middle, 2, RoleFlags::PARTICIPANT_ONLY, None, None),
+                1101,
+            )
+            .unwrap();
+        assert!(!router.path_authorized(&path, &req, 1101, 7001));
+        router
+            .ingest_announcement(
+                make_ann(&middle, 3, RoleFlags::RELAY_NODE, None, None),
+                1102,
+            )
+            .unwrap();
+        assert!(router.path_authorized(&path, &req, 1102, 7002));
+        router
+            .ingest_announcement(exit_ann(2, vec![443]), 1103)
+            .unwrap();
+        assert!(!router.path_authorized(&path, &req, 1103, 7003));
     }
 
     #[test]

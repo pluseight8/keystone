@@ -289,7 +289,7 @@ struct NodeInner {
     client_dns_waiters: Mutex<HashMap<PeerRequest, oneshot::Sender<Result<Vec<u8>, String>>>>,
     client_peer_inbox: Mutex<mpsc::Sender<(NodeId, u32, Vec<u8>)>>,
     exit_tcp_flows: Mutex<HashMap<(NodeId, [u8; 16], u64), ActiveExitFlow>>,
-    active_exit: Mutex<Option<(NodeId, PathCandidate, u64)>>,
+    active_exit: Mutex<Option<(NodeId, Arc<PathCandidate>, u64)>>,
     exit_observation: Mutex<ExitObservation>,
     protection_scope: ProtectionScope,
     connection_state: Mutex<NodeConnectionState>,
@@ -2188,23 +2188,7 @@ impl KeystoneNode {
         let decision = if authenticated {
             let neighbors = self.inner.neighbors.lock().await;
             let mut router = self.inner.router.lock().await;
-            let profile_matches = internet.is_none_or(|(_, addresses)| {
-                router.get_announcement(&exit_id).is_some_and(|ann| {
-                    ann.body.capabilities.contains(Capabilities::EXIT_IP_TUN)
-                        && ann.body.exit_policy.as_ref().is_some_and(|ep| {
-                            ep.allow_tcp
-                                && ep.allow_udp
-                                && addresses.iter().all(|ip| {
-                                    if ip.is_ipv4() {
-                                        ep.allow_ipv4
-                                    } else {
-                                        ep.allow_ipv6
-                                    }
-                                })
-                        })
-                })
-            });
-            profile_matches
+            self.internet_profile_matches(&router, exit_id)
                 .then(|| router.select_path(exit_id, req, now_secs(), now_ms()))
                 .flatten()
                 .and_then(|d| {
@@ -2283,7 +2267,7 @@ impl KeystoneNode {
             );
         }
         *self.inner.active_exit.lock().await =
-            Some((exit_id, decision.primary.clone(), first_link));
+            Some((exit_id, Arc::new(decision.primary.clone()), first_link));
         *self.inner.connection_state.lock().await = NodeConnectionState::Connected {
             active_exit: Some(exit_id.to_hex()),
             transport: decision.primary.transport,
@@ -2781,22 +2765,57 @@ impl KeystoneNode {
         }
     }
 
+    fn internet_profile_matches(&self, router: &RoutingEngine, exit_id: NodeId) -> bool {
+        self.internet_client().is_none_or(|(_, addresses)| {
+            router.get_announcement(&exit_id).is_some_and(|ann| {
+                ann.body.capabilities.contains(Capabilities::EXIT_IP_TUN)
+                    && ann.body.exit_policy.as_ref().is_some_and(|ep| {
+                        ep.allow_tcp
+                            && ep.allow_udp
+                            && addresses.iter().all(|ip| {
+                                if ip.is_ipv4() {
+                                    ep.allow_ipv4
+                                } else {
+                                    ep.allow_ipv6
+                                }
+                            })
+                    })
+            })
+        })
+    }
+
+    async fn authorized_exit(&self, target: NodeId) -> Option<(Arc<PathCandidate>, u64)> {
+        let active = self.inner.active_exit.lock().await;
+        let (exit, path, generation) = active.as_ref()?;
+        let watch = self.inner.path_watch.lock().await;
+        let (requested, req, _) = watch.as_ref()?;
+        if *exit != target || *requested != target {
+            return None;
+        }
+        // Keep the selected generation, operator requirements and verified
+        // routing table coherent at the admission decision.
+        let neighbors = self.inner.neighbors.lock().await;
+        let hop = neighbors.get(&path.first_hop()?)?;
+        if hop.link_id != *generation || hop.link.kind() != path.transport {
+            return None;
+        }
+        let router = self.inner.router.lock().await;
+        let now = now_ms();
+        let exit_req = RouteRequirement {
+            require_exit: true,
+            ..req.clone()
+        };
+        (self.internet_profile_matches(&router, target)
+            && router.path_authorized(path, &exit_req, now / 1000, now)
+            && self.relay_path_allowed(target, path.hops.iter().copied()))
+        .then(|| (Arc::clone(path), *generation))
+    }
+
     pub async fn ip_exit_active(&self) -> bool {
-        let Some(link) = self
-            .inner
-            .ip_link
-            .as_ref()
-            .filter(|link| link.internet_client_addresses().is_some())
-        else {
+        let Some((peer, _)) = self.internet_client() else {
             return false;
         };
-        let active = self.inner.active_exit.lock().await.clone();
-        let Some((peer, path, generation)) = active else {
-            return false;
-        };
-        peer == link.peer
-            && self.path_link_id(&path).await == Some(generation)
-            && self.has_ip_session(peer).await
+        self.has_ip_session(peer).await && self.authorized_exit(peer).await.is_some()
     }
 
     /// Recheck role and the exact egress socket when an IP gateway is installed.
@@ -2926,6 +2945,8 @@ impl KeystoneNode {
         msg: E2eInnerMessage,
         traffic_class: TrafficClass,
     ) -> Result<()> {
+        let selected;
+        let other;
         let (path, expected_link) = match &msg {
             E2eInnerMessage::ExitOpenTcp { .. }
             | E2eInnerMessage::ExitTcpData { .. }
@@ -2933,16 +2954,19 @@ impl KeystoneNode {
             | E2eInnerMessage::ExitTcpFinish { .. }
             | E2eInnerMessage::ExitUdpDatagram { .. }
             | E2eInnerMessage::ExitDnsQuery { .. }
-            | E2eInnerMessage::ExitIpRequest { .. } => self
-                .inner
-                .active_exit
-                .lock()
-                .await
-                .as_ref()
-                .filter(|(exit, _, _)| *exit == target)
-                .map(|(_, p, generation)| (p.clone(), Some(*generation)))
-                .ok_or_else(|| anyhow!("requested exit is not active"))?,
-            _ => self.resolve_path_for(target).await?,
+            | E2eInnerMessage::ExitIpRequest { .. } => {
+                let (path, generation) = self
+                    .authorized_exit(target)
+                    .await
+                    .ok_or_else(|| anyhow!("requested exit has no authorized active path"))?;
+                selected = path;
+                (selected.as_ref(), Some(generation))
+            }
+            _ => {
+                let (path, generation) = self.resolve_path_for(target).await?;
+                other = path;
+                (&other, generation)
+            }
         };
         let prefer_datagram = matches!(
             msg,
@@ -3001,7 +3025,7 @@ impl KeystoneNode {
         let bucket = local_message_bucket(&msg);
         self.send_relay_packet(
             target,
-            &path,
+            path,
             session_id,
             traffic_class,
             env_bytes,
@@ -3016,7 +3040,7 @@ impl KeystoneNode {
         if let Some((active_target, path, generation)) = self.inner.active_exit.lock().await.clone()
         {
             if active_target == target {
-                return Ok((path, Some(generation)));
+                return Ok((path.as_ref().clone(), Some(generation)));
             }
         }
         // Check if target is a direct neighbor
@@ -5261,6 +5285,68 @@ fn random_packet_id() -> Result<[u8; 12]> {
 #[cfg(test)]
 mod exit_flow_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn cached_internet_route_rejects_expiry_and_signed_withdrawal_before_monitor() {
+        let client_id = NodeIdentity::generate().unwrap();
+        let exit_id = NodeIdentity::generate().unwrap();
+        let target = exit_id.node_id();
+        let addresses = vec!["10.77.0.1".parse().unwrap()];
+        let (client_link, _client_queue) =
+            IpLink::internet_client(target, addresses.clone()).unwrap();
+        let (gateway_link, _gateway_queue) =
+            IpLink::internet_gateway(client_id.node_id(), addresses).unwrap();
+        let mut cfg = NodeConfig::test_participant("client");
+        cfg.ip_link = Some(client_link);
+        let client = KeystoneNode::start(client_id, cfg).await.unwrap();
+        let mut cfg = NodeConfig::test_participant("exit");
+        cfg.ip_link = Some(gateway_link);
+        cfg.exit_testbed_allowlist = vec!["198.51.100.10:443".parse().unwrap()];
+        cfg.policy.roles = RoleFlags::EXIT_NODE;
+        cfg.policy.exit_policy = Some(ExitPolicySummary::default());
+        let gateway = KeystoneNode::start(exit_id, cfg).await.unwrap();
+        client
+            .connect_neighbor(
+                Some(target),
+                None,
+                Some(gateway.tls_tcp_addr()),
+                SocketClass::Own,
+            )
+            .await
+            .unwrap();
+        client.prepare_ip_exit().await.unwrap();
+        // Keep the selected route unchanged throughout. Only the authenticated
+        // directory contents or wall time can affect the decision under test.
+        let selection = client.inner.selection_gate.lock().await;
+        assert!(client.ip_exit_active().await);
+        let packet = [
+            0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17, 0, 0, 10, 77, 0, 1, 198, 51, 100, 10, 0xa8, 0x70,
+            0x01, 0xbb, 0, 8, 0, 0,
+        ];
+        client.send_ip_packet(packet.to_vec()).await.unwrap();
+        let mut body = gateway.build_signed_announcement().await.unwrap().body;
+        body.exit_policy.as_mut().unwrap().allow_ipv4 = false;
+        let withdrawn = NodeAnnouncement::sign(&gateway.inner.identity, body).unwrap();
+        client.ingest_announcement(withdrawn).await.unwrap();
+        assert!(!client.ip_exit_active().await);
+        assert!(client.send_ip_packet(packet.to_vec()).await.is_err());
+        let mut renewed = gateway.build_signed_announcement().await.unwrap().body;
+        renewed.expires_at_secs = now_secs() + 2;
+        let expires = renewed.expires_at_secs;
+        client
+            .ingest_announcement(NodeAnnouncement::sign(&gateway.inner.identity, renewed).unwrap())
+            .await
+            .unwrap();
+        assert!(client.ip_exit_active().await);
+        while now_secs() < expires {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!client.ip_exit_active().await);
+        assert!(client.send_ip_packet(packet.to_vec()).await.is_err());
+        drop(selection);
+        client.shutdown().await;
+        gateway.shutdown().await;
+    }
 
     #[tokio::test]
     async fn reordered_records_and_truncated_finish_reset_tcp_in_both_directions() {
