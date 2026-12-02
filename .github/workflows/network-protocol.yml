@@ -56,7 +56,17 @@ jobs:
       - name: Reproduce the seeded route model
         if: runner.os == 'Linux'
         shell: bash
-        run: python3 net/sim/discovery.py | diff -u docs/network-protocol/evidence/route-model-stage-five.json -
+        run: |
+          set -o pipefail
+          python3 net/sim/discovery.py | diff -u docs/network-protocol/evidence/route-model-stage-five.json -
+          python3 net/sim/discovery.py --oracle --nodes 96 384 | diff -u docs/network-protocol/evidence/discovery-oracle-stage-six.json -
+      - name: Check loss, stale proof and simultaneous offer model controls
+        if: runner.os == 'Linux'
+        run: python3 net/conformance/models/confirmation_loss.py
+      - name: Check the UDP observation journal
+        if: runner.os == 'Linux'
+        run: |
+          python3 net/platforms/linux/test_udp_observation.py
       - name: Check frozen wire vectors with the reference codec
         run: node net/conformance/check.mjs
 
@@ -137,6 +147,7 @@ jobs:
               trap 'sudo sysctl -w "$knob=$previous"' EXIT
             fi
           fi
+          timeout --kill-after=10s 60s /usr/bin/python3 net/platforms/linux/test_day_run.py
           timeout --kill-after=10s 120s /usr/bin/python3 net/platforms/linux/cli_lab.py
           timeout --kill-after=10s 180s /usr/bin/python3 net/platforms/linux/netns_lab.py --v6-underlay
           timeout 30s /usr/bin/python3 net/platforms/linux/network_status_lab.py
