@@ -1,7 +1,7 @@
 //! Offline, owner-scoped Linux portable installation. The current symlink
 //! selects the executable, signed manifest and rollback floor in one rename.
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{symlink, DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,7 +14,7 @@ use keystone_proto::update::{
 use ring::digest::{digest, SHA256};
 use rustix::fs::{flock, renameat_with, FlockOperation, OFlags, RenameFlags, CWD};
 use rustix::process::geteuid;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 const MAX_BINARY: u64 = 256 * 1024 * 1024;
 const MAX_CHANNEL: usize = 8192;
@@ -51,6 +51,11 @@ pub enum Command {
         manifest: PathBuf,
         #[arg(long)]
         artifact: PathBuf,
+    },
+    /// Repair a lost selector from the verified committed slot.
+    Recover {
+        #[arg(long)]
+        store: PathBuf,
     },
     /// Read and verify the active slot and its durable rollback floor.
     Status {
@@ -164,6 +169,15 @@ fn input(path: &Path) -> Result<File> {
     Ok(file)
 }
 
+// Unlike Path::try_exists, this counts dangling symlinks as existing entries.
+fn has_entry(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 fn stored(path: &Path) -> Result<File> {
     let file = input(path)?;
     let m = file.metadata()?;
@@ -204,6 +218,79 @@ fn clean_file(path: &Path) -> Result<()> {
     }
 }
 
+// A separate committed floor detects an accidentally reversed selector. A
+// prepared record makes the two durable renames recoverable across crashes.
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    slot: String,
+    floor: u64,
+    policy_sha256: String,
+    manifest_sha256: Option<String>,
+}
+
+impl Selection {
+    fn new(
+        slot: &str,
+        floor: UpdateRollbackState,
+        policy: &Policy,
+        manifest: Option<&[u8]>,
+    ) -> Self {
+        Self {
+            slot: slot.to_owned(),
+            floor: floor.version_floor(),
+            policy_sha256: hex::encode(digest(&SHA256, &policy.bytes)),
+            manifest_sha256: manifest.map(|bytes| hex::encode(digest(&SHA256, bytes))),
+        }
+    }
+
+    fn read(path: &Path) -> Result<Self> {
+        let record: Self = serde_json::from_slice(&bounded(stored(path)?, 512)?)?;
+        ensure!(
+            matches!(record.slot.as_str(), "slot-a" | "slot-b"),
+            "invalid committed slot"
+        );
+        Ok(record)
+    }
+
+    fn persist(&self, dir: &Path, name: &str) -> Result<()> {
+        let tmp = dir.join("selection.tmp");
+        clean_file(&tmp)?;
+        put(&tmp, &serde_json::to_vec(self)?)?;
+        fs::rename(tmp, dir.join(name))?;
+        Ok(File::open(dir)?.sync_all()?)
+    }
+
+    fn reconcile(&self, dir: &Path, legacy_selector: bool) -> Result<bool> {
+        let committed = dir.join("selection.json");
+        let prepared = dir.join("selection.prepared");
+        if !has_entry(&committed)? {
+            ensure!(
+                legacy_selector && !has_entry(&prepared)?,
+                "missing committed selection"
+            );
+            return Ok(false);
+        }
+        let previous = Self::read(&committed)?;
+        if previous == *self {
+            if has_entry(&prepared)? {
+                clean_file(&prepared)?;
+                File::open(dir)?.sync_all()?;
+            }
+        } else {
+            ensure!(
+                self.floor > previous.floor
+                    && self.slot != previous.slot
+                    && Self::read(&prepared)? == *self,
+                "active slot differs from committed and prepared release"
+            );
+            fs::rename(prepared, committed)?;
+            File::open(dir)?.sync_all()?;
+        }
+        Ok(true)
+    }
+}
+
 fn pinned_policy(bytes: &[u8], pinned: &str) -> Result<Policy> {
     let mut pin = [0; 32];
     hex::decode_to_slice(pinned, &mut pin)?;
@@ -235,7 +322,8 @@ fn init(store: &Path, bytes: &[u8], pinned: &str) -> Result<()> {
     for slot in ["slot-a", "slot-b"] {
         File::open(tmp.path().join(slot))?.sync_all()?;
     }
-    symlink("slot-a", tmp.path().join("current"))?;
+    Selection::new("slot-a", floor, &policy, None).persist(tmp.path(), "selection.json")?;
+    symlink("./slot-a", tmp.path().join("current"))?;
     File::open(tmp.path())?.sync_all()?;
     renameat_with(CWD, tmp.path(), CWD, store, RenameFlags::NOREPLACE)?;
     File::open(parent)?.sync_all()?;
@@ -247,63 +335,127 @@ struct Store {
     _lock: File,
     policy: Policy,
     active: &'static str,
+    checkpointed: bool,
+    selection: Selection,
     floor: UpdateRollbackState,
+}
+
+fn lock_store(path: &Path) -> Result<File> {
+    private_dir(path)?;
+    let lock = File::open(path)?;
+    flock(&lock, FlockOperation::LockExclusive)?;
+    // A previous process may have died just after renaming current.
+    // Persist the observed selection before recycling its other slot.
+    lock.sync_all()?;
+    Ok(lock)
+}
+
+fn verify_slot(path: &Path, active: &str) -> Result<(Policy, UpdateRollbackState, Selection)> {
+    for slot in ["slot-a", "slot-b"] {
+        private_dir(&path.join(slot))?;
+    }
+    let dir = path.join(active);
+    let policy = policy(&bounded(stored(&dir.join("channel.json"))?, MAX_CHANNEL)?)?;
+    let floor = UpdateRollbackState::decode(&bounded(stored(&dir.join("floor"))?, 16)?)?;
+    let mut encoded_manifest = None;
+    if floor.version_floor() == policy.trust.current_version_code {
+        ensure!(
+            active == "slot-a"
+                && !has_entry(&dir.join("keystone-node"))?
+                && !has_entry(&dir.join("manifest"))?,
+            "invalid bootstrap slot"
+        );
+    } else {
+        // Installed artifacts can outlive their metadata. Authenticate this
+        // archived manifest at its issue time, then rehash the active bytes.
+        let encoded = bounded(stored(&dir.join("manifest"))?, MAX_UPDATE_MANIFEST_BYTES)?;
+        let manifest = SignedUpdateManifest::decode(&encoded)?;
+        encoded_manifest = Some(encoded);
+        let base = UpdateRollbackState::from_installed_version(policy.trust.current_version_code);
+        let target = manifest.verify_target(
+            &policy.trust,
+            base,
+            manifest.body.issued_at_secs,
+            platform()?,
+        )?;
+        ensure!(
+            target.version_code() == floor.version_floor(),
+            "installed floor mismatch"
+        );
+        let binary = stored(&dir.join("keystone-node"))?;
+        ensure!(
+            binary.metadata()?.mode() & 0o7777 == 0o500,
+            "invalid executable mode"
+        );
+        target.verify_download(binary, MAX_BINARY)?;
+        check_elf(stored(&dir.join("keystone-node"))?)?;
+    }
+    let selection = Selection::new(active, floor, &policy, encoded_manifest.as_deref());
+    Ok((policy, floor, selection))
+}
+
+fn activate(path: &Path, slot: &str, lock: &File) -> Result<()> {
+    let next = path.join("current.next");
+    clean_file(&next)?;
+    symlink(format!("./{slot}"), &next)?;
+    fs::rename(next, path.join("current"))?;
+    Ok(lock.sync_all()?)
+}
+
+fn slot_name(target: &Path) -> Option<(&'static str, bool)> {
+    match target.as_os_str().to_str()? {
+        "slot-a" => Some(("slot-a", true)),
+        "slot-b" => Some(("slot-b", true)),
+        "./slot-a" => Some(("slot-a", false)),
+        "./slot-b" => Some(("slot-b", false)),
+        _ => None,
+    }
+}
+
+fn recover(path: &Path) -> Result<()> {
+    let lock = lock_store(path)?;
+    ensure!(
+        !has_entry(&path.join("selection.prepared"))?,
+        "pending transaction; inspect status before selector repair"
+    );
+    let committed = Selection::read(&path.join("selection.json"))?;
+    let (_, _, verified) = verify_slot(path, &committed.slot)?;
+    ensure!(
+        verified == committed,
+        "committed slot failed integrity verification"
+    );
+    let current = path.join("current");
+    ensure!(
+        !has_entry(&current)? || current.symlink_metadata()?.is_symlink(),
+        "current contains an unexpected file"
+    );
+    if let Some((active, _)) = fs::read_link(&current)
+        .ok()
+        .and_then(|link| slot_name(&link))
+    {
+        if active != committed.slot {
+            if let Ok((_, current_floor, _)) = verify_slot(path, active) {
+                ensure!(
+                    current_floor.version_floor() <= committed.floor,
+                    "refusing to roll back a higher verified active release"
+                );
+            }
+        }
+    }
+    activate(path, &committed.slot, &lock)
 }
 
 impl Store {
     fn open(path: &Path) -> Result<Self> {
-        private_dir(path)?;
-        let lock = File::open(path)?;
-        flock(&lock, FlockOperation::LockExclusive)?;
-        // A previous process may have died just after renaming current.
-        // Persist the observed selection before recycling its other slot.
-        lock.sync_all()?;
-        let active = match fs::read_link(path.join("current"))?.as_os_str().to_str() {
-            Some("slot-a") => "slot-a",
-            Some("slot-b") => "slot-b",
-            _ => bail!("invalid active slot; repair from an independently trusted backup"),
-        };
-        for slot in ["slot-a", "slot-b"] {
-            private_dir(&path.join(slot))?;
-        }
-        let dir = path.join(active);
-        let policy = policy(&bounded(stored(&dir.join("channel.json"))?, MAX_CHANNEL)?)?;
-        let floor = UpdateRollbackState::decode(&bounded(stored(&dir.join("floor"))?, 16)?)?;
-        if floor.version_floor() == policy.trust.current_version_code {
-            ensure!(
-                active == "slot-a"
-                    && !dir.join("keystone-node").try_exists()?
-                    && !dir.join("manifest").try_exists()?,
-                "invalid bootstrap slot"
-            );
-        } else {
-            // Installed artifacts can outlive their metadata. Authenticate this
-            // archived manifest at its issue time, then rehash the active bytes.
-            let manifest = SignedUpdateManifest::decode(&bounded(
-                stored(&dir.join("manifest"))?,
-                MAX_UPDATE_MANIFEST_BYTES,
-            )?)?;
-            let base =
-                UpdateRollbackState::from_installed_version(policy.trust.current_version_code);
-            let target = manifest.verify_target(
-                &policy.trust,
-                base,
-                manifest.body.issued_at_secs,
-                platform()?,
-            )?;
-            ensure!(
-                target.version_code() == floor.version_floor(),
-                "installed floor mismatch"
-            );
-            let binary = stored(&dir.join("keystone-node"))?;
-            ensure!(
-                binary.metadata()?.mode() & 0o7777 == 0o500,
-                "invalid executable mode"
-            );
-            target.verify_download(binary, MAX_BINARY)?;
-        }
+        let lock = lock_store(path)?;
+        let (active, legacy_selector) = slot_name(&fs::read_link(path.join("current"))?)
+            .context("invalid active slot; verify the committed selection before recovery")?;
+        let (policy, floor, selection) = verify_slot(path, active)?;
+        let checkpointed = selection.reconcile(path, legacy_selector)?;
         Ok(Self {
             path: path.to_owned(),
+            checkpointed,
+            selection,
             _lock: lock,
             policy,
             active,
@@ -349,6 +501,10 @@ impl Store {
         } else {
             "slot-a"
         };
+        if !self.checkpointed {
+            // Existing stage-five stores retain their established trust boundary.
+            self.selection.persist(&self.path, "selection.json")?;
+        }
         let dir = self.path.join(slot);
         // Only these fixed names in the inactive private slot can be replaced.
         for name in ["keystone-node", "manifest", "floor", "channel.json"] {
@@ -376,17 +532,25 @@ impl Store {
         floor.record_installation(proof, readback.version_code())?;
         put(&dir.join("floor"), &floor.encode())?;
         File::open(&dir)?.sync_all()?;
-        let next = self.path.join("current.next");
-        clean_file(&next)?;
-        symlink(slot, &next)?;
-        fs::rename(next, self.path.join("current"))?;
+        Selection::new(slot, floor, next, Some(encoded))
+            .persist(&self.path, "selection.prepared")?;
+        activate(&self.path, slot, &self._lock)?;
+        fs::rename(
+            self.path.join("selection.prepared"),
+            self.path.join("selection.json"),
+        )?;
         self._lock.sync_all()?;
         Ok(())
     }
 }
 
 fn check_elf(mut file: File) -> Result<()> {
-    let mut header = [0u8; 20];
+    // Native little-endian ELF64 for the two Linux portable targets. Inspect
+    // file-backed segments and entry without executing any candidate code.
+    const HEADER: usize = 64;
+    const PROGRAM: usize = 56;
+    let size = file.metadata()?.len();
+    let mut header = [0; HEADER];
     file.read_exact(&mut header)?;
     let machine = if platform()?.starts_with("linux-x86_64-") {
         62
@@ -395,9 +559,71 @@ fn check_elf(mut file: File) -> Result<()> {
     };
     ensure!(
         &header[..7] == b"\x7fELF\x02\x01\x01"
-            && matches!(u16::from_le_bytes([header[16], header[17]]), 2 | 3)
-            && u16::from_le_bytes([header[18], header[19]]) == machine,
+            && matches!(u16::from_le_bytes(header[16..18].try_into()?), 2 | 3)
+            && u16::from_le_bytes(header[18..20].try_into()?) == machine
+            && u32::from_le_bytes(header[20..24].try_into()?) == 1
+            && u16::from_le_bytes(header[52..54].try_into()?) as usize == HEADER
+            && u16::from_le_bytes(header[54..56].try_into()?) as usize == PROGRAM,
         "expected a native ELF64 portable executable"
+    );
+    let entry = u64::from_le_bytes(header[24..32].try_into()?);
+    ensure!(entry != 0, "ELF has no program entry point");
+    let offset = u64::from_le_bytes(header[32..40].try_into()?);
+    let count = u16::from_le_bytes(header[56..58].try_into()?);
+    let table_bytes = u64::from(count) * PROGRAM as u64;
+    ensure!(
+        count > 0
+            && table_bytes <= 65536
+            && offset >= HEADER as u64
+            && offset
+                .checked_add(table_bytes)
+                .is_some_and(|end| end <= size),
+        "invalid ELF program header table"
+    );
+    file.seek(SeekFrom::Start(offset))?;
+    let mut executable_entry = false;
+    for _ in 0..count {
+        let mut program = [0; PROGRAM];
+        file.read_exact(&mut program)?;
+        let kind = u32::from_le_bytes(program[..4].try_into()?);
+        if kind == 0 {
+            // PT_NULL leaves all remaining fields unspecified.
+            continue;
+        }
+        let flags = u32::from_le_bytes(program[4..8].try_into()?);
+        let offset = u64::from_le_bytes(program[8..16].try_into()?);
+        let address = u64::from_le_bytes(program[16..24].try_into()?);
+        let file_bytes = u64::from_le_bytes(program[32..40].try_into()?);
+        let memory_bytes = u64::from_le_bytes(program[40..48].try_into()?);
+        ensure!(
+            file_bytes == 0
+                || offset
+                    .checked_add(file_bytes)
+                    .is_some_and(|end| end <= size),
+            "ELF segment extends beyond the signed file"
+        );
+        if kind == 1 {
+            // PT_LOAD
+            let align = u64::from_le_bytes(program[48..56].try_into()?);
+            ensure!(
+                file_bytes <= memory_bytes
+                    && address.checked_add(memory_bytes).is_some()
+                    && (align <= 1
+                        || (align.is_power_of_two() && address % align == offset % align)),
+                "invalid ELF load segment"
+            );
+            if flags & 1 != 0
+                && entry
+                    .checked_sub(address)
+                    .is_some_and(|delta| delta < file_bytes)
+            {
+                executable_entry = true;
+            }
+        }
+    }
+    ensure!(
+        executable_entry,
+        "ELF entry is outside executable file-backed segments"
     );
     Ok(())
 }
@@ -456,13 +682,18 @@ pub fn run(command: Command) -> Result<()> {
                 next.generation
             );
         }
+        Command::Recover { store } => {
+            recover(&store)?;
+            println!("Restored verified committed release selection");
+        }
         Command::Status { store } => {
             let tx = Store::open(&store)?;
             println!(
                 "{}",
                 serde_json::json!({
                     "target": platform()?, "version_floor": tx.floor.version_floor(),
-                    "policy_version": tx.policy.generation,
+                    "policy_version": tx.policy.generation, "selection_checkpointed": tx.checkpointed,
+                    "policy_sha256": hex::encode(digest(&SHA256, &tx.policy.bytes)),
                     "installed": tx.floor.version_floor() > tx.policy.trust.current_version_code
                 })
             );
