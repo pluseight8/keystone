@@ -14,10 +14,12 @@ Each participant generates a local identity. Devices use the same KNP wire proto
 
 | Starting point | Verified scope |
 | --- | --- |
-| [Linux](net/platforms/linux/README.md) | Dual-stack application isolation and a system guard for a dedicated fixed-underlay VM |
-| [Android](net/platforms/android/README.md) | Reference VPN client with Android 15 emulator handover, Always-on and Lockdown evidence |
+| [Linux](net/platforms/linux/README.md) | GTK and CLI launch ordinary applications from private saved profiles. A separate system guard supports a dedicated fixed-underlay VM. |
+| [Android](net/platforms/android/README.md) | Test VPN client with saved profiles, signed contact import, backup recovery, Always-on and Lockdown on an Android 15 emulator. |
 | [Windows](net/platforms/windows/README.md) and [Apple](net/platforms/apple/README.md) | Native Rust and build checks. The platform runbooks specify installation, signing and runtime checks still required |
 | [Protocol and research](docs/network-protocol/README.md) | Threat model, conformance vectors, bounded discovery, platform measurements and release criteria |
+
+Initial contacts and trust in a device or internet exit are local choices. Signed introductions can supply current addresses for specific authorized neighbors. A prepared exit path can survive a relay change, and the scoped clients stop protected traffic when every authorized path fails. The stage-five record identifies the exact Linux and Android builds, paired benchmarks and remaining acceptance gates. [Alpha test results](docs/network-protocol/verification-stage-five.md) · [Authorized introductions](docs/network-protocol/introductions-stage-five.md) · [Endpoint security review](docs/network-protocol/crypto-stage-five.md)
 
 ## Development
 
