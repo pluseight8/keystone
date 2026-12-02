@@ -7,6 +7,8 @@ API, схем, URI и фрагментов кода. Технические на
 
 ## Keystone Network Protocol
 
+В Alpha клиент проверяет подписанные разрешения выбранного выхода и ретрансляторов при допуске пакета. В отчёте шестого этапа доступны хеши сборок, результаты проверок Android и Linux и статус каждого длительного испытания.
+
 - [KNP и клиенты](../network-protocol/README.md) · [Спецификация](../network-protocol/specification.md)
 - [Шестой этап, проверенные сборки и границы испытаний](../network-protocol/verification-stage-six.md) · [Материалы для независимого аудита](../network-protocol/audit-stage-six.md)
 - [Сборки Android и Linux и результаты пятого этапа](../network-protocol/verification-stage-five.md) · [Замеры производительности](../network-protocol/performance-stage-five.md)

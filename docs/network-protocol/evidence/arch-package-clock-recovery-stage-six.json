@@ -1,0 +1,62 @@
+{
+  "archive_comparison": {
+    "all_installed_payload_members_identical": true,
+    "different_members": [
+      ".BUILDINFO",
+      ".MTREE"
+    ],
+    "different_native_buildinfo_fields": [
+      "builddir",
+      "startdir"
+    ]
+  },
+  "build": {
+    "notice_toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "package_commit": "aa4b99ff7ff02c855addb18e77bdb09ebc93f160",
+    "scripts_sha256": {
+      "app_profile.py": "30936478fc0b675ccfb874103f09e22223fd488165e1d6ecd13ba72b47192a6b",
+      "client_gui.py": "e13600a4252d3d805cfd2c873300504b7b955bd5dcbae72aa78c8f59e3207c83",
+      "ip_client.py": "b4b274d7ebc1462b40cee69681bae291099e79084451fd111e74adb89db892fc",
+      "ip_gateway.py": "e954017dddc9bf580af4c9c5e1ca21ba1f2f0573a41568af1decb5e0b4bb7248",
+      "netns_lab.py": "97e4bb8403daae61766d332bd15e442967922b39d1b71739b9bcf3dd38832556"
+    },
+    "worker_commit": "1c148979e7e6fa24a4e219cd344068b83e2d4191",
+    "worker_sha256": "87e84fa9fc82cb2e0d980eb87f567f3b81c7318735f6bd4ee7bdabd95bd42929"
+  },
+  "checks_per_build": {
+    "desktop_entry_and_cli": true,
+    "installed_modes": "directories and commands 0755, all remaining regular files 0644",
+    "installed_payload_entries": 393,
+    "pacman_altered_files": 0,
+    "pacman_integrity_files_before_and_after": 393,
+    "uninstall_preserved_private_profile": true,
+    "worker_vectors": true
+  },
+  "controller_sha256": "5f20d231f35bfaba1eec9cdfcef59c3404b8343fba694503e7340518d1f4d9f6",
+  "elf_build_revision": "47c90f1ce0afbde873b1baff32d53931a5772439",
+  "name": "keystone-scope-0.1.0.r92.gaa4b99ff7ff0-1-x86_64.pkg.tar.zst",
+  "negative_control": {
+    "fresh_install_mode_check": "rejected installed /usr mode 0700",
+    "package_sha256": "41c53c02ff70961a0c33f3e53114fb18831b9ccc5fccd113256c1ba65eff8ad6",
+    "previous_builder_commit": "1c148979e7e6fa24a4e219cd344068b83e2d4191",
+    "umask": "0077",
+    "upgrade_integrity_altered_files": 138
+  },
+  "package_bytes": 3652862,
+  "package_sha256": "af3d38f07eb9be5ae309a6edeaac45117cd8c55b540536d52c3d0bfc5fa36b61",
+  "packaged_gtk": {
+    "observations": [
+      "scoped process launched",
+      "IPv4 and IPv6 UDP replies verified",
+      "RTT and authenticated external reply displayed",
+      "exit loss reported and client stopped"
+    ],
+    "session": "Xvfb and private D-Bus in disconnected namespaces"
+  },
+  "pacman_new_version": "0.1.0.r92.gaa4b99ff7ff0-1",
+  "pacman_previous_version": "0.1.0.r83.g4b91c8b5ad86-1",
+  "second_build_sha256": "b3ad6f63bf1f61cd07432233004baa9e527954d4545a503cf9c42f7e78854df9",
+  "second_build_umask": "0022",
+  "selected_build_umask": "0077",
+  "worker_crates_tree": "c3782ee34201fa5af4f85d5e41e9f4abae1a8c0c"
+}

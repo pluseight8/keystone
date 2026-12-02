@@ -1,0 +1,23 @@
+{
+  "status": "running",
+  "planned_seconds": 9000,
+  "binary_sha256": "87e84fa9fc82cb2e0d980eb87f567f3b81c7318735f6bd4ee7bdabd95bd42929",
+  "fixture_manifest_sha256": "b9f94d8b32bcacaf4c29bd075fe9a323d0b18f6a87a33faa4c90d0d214b388cc",
+  "started_at_utc": "2026-12-02T19:41:23.895342+00:00",
+  "last_heartbeat_utc": "2026-12-02T19:49:24.390695+00:00",
+  "last_workload_sample": {
+    "elapsed_seconds": 476,
+    "observed_epoch_steps": 0,
+    "outer_loss_periods": 3,
+    "recovered_loss_periods": 3,
+    "transit_policy_cycles": 1,
+    "relay_failovers": 1,
+    "worker_restarts": 1,
+    "peak_rss_kib": 12492,
+    "peak_worker_fds": 15,
+    "peak_worker_sockets": 8,
+    "worker_cpu_ms": 190,
+    "host_suspended_seconds": 0,
+    "at_utc": "2026-12-02T19:49:28.721061+00:00"
+  }
+}
