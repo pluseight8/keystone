@@ -9,6 +9,7 @@ private enum TunnelError: Error { case profile, peerUnavailable, cancelled, pack
 private struct PeerProfile {
     let local: String
     let remote: String
+    let ipv6: (local: String, remote: String)?
     let underlay: String
     let configJSON: Data
 
@@ -23,9 +24,18 @@ private struct PeerProfile {
         self.local = local
         self.remote = remote
         self.underlay = String(tcp.prefix { $0 != ":" })
-        self.configJSON = try JSONSerialization.data(withJSONObject: [
-            "peer_id": peer, "peer_tcp": tcp, "local_ip": local, "remote_ip": remote
-        ])
+        var json = ["peer_id": peer, "peer_tcp": tcp, "local_ip": local, "remote_ip": remote]
+        switch (settings["local_ipv6"], settings["remote_ipv6"]) {
+        case (nil, nil):
+            ipv6 = nil
+        case let (local6 as String, remote6 as String):
+            ipv6 = (local6, remote6)
+            json["local_ipv6"] = local6
+            json["remote_ipv6"] = remote6
+        default:
+            throw TunnelError.profile
+        }
+        self.configJSON = try JSONSerialization.data(withJSONObject: json)
     }
 
     func networkSettings() -> NEPacketTunnelNetworkSettings {
@@ -34,6 +44,12 @@ private struct PeerProfile {
         let ipv4 = NEIPv4Settings(addresses: [local], subnetMasks: ["255.255.255.255"])
         ipv4.includedRoutes = [NEIPv4Route(destinationAddress: remote, subnetMask: "255.255.255.255")]
         settings.ipv4Settings = ipv4
+        if let pair = ipv6 {
+            let prefix = NSNumber(value: 128)
+            let ipv6Settings = NEIPv6Settings(addresses: [pair.local], networkPrefixLengths: [prefix])
+            ipv6Settings.includedRoutes = [NEIPv6Route(destinationAddress: pair.remote, networkPrefixLength: prefix)]
+            settings.ipv6Settings = ipv6Settings
+        }
         return settings
     }
 }
@@ -115,6 +131,15 @@ final class KeystonePacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
+    private static func family(of packet: Data) -> Int32? {
+        guard let first = packet.first else { return nil }
+        switch first >> 4 {
+        case 4: return AF_INET
+        case 6: return AF_INET6
+        default: return nil
+        }
+    }
+
     private func receive(_ channel: PacketChannel) {
         channel.io.enter()
         channel.readers.async {
@@ -133,8 +158,8 @@ final class KeystonePacketTunnelProvider: NEPacketTunnelProvider {
                 let packet = Data(buffer.prefix(Int(size)))
                 // Synchronous handoff avoids an unbounded queue of replies.
                 let delivered = self.state.sync {
-                    guard self.active === channel else { return false }
-                    return self.packetFlow.writePackets([packet], withProtocols: [NSNumber(value: AF_INET)])
+                    guard self.active === channel, let family = Self.family(of: packet) else { return false }
+                    return self.packetFlow.writePackets([packet], withProtocols: [NSNumber(value: family)])
                 }
                 if !delivered {
                     self.state.async {
@@ -154,7 +179,8 @@ final class KeystonePacketTunnelProvider: NEPacketTunnelProvider {
                 // packetFlow can return a large batch. Admit bounded packets before dispatch.
                 let admitted = zip(packets, families).prefix(32).compactMap { item -> Data? in
                     let (data, family) = item
-                    return family.int32Value == AF_INET && !data.isEmpty && data.count <= 1280 ? data : nil
+                    guard data.count <= 1280, let expected = Self.family(of: data), family.int32Value == expected else { return nil }
+                    return data
                 }
                 channel.io.enter()
                 channel.writers.async {

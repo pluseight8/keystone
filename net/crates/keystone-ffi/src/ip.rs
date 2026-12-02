@@ -1,5 +1,5 @@
 use std::ffi::CString;
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4};
 use std::os::raw::c_char;
 use std::ptr;
 use std::slice;
@@ -22,6 +22,8 @@ struct Config {
     peer_tcp: SocketAddrV4,
     local_ip: Ipv4Addr,
     remote_ip: Ipv4Addr,
+    local_ipv6: Option<Ipv6Addr>,
+    remote_ipv6: Option<Ipv6Addr>,
 }
 
 pub(crate) struct Packets {
@@ -68,14 +70,19 @@ pub(super) fn connect(seed: &[u8], config: &[u8]) -> Option<KeystoneHandle> {
     {
         return None;
     }
-    let (link, from_peer) = IpLink::new(
-        peer,
-        vec![IpPair {
-            local: config.local_ip.into(),
-            remote: config.remote_ip.into(),
-        }],
-    )
-    .ok()?;
+    let mut pairs = vec![IpPair {
+        local: config.local_ip.into(),
+        remote: config.remote_ip.into(),
+    }];
+    match (config.local_ipv6, config.remote_ipv6) {
+        (Some(local), Some(remote)) => pairs.push(IpPair {
+            local: local.into(),
+            remote: remote.into(),
+        }),
+        (None, None) => {}
+        _ => return None,
+    }
+    let (link, from_peer) = IpLink::new(peer, pairs).ok()?;
     let mut cfg = NodeConfig::test_participant("embedded-ip-client");
     cfg.initial_underlay = UnderlayState::unknown();
     cfg.ip_link = Some(link);

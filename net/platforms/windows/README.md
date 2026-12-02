@@ -1,6 +1,6 @@
 # Windows x64 participant and Wintun adapter
 
-The CLI provides application-level TCP forwarding through a pinned exit and a loopback testbed. The separate IP participant transfers IPv4 TCP and UDP for one configured host route. The operator owns the adapter, routes and firewall.
+The CLI provides application-level TCP forwarding through a pinned exit and a loopback testbed. The separate IP participant transfers TCP and UDP for one configured IPv4 host route and an optional explicitly assigned IPv6 host route. The operator owns the adapter, routes and firewall.
 
 ## Build
 
@@ -105,3 +105,16 @@ Record whether the inner requests arrive at the controlled peer and the originat
 On 1 December 2026 the refreshed x86_64 PE/DLL build succeeded with Rust 1.99.1 and MinGW-w64 GCC 16.2.0. All five binary SHA-256 checks matched after copying the outputs. A fresh Wine 11.20 prefix on a private Linux network namespace ran 40 Rust checks across node, FFI and protocol. These include the relay integrity and replay fixture, the HTTP authority and connection limits, session restart and rekey, and the transport-independent exit packet policy. The executable matched the frozen protocol vectors. Its demonstration received both controlled service replies through different relays on TLS/TCP and showed zero admitted simulated metered transit. The Wintun broker and participant help commands also executed. The simulated transition covers policy events and counters under Wine.
 
 The shell command above can include `-p keystone-proto` before `--lib --bins --tests` to cover the same protocol tests. The native Windows path still depends on Wintun provisioning. Full-system route and DNS ownership and the WFP service remain implementation work on Windows.
+
+
+## Optional IPv6 host pair
+
+The existing IPv4-only broker invocation remains available. To add IPv6 in the disposable Windows VM, preconfigure the Wintun adapter with one local /128, one route to the remote /128, MTU 1280 and corresponding scoped firewall permission. Choose two distinct locally assigned ULA addresses under `fd00::/8`. This example supplies both address pairs to the broker.
+
+```powershell
+.\wintun-broker.exe KeystoneLab 10.88.0.1 10.88.0.2 fd71::1 fd71::2
+```
+
+Add both `"local_ipv6": "fd71::1"` and `"remote_ipv6": "fd71::2"` to the worker JSON. Confirm that `Find-NetRoute -RemoteIPAddress fd71::2` selects the test adapter and the numeric IPv4 neighbor selects the original underlay. Exchange distinct TCP and UDP application markers over each family. Repeat with IPv6 omitted from the broker while leaving it in the worker profile. The broker must drop IPv6 in that case. The filter only accepts the configured pair in the proper direction and direct TCP/UDP headers. It rejects IPv4 fragments and options, IPv6 extension/fragment headers and inconsistent packet or transport lengths. Stop both processes and remove the operator-created host routes after the test.
+
+The portable broker classifier was exercised on Linux under AddressSanitizer and UndefinedBehaviorSanitizer. The x64 PE broker and participant cross-built. The x64 Windows Rust FFI test also exchanged both assigned families and rejected an extra host under Wine in an isolated loopback namespace. The cross-build runs the classifier regression suite automatically on Linux. A signed native Wintun device, Windows routing and WFP remain target-host acceptance items.

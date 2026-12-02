@@ -15,6 +15,8 @@ private struct PeerSettings: View {
     @State private var endpoint = ""
     @State private var local = "10.71.0.1"
     @State private var remote = "10.71.0.2"
+    @State private var localIPv6 = ""
+    @State private var remoteIPv6 = ""
     @State private var identity = ""
     @State private var status = "Loading profile"
     @State private var busy = true
@@ -30,13 +32,15 @@ private struct PeerSettings: View {
                 TextField("Remote IPv4 address and TCP port", text: $endpoint)
                 TextField("This device's tunnel IPv4 address", text: $local)
                 TextField("Peer's tunnel IPv4 address", text: $remote)
+                TextField("This device's tunnel IPv6 address (optional)", text: $localIPv6)
+                TextField("Peer's tunnel IPv6 address (optional)", text: $remoteIPv6)
             }
             .disabled(connected || busy)
             Section("Peer tunnel") {
                 Text(status)
-                Text("Only TCP and UDP to the configured peer address use this tunnel. Other destinations and system DNS use your ordinary network.")
+                Text("Only TCP and UDP to the configured peer addresses use this tunnel. Other destinations and system DNS use your ordinary network.")
                 Button("Save and connect", action: connect)
-                    .disabled(busy || connected || pin.count != 64 || endpoint.isEmpty)
+                    .disabled(busy || connected || pin.count != 64 || endpoint.isEmpty || localIPv6.isEmpty != remoteIPv6.isEmpty)
                 Button("Disconnect") { manager?.connection.stopVPNTunnel() }
                     .disabled(busy || !connected)
             }
@@ -67,6 +71,8 @@ private struct PeerSettings: View {
                     endpoint = config["peer_tcp"] ?? ""
                     local = config["local_ip"] ?? local
                     remote = config["remote_ip"] ?? remote
+                    localIPv6 = config["local_ipv6"] ?? ""
+                    remoteIPv6 = config["remote_ipv6"] ?? ""
                 }
                 updateStatus()
             }
@@ -77,7 +83,8 @@ private struct PeerSettings: View {
         busy = true
         status = "Saving peer profile"
         KeystoneTunnelConfiguration.save(providerBundleID: providerID, peerID: pin, peerTCP: endpoint,
-                                         localIP: local, remoteIP: remote) { result in
+                                         localIP: local, remoteIP: remote,
+                                         localIPv6: localIPv6, remoteIPv6: remoteIPv6) { result in
             DispatchQueue.main.async {
                 busy = false
                 do {

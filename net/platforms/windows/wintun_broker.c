@@ -1,6 +1,7 @@
-// This process only transfers TCP/UDP IPv4 packets for one administrator-assigned
-// /32 pair. It has no network dialer, private key, or adapter/route creation API.
+// Transfers assigned TCP/UDP packets for one IPv4 and optional IPv6 host pair.
+// It has no network dialer, private key, or adapter/route creation API.
 #include "bridge.h"
+#include "host_pair.h"
 #include <ws2tcpip.h>
 #include <sddl.h>
 #include <bcrypt.h>
@@ -8,27 +9,13 @@
 typedef struct {
     Bridge bridge;
     HANDLE session;
-    struct in_addr local_ip, remote_ip;
+    HostPair pair;
     HANDLE (WINAPI *read_event)(HANDLE);
     BYTE *(WINAPI *receive)(HANDLE, DWORD *);
     void (WINAPI *release)(HANDLE, BYTE *);
     BYTE *(WINAPI *allocate)(HANDLE, DWORD);
     void (WINAPI *send)(HANDLE, BYTE *);
 } Broker;
-
-static int allowed(const Broker *s, const BYTE *ip, DWORD length, int incoming)
-{
-    if (length < 20 || length > IP_MTU || ip[0] != 0x45 || (ip[6] & ~0x40) || ip[7] ||
-        (((DWORD)ip[2] << 8) | ip[3]) != length) return 0;
-    if (ip[9] == IPPROTO_TCP) {
-        if (length < 40 || (ip[32] >> 4) < 5 || 20u + 4u * (ip[32] >> 4) > length) return 0;
-    } else if (ip[9] == IPPROTO_UDP) {
-        if (length < 28 || (((DWORD)ip[24] << 8) | ip[25]) != length - 20) return 0;
-    } else return 0;
-    const struct in_addr *src = incoming ? &s->remote_ip : &s->local_ip;
-    const struct in_addr *dst = incoming ? &s->local_ip : &s->remote_ip;
-    return !memcmp(ip+12, src, 4) && !memcmp(ip+16, dst, 4);
-}
 
 static DWORD WINAPI from_pipe(void *ctx)
 {
@@ -37,7 +24,7 @@ static DWORD WINAPI from_pipe(void *ctx)
     DWORD size;
     while (WaitForSingleObject(s->bridge.stop, 0) == WAIT_TIMEOUT &&
            ReadFile(s->bridge.pipe, packet, sizeof(packet), &size, NULL)) {
-        if (!allowed(s, packet, size, 1)) break;
+        if (!allowed_host_packet(&s->pair, packet, size, 1)) break;
         BYTE *out = s->allocate(s->session, size);
         if (!out) {
             if (GetLastError() == ERROR_BUFFER_OVERFLOW) continue;
@@ -62,7 +49,7 @@ static DWORD WINAPI from_adapter(void *ctx)
             continue;
         }
         BYTE copy[IP_MTU];
-        int keep = allowed(s, ip, size, 0);
+        int keep = allowed_host_packet(&s->pair, ip, size, 0);
         if (keep) memcpy(copy, ip, size);
         s->release(s->session, ip);
         if (keep && !write_packet(s->bridge.pipe, copy, size)) break;
@@ -100,24 +87,38 @@ static HANDLE local_pipe(char *tag)
     return pipe;
 }
 
-static int private_v4(const char *text, struct in_addr *out)
+static int private_v4(const char *text, uint8_t *b)
 {
-    if (InetPtonA(AF_INET, text, out) != 1) return 0;
-    const BYTE *b = (const BYTE *)out;
+    struct in_addr address;
+    if (InetPtonA(AF_INET, text, &address) != 1) return 0;
+    memcpy(b, &address, 4);
     return b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168);
+}
+
+static int private_v6(const char *text, uint8_t *bytes)
+{
+    struct in6_addr address;
+    if (InetPtonA(AF_INET6, text, &address) != 1) return 0;
+    memcpy(bytes, &address, 16);
+    return bytes[0] == 0xfd;
 }
 
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--help")) {
-        puts("wintun-broker <existing-adapter> <local-private-IPv4> <remote-private-IPv4>");
+        puts("wintun-broker <existing-adapter> <local-private-IPv4> <remote-private-IPv4> [<local-ULA-IPv6> <remote-ULA-IPv6>]");
         return 0;
     }
     Broker s = {0};
     WCHAR adapter_name[256];
-    if (argc != 4 || !private_v4(argv[2], &s.local_ip) || !private_v4(argv[3], &s.remote_ip) ||
-        s.local_ip.s_addr == s.remote_ip.s_addr ||
+    if ((argc != 4 && argc != 6) || !private_v4(argv[2], s.pair.local4) ||
+        !private_v4(argv[3], s.pair.remote4) || !memcmp(s.pair.local4, s.pair.remote4, 4) ||
         !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, argv[1], -1, adapter_name, 256)) return 2;
+    if (argc == 6) {
+        if (!private_v6(argv[4], s.pair.local6) || !private_v6(argv[5], s.pair.remote6) ||
+            !memcmp(s.pair.local6, s.pair.remote6, 16)) return 2;
+        s.pair.has_v6 = 1;
+    }
     HMODULE dll = LoadLibraryExW(L"wintun.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!dll) { fputs("Missing trusted System32 Wintun runtime.\n", stderr); return 1; }
     HANDLE (WINAPI *open_adapter)(LPCWSTR);
