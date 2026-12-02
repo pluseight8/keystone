@@ -4,6 +4,8 @@ mod cli_invite;
 #[cfg(target_os = "linux")]
 mod cli_ip;
 mod cli_state;
+#[cfg(target_os = "linux")]
+mod cli_update;
 
 use std::{net::SocketAddr, path::PathBuf};
 
@@ -30,6 +32,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Manage one owner-provisioned portable Linux release channel.
+    #[cfg(target_os = "linux")]
+    Update {
+        #[command(subcommand)]
+        command: cli_update::Command,
+    },
     /// Generate a fresh Ed25519 identity and print its public NodeId (secret seed stays local).
     Keygen {
         /// Owner-only local profile. Re-open the existing identity on later runs.
@@ -133,6 +141,8 @@ enum Cmd {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        #[cfg(target_os = "linux")]
+        Cmd::Update { command } => cli_update::run(command)?,
         Cmd::Keygen { state_dir } => {
             let id = local_identity(state_dir.as_ref())?;
             println!(

@@ -56,6 +56,13 @@ pub struct UpdateTrustPolicy {
     pub current_version_code: u64,
 }
 
+impl UpdateTrustPolicy {
+    /// Validate pinned labels, keys, revocations and threshold during provisioning.
+    pub fn validate(&self) -> Result<()> {
+        validate_policy(self)
+    }
+}
+
 /// A version floor for one locally trusted release channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UpdateRollbackState(u64);
