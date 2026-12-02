@@ -59,6 +59,8 @@ In the stage-three Linux build a negotiated `KEY_ROTATION` also triggers the nex
 
 The reference responder retains a newly offered session in a short, bounded pending set. A valid signed init alone cannot replace a live session. It promotes the pending session only after authenticating the first record under its newly derived key. The initiator sends an authenticated probe as key confirmation. This uses the existing record format and permits peers that send an authenticated application record first. [Key confirmation and controlled relay evidence](security-verification.md)
 
+The stage-six reference initiator accepts a provisional session only after a matching authenticated echo. It can retransmit a control probe with fresh record counters inside a bounded window. On ambiguous replacement the local implementation fences the prior traffic keys, retains the negotiated security floor and permits a fresh handshake to the pinned peer. Independent implementations can interoperate with the existing signed messages, record tags and vectors. Final-message loss can still interrupt application traffic. [Reference transition and deadlines](session-stage-six.md) · [Bounded loss model](audit-stage-six.md)
+
 ### Encrypted application registry
 
 | Tag | Message | Payload in wire order |

@@ -1,0 +1,198 @@
+{
+  "source_commit": "4b91c8b5ad8664e624ce68ad0b8511681833c711",
+  "rustc": "1.99.1",
+  "workspace_tests": {
+    "passed": 100,
+    "ignored_by_default": 1,
+    "wire_vectors": "matched"
+  },
+  "linux_worker_sha256": "9d8187b634f782a8a4bf93cd51e3c46622af28b7c3bb947bccff74931cd5fce2",
+  "mixed_version_cases": [
+    {
+      "protocol": "KNP 1.0",
+      "role_sha256": {
+        "client": "9d8187b634f782a8a4bf93cd51e3c46622af28b7c3bb947bccff74931cd5fce2",
+        "relay": "8aa02ef94def655a147b3c00e2681e408daa06ccda791bb03d2858df92e6dc39",
+        "gateway": "8aa02ef94def655a147b3c00e2681e408daa06ccda791bb03d2858df92e6dc39"
+      },
+      "tokio_worker_threads": 2,
+      "only_transport_offered_on_both_hops": "quic",
+      "verified_request_bytes": 32768,
+      "verified_reply_bytes": 49152,
+      "request_sha256": "32ecd7cf6879d4b6fc4c080b3147255f7e36b8f926632c64be3d2eae9c1a95f1",
+      "reply_sha256": "a924a2ba6507fb96cd66a042a49954bb33427f19f36c4ded47ac945d349ec6ea",
+      "forwarded_relay_packets": 24,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 10312,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 10536,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 10360,
+          "live_threads": 4
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true
+    },
+    {
+      "protocol": "KNP 1.0",
+      "role_sha256": {
+        "client": "9d8187b634f782a8a4bf93cd51e3c46622af28b7c3bb947bccff74931cd5fce2",
+        "relay": "8aa02ef94def655a147b3c00e2681e408daa06ccda791bb03d2858df92e6dc39",
+        "gateway": "8aa02ef94def655a147b3c00e2681e408daa06ccda791bb03d2858df92e6dc39"
+      },
+      "tokio_worker_threads": 2,
+      "only_transport_offered_on_both_hops": "tls",
+      "verified_request_bytes": 32768,
+      "verified_reply_bytes": 49152,
+      "request_sha256": "32ecd7cf6879d4b6fc4c080b3147255f7e36b8f926632c64be3d2eae9c1a95f1",
+      "reply_sha256": "a924a2ba6507fb96cd66a042a49954bb33427f19f36c4ded47ac945d349ec6ea",
+      "forwarded_relay_packets": 25,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 10300,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 10424,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 10184,
+          "live_threads": 4
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true
+    },
+    {
+      "protocol": "KNP 1.0",
+      "role_sha256": {
+        "client": "8aa02ef94def655a147b3c00e2681e408daa06ccda791bb03d2858df92e6dc39",
+        "relay": "9d8187b634f782a8a4bf93cd51e3c46622af28b7c3bb947bccff74931cd5fce2",
+        "gateway": "9d8187b634f782a8a4bf93cd51e3c46622af28b7c3bb947bccff74931cd5fce2"
+      },
+      "tokio_worker_threads": 2,
+      "only_transport_offered_on_both_hops": "quic",
+      "verified_request_bytes": 32768,
+      "verified_reply_bytes": 49152,
+      "request_sha256": "32ecd7cf6879d4b6fc4c080b3147255f7e36b8f926632c64be3d2eae9c1a95f1",
+      "reply_sha256": "a924a2ba6507fb96cd66a042a49954bb33427f19f36c4ded47ac945d349ec6ea",
+      "forwarded_relay_packets": 24,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 9940,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 10644,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 10500,
+          "live_threads": 4
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true
+    },
+    {
+      "protocol": "KNP 1.0",
+      "role_sha256": {
+        "client": "8aa02ef94def655a147b3c00e2681e408daa06ccda791bb03d2858df92e6dc39",
+        "relay": "9d8187b634f782a8a4bf93cd51e3c46622af28b7c3bb947bccff74931cd5fce2",
+        "gateway": "9d8187b634f782a8a4bf93cd51e3c46622af28b7c3bb947bccff74931cd5fce2"
+      },
+      "tokio_worker_threads": 2,
+      "only_transport_offered_on_both_hops": "tls",
+      "verified_request_bytes": 32768,
+      "verified_reply_bytes": 49152,
+      "request_sha256": "32ecd7cf6879d4b6fc4c080b3147255f7e36b8f926632c64be3d2eae9c1a95f1",
+      "reply_sha256": "a924a2ba6507fb96cd66a042a49954bb33427f19f36c4ded47ac945d349ec6ea",
+      "forwarded_relay_packets": 24,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 9860,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 10696,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 10452,
+          "live_threads": 4
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true
+    }
+  ],
+  "android": {
+    "filename": "Keystone-0.1.6-alpha-test.apk",
+    "sha256": "1c750cac05c72d1c0cf84975cd83c7d948a515edf3a7ec4a59c03c4515e127e9",
+    "version_code": 7,
+    "abis": [
+      "arm64-v8a",
+      "x86_64"
+    ],
+    "signature_v3": true,
+    "zip_alignment_kib": 16,
+    "test_signer_cert_sha256": "fdebe2c8e978ac58c510156b23bff10909f6a65879ea3c6997d2c3954228b983",
+    "runtime": "AOSP API 35 x86_64 emulator",
+    "direct_control_first_environment": {
+      "wifi_echo": true,
+      "cellular_agent": false,
+      "cellular_echo": false
+    },
+    "direct_control_configured_environment": {
+      "wifi_echo": true,
+      "cellular_echo": true
+    },
+    "dual_stack_tcp_udp_dns_https": true,
+    "https_verified_bytes_per_family": 2097152,
+    "signed_backup": true,
+    "held_socket_handover": [
+      {
+        "underlay": "Cellular",
+        "screen_locked": false,
+        "verified_knp_s": 2.82,
+        "fresh_tcp_s": 2.98,
+        "held_outcome": "interrupted by read timeout after 2",
+        "held_echoes_before": 2,
+        "held_echoes_after": 2
+      },
+      {
+        "underlay": "Wifi",
+        "screen_locked": false,
+        "verified_knp_s": 10.94,
+        "fresh_tcp_s": 11.09,
+        "held_outcome": "closed after 30",
+        "held_echoes_before": 2,
+        "held_echoes_after": 30
+      },
+      {
+        "underlay": "Cellular",
+        "screen_locked": true,
+        "verified_knp_s": 2.96,
+        "fresh_tcp_s": 3.22,
+        "held_outcome": "interrupted by read timeout after 2",
+        "held_echoes_before": 2,
+        "held_echoes_after": 2
+      }
+    ],
+    "restore_after_both_radios_offline_tcp_s": 7.45,
+    "offline_lockdown_boot": true,
+    "force_stop_blocked_direct_decoy": true,
+    "forget_requires_consent": true,
+    "upgrade_6_to_7": {
+      "same_signer_identity_preserved": true,
+      "different_signer_rejected": true
+    }
+  }
+}

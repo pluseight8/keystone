@@ -1,0 +1,26 @@
+{
+  "status": "interrupted",
+  "planned_seconds": 9000,
+  "binary_sha256": "0b348a0001f1bd53ad399b765ca45628bfc6255de73b5d4291601bdd00bf1879",
+  "fixture_manifest_sha256": "b9f94d8b32bcacaf4c29bd075fe9a323d0b18f6a87a33faa4c90d0d214b388cc",
+  "started_at_utc": "2026-12-02T18:58:48.971393+00:00",
+  "finished_at_utc": "2026-12-02T19:09:13.577135+00:00",
+  "last_heartbeat_utc": "2026-12-02T19:09:09.570838+00:00",
+  "exit_code": 143,
+  "controller_elapsed_seconds": 624.606,
+  "last_workload_sample": {
+    "elapsed_seconds": 606,
+    "observed_epoch_steps": 0,
+    "outer_loss_periods": 3,
+    "recovered_loss_periods": 3,
+    "transit_policy_cycles": 1,
+    "relay_failovers": 1,
+    "worker_restarts": 1,
+    "peak_rss_kib": 12584,
+    "peak_worker_fds": 15,
+    "peak_worker_sockets": 8,
+    "worker_cpu_ms": 370,
+    "host_suspended_seconds": 0,
+    "at_utc": "2026-12-02T19:09:09.493297+00:00"
+  }
+}
