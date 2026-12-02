@@ -196,7 +196,9 @@ class MainActivity : Activity() {
         importTarget = savedInstanceState?.getString("import_target").orEmpty()
         importPin = savedInstanceState?.getString("import_pin").orEmpty()
         val prefs = getSharedPreferences("peer", MODE_PRIVATE)
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply { isFillViewport = true }
+        page.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         val pad = (16 * resources.displayMetrics.density + 0.5f).toInt()
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -206,7 +208,7 @@ class MainActivity : Activity() {
         scroll.addView(column)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
-            scroll.setOnApplyWindowInsetsListener { view, insets ->
+            page.setOnApplyWindowInsetsListener { view, insets ->
                 val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                 val ime = insets.getInsets(WindowInsets.Type.ime())
                 view.setPadding(bars.left, bars.top, bars.right, maxOf(ime.bottom, bars.bottom))
@@ -366,19 +368,26 @@ class MainActivity : Activity() {
                 } else save()
             }
         }
-        column.addView(connect)
         disconnect = Button(this).apply { text = words("Disconnect", "Отключиться"); setOnClickListener {
             startService(Intent(this@MainActivity, KeystoneVpnService::class.java).setAction(KeystoneVpnService.DISCONNECT))
         } }
-        column.addView(disconnect)
         systemPolicy = label("")
         column.addView(Button(this).apply { text = words("Android VPN settings", "Настройки VPN Android"); setOnClickListener {
             startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
         } })
         details = label("")
-        setContentView(scroll)
-
-        scroll.requestApplyInsets()
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(pad, pad / 4, pad, pad / 4)
+        }
+        for (button in listOf(connect, disconnect)) {
+            button.isAllCaps = false
+            button.minimumHeight = (48 * resources.displayMetrics.density + 0.5f).toInt()
+            actions.addView(button, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        page.addView(actions)
+        setContentView(page)
+        page.requestApplyInsets()
     }
     private fun startTunnel() {
         getSharedPreferences("peer", MODE_PRIVATE).edit().putBoolean("resume", true).commit()
