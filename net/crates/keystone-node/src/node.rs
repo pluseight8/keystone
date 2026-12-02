@@ -645,13 +645,23 @@ impl KeystoneNode {
 
         let key_owner = node.clone();
         let key_expiry = tokio::spawn(async move { key_owner.reap_session_keys().await });
+        let clock_change = Arc::new(tokio::sync::Notify::new());
+        let observer = clock_change.clone();
         let maintenance_node = node.clone();
-        let maintenance = tokio::spawn(async move { maintenance_node.monitor_paths().await });
+        let maintenance =
+            tokio::spawn(async move { maintenance_node.monitor_paths(observer).await });
         let publisher = node.clone();
         let refresh = tokio::spawn(async move {
+            // Keep the periodic fallback even if an early announcement cannot be sent.
+            let period = Duration::from_secs(120);
+            let mut scheduled =
+                tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+            scheduled.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                // Leave enough time to lose one publication before the 300-second expiry.
-                tokio::time::sleep(Duration::from_secs(120)).await;
+                tokio::select! {
+                    _ = scheduled.tick() => {},
+                    _ = clock_change.notified() => {},
+                }
                 if publisher.should_publish_periodically().await
                     && !publisher.inner.neighbors.lock().await.is_empty()
                 {
@@ -2316,7 +2326,11 @@ impl KeystoneNode {
         }
     }
 
-    async fn monitor_paths(&self) {
+    async fn monitor_paths(&self, clock_change: Arc<tokio::sync::Notify>) {
+        let mut clock_sample = (SystemTime::now(), Instant::now());
+        let mut last_early_refresh = None;
+        let mut refresh_pending = false;
+        let mut recovery_wakeup: Option<Instant> = None;
         let mut next_discovery = Instant::now();
         let mut retry_secs = 2;
         let mut check_started = Instant::now();
@@ -2324,7 +2338,16 @@ impl KeystoneNode {
         let internet = self.internet_client().is_some();
         loop {
             let economy = self.effective_policy().await.active_profile == ResourceProfile::Economy;
-            let interval = Duration::from_secs(if economy && !confirm_loss { 30 } else { 2 });
+            let cadence = Duration::from_secs(if economy && !confirm_loss { 30 } else { 2 });
+            // An active attempt already scheduled its own bounded backoff. The
+            // healthy Economy cadence must not postpone that retry another 30 s.
+            let interval = recovery_wakeup.take().map_or(cadence, |deadline| {
+                cadence.min(
+                    deadline
+                        .saturating_duration_since(Instant::now())
+                        .max(Duration::from_secs(2)),
+                )
+            });
             tokio::select! {
                 _ = tokio::time::sleep(interval) => {},
                 _ = self.inner.ip_maintenance_wakeup.notified(), if internet => {
@@ -2335,6 +2358,20 @@ impl KeystoneNode {
                 }
             }
             check_started = Instant::now();
+            let current = (SystemTime::now(), check_started);
+            // After suspend UTC can advance while the maintenance timer is frozen.
+            // Wake the normal signing/policy path; cached signatures keep their expiry.
+            refresh_pending |= wall_clock_jumped_forward(clock_sample, current);
+            if refresh_pending
+                && last_early_refresh.is_none_or(|last| {
+                    check_started.duration_since(last) >= Duration::from_secs(30)
+                })
+            {
+                clock_change.notify_one();
+                refresh_pending = false;
+                last_early_refresh = Some(check_started);
+            }
+            clock_sample = current;
             confirm_loss = false;
             // Serialize probes and promotion with explicit changes to this exit's requirements.
             let selection = self.inner.selection_gate.lock().await;
@@ -2342,7 +2379,8 @@ impl KeystoneNode {
             let Some((target, req, paths)) = watched else {
                 drop(selection);
                 if self.internet_client().is_some() {
-                    self.recover_ip_exit(&mut next_discovery, &mut retry_secs)
+                    recovery_wakeup = self
+                        .recover_ip_exit(&mut next_discovery, &mut retry_secs)
                         .await;
                 } else {
                     self.refresh_ip_path().await;
@@ -2396,22 +2434,28 @@ impl KeystoneNode {
                 // path promptly rather than making applications wait another 30s.
                 confirm_loss = internet && !primary_ok;
             } else if internet {
-                self.recover_ip_exit(&mut next_discovery, &mut retry_secs)
+                recovery_wakeup = self
+                    .recover_ip_exit(&mut next_discovery, &mut retry_secs)
                     .await;
             }
         }
     }
 
-    async fn recover_ip_exit(&self, next_discovery: &mut Instant, retry_secs: &mut u64) {
-        if Instant::now() < *next_discovery || self.inner.neighbors.lock().await.is_empty() {
-            return;
+    async fn recover_ip_exit(
+        &self,
+        next_discovery: &mut Instant,
+        retry_secs: &mut u64,
+    ) -> Option<Instant> {
+        if self.inner.neighbors.lock().await.is_empty() {
+            return None;
         }
-        if self.prepare_ip_exit().await.is_ok() {
-            *retry_secs = 2;
-        } else {
-            *retry_secs = (*retry_secs * 2).min(60);
+        if Instant::now() < *next_discovery {
+            return Some(*next_discovery);
         }
+        let failed = self.prepare_ip_exit().await.is_err();
+        *retry_secs = if failed { (*retry_secs * 2).min(60) } else { 2 };
         *next_discovery = Instant::now() + Duration::from_secs(*retry_secs);
+        failed.then_some(*next_discovery)
     }
 
     /// Open a TCP stream through the currently selected Exit (never falls back to direct!).
@@ -5159,6 +5203,37 @@ fn local_message_bucket(msg: &E2eInnerMessage) -> TrafficBucket {
         // when they use the control queue for ordering or low latency.
         _ => TrafficBucket::OwnApp,
     }
+}
+
+fn wall_clock_jumped_forward(
+    previous: (SystemTime, Instant),
+    current: (SystemTime, Instant),
+) -> bool {
+    let active = current.1.saturating_duration_since(previous.1);
+    current.0.duration_since(previous.0).is_ok_and(|wall| {
+        wall.saturating_sub(active) >= Duration::from_secs(keystone_proto::MAX_CLOCK_SKEW_SECS)
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn announcement_refresh_distinguishes_forward_utc_steps_from_elapsed_time() {
+    let mono = Instant::now();
+    let utc = UNIX_EPOCH + Duration::from_secs(100_000);
+    let elapsed = Duration::from_secs(300);
+    let base = (utc, mono);
+    assert!(!wall_clock_jumped_forward(
+        base,
+        (utc + elapsed, mono + elapsed)
+    ));
+    assert!(!wall_clock_jumped_forward(
+        base,
+        (utc - elapsed, mono + elapsed)
+    ));
+    assert!(wall_clock_jumped_forward(
+        base,
+        (utc + Duration::from_secs(35_712), mono + elapsed)
+    ));
 }
 
 fn now_secs() -> u64 {
