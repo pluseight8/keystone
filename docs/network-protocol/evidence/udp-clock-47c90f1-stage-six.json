@@ -1,0 +1,260 @@
+{
+  "source_commit": "47c90f1ce0afbde873b1baff32d53931a5772439",
+  "worker_sha256": "87e84fa9fc82cb2e0d980eb87f567f3b81c7318735f6bd4ee7bdabd95bd42929",
+  "external_clock_library_sha256": "498d38741ee646027301ac104f35c64f1fa1c9033baaa04bfc72c94126877ec9",
+  "step_seconds": 35712,
+  "canonical_mixed_workload": {
+    "instrumented_roles": [
+      "ip-client",
+      "ip-gateway",
+      "start",
+      "start"
+    ],
+    "completed_sets_after_step": 5,
+    "first_ipv6_reply_after_step_seconds": 9.958,
+    "ipv6_attempt_errors": 0,
+    "ipv4_attempt_errors": 0,
+    "fixture_exit": 0
+  },
+  "independent_probes": {
+    "all": {
+      "mapped_worker_roles": [
+        "ip-client",
+        "ip-gateway",
+        "start",
+        "start"
+      ],
+      "pre_step_verified_sets": 5,
+      "post_step_sets": 28,
+      "measured_seconds_after_step": 139.944,
+      "first_client_utc_day_change_seconds": 1.715,
+      "connected_udp6_edge": {
+        "first_probe_seconds_after_step": -3.064,
+        "measured_seconds_after_step": 35.701,
+        "verified": 124,
+        "failed": 19,
+        "verified_after_client_day_change_before_first_failure": 0,
+        "last_verified_before_failure_seconds": 1.439,
+        "first_failed_seconds": 1.838,
+        "first_verified_after_last_failure_seconds": 6.441
+      },
+      "speaker_utc_day_deltas_gateway_relay_a_b": [
+        1,
+        1,
+        1
+      ],
+      "paths": {
+        "udp4": {
+          "last_verified_before_failure_seconds": null,
+          "failed_probes": 1,
+          "verified_probes": 27,
+          "first_failure_seconds": 5.641,
+          "last_failure_seconds": 5.641,
+          "first_verified_after_last_failure_seconds": 9.942
+        },
+        "udp6": {
+          "last_verified_before_failure_seconds": null,
+          "failed_probes": 1,
+          "verified_probes": 27,
+          "first_failure_seconds": 5.641,
+          "last_failure_seconds": 5.641,
+          "first_verified_after_last_failure_seconds": 9.942
+        },
+        "tcp4": {
+          "last_verified_before_failure_seconds": null,
+          "failed_probes": 1,
+          "verified_probes": 27,
+          "first_failure_seconds": 5.641,
+          "last_failure_seconds": 5.641,
+          "first_verified_after_last_failure_seconds": 9.942
+        },
+        "tcp6": {
+          "last_verified_before_failure_seconds": null,
+          "failed_probes": 1,
+          "verified_probes": 27,
+          "first_failure_seconds": 5.641,
+          "last_failure_seconds": 5.641,
+          "first_verified_after_last_failure_seconds": 9.942
+        },
+        "held_tcp4": {
+          "last_verified_before_failure_seconds": null,
+          "failed_probes": 1,
+          "verified_probes": 27,
+          "first_failure_seconds": 5.641,
+          "last_failure_seconds": 5.641,
+          "first_verified_after_last_failure_seconds": 9.942
+        }
+      },
+      "min_authenticated_neighbors": 2,
+      "first_path_absent_seconds": 2.22,
+      "first_restored_selection_seconds": 6.762,
+      "first_announcement_rx_increase_seconds": 2.22,
+      "utc_accounting_days_advanced": 1,
+      "observed_states": [
+        "Connected",
+        "ProtectedTrafficStopped"
+      ],
+      "direct_packets": 0,
+      "capture_drops": 0,
+      "final_clock_offset_seconds": 35712
+    },
+    "client": {
+      "mapped_worker_roles": [
+        "ip-client"
+      ],
+      "pre_step_verified_sets": 5,
+      "post_step_sets": 28,
+      "measured_seconds_after_step": 140.672,
+      "first_client_utc_day_change_seconds": 1.714,
+      "connected_udp6_edge": {
+        "first_probe_seconds_after_step": -3.034,
+        "measured_seconds_after_step": 35.882,
+        "verified": 6,
+        "failed": 137,
+        "verified_after_client_day_change_before_first_failure": 0,
+        "last_verified_before_failure_seconds": 1.47,
+        "first_failed_seconds": 1.868,
+        "first_verified_after_last_failure_seconds": null
+      },
+      "speaker_utc_day_deltas_gateway_relay_a_b": [
+        0,
+        0,
+        0
+      ],
+      "paths": {
+        "udp4": {
+          "last_verified_before_failure_seconds": null,
+          "failed_probes": 28,
+          "verified_probes": 0,
+          "first_failure_seconds": 5.67,
+          "last_failure_seconds": 140.672,
+          "first_verified_after_last_failure_seconds": null
+        },
+        "udp6": {
+          "last_verified_before_failure_seconds": null,
+          "failed_probes": 28,
+          "verified_probes": 0,
+          "first_failure_seconds": 5.67,
+          "last_failure_seconds": 140.672,
+          "first_verified_after_last_failure_seconds": null
+        },
+        "tcp4": {
+          "last_verified_before_failure_seconds": null,
+          "failed_probes": 28,
+          "verified_probes": 0,
+          "first_failure_seconds": 5.67,
+          "last_failure_seconds": 140.672,
+          "first_verified_after_last_failure_seconds": null
+        },
+        "tcp6": {
+          "last_verified_before_failure_seconds": null,
+          "failed_probes": 28,
+          "verified_probes": 0,
+          "first_failure_seconds": 5.67,
+          "last_failure_seconds": 140.672,
+          "first_verified_after_last_failure_seconds": null
+        },
+        "held_tcp4": {
+          "last_verified_before_failure_seconds": null,
+          "failed_probes": 28,
+          "verified_probes": 0,
+          "first_failure_seconds": 5.67,
+          "last_failure_seconds": 140.672,
+          "first_verified_after_last_failure_seconds": null
+        }
+      },
+      "min_authenticated_neighbors": 2,
+      "first_path_absent_seconds": 8.274,
+      "first_restored_selection_seconds": null,
+      "first_announcement_rx_increase_seconds": 94.187,
+      "utc_accounting_days_advanced": 1,
+      "observed_states": [
+        "Connected",
+        "ProtectedTrafficStopped"
+      ],
+      "direct_packets": 0,
+      "capture_drops": 0,
+      "final_clock_offset_seconds": 35712
+    },
+    "speakers": {
+      "mapped_worker_roles": [
+        "ip-gateway",
+        "start",
+        "start"
+      ],
+      "pre_step_verified_sets": 5,
+      "post_step_sets": 68,
+      "measured_seconds_after_step": 340.621,
+      "first_client_utc_day_change_seconds": null,
+      "connected_udp6_edge": {
+        "first_probe_seconds_after_step": 261.91,
+        "measured_seconds_after_step": 300.822,
+        "verified": 47,
+        "failed": 109,
+        "verified_after_client_day_change_before_first_failure": null,
+        "last_verified_before_failure_seconds": 273.414,
+        "first_failed_seconds": 273.814,
+        "first_verified_after_last_failure_seconds": null
+      },
+      "speaker_utc_day_deltas_gateway_relay_a_b": [
+        1,
+        1,
+        1
+      ],
+      "paths": {
+        "udp4": {
+          "last_verified_before_failure_seconds": 269.92,
+          "failed_probes": 14,
+          "verified_probes": 54,
+          "first_failure_seconds": 275.618,
+          "last_failure_seconds": 340.621,
+          "first_verified_after_last_failure_seconds": null
+        },
+        "udp6": {
+          "last_verified_before_failure_seconds": 269.92,
+          "failed_probes": 14,
+          "verified_probes": 54,
+          "first_failure_seconds": 275.618,
+          "last_failure_seconds": 340.621,
+          "first_verified_after_last_failure_seconds": null
+        },
+        "tcp4": {
+          "last_verified_before_failure_seconds": 269.92,
+          "failed_probes": 14,
+          "verified_probes": 54,
+          "first_failure_seconds": 275.618,
+          "last_failure_seconds": 340.621,
+          "first_verified_after_last_failure_seconds": null
+        },
+        "tcp6": {
+          "last_verified_before_failure_seconds": 269.92,
+          "failed_probes": 14,
+          "verified_probes": 54,
+          "first_failure_seconds": 275.618,
+          "last_failure_seconds": 340.621,
+          "first_verified_after_last_failure_seconds": null
+        },
+        "held_tcp4": {
+          "last_verified_before_failure_seconds": 269.92,
+          "failed_probes": 14,
+          "verified_probes": 54,
+          "first_failure_seconds": 275.618,
+          "last_failure_seconds": 340.621,
+          "first_verified_after_last_failure_seconds": null
+        }
+      },
+      "min_authenticated_neighbors": 2,
+      "first_path_absent_seconds": 278.148,
+      "first_restored_selection_seconds": null,
+      "first_announcement_rx_increase_seconds": 2.207,
+      "utc_accounting_days_advanced": 0,
+      "observed_states": [
+        "Connected",
+        "ProtectedTrafficStopped"
+      ],
+      "direct_packets": 0,
+      "capture_drops": 0,
+      "final_clock_offset_seconds": 35712
+    }
+  }
+}
