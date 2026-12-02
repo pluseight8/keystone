@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Launch one ordinary application in a saved Keystone scope and read its worker status."""
+import argparse
+import http.client
+import json
+import locale
+import os
+import re
+import selectors
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gio, GLib, Gtk
+import app_profile
+
+HERE = Path(__file__).resolve().parent
+RU = (locale.getlocale()[0] or "").startswith("ru")
+
+
+def tr(en, ru):
+    return ru if RU else en
+
+
+def control_details(raw):
+    obj = json.loads(raw)
+    match = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/", obj["control_url"])
+    if not match or int(match[1]) > 65535 or not re.fullmatch("[0-9a-f]{64}", obj["bearer_token"]):
+        raise ValueError("invalid loopback credential")
+    return int(match[1]), obj["bearer_token"]
+
+
+def read_status(details):
+    port, token = details
+    # Direct connection, fixed origin/path, no proxy or redirect replays.
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+    try:
+        conn.request("GET", "/api/status", headers={"Authorization": "Bearer " + token})
+        reply = conn.getresponse()
+        if reply.status != 200:
+            raise ValueError("worker unavailable")
+        raw = reply.read(131073)
+        if len(raw) > 131072:
+            raise ValueError("snapshot too large")
+        status = json.loads(raw)
+        if status["protection_scope"]["kind"] != "linux_application":
+            raise ValueError("wrong protection scope")
+        return status
+    finally:
+        conn.close()
+
+
+def observe(proc, read_fd, deliver):
+    details = None
+    buffer = b""
+    with os.fdopen(read_fd, "rb", buffering=0) as stream, selectors.DefaultSelector() as selector:
+        selector.register(stream, selectors.EVENT_READ)
+        while proc.poll() is None:
+            if selector.select(1):
+                data = os.read(read_fd, 8192)
+                if not data:
+                    break
+                buffer += data
+                if len(buffer) > 16384:
+                    break
+                while b"\n" in buffer:
+                    line, buffer = buffer.split(b"\n", 1)
+                    try:
+                        details = control_details(line)
+                    except (ValueError, KeyError, TypeError):
+                        details = None
+            try:
+                status = read_status(details) if details else None
+            except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError):
+                status = None
+            GLib.idle_add(deliver, proc, status)
+    # The supervisor keeps this pipe open for worker restarts. On closure the
+    # UI can still stop the owned process until it really exits.
+    if proc.poll() is None:
+        GLib.idle_add(deliver, proc, None)
+    proc.wait()
+    GLib.idle_add(deliver, proc, None)
+
+
+class Client(Adw.Application):
+    def __init__(self, binary, profile=None, command=""):
+        super().__init__(application_id="org.keystone.Network.Scope", flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.binary = str(binary)
+        self.initial_profile = str(profile or "")
+        self.initial_command = command
+        self.proc = None
+        self.closing = False
+        self.stopping = False
+        self.current_state = None
+
+    def do_activate(self):
+        if self.get_active_window():
+            self.get_active_window().present()
+            return
+        self.window = Adw.ApplicationWindow(application=self)
+        self.window.set_title("Keystone")
+        self.window.set_default_size(490, 410)
+        self.window.connect("close-request", self.close_request)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        body.set_margin_start(24)
+        body.set_margin_end(24)
+        body.set_margin_top(12)
+        body.set_margin_bottom(20)
+        layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        layout.append(Adw.HeaderBar())
+        layout.append(body)
+        self.window.set_content(layout)
+        title = Gtk.Label(label=tr("Protected application", "Защищённое приложение"), xalign=0)
+        title.add_css_class("title-1")
+        body.append(title)
+        self.profile = Gtk.Entry(text=self.initial_profile, hexpand=True)
+        self.command = Gtk.Entry(text=self.initial_command)
+        self.command.set_placeholder_text("firefox --no-remote -P keystone")
+        chooser = Gtk.Button(label=tr("Choose…", "Выбрать…"))
+        chooser.connect("clicked", self.choose)
+        self.choose_button = chooser
+        row = Gtk.Box(spacing=8)
+        row.append(self.profile)
+        row.append(chooser)
+        for label, item, group in [(tr("_Connection profile", "_Профиль подключения"), self.profile, row),
+                                   (tr("_Application command", "_Команда приложения"), self.command, self.command)]:
+            field = Gtk.Label(label=label, use_underline=True, xalign=0)
+            field.set_mnemonic_widget(item)
+            body.append(field)
+            body.append(group)
+        self.action = Gtk.Button(label=tr("Launch protected application", "Запустить с защитой"))
+        self.action.add_css_class("suggested-action")
+        self.action.connect("clicked", self.toggle)
+        body.append(self.action)
+        self.label = Gtk.Label(xalign=0, wrap=True, selectable=True, accessible_role=Gtk.AccessibleRole.STATUS)
+        self.label.set_label(tr("Application stopped", "Приложение остановлено"))
+        body.append(self.label)
+        self.window.present()
+
+    def choose(self, _button):
+        dialog = Gtk.FileChooserNative.new(tr("Connection profile", "Профиль подключения"), self.window,
+                                           Gtk.FileChooserAction.OPEN, tr("Open", "Открыть"), tr("Cancel", "Отмена"))
+        def selected(d, result):
+            if result == Gtk.ResponseType.ACCEPT and d.get_file() and d.get_file().get_path():
+                self.profile.set_text(d.get_file().get_path())
+            d.destroy()
+        dialog.connect("response", selected)
+        dialog.show()
+
+    def toggle(self, _button):
+        if self.proc is not None:
+            self.stop()
+            return
+        if not Path(self.binary).is_file() or not os.access(self.binary, os.X_OK):
+            self.label.set_label(tr("Select an executable worker using --binary.",
+                                    "Укажите исполняемый сетевой процесс через --binary."))
+            return
+        try:
+            path = Path(self.profile.get_text()).expanduser()
+            app_profile.load(path)
+            cmd = shlex.split(self.command.get_text())
+            if not cmd or not shutil.which(cmd[0]):
+                raise ValueError()
+        except (ValueError, OSError):
+            self.label.set_label(tr("Check the private profile and application command.",
+                                    "Проверьте приватный профиль и команду приложения."))
+            return
+        rd, wr = os.pipe()
+        try:
+            self.proc = subprocess.Popen([sys.executable, HERE / "ip_client.py", "--profile", path,
+                                          "--binary", self.binary, "--control-port", "0", "--worker-status-fd",
+                                          str(wr), "--", *cmd], pass_fds=(wr,), stdin=subprocess.DEVNULL,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            os.close(rd)
+            self.label.set_label(tr("Launcher could not start", "Ошибка запуска"))
+            return
+        finally:
+            os.close(wr)
+        for widget in (self.profile, self.command, self.choose_button):
+            widget.set_sensitive(False)
+        self.action.set_label(tr("Stop connection", "Остановить подключение"))
+        self.label.set_label(tr("Starting application scope…", "Запуск защиты приложения…"))
+        threading.Thread(target=observe, args=(self.proc, rd, self.update), daemon=True).start()
+
+    def update(self, proc, status):
+        if self.proc is not proc:
+            return False
+        if proc.poll() is not None:
+            self.current_state = None
+            self.label.set_label(tr("Application stopped", "Приложение остановлено") if self.stopping or not proc.returncode
+                                 else tr("Launcher exited with code ", "Код завершения процесса ") + str(proc.returncode))
+            self.proc = None
+            self.stopping = False
+            self.action.set_label(tr("Launch protected application", "Запустить с защитой"))
+            self.action.set_sensitive(True)
+            for widget in (self.profile, self.command, self.choose_button):
+                widget.set_sensitive(True)
+            if self.closing:
+                self.window.destroy()
+        elif not self.stopping and not status:
+            self.current_state = None
+            self.label.set_label(tr("Waiting for worker status…", "Ожидание данных сетевого процесса…"))
+        elif not self.stopping:
+            conn = status["connection_state"]
+            self.current_state = conn["state"]
+            labels = {"Connected": tr("Peer path connected", "Путь к узлу установлен"),
+                      "Reconnecting": tr("Reconnecting", "Переподключение"),
+                      "ProtectedTrafficStopped": tr("Protected traffic stopped", "Защищённый трафик остановлен"),
+                      "PartialNetwork": tr("Limited connectivity", "Связность ограничена")}
+            fields = [labels.get(self.current_state, tr("Unknown state", "Состояние неизвестно"))]
+            if status["exit_connectivity"]["external"]["state"] == "observed":
+                fields.append(tr("External reply observed", "Получен ответ внешнего узла"))
+            rtt = status.get("active_exit_rtt")
+            if rtt and rtt.get("count"):
+                fields.append(tr("Median path RTT", "Медиана RTT пути") + f" {rtt['p50_ms']:.1f} ms")
+            counts = status["accounting"]["daily_own_app"]
+            fields.append(tr("Own traffic today", "Свой трафик за день") +
+                          f" · {(counts['rx_bytes'] + counts['tx_bytes']) / 1024:.1f} KiB")
+            self.label.set_label("\n".join(fields))
+        return False
+
+    def stop(self):
+        self.stopping = True
+        self.action.set_sensitive(False)
+        self.label.set_label(tr("Stopping connection…", "Остановка подключения…"))
+        if self.proc.poll() is None:
+            self.proc.terminate()
+
+    def close_request(self, _window):
+        if self.proc is None:
+            return False
+        self.closing = True
+        self.stop()
+        return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", type=Path)
+    parser.add_argument("--binary", type=Path,
+                        default=Path(shutil.which("keystone-node") or HERE.parents[1] / "target/release/keystone-node"))
+    args = parser.parse_args()
+    client = Client(args.binary, args.profile)
+    signal.signal(signal.SIGTERM, lambda *_: GLib.idle_add(client.window.close) if client.get_active_window() else None)
+    return client.run([sys.argv[0]])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

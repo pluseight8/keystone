@@ -32,8 +32,8 @@ def validate(profile):
         raise ValueError("state_dir must be an absolute path")
     if not isinstance(profile["exit_id"], str) or not PIN.fullmatch(profile["exit_id"]):
         raise ValueError("a full independently confirmed exit pin is required")
-    for field, limit in (("assigned", 2), ("dns", 3), ("contact", 32), ("invite", 32),
-                         ("discovery_pin", 32), ("introduction", 32)):
+    for field, limit in (("assigned", 2), ("dns", 3), ("contact", 8), ("invite", 8),
+                         ("discovery_pin", 32), ("introduction", 16)):
         items = profile[field]
         if (not isinstance(items, list) or len(items) > limit or
                 not all(isinstance(s, str) and s and not s.startswith("-") and
@@ -41,6 +41,10 @@ def validate(profile):
             raise ValueError(f"invalid {field} list")
     if not profile["contact"] and not profile["invite"]:
         raise ValueError("supply at least one pinned contact or signed invitation")
+    if len(profile["contact"]) + len(profile["invite"]) > 8:
+        raise ValueError("the worker supports at most eight pinned bootstrap contacts")
+    if len(set(pin.lower() for pin in profile["discovery_pin"])) != len(profile["discovery_pin"]):
+        raise ValueError("discovery pins must be distinct")
     if any(not PIN.fullmatch(pin) for pin in profile["discovery_pin"]):
         raise ValueError("invalid discovery pin")
     for field in ("contact", "invite"):

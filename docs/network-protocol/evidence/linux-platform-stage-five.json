@@ -110,6 +110,17 @@
     "service_stop_preserved_filter": true,
     "unprivileged_worker": true
   },
+  "gtk_virtual_display": {
+    "authenticated_connected_state": true,
+    "dual_stack_udp_verified": true,
+    "exit_loss_reported_blocked": true,
+    "external_reply_shown": true,
+    "gtk": "4.24",
+    "libadwaita": "1.10",
+    "measured_median_rtt_shown": true,
+    "own_usage_shown": true,
+    "stop_released_scope": true
+  },
   "worker_sha256": "1de1f7efdb8d00052ce9f88f8e60685ea5cc96a280f9a15ad3cf5325869bb306",
   "worker_source": "0e7a32890f469471554998dfbf2f671203ee9d40"
 }

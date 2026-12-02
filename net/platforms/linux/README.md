@@ -35,6 +35,16 @@ python3 net/platforms/linux/ip_client.py --profile "$KNP_PRIVATE_DIR/home.json" 
 
 The example requires an existing separate Firefox profile named `keystone`. Use any ordinary application command after `--`. Multiple pinned contacts, signed invitation references, explicit discovery pins and scoped introduction rules persist in schema 1. Invitation files remain local; the worker verifies them against the independently supplied pin on each launch. Use a new profile filename to change the selected exit or permissions. Connection settings and the control bearer belong in private storage. [Profile loader](app_profile.py)
 
+## Graphical application launcher
+
+Open the GTK 4/libadwaita client as the ordinary user, choose a saved profile, and enter the application's executable and arguments. Launch and Stop manage the scoped application and its worker. The window shows the authenticated worker's path state, observed external reply, measured median RTT when available, and today's application bytes. The local bearer stays on a dedicated pipe and in process memory. System style and the English/Russian desktop locale control the appearance and language.
+
+```sh
+python3 net/platforms/linux/client_gui.py --binary "$KNP_NODE_BINARY" --profile "$KNP_PRIVATE_DIR/home.json"
+```
+
+The desktop runtime needs Python with PyGObject, GTK 4 and libadwaita 1. CLI-only use has no GTK dependency. The protected scope covers processes launched through this connection. For desktop applications that forward requests to another instance, choose their new-instance option and a separate application profile. [GTK client](client_gui.py)
+
 ## Linux network status
 
 `network_status.py status` reads default routes, policy rule counts, link carrier, resolver configuration and visible Keystone nftables table names in the calling namespace. `watch` emits the first observation and subsequent changes. A default gateway or resolver change is observable even when the count remains constant. `--system-services` explicitly includes machine system-bus unit states and watches systemd-resolved's per-link DNS configuration. System services can have a different scope from the calling namespace.

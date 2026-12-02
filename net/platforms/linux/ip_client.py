@@ -7,6 +7,7 @@ import os
 import re
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -182,14 +183,14 @@ def supervise(args, app):
                     "application namespace did not return a TUN descriptor"
                 )
             (fd,) = fds
-            worker = subprocess.Popen(command, stdin=fd)
+            worker = subprocess.Popen(command, stdin=fd, stdout=args.worker_status_fd)
             pair.sendall(b"1")
             pair.close()
             restarts = 0
             while scope.poll() is None:
                 if worker.poll() is not None and restarts < args.restarts:
                     time.sleep(min(2**restarts, 10))
-                    worker = subprocess.Popen(command, stdin=fd)
+                    worker = subprocess.Popen(command, stdin=fd, stdout=args.worker_status_fd)
                     restarts += 1
                 try:
                     scope.wait(0.25)
@@ -228,8 +229,16 @@ def main():
     )
     parser.add_argument("--control-port", type=int)
     parser.add_argument("--restarts", type=int, default=2)
+    parser.add_argument("--worker-status-fd", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--child", type=int, help=argparse.SUPPRESS)
     args, app = parser.parse_known_args()
+    if args.worker_status_fd is not None:
+        try:
+            if (args.child is not None or args.worker_status_fd < 3 or
+                    not stat.S_ISFIFO(os.fstat(args.worker_status_fd).st_mode)):
+                parser.error("worker status requires a dedicated inherited pipe")
+        except OSError:
+            parser.error("invalid worker status pipe")
     if args.profile:
         if args.child is not None or any(getattr(args, k) for k in app_profile.FIELDS - {"schema"}):
             parser.error("--profile supplies all network and identity settings")
