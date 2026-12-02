@@ -36,6 +36,15 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
         shell: bash
+      - name: Check Rust formatting and lint the main workspace
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          rustup component add rustfmt clippy
+          for manifest in net/Cargo.toml net/platforms/android/native/Cargo.toml net/fuzz/Cargo.toml; do
+            cargo fmt --manifest-path "$manifest" --all -- --check
+          done
+          cargo clippy --locked --manifest-path net/Cargo.toml --workspace --all-targets
       - name: Run workspace tests
         run: cargo test --locked --manifest-path net/Cargo.toml --workspace
       - name: Check frozen wire vectors with the reference codec
@@ -120,7 +129,8 @@ jobs:
           fi
           timeout --kill-after=10s 120s /usr/bin/python3 net/platforms/linux/cli_lab.py
           timeout --kill-after=10s 180s /usr/bin/python3 net/platforms/linux/netns_lab.py --v6-underlay
-          timeout --kill-after=10s 240s /usr/bin/python3 net/platforms/linux/full_ip_lab.py
+          timeout 30s /usr/bin/python3 net/platforms/linux/network_status_lab.py
+          timeout --kill-after=10s 240s /usr/bin/python3 net/platforms/linux/full_ip_lab.py --saved-profile
           for outer in tls quic; do
             timeout --kill-after=10s 160s /usr/bin/python3 net/platforms/linux/ipv6_pmtu_lab.py --outer "$outer"
           done

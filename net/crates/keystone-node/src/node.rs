@@ -2473,7 +2473,7 @@ impl KeystoneNode {
         let n = self
             .inner
             .next_flow_id
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
                 (n <= u64::MAX / 2).then(|| n + 1)
             })
             .map_err(|_| anyhow!("exit flow IDs exhausted"))?;
