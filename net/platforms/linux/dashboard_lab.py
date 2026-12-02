@@ -198,8 +198,15 @@ def exercise(binary):
                         {"using": "css selector", "value": "#out > section"},
                     )
                 )
-                == 6
+                == 7
             )
+            assert "Awaiting a verified route" in text("#out")
+            assert run("/execute/sync", {"script": """
+                const section = routeCard({state: 'Connected', path_hops: 3}, {identity_verified: true});
+                return Array.from(section.querySelectorAll('li'), el => el.textContent).join('/') ===
+                    'This device/Relay 1/Relay 2/Exit' &&
+                    routeCard({state: 'Connected', path_hops: 3}, {identity_verified: false}).querySelector('ol') === null;
+            """, "args": []})
             assert "Economy" in text(
                 "#out"
             ) and "Awaiting an authenticated sample" in text("#out")

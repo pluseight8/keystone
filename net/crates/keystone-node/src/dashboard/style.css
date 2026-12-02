@@ -47,3 +47,6 @@ pre { background: var(--shade); overflow: auto; padding: .75rem; border-radius: 
 @media (max-width: 29rem) {
   .credentials { grid-template-columns: minmax(0, 1fr); }
 }
+
+.route ol { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; padding: 0; list-style: none; }
+.route li + li::before { content: '→'; margin-inline-end: .5rem; }

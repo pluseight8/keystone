@@ -19,6 +19,9 @@ const copy = {
   exitRole: ['Operate an internet exit', 'Предоставлять интернет-выход'], diagnostics: ['Diagnostics', 'Диагностика'],
   exitPolicy: ['Set an exit policy before enabling the exit role.', 'Задайте политику выхода перед включением этой роли.'],
   usageState: ['Start with a persistent usage directory before enabling assistance.', 'Для помощи сети запустите узел с постоянным хранилищем учёта.'],
+  route: ['Current route', 'Текущий маршрут'], device: ['This device', 'Это устройство'],
+  relay: ['Relay', 'Ретранслятор'], destination: ['Exit', 'Выход'],
+  noRoute: ['Awaiting a verified route', 'Ожидание подтверждённого маршрута'],
   network: ['Keystone network', 'Сеть Keystone'], linkUp: ['Authenticated neighbor connected', 'Связь с проверенным соседом установлена'],
   linkDown: ['No authenticated neighbor', 'Связи с проверенными соседями нет'],
   application: ['Protected application launch', 'Защищаемое приложение'],
@@ -74,6 +77,25 @@ function card(label, value, detail) {
   return group;
 }
 
+function routeCard(state, exit) {
+  const count = state.path_hops;
+  if (state.state !== 'Connected' || !exit.identity_verified || !Number.isInteger(count) || count < 1 || count > 16) {
+    return card(t('route'), t('noRoute'), '');
+  }
+  const group = document.createElement('section');
+  group.className = 'card route';
+  const heading = document.createElement('h2');
+  heading.textContent = t('route');
+  const hops = document.createElement('ol');
+  for (let i = 0; i <= count; i++) {
+    const hop = document.createElement('li');
+    hop.textContent = i === 0 ? t('device') : i === count ? t('destination') : t('relay') + ' ' + i;
+    hops.append(hop);
+  }
+  group.append(heading, hops);
+  return group;
+}
+
 function render(s) {
   const exit = s.exit_connectivity;
   const scope = s.protection_scope.kind;
@@ -93,6 +115,7 @@ function render(s) {
     card(t('network'), t(exit.network_reachable ? 'linkUp' : 'linkDown'), scopeText),
     card(t('exit'), exit.selected_exit ? describe([exit.selected_exit.slice(0, 12), t(exit.identity_verified ? 'exitUp' : 'exitDown')]) : t('noExit'),
       describe([exit.last_change && t(exit.last_change.kind), rtt ? `${t('rtt')} p50 ${number(rtt.p50_ms)} ${t('ms')} · p95 ${number(rtt.p95_ms)} ${t('ms')}` : t('noSample')])),
+    routeCard(s.connection_state, exit),
     card(t('external'), t(exit.external.state === 'observed' ? 'confirmed' : 'unconfirmed'),
       date == null ? '' : `${t('last')} ${new Date(date).toLocaleString(byId('language').value)}`),
     card(t('profile'), t(s.active_profile), describe([s.underlay.link_type, s.underlay.metered && t('metered')])),
