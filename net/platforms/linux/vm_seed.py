@@ -24,6 +24,7 @@ with tempfile.TemporaryDirectory() as d:
         "internet_fixture.py",
         "ip_gateway.py",
         "netns_lab.py",
+        "network_status.py",
         "system_client.py",
         "vm_system_lab.py",
         "keystone-system-guard.service",

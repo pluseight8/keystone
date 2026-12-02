@@ -20,6 +20,32 @@ python3 net/platforms/linux/ip_client.py \
 
 The example host and variables must refer to the operator's reachable service and addresses. `--control-port 0` prints a private per-run bearer token and loopback URL to the launching terminal. The dashboard identifies the encrypted path to the exit and reports whether it is blocked. A connected KNP path can coexist with an unavailable destination or broken exit egress. A kill or path failure leaves scoped applications without an alternate route. The launcher restarts the worker twice by default. Exit the application or press Ctrl-C to release the scope. To intentionally return to the ordinary network, launch a new instance normally. The two-address peer-only tools remain available.
 
+## Saved application connections
+
+Save the settings once after verifying the exit and first-hop pins with their operators. The containing directory must exist. The launcher creates a new owner-only file and keeps the device seed in the selected state directory. Each launch of the saved profile starts a protected application and its unprivileged worker.
+
+```sh
+python3 net/platforms/linux/ip_client.py --save-profile "$KNP_PRIVATE_DIR/home.json" \
+  --state-dir "$KNP_PRIVATE_DIR/device" --exit-id "$KNP_EXIT_PIN" \
+  --assigned "$KNP_IPV4" --assigned "$KNP_IPV6" --dns "$KNP_RESOLVER" \
+  --contact "$KNP_FIRST_HOP_PIN@-,$KNP_FIRST_HOP_TCP"
+python3 net/platforms/linux/ip_client.py --profile "$KNP_PRIVATE_DIR/home.json" \
+  --binary "$KNP_NODE_BINARY" --control-port 0 -- firefox --no-remote -P keystone
+```
+
+The example requires an existing separate Firefox profile named `keystone`. Use any ordinary application command after `--`. Multiple pinned contacts, signed invitation references, explicit discovery pins and scoped introduction rules persist in schema 1. Invitation files remain local; the worker verifies them against the independently supplied pin on each launch. Use a new profile filename to change the selected exit or permissions. Connection settings and the control bearer belong in private storage. [Profile loader](app_profile.py)
+
+## Linux network status
+
+`network_status.py status` reads default routes, policy rule counts, link carrier, resolver configuration and visible Keystone nftables table names in the calling namespace. `watch` emits the first observation and subsequent changes. A default gateway or resolver change is observable even when the count remains constant. `--system-services` explicitly includes machine system-bus unit states and watches systemd-resolved's per-link DNS configuration. System services can have a different scope from the calling namespace.
+
+```sh
+python3 net/platforms/linux/network_status.py status --system-services
+python3 net/platforms/linux/network_status.py watch --interval 2
+```
+
+A JSON null marks an unavailable observation. Running as an ordinary user often hides the firewall inventory. A table's presence reports only its name. For endpoint verification use the authenticated dashboard, and for leak coverage use independent traffic observation. [Acceptance and distribution coverage](../../../docs/network-protocol/linux-stage-five.md)
+
 ## Exit provisioning
 
 Run a dedicated, named Linux network namespace containing a reachable KNP listener address and one chosen fixed unmetered egress interface. Keep administrative services elsewhere. Choose and own a per-client unused IP pair. Provision the route to that client's device on the exit and prepare a reviewed [exit policy](../../crates/keystone-proto/src/wire.rs) before exposing any listener. Configure a separate non-root service account with access to a private state directory and read access to that policy. The operator must supply exclusions for locally routed ranges and site translation prefixes that the OS address inventory cannot identify.

@@ -819,11 +819,8 @@ def verify(args, work, gateway, service, stack):
 
     relay_a, detail_a = relay(0)
     relay_b, detail_b = relay(1)
-    launch = [
-        sys.executable,
-        SCRIPT.with_name("ip_client.py"),
-        "--binary",
-        binary,
+    scope = [sys.executable, SCRIPT.with_name("ip_client.py"), "--binary", binary]
+    settings = [
         "--state-dir",
         work / "client",
         "--exit-id",
@@ -840,6 +837,14 @@ def verify(args, work, gateway, service, stack):
         f"{detail_a['node_id']}@-,{detail_a['tls_tcp_addr']}",
         "--contact",
         f"{detail_b['node_id']}@-,{detail_b['tls_tcp_addr']}",
+    ]
+    if args.saved_profile:
+        profile = work / "application.json"
+        subprocess.run([*scope, *settings, "--save-profile", profile], check=True)
+        settings = ["--profile", profile]
+    launch = [
+        *scope,
+        *settings,
         "--control-port",
         "0",
         "--",
@@ -859,7 +864,7 @@ def verify(args, work, gateway, service, stack):
     client = stack.enter_context(process(launch))
     client_details = read_connection(client)
     # Diagnostic startup details contain a bearer token. Do not copy the JSON to results.
-    summary = {"traffic": {}, "recovery_seconds": {}, "status": {}}
+    summary = {"traffic": {}, "recovery_seconds": {}, "status": {}, "saved_profile": args.saved_profile}
 
     def applications_ready():
         if client.poll() is not None:
@@ -1060,6 +1065,7 @@ def main():
     parser.add_argument("--result", type=Path)
     parser.add_argument("--http3", action="store_true")
     parser.add_argument("--browser", action="store_true")
+    parser.add_argument("--saved-profile", action="store_true", help="create and reopen a private application profile")
     parser.add_argument("--soak", type=int, default=0)
     parser.add_argument(
         "--soak-only",

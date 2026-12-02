@@ -13,6 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import app_profile
 from ip_gateway import worker_command
 from netns_lab import run, tun
 
@@ -153,6 +154,8 @@ def supervise(args, app):
         *(v for address in assigned for v in ("--assigned", address)),
         *(v for contact in args.contact for v in ("--contact", contact)),
         *(v for entry in args.invite for v in ("--invite", entry)),
+        *(v for pin in args.discovery_pin for v in ("--discovery-pin", pin)),
+        *(v for rule in args.introduction for v in ("--introduction", rule)),
         *(
             ("--control-port", args.control_port)
             if args.control_port is not None
@@ -208,29 +211,49 @@ def main():
         type=Path,
         default=Path(__file__).resolve().parents[2] / "target/debug/keystone-node",
     )
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument("--profile", type=Path, help="load a private local application profile")
+    profiles.add_argument("--save-profile", type=Path, help="save a new private profile and exit")
     parser.add_argument("--state-dir", type=Path)
     parser.add_argument("--exit-id")
     parser.add_argument("--contact", action="append", default=[])
     parser.add_argument("--invite", action="append", default=[])
+    parser.add_argument("--discovery-pin", action="append", default=[])
+    parser.add_argument("--introduction", action="append", default=[])
     parser.add_argument(
-        "--assigned", type=ipaddress.ip_address, action="append", required=True
+        "--assigned", type=ipaddress.ip_address, action="append", default=[]
     )
     parser.add_argument(
-        "--dns", type=ipaddress.ip_address, action="append", required=True
+        "--dns", type=ipaddress.ip_address, action="append", default=[]
     )
     parser.add_argument("--control-port", type=int)
     parser.add_argument("--restarts", type=int, default=2)
     parser.add_argument("--child", type=int, help=argparse.SUPPRESS)
     args, app = parser.parse_known_args()
-    if not app or app[0] != "--" or len(app) == 1:
+    if args.profile:
+        if args.child is not None or any(getattr(args, k) for k in app_profile.FIELDS - {"schema"}):
+            parser.error("--profile supplies all network and identity settings")
+        try:
+            profile = app_profile.load(args.profile)
+            for key, value in profile.items():
+                if key != "schema":
+                    setattr(args, key, value)
+            args.state_dir = Path(args.state_dir)
+            args.assigned = list(map(ipaddress.ip_address, args.assigned))
+            args.dns = list(map(ipaddress.ip_address, args.dns))
+        except (OSError, ValueError) as error:
+            parser.error(f"cannot load profile: {error}")
+    if not args.save_profile and (not app or app[0] != "--" or len(app) == 1):
         parser.error("put the application command after --")
-    if len(args.dns) > 3 or any(
+    if not 1 <= len(args.dns) <= 3 or any(
         ip.is_unspecified or ip.is_loopback or ip.is_multicast for ip in args.dns
     ):
         parser.error("supply up to three explicit non-local resolvers")
     if {a.version for a in args.assigned} != {4, 6} or len(args.assigned) != 2:
         parser.error("assign exactly one IPv4 and one IPv6 address")
     if args.child is not None:
+        if args.save_profile:
+            parser.error("invalid child profile operation")
         return client_child(args.child, args.assigned, args.dns, app[1:])
     if args.state_dir is None or not args.exit_id or not (args.contact or args.invite):
         parser.error(
@@ -238,6 +261,15 @@ def main():
         )
     if not 0 <= args.restarts <= 10:
         parser.error("--restarts must be between 0 and 10")
+
+    if args.save_profile:
+        if app:
+            parser.error("saving a profile takes no application command")
+        try:
+            app_profile.save(args.save_profile, app_profile.collect(args))
+        except (OSError, ValueError) as error:
+            parser.error(f"cannot save profile: {error}")
+        return 0
 
     def terminate(_signal, _frame):
         raise SystemExit(143)

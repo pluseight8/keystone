@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 from cli_lab import control, process
+from network_status import snapshot as network_snapshot
 from full_ip_lab import (
     ASSIGNED,
     UNDERLAY,
@@ -376,6 +377,8 @@ def exercise(work):
         source_dns = hashlib.sha256(resolver.read_bytes()).hexdigest()
         rules = [sysout("ip", flag, "rule", "show") for flag in ("-4", "-6")]
         routes = main_routes()
+        before_os, _ = network_snapshot(system_services=True)
+        assert before_os["distribution"] == "debian"
         capture = Capture()
         established = [
             stack.enter_context(socket.create_connection((peer, DECOY_PORT), timeout=3))
@@ -452,6 +455,10 @@ def exercise(work):
             next(line for line in worker_status if line.startswith("Uid:")).split()[1]
             != "0"
         )
+        active_os, _ = network_snapshot(system_services=True)
+        assert active_os["system_bus_services"]["keystone-system-client"] == "active"
+        assert "keystone_system" in active_os["visible_keystone_tables"]
+        assert active_os["links"]["ks0_present"]
         capture.set_phase("guard_restarted")
         with probe_during_restart():
             run("systemctl", "restart", GUARD_SERVICE)
@@ -468,6 +475,8 @@ def exercise(work):
         # up and retains its saved static routes while the external link is absent.
         with inside(gateway):
             run("ip", "link", "set", "under1", "down")
+        down_os, _ = network_snapshot()
+        assert down_os["links"]["carrier_up"] < active_os["links"]["carrier_up"]
         assert "LOWER_UP" not in sysout("ip", "link", "show", "dev", "under0")
         assert not can_exchange(SERVICE4) and not can_exchange(SERVICE6)
         transport_checks(established)
@@ -513,6 +522,11 @@ def exercise(work):
         assert rules == [sysout("ip", flag, "rule", "show") for flag in ("-4", "-6")]
         after = main_routes()
         assert routes == after, (routes, after)
+        restored_os, _ = network_snapshot(system_services=True)
+        assert restored_os["system_bus_services"]["keystone-system-client"] == "inactive"
+        assert restored_os["visible_keystone_tables"] == before_os["visible_keystone_tables"]
+        for key in ("ipv4_rules", "ipv6_rules", "ipv4_default_routes", "ipv6_default_routes", "resolver"):
+            assert restored_os[key] == before_os[key], key
         assert sysout("nft", "list", "table", "inet", "knp_fixture_existing") == original_filter
         transport_checks(expected=True)
         phases, captured, dropped = capture.close()
@@ -535,6 +549,8 @@ def exercise(work):
             "capture_socket_dropped": dropped,
             "unprivileged_worker": True,
             "resolver_and_routes_restored": True,
+            "network_status_observed": ["service_active", "guard_table", "tun", "carrier_loss",
+                                        "service_stopped", "restored_routes_rules_resolver"],
             "invalid_profile_stayed_locked": True,
             "guard_restart_recovered": True,
             "service_stop_preserved_filter": True,
