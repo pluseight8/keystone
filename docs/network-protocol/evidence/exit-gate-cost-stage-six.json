@@ -1,0 +1,167 @@
+{
+  "schema": 1,
+  "binaries": {
+    "baseline": {
+      "commit": "4b91c8b5ad8664e624ce68ad0b8511681833c711",
+      "sha256": "9d8187b634f782a8a4bf93cd51e3c46622af28b7c3bb947bccff74931cd5fce2"
+    },
+    "candidate": {
+      "commit": "47c90f1ce0afbde873b1baff32d53931a5772439",
+      "sha256": "87e84fa9fc82cb2e0d980eb87f567f3b81c7318735f6bd4ee7bdabd95bd42929"
+    }
+  },
+  "fixture_commit": "1c148979e7e6fa24a4e219cd344068b83e2d4191",
+  "client_logical_cpu": 15,
+  "other_fixture_logical_cpus": [
+    10,
+    11,
+    12
+  ],
+  "kernel_cpu_tick_ms": 10,
+  "workload_per_trial": {
+    "https_downloads": 32,
+    "https_verified_bytes": 67108864,
+    "verified_udp_round_trips": 512,
+    "udp_bytes_per_message": 600,
+    "udp_requests_per_download": 16,
+    "families": "alternating IPv4 and IPv6"
+  },
+  "trials": [
+    {
+      "build": "baseline",
+      "neighbor_transport": "tls_tcp",
+      "wall_seconds": 34.653316,
+      "https_fetch_seconds": 34.475692,
+      "https_body_mbit_s": 15.572,
+      "client_cpu_ms": 1380,
+      "client_cpu_ns_per_verified_body_byte": 20.377,
+      "udp_rtt_p50_ms": 0.2476,
+      "udp_rtt_p95_ms": 0.4801,
+      "udp_rtt_p99_ms": 1.2032,
+      "underlay_capture_packets": 120898,
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0
+    },
+    {
+      "build": "baseline",
+      "neighbor_transport": "quic",
+      "wall_seconds": 38.662384,
+      "https_fetch_seconds": 38.355473,
+      "https_body_mbit_s": 13.997,
+      "client_cpu_ms": 2310,
+      "client_cpu_ns_per_verified_body_byte": 34.109,
+      "udp_rtt_p50_ms": 0.386,
+      "udp_rtt_p95_ms": 1.4167,
+      "udp_rtt_p99_ms": 3.0688,
+      "underlay_capture_packets": 97193,
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0
+    },
+    {
+      "build": "candidate",
+      "neighbor_transport": "tls_tcp",
+      "wall_seconds": 38.690887,
+      "https_fetch_seconds": 38.526419,
+      "https_body_mbit_s": 13.935,
+      "client_cpu_ms": 1440,
+      "client_cpu_ns_per_verified_body_byte": 21.263,
+      "udp_rtt_p50_ms": 0.2381,
+      "udp_rtt_p95_ms": 0.468,
+      "udp_rtt_p99_ms": 0.7791,
+      "underlay_capture_packets": 124442,
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0
+    },
+    {
+      "build": "candidate",
+      "neighbor_transport": "quic",
+      "wall_seconds": 38.425879,
+      "https_fetch_seconds": 38.022459,
+      "https_body_mbit_s": 14.12,
+      "client_cpu_ms": 2440,
+      "client_cpu_ns_per_verified_body_byte": 36.029,
+      "udp_rtt_p50_ms": 0.4656,
+      "udp_rtt_p95_ms": 2.2096,
+      "udp_rtt_p99_ms": 4.9567,
+      "underlay_capture_packets": 88880,
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0
+    },
+    {
+      "build": "candidate",
+      "neighbor_transport": "tls_tcp",
+      "wall_seconds": 34.941919,
+      "https_fetch_seconds": 34.77632,
+      "https_body_mbit_s": 15.438,
+      "client_cpu_ms": 1450,
+      "client_cpu_ns_per_verified_body_byte": 21.411,
+      "udp_rtt_p50_ms": 0.2374,
+      "udp_rtt_p95_ms": 0.4699,
+      "udp_rtt_p99_ms": 0.8552,
+      "underlay_capture_packets": 122051,
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0,
+      "outer_namespace_3s_sample": {
+        "tcp_out_segments": 32236,
+        "udp_out_datagrams": 0
+      }
+    },
+    {
+      "build": "candidate",
+      "neighbor_transport": "quic",
+      "wall_seconds": 38.605275,
+      "https_fetch_seconds": 38.406826,
+      "https_body_mbit_s": 13.979,
+      "client_cpu_ms": 2290,
+      "client_cpu_ns_per_verified_body_byte": 33.814,
+      "udp_rtt_p50_ms": 0.3073,
+      "udp_rtt_p95_ms": 0.5224,
+      "udp_rtt_p99_ms": 0.7043,
+      "underlay_capture_packets": 115248,
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0,
+      "outer_namespace_3s_sample": {
+        "tcp_out_segments": 0,
+        "udp_out_datagrams": 3785
+      }
+    },
+    {
+      "build": "baseline",
+      "neighbor_transport": "tls_tcp",
+      "wall_seconds": 34.871421,
+      "https_fetch_seconds": 34.71214,
+      "https_body_mbit_s": 15.466,
+      "client_cpu_ms": 1380,
+      "client_cpu_ns_per_verified_body_byte": 20.377,
+      "udp_rtt_p50_ms": 0.2323,
+      "udp_rtt_p95_ms": 0.4706,
+      "udp_rtt_p99_ms": 0.5637,
+      "underlay_capture_packets": 123912,
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0,
+      "outer_namespace_3s_sample": {
+        "tcp_out_segments": 8889,
+        "udp_out_datagrams": 0
+      }
+    },
+    {
+      "build": "baseline",
+      "neighbor_transport": "quic",
+      "wall_seconds": 38.768458,
+      "https_fetch_seconds": 38.567698,
+      "https_body_mbit_s": 13.92,
+      "client_cpu_ms": 2130,
+      "client_cpu_ns_per_verified_body_byte": 31.452,
+      "udp_rtt_p50_ms": 0.3037,
+      "udp_rtt_p95_ms": 0.5105,
+      "udp_rtt_p99_ms": 0.9424,
+      "underlay_capture_packets": 113511,
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0,
+      "outer_namespace_3s_sample": {
+        "tcp_out_segments": 0,
+        "udp_out_datagrams": 6269
+      }
+    }
+  ]
+}

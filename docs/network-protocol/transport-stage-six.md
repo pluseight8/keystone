@@ -79,3 +79,49 @@ cargo test --locked --manifest-path net/Cargo.toml -p keystone-transport
 ```
 
 For the historical comparison, export the network workspace at `df64e2c303cf3daf07117545543b56101f224cb7`. Apply only the observer commit's example, its optional feature declaration and the read-only Quinn statistics accessor to the export. Build the example there and pass that binary to the same runner. The measured Linux ELF digests were `182d7c6ec4de40bfa0670adac2752af89699d50a3e59752cce4362aa2528b77d` for the older transport and `db408b326d690fd51fc932932f1d4c0575b925797ab6ba9b46ff2ef4766f48d4` for the corrected transport. Each runner invocation writes to a new file, retains failed trials and returns a failing exit status after any trial error. The matrix uses local per-neighbor echo traffic. End-to-end tunneled applications and public Internet paths have different workloads.
+
+## Selected exit under ordinary application traffic
+
+The per-neighbor echo benchmark above bypasses exit authorization. These eight trials sent ordinary TCP and UDP from the Linux application scope through its TUN, a relay and the authorized exit to a separately namespaced service. The candidate checks the selected route when sending each `ExitIpRequest` and checks availability before delivering packets back to the client TUN. All trials verified the expected HTTPS bodies and UDP replies. The service saw both gateway address families. The underlay observer counted zero direct application packets and zero capture drops. [Packet admission](../../net/crates/keystone-node/src/node.rs) · [Trial results and ELF hashes](evidence/exit-gate-cost-stage-six.json)
+
+| Neighbor links | Worker | HTTPS Mbit/s | Client CPU ns/byte | UDP RTT p95 ms |
+| --- | --- | ---: | ---: | ---: |
+| TLS/TCP | Baseline | 15.47–15.57 | 20.38 | 0.471–0.480 |
+| TLS/TCP | Candidate | 13.94–15.44 | 21.26–21.41 | 0.468–0.470 |
+| QUIC | Baseline | 13.92–14.00 | 31.45–34.11 | 0.510–1.417 |
+| QUIC | Candidate | 13.98–14.12 | 33.81–36.03 | 0.522–2.210 |
+
+Each range spans two trials on a shared Linux x86-64 host. Builds ran in baseline, candidate, candidate, baseline order, with TLS/TCP followed by QUIC each time. Across a trial the application fetched 32 verified 2 MiB HTTPS bodies, alternating IPv4 and IPv6. Immediately before each fetch it sent 16 sequential 600-byte UDP echoes to the same address family. HTTPS goodput counts body bytes divided by the summed fetch times, including DNS, TLS and curl startup. CPU includes the client worker's user and system time during both workloads divided by 67,723,264 verified application bytes across both directions. UDP p95 uses the 487th of 512 sorted round trips. These whole-worker measurements include protocol processing and host scheduling variation. The candidate also contains the clock-recovery change, so the two-build difference cannot isolate the time inside the new route check.
+
+To reproduce, use the [full IP fixture at the measured revision](https://github.com/pluseight8/keystone/blob/1c148979e7e6fa24a4e219cd344068b83e2d4191/net/platforms/linux/full_ip_lab.py) and the two release workers identified in the JSON. In a temporary copy of the Linux fixture directory, replace its `--udp-diagnose` application and supervisor hooks as described below. Keep its certificate, readiness checks, gateway policy, capture and namespace teardown. For TLS/TCP use the existing pinned contacts. For QUIC change only the relay-to-exit and both client-to-relay contact specifications to `<node_id>@<quic_addr>,-` for the same nodes. Leave both relay choices configured. Start each trial with `taskset -c 10-12 python3 full_ip_lab.py --binary /absolute/path/to/keystone-node --udp-diagnose --result /private/path/trial.json`. All client worker threads used CPU 15. CPU affinity did not reserve the cores against other host tasks.
+
+<details>
+<summary>Application and CPU sampling procedure</summary>
+
+In the diagnostic application, wait for the supervisor's start signal. Run this loop with the fixture's constants, helper functions and private work directory. Time each socket exchange with `time.monotonic_ns()` from immediately before send until immediately after receive. Time each curl with `time.monotonic()` around the subprocess call. The HTTP timer excludes the subsequent SHA-256 comparison.
+
+```python
+for i in range(32):
+    v6 = bool(i % 2)
+    family, host, name = (socket.AF_INET6, SERVICE6, NAME6) if v6 else (socket.AF_INET, SERVICE4, NAME4)
+    with socket.socket(family, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(4)
+        sock.connect((host, ECHO_PORT))
+        for _ in range(16):
+            data = os.urandom(600)
+            start = time.monotonic_ns()
+            sock.send(data)
+            reply = sock.recv(2048)
+            udp_ms.append((time.monotonic_ns() - start) / 1e6)
+            assert reply == data
+    start = time.monotonic()
+    body = run("curl", "--silent", "--show-error", "--fail", "--noproxy", "*",
+               "--max-time", "22", "--cacert", str(work / "ca.pem"),
+               f"https://{name}/bulk", capture_output=True).stdout
+    https_seconds += time.monotonic() - start
+    assert hashlib.sha256(body).hexdigest() == BULK_SHA256
+```
+
+The supervisor gets the client worker pid from `process_pid(client.pid)`. Set each thread's affinity through `os.sched_setaffinity(tid, {15})` for all entries in `/proc/<pid>/task`. Sample `process_sample(pid)["cpu_ms"]` before signalling the start and again when the application signals completion, before it exits. Check that the worker's start tick and thread affinity still match. Use the difference between samples with the host's 10 ms CPU accounting tick. Exclude fixture startup and service processes. In the second pair, three-second TCP and UDP counter samples in the private outer namespace independently confirmed the configured transport on each run.
+
+</details>
