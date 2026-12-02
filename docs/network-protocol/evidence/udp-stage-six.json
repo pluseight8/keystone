@@ -1,0 +1,178 @@
+{
+  "scope": "Independent private Linux network namespaces, exact frozen ELF per row",
+  "historical_source_fixture_sha256": "40d3ab6bf2602e91ce9f9ae415589ee054f2e3c09f610ec283bf7ce2aef29949",
+  "historical_last_live_sample": {
+    "active_seconds": 8579,
+    "wall_elapsed_seconds": 44291.37,
+    "last_sample_utc": "2026-12-02T08:08:17.376398Z",
+    "traceback_file_mtime_utc": "2026-12-02T08:08:18.329126Z",
+    "observed_epoch_steps": 2,
+    "induced_loss_periods": 48,
+    "policy_cycles": 10,
+    "peak_worker_rss_kib": 12196
+  },
+  "independent_trials": [
+    {
+      "worker": "stage_three",
+      "binary_sha256": "c882f116935a99df98709681b3133fbc4377508c4e29dd91597c1111479d5c5c",
+      "mixed_300_seconds": {
+        "seconds": 300.0,
+        "sets": 30,
+        "idle_intervals": 29,
+        "tcp_echoes": 30,
+        "udp_ipv4_echoes": 30,
+        "udp_ipv6_echoes": 30,
+        "observed_epoch_steps": 0,
+        "transit_policy_cycles": 1,
+        "peak_neighbors": 2,
+        "peak_scheduler_bytes": 0,
+        "sampled_knp_overhead_bytes": 494676,
+        "sampled_knp_path_maintenance_bytes": 7245,
+        "udp_median_ms": 1.184,
+        "udp_timeouts": 0,
+        "udp_ipv6_timeouts": 0,
+        "udp_ipv4_timeouts": 0,
+        "https_bytes": 10487685,
+        "induced_loss_periods": 2,
+        "underlay_recovery_pending": false,
+        "peak_worker_rss_kib": 11476,
+        "worker_cpu_ms": 440,
+        "worker_samples": 287,
+        "peak_worker_threads": 17,
+        "peak_worker_fds": 15,
+        "peak_worker_sockets": 8,
+        "relay_failovers": 1,
+        "worker_restarts": 1,
+        "first_verified_udp_after_fault_ms": {
+          "relay_failovers": 14901.631,
+          "worker_restarts": 4654.47
+        },
+        "recovered_loss_periods": 2,
+        "last_underlay_recovery_ms": 2412.665,
+        "max_underlay_recovery_ms": 2839.353,
+        "service_observations": {
+          "dns": 70,
+          "doh": 2,
+          "https": 26,
+          "https-bulk": 7,
+          "tcp": 3,
+          "udp": 62
+        },
+        "underlay_capture_packets": 25692,
+        "plain_outer_service_packets": 0,
+        "capture_dropped_packets": 0
+      },
+      "selective_udp_diagnosis": {
+        "ipv6_route_absent": {
+          "elapsed_seconds": 30.088,
+          "fresh_ipv6_timeouts": 40,
+          "successful_ipv4_controls": 40
+        },
+        "ipv6_route_restored": {
+          "same_socket_bytes": 600,
+          "fresh_socket_bytes": 1232
+        },
+        "outer_loss": {
+          "ipv6_timeouts": 8,
+          "first_verified_seconds": 3.449
+        },
+        "idle_ipv6_tuple": {
+          "idle_seconds": 123.003,
+          "verified_bytes": 1232
+        },
+        "service_observations": {
+          "dns": 10,
+          "doh": 2,
+          "https": 1,
+          "https-bulk": 2,
+          "tcp": 3,
+          "udp": 58
+        },
+        "underlay_capture_packets": 7634,
+        "plain_outer_service_packets": 0,
+        "capture_dropped_packets": 0
+      }
+    },
+    {
+      "worker": "corrected_stage_five",
+      "binary_sha256": "8aa02ef94def655a147b3c00e2681e408daa06ccda791bb03d2858df92e6dc39",
+      "mixed_300_seconds": {
+        "seconds": 300.0,
+        "sets": 30,
+        "idle_intervals": 29,
+        "tcp_echoes": 30,
+        "udp_ipv4_echoes": 30,
+        "udp_ipv6_echoes": 30,
+        "observed_epoch_steps": 0,
+        "transit_policy_cycles": 1,
+        "peak_neighbors": 2,
+        "peak_scheduler_bytes": 0,
+        "sampled_knp_overhead_bytes": 835625,
+        "sampled_knp_path_maintenance_bytes": 7245,
+        "udp_median_ms": 1.183,
+        "udp_timeouts": 0,
+        "udp_ipv6_timeouts": 0,
+        "udp_ipv4_timeouts": 0,
+        "https_bytes": 10487685,
+        "induced_loss_periods": 2,
+        "underlay_recovery_pending": false,
+        "peak_worker_rss_kib": 11624,
+        "worker_cpu_ms": 440,
+        "worker_samples": 287,
+        "peak_worker_threads": 17,
+        "peak_worker_fds": 15,
+        "peak_worker_sockets": 8,
+        "relay_failovers": 1,
+        "worker_restarts": 1,
+        "first_verified_udp_after_fault_ms": {
+          "relay_failovers": 14909.673,
+          "worker_restarts": 4647.539
+        },
+        "recovered_loss_periods": 2,
+        "last_underlay_recovery_ms": 2427.213,
+        "max_underlay_recovery_ms": 2833.129,
+        "service_observations": {
+          "dns": 70,
+          "doh": 2,
+          "https": 26,
+          "https-bulk": 7,
+          "tcp": 3,
+          "udp": 62
+        },
+        "underlay_capture_packets": 25256,
+        "plain_outer_service_packets": 0,
+        "capture_dropped_packets": 0
+      },
+      "selective_udp_diagnosis": {
+        "ipv6_route_absent": {
+          "elapsed_seconds": 30.081,
+          "fresh_ipv6_timeouts": 40,
+          "successful_ipv4_controls": 40
+        },
+        "ipv6_route_restored": {
+          "same_socket_bytes": 600,
+          "fresh_socket_bytes": 1232
+        },
+        "outer_loss": {
+          "ipv6_timeouts": 8,
+          "first_verified_seconds": 3.457
+        },
+        "idle_ipv6_tuple": {
+          "idle_seconds": 123.003,
+          "verified_bytes": 1232
+        },
+        "service_observations": {
+          "dns": 10,
+          "doh": 2,
+          "https": 1,
+          "https-bulk": 2,
+          "tcp": 3,
+          "udp": 58
+        },
+        "underlay_capture_packets": 8544,
+        "plain_outer_service_packets": 0,
+        "capture_dropped_packets": 0
+      }
+    }
+  ]
+}

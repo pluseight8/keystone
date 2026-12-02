@@ -80,6 +80,37 @@ def udp_roundtrip(host, size=600, deadline=2):
         assert sock.recv(2048) == payload
 
 
+def retry_udp(host, failure_log, elapsed_from, sequence):
+    family = "ipv6" if ":" in host else "ipv4"
+    started = time.monotonic()
+    until = started + 30
+    failures = 0
+    while True:
+        attempted = time.monotonic()
+        if attempted >= until:
+            raise TimeoutError(f"{family} UDP retry deadline expired")
+        try:
+            udp_roundtrip(host, deadline=min(0.75, until - attempted))
+            verified = time.monotonic_ns()
+            return verified, round((time.monotonic() - started) * 1000, 3), failures
+        except OSError as error:
+            now = time.monotonic()
+            failures += 1
+            failure_log.write(json.dumps({
+                "elapsed": round(now - elapsed_from, 3), "attempt": failures,
+                "sequence": sequence, "family": family, "payload_bytes": 600,
+                "error": type(error).__name__, "errno": error.errno,
+            }) + "\n")
+            if now >= until:
+                raise
+            # A local routing error can return immediately, whereas a lost
+            # reply already spent the deadline waiting in recv().
+            if (pause := min(attempted + 0.75, until) - now) > 0:
+                time.sleep(pause)
+            if time.monotonic() >= until:
+                raise
+
+
 def protected_status():
     interfaces = json.loads(subprocess.check_output(["ip", "-j", "link", "show", "up"]))
     assert {interface.get("ifname") for interface in interfaces if interface} == {
@@ -171,25 +202,17 @@ def app_soak(directory, curl, soak):
     start = time.monotonic()
     schedule = start
     count = 0
+    idle_intervals = 0
     with (
         (directory / "soak-transactions.jsonl").open("w", buffering=1) as journal,
+        (directory / "soak-udp-errors.jsonl").open("w", buffering=1) as failure_log,
         socket.create_connection((SERVICE4, ECHO_PORT), timeout=12) as stream,
     ):
         while time.monotonic() - start < soak:
             count += 1
             trial = time.monotonic()
-            failures = 0
-            until = trial + 30
-            while True:
-                try:
-                    udp_roundtrip(SERVICE6, deadline=0.75)
-                    break
-                except OSError:
-                    failures += 1
-                    if time.monotonic() >= until:
-                        raise
-            udp_verified_ns = time.monotonic_ns()
-            udp_ms = (time.monotonic() - trial) * 1000
+            udp_verified_ns, udp_ms, failures = retry_udp(SERVICE6, failure_log, start, count)
+            _, udp4_ms, failures4 = retry_udp(SERVICE4, failure_log, start, count)
             payload_exchange(stream, count, 2048)
             name = NAME4 if count % 2 else NAME6
             # Keep the day-scale volume below the relay's default 2 GiB/day
@@ -212,6 +235,9 @@ def app_soak(directory, curl, soak):
                         "udp_ms_including_retries": round(udp_ms, 3),
                         "udp_verified_monotonic_ns": udp_verified_ns,
                         "udp_timeouts": failures,
+                        "udp_ipv4_ms_including_retries": udp4_ms,
+                        "udp_ipv4_timeouts": failures4,
+                        "set_verified_monotonic_ns": time.monotonic_ns(),
                         "bytes": len(payload),
                     }
                 )
@@ -220,19 +246,20 @@ def app_soak(directory, curl, soak):
             # Mostly idle, with a larger download once a minute and occasional
             # brief underlay loss injected by the supervisor.
             schedule += 10
-            time.sleep(
-                max(
-                    0,
-                    min(schedule - time.monotonic(), start + soak - time.monotonic()),
-                )
-            )
+            now = time.monotonic()
+            quiet = min(schedule, start + soak) - now
+            if quiet > 0:
+                time.sleep(quiet)
+                if time.monotonic() < start + soak:
+                    idle_intervals += 1
     publish(
         directory / "soak",
-        {"seconds": round(time.monotonic() - start, 3), "sets": count},
+        {"seconds": round(time.monotonic() - start, 3), "sets": count,
+         "idle_intervals": idle_intervals},
     )
 
 
-def check_app(directory, http3, browser, soak, soak_only):
+def check_app(directory, http3, browser, soak, soak_only, udp_diagnose):
     import hashlib
 
     protected_status()
@@ -303,6 +330,10 @@ def check_app(directory, http3, browser, soak, soak_only):
             payload_exchange(long, sequence)
             time.sleep(0.4)
         publish(directory / "ready", measurements)
+        if udp_diagnose:
+            from udp_diagnostic_lab import application
+            application(directory)
+            return
         if soak_only:
             app_soak(directory, curl, soak)
             return
@@ -469,10 +500,19 @@ def process_sample(pid):
     fields = process_files.joinpath("stat").read_text().split(") ", 1)[1].split()
     cpu_ms = 1000 * (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
     assert rss < 128 * 1024, rss
-    return {"rss_kib": rss, "cpu_ms": cpu_ms, "start_ticks": int(fields[19])}
+    descriptors = list(process_files.joinpath("fd").iterdir())
+    sockets = 0
+    for descriptor in descriptors:
+        try:
+            sockets += os.readlink(descriptor).startswith("socket:[")
+        except FileNotFoundError:
+            # The worker may close a descriptor while it is being sampled.
+            continue
+    return {"rss_kib": rss, "cpu_ms": cpu_ms, "start_ticks": int(fields[19]),
+            "threads": int(fields[17]), "fds": len(descriptors), "sockets": sockets}
 
 
-def first_udp_reply_after(journal, since_ns, offset):
+def first_reply_after(journal, since_ns, offset):
     if journal.exists():
         with journal.open("rb") as records:
             records.seek(offset)
@@ -488,9 +528,11 @@ def first_udp_reply_after(journal, since_ns, offset):
 
 
 def sample_soak(
-    work, client, seconds, result_path, client_details, change_transit=None
+    work, client, seconds, result_path, client_details, change_transit=None,
+    change_relay=None, restart_client=None, observe_gateway=None,
 ):
     start = time.monotonic()
+    initial_suspend = time.clock_gettime(time.CLOCK_BOOTTIME) - start
     started = datetime.now(UTC).isoformat()
     next_policy = start + 120
     next_loss = start + (79.5 if seconds > 3600 else 75)
@@ -507,6 +549,10 @@ def sample_soak(
     previous_process = None
     worker_cpu_ms = 0.0
     samples = 0
+    worker_peaks = {"threads": 0, "fds": 0, "sockets": 0}
+    faults = {}
+    pending = {}
+    scenario_counts = {"relay_failovers": 0, "worker_restarts": 0}
     previous = None
     peak_neighbors = peak_queue = 0
     bucket_names = ("daily_overhead", "daily_path_maintenance")
@@ -515,11 +561,23 @@ def sample_soak(
     epoch_changes = 0
     previous_epoch = None
     status_path = result_path.with_suffix(".status.json") if result_path else None
+    relay_aliases = {}
+
+    def suspended_seconds():
+        delta = time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic() - initial_suspend
+        return round(max(0, delta), 3)
+
+    def event(kind):
+        if result_path:
+            with result_path.with_suffix(".events.jsonl").open("a") as out:
+                out.write(json.dumps({"elapsed": round(time.monotonic() - start, 3),
+                                      "monotonic_ns": time.monotonic_ns(), "event": kind}) + "\n")
+
     while True:
         # The completion marker is written after the journal is closed.
         finished = (work / "soak").exists()
         if loss_cleared_ns is not None:
-            verified_ns, journal_offset = first_udp_reply_after(
+            verified_ns, journal_offset = first_reply_after(
                 journal, loss_cleared_ns, journal_offset
             )
             if verified_ns is not None:
@@ -530,6 +588,17 @@ def sample_soak(
                 )
                 recovery["recovered_loss_periods"] += 1
                 loss_cleared_ns = None
+        for name, (began, after, position) in list(pending.items()):
+            verified_ns, position = first_reply_after(journal, after, position)
+            if verified_ns is None:
+                pending[name] = (began, after, position)
+            else:
+                # The application writes the record after the held TCP, both
+                # UDP families and the HTTPS verification all succeed.
+                faults[name] = round((verified_ns - began) / 1_000_000, 3)
+                scenario_counts[name] += 1
+                event(name + "_verified")
+                del pending[name]
         if finished:
             break
         if client.poll() is not None:
@@ -540,16 +609,31 @@ def sample_soak(
         now = time.monotonic()
         if now > start + seconds + 45:
             raise TimeoutError("mixed soak did not complete")
+        for name, action, delay in (
+            ("relay_failovers", change_relay, 35),
+            ("worker_restarts", restart_client, 165),
+        ):
+            if action and now >= start + delay and name not in faults and name not in pending:
+                began = time.monotonic_ns()
+                position = journal.stat().st_size if journal.exists() else 0
+                event(name + "_started")
+                updated = action(client_details)
+                if updated is not None:
+                    client_details = updated
+                    previous = previous_epoch = None
+                pending[name] = (began, time.monotonic_ns(), position)
         if (
             change_transit is not None
             and now >= next_policy
             and now < start + seconds - 30
         ):
             change_transit(False)
+            event("relay_metered")
             try:
                 time.sleep(3)
             finally:
                 change_transit(True)
+                event("relay_unmetered")
             changes += 1
             next_policy += 900
         if now >= next_loss and now < start + seconds - 10:
@@ -565,16 +649,20 @@ def sample_soak(
                 "100%",
             )
             try:
+                event("outer_loss_started")
                 time.sleep(2)
             finally:
                 run("tc", "qdisc", "del", "dev", "under0", "root")
                 loss_cleared_ns = time.monotonic_ns()
+                event("outer_loss_cleared")
             loss_count += 1
             next_loss += 180
         pid = process_pid(client.pid)
         if pid:
             data = process_sample(pid)
             rss_peak = max(rss_peak, data["rss_kib"])
+            for kind in worker_peaks:
+                worker_peaks[kind] = max(worker_peaks[kind], data[kind])
             process_identity = (pid, data["start_ticks"])
             if previous_process is not None and previous_process[0] == process_identity:
                 worker_cpu_ms += max(0, data["cpu_ms"] - previous_process[1])
@@ -607,44 +695,59 @@ def sample_soak(
                         for kind in ("own", "control", "transit")
                     }
                     peak_queue = max(peak_queue, sum(queues.values()))
-                    epoch = snapshot.get("exit_connectivity", {}).get("key_epoch")
+                    connectivity = snapshot.get("exit_connectivity", {})
+                    epoch = connectivity.get("key_epoch")
                     if epoch is not None:
                         if previous_epoch is not None and epoch > previous_epoch:
                             epoch_changes += epoch - previous_epoch
                         previous_epoch = epoch
                     if status_path:
-                        publish(
-                            status_path,
-                            {
-                                "status": "running",
-                                "started_at_utc": started,
-                                "last_sample_at_utc": datetime.now(UTC).isoformat(),
-                                "elapsed_seconds": round(now - start),
-                                "planned_seconds": seconds,
-                                "peak_rss_kib": rss_peak,
-                                "worker_cpu_ms": round(worker_cpu_ms),
-                                "current_neighbors": neighbors,
-                                "peak_neighbors": peak_neighbors,
-                                "scheduler_queue_bytes": queues,
-                                "peak_scheduler_bytes": peak_queue,
-                                "sampled_knp_overhead_bytes": totals["daily_overhead"],
-                                "sampled_knp_path_maintenance_bytes": totals[
-                                    "daily_path_maintenance"
-                                ],
-                                "observed_epoch_steps": epoch_changes,
-                                "outer_loss_periods": loss_count,
-                                "underlay_recovery_pending": loss_cleared_ns is not None,
-                                "transit_policy_cycles": changes,
-                                **recovery,
-                            },
-                        )
+                        first_hop = snapshot.get("active_exit_first_hop")
+                        alias = relay_aliases.setdefault(first_hop, len(relay_aliases) + 1) if first_hop else None
+                        sample = {
+                            "status": "running",
+                            "started_at_utc": started,
+                            "last_sample_at_utc": datetime.now(UTC).isoformat(),
+                            "elapsed_seconds": round(time.monotonic() - start),
+                            "monotonic_ns": time.monotonic_ns(),
+                            "host_suspended_seconds": suspended_seconds(),
+                            "planned_seconds": seconds,
+                            "peak_rss_kib": rss_peak,
+                            "worker_cpu_ms": round(worker_cpu_ms),
+                            "worker_samples": samples,
+                            **{f"peak_worker_{k}": v for k, v in worker_peaks.items()},
+                            **scenario_counts,
+                            "current_neighbors": neighbors,
+                            "peak_neighbors": peak_neighbors,
+                            "scheduler_queue_bytes": queues,
+                            "peak_scheduler_bytes": peak_queue,
+                            "sampled_knp_overhead_bytes": totals["daily_overhead"],
+                            "sampled_knp_path_maintenance_bytes": totals[
+                                "daily_path_maintenance"
+                            ],
+                            "observed_epoch_steps": epoch_changes,
+                            "exit_key_epoch": epoch,
+                            "exit_identity_verified": connectivity.get("identity_verified"),
+                            "path_change": connectivity.get("last_change"),
+                            "relay_index": alias,
+                            "connection_state": snapshot["connection_state"]["state"],
+                            "outer_loss_periods": loss_count,
+                            "underlay_recovery_pending": loss_cleared_ns is not None,
+                            "transit_policy_cycles": changes,
+                            **recovery,
+                        }
+                        if observe_gateway:
+                            sample.update(observe_gateway())
+                        publish(status_path, sample)
+                        with result_path.with_suffix(".samples.jsonl").open("a") as out:
+                            out.write(json.dumps(sample) + "\n")
         time.sleep(1)
     result = json.loads((work / "soak").read_text())
-    if result_path:
-        shutil.copyfile(journal, result_path.with_suffix(".transactions.jsonl"))
     probes = [json.loads(line) for line in journal.read_text().splitlines()]
     result.update(
         tcp_echoes=len(probes),
+        udp_ipv4_echoes=sum("udp_ipv4_ms_including_retries" in p for p in probes),
+        udp_ipv6_echoes=sum("udp_verified_monotonic_ns" in p for p in probes),
         started_at_utc=started,
         finished_at_utc=datetime.now(UTC).isoformat(),
         observed_epoch_steps=epoch_changes,
@@ -656,12 +759,19 @@ def sample_soak(
         udp_median_ms=round(
             statistics.median(p["udp_ms_including_retries"] for p in probes), 3
         ),
-        udp_timeouts=sum(p["udp_timeouts"] for p in probes),
+        udp_timeouts=sum(p["udp_timeouts"] + p["udp_ipv4_timeouts"] for p in probes),
+        udp_ipv6_timeouts=sum(p["udp_timeouts"] for p in probes),
+        udp_ipv4_timeouts=sum(p["udp_ipv4_timeouts"] for p in probes),
         https_bytes=sum(p["bytes"] for p in probes),
         induced_loss_periods=loss_count,
         underlay_recovery_pending=loss_cleared_ns is not None,
         peak_worker_rss_kib=rss_peak,
         worker_cpu_ms=round(worker_cpu_ms) if previous_process is not None else None,
+        worker_samples=samples,
+        host_suspended_seconds=suspended_seconds(),
+        **{f"peak_worker_{k}": v for k, v in worker_peaks.items()},
+        **scenario_counts,
+        first_verified_udp_after_fault_ms=faults,
         **recovery,
     )
     return result
@@ -669,6 +779,14 @@ def sample_soak(
 
 def verify(args, work, gateway, service, stack):
     binary = args.binary.resolve()
+    if args.soak and args.result:
+        # Preserve evidence if the application or supervisor terminates mid-trial.
+        for name, suffix in (("soak-transactions.jsonl", ".transactions.jsonl"),
+                             ("soak-udp-errors.jsonl", ".udp-errors.jsonl")):
+            target = args.result.with_suffix(suffix).resolve()
+            (work / name).symlink_to(target)
+        for suffix in (".samples.jsonl", ".events.jsonl", ".service-udp.jsonl"):
+            args.result.with_suffix(suffix).write_text("")
     ca = certificate(work)
     if args.browser:
         configure_browser_trust(work, ca)
@@ -728,6 +846,12 @@ def verify(args, work, gateway, service, stack):
         with service_log.open("w", buffering=1) as stream:
             for line in fixture.stdout:
                 stream.write(line)
+                if args.result and args.soak:
+                    observation = json.loads(line)
+                    if observation["service"] == "udp":
+                        family = "ipv6" if observation["source"] == NAT6 else "ipv4"
+                        with args.result.with_suffix(".service-udp.jsonl").open("a") as out:
+                            out.write(json.dumps({"monotonic_ns": time.monotonic_ns(), "family": family}) + "\n")
 
     collector = threading.Thread(target=capture_service, daemon=True)
     collector.start()
@@ -861,6 +985,8 @@ def verify(args, work, gateway, service, stack):
         launch.append("--browser")
     if args.soak_only:
         launch.append("--soak-only")
+    if args.udp_diagnose:
+        launch.append("--udp-diagnose")
     client = stack.enter_context(process(launch))
     client_details = read_connection(client)
     # Diagnostic startup details contain a bearer token. Do not copy the JSON to results.
@@ -884,7 +1010,47 @@ def verify(args, work, gateway, service, stack):
         assert initial_status["protection_scope"]["kind"] == "linux_application"
         summary["status"]["initial_external"] = reachability["external"]["state"]
 
+    if args.udp_diagnose:
+        from udp_diagnostic_lab import supervise
+        summary["udp_diagnosis"] = supervise(work, gateway)
+        assert client.wait(8) == 0
+        return finish_observation(summary, service_log, capture_stop, sniffer, capture,
+                                  direct_packets, args.http3)
+
     if args.soak_only:
+
+        def observe_gateway():
+            with inside(gateway):
+                conntrack = Path("/proc/sys/net/netfilter/nf_conntrack_count")
+                return {"gateway_conntrack_entries": int(conntrack.read_text()) if conntrack.exists() else None}
+
+        def change_relay(details):
+            nonlocal relay_a, detail_a, relay_b, detail_b
+            selected = control(details, "status")["active_exit_first_hop"]
+            if selected == detail_a["node_id"]:
+                index, primary, current, other = 0, relay_a, detail_a, detail_b
+            else:
+                assert selected == detail_b["node_id"]
+                index, primary, current, other = 1, relay_b, detail_b, detail_a
+            kill(primary)
+            wait_for(lambda: control(details, "status")["active_exit_first_hop"] == other["node_id"])
+            changed = time.monotonic_ns()
+            wait_for(lambda: first_reply_after(work / "soak-transactions.jsonl", changed, 0)[0])
+            # A complete application transaction used the alternate while the original was stopped.
+            proc, replacement = relay(index, int(current["tls_tcp_addr"].split(":")[-1]))
+            assert replacement["node_id"] == selected
+            if index == 0:
+                relay_a, detail_a = proc, replacement
+            else:
+                relay_b, detail_b = proc, replacement
+
+        def restart_worker(details):
+            original = wait_for(lambda: process_pid(client.pid))
+            os.kill(original, signal.SIGKILL)
+            replacement = read_connection(client)
+            assert replacement["node_id"] == details["node_id"]
+            assert wait_for(lambda: process_pid(client.pid)) != original
+            return replacement
 
         def change_transit(allow):
             current = control(detail_a, "status")["underlay"]
@@ -900,6 +1066,9 @@ def verify(args, work, gateway, service, stack):
             args.result,
             client_details,
             change_transit if args.soak >= 300 else None,
+            change_relay if args.soak >= 300 else None,
+            restart_worker if args.soak >= 300 else None,
+            observe_gateway,
         )
         assert client.wait(8) == 0
         return finish_observation(
@@ -1052,6 +1221,7 @@ def finish_observation(
         direct_packets,
     )
     summary["underlay_capture_packets"] = seen
+    summary["capture_dropped_packets"] = missed
     if http3:
         assert summary["service_observations"].get("http3", 0) >= 2
     return summary
@@ -1067,6 +1237,8 @@ def main():
     parser.add_argument("--browser", action="store_true")
     parser.add_argument("--saved-profile", action="store_true", help="create and reopen a private application profile")
     parser.add_argument("--soak", type=int, default=0)
+    parser.add_argument("--udp-diagnose", action="store_true",
+                        help="exercise IPv6 route, short underlay loss and idle UDP tuple controls")
     parser.add_argument(
         "--soak-only",
         action="store_true",
@@ -1075,12 +1247,14 @@ def main():
     parser.add_argument("--app", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if not 0 <= args.soak <= 86400:
-        parser.error("soak duration must be in [0,86400]")
+    if not 0 <= args.soak <= 259200:
+        parser.error("soak duration must be in [0,259200]")
     if args.soak_only and not args.soak:
         parser.error("--soak-only requires --soak")
+    if args.soak and args.udp_diagnose:
+        parser.error("--udp-diagnose runs separately from --soak")
     if args.app:
-        check_app(args.app, args.http3, args.browser, args.soak, args.soak_only)
+        check_app(args.app, args.http3, args.browser, args.soak, args.soak_only, args.udp_diagnose)
         return
     if not args.isolated:
         os.execvp(
