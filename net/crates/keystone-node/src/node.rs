@@ -1,12 +1,13 @@
 //! Core runnable `KeystoneNode` implementing participant, blind relay, and voluntary exit.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::admission::ResponderAdmission;
 use crate::ip_link::IpLink;
 use anyhow::{anyhow, bail, Context, Result};
 use keystone_policy::{
@@ -45,6 +46,9 @@ use crate::route_discovery::{
     controlled_depth, DiscoveryState, OriginSearch, SearchLink, TransitSearch, AUTOMATIC_RELAYS,
     MAX_BRANCHES, MAX_DISCOVERY_PINS, SEARCH_WINDOW,
 };
+
+#[path = "session_lifecycle.rs"]
+mod session_lifecycle;
 
 /// Known contact / bootstrap entry (supports manual peer addition + multiple independent sources).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -193,13 +197,7 @@ fn owns_flow(owner: NodeId, peer: NodeId, flow_id: u64) -> bool {
 
 const MAX_SESSIONS: usize = 256;
 const MAX_PENDING: usize = 128;
-const RESPONDER_PROOF_TIMEOUT: Duration = Duration::from_secs(12);
 type PeerRequest = (NodeId, u64);
-
-struct PendingResponder {
-    session: E2eSession,
-    created: Instant,
-}
 
 #[derive(Debug, thiserror::Error)]
 #[error("Economy control transmit budget exhausted")]
@@ -275,9 +273,10 @@ struct NodeInner {
     exit_dns_upstream: Option<SocketAddr>,
     neighbors: Mutex<HashMap<NodeId, NeighborEntry>>,
     e2e_sessions: Mutex<HashMap<NodeId, E2eSession>>,
+    key_retirement: Arc<tokio::sync::Notify>,
     pending_handshakes:
         Mutex<HashMap<[u8; 16], (E2eHandshakeInitiator, oneshot::Sender<Result<()>>)>>,
-    pending_responders: Mutex<HashMap<(NodeId, [u8; 16]), PendingResponder>>,
+    responder_admission: Arc<ResponderAdmission>,
     pending_probes: Mutex<HashMap<PeerRequest, PendingProbe>>,
     pending_tcp_opens: Mutex<HashMap<PeerRequest, oneshot::Sender<Result<(), String>>>>,
     client_tcp_flows: Mutex<HashMap<PeerRequest, ClientTcpFlow>>,
@@ -297,7 +296,6 @@ struct NodeInner {
     next_probe_id: AtomicU64,
     next_link_id: AtomicU64,
     listener_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
-    seen_handshakes: Mutex<VecDeque<(NodeId, [u8; 16])>>,
     return_neighbors: Mutex<HashMap<NodeId, NodeId>>,
     pending_searches: Mutex<HashMap<[u8; 16], OriginSearch>>,
     discovery_pins: Vec<NodeId>,
@@ -546,8 +544,9 @@ impl KeystoneNode {
             exit_dns_upstream: cfg.exit_dns_upstream,
             neighbors: Mutex::new(HashMap::new()),
             e2e_sessions: Mutex::new(HashMap::new()),
+            key_retirement: Arc::new(tokio::sync::Notify::new()),
             pending_handshakes: Mutex::new(HashMap::new()),
-            pending_responders: Mutex::new(HashMap::new()),
+            responder_admission: Arc::new(ResponderAdmission::default()),
             pending_probes: Mutex::new(HashMap::new()),
             pending_tcp_opens: Mutex::new(HashMap::new()),
             client_tcp_flows: Mutex::new(HashMap::new()),
@@ -568,7 +567,6 @@ impl KeystoneNode {
             next_probe_id: AtomicU64::new(1),
             next_link_id: AtomicU64::new(1),
             listener_tasks: Mutex::new(Vec::new()),
-            seen_handshakes: Mutex::new(VecDeque::new()),
             return_neighbors: Mutex::new(HashMap::new()),
             path_watch: Mutex::new(None),
             pending_searches: Mutex::new(HashMap::new()),
@@ -634,6 +632,8 @@ impl KeystoneNode {
             }
         });
 
+        let key_owner = node.clone();
+        let key_expiry = tokio::spawn(async move { key_owner.reap_session_keys().await });
         let maintenance_node = node.clone();
         let maintenance = tokio::spawn(async move { maintenance_node.monitor_paths().await });
         let publisher = node.clone();
@@ -648,14 +648,18 @@ impl KeystoneNode {
                 }
             }
         });
+        let admission = node.inner.responder_admission.clone();
+        let proof_expiry = tokio::spawn(async move { admission.expire_proofs().await });
         let contacts_node = node.clone();
         let bootstrap = tokio::spawn(async move { contacts_node.maintain_static_contacts().await });
         node.inner.listener_tasks.lock().await.extend([
             quic_task,
             tls_task,
+            key_expiry,
             maintenance,
             refresh,
             bootstrap,
+            proof_expiry,
         ]);
         Ok(node)
     }
@@ -768,6 +772,7 @@ impl KeystoneNode {
 
     pub async fn shutdown(&self) {
         self.inner.shutdown.store(true, Ordering::Release);
+        self.inner.responder_admission.close();
         self.inner
             .exit_revision
             .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
@@ -783,6 +788,8 @@ impl KeystoneNode {
             entry.link.close("node_shutdown");
         }
         drop(neighbors);
+        self.inner.e2e_sessions.lock().await.clear();
+        self.inner.pending_handshakes.lock().await.clear();
         let _dispatch = self.inner.transit_gate.lock().await;
         let _ = self.inner.ledger.lock().await.close();
     }
@@ -922,12 +929,12 @@ impl KeystoneNode {
         let _ = self.broadcast_announcement().await;
     }
 
-    pub async fn build_signed_announcement(&self) -> Result<NodeAnnouncement> {
-        let policy = self.inner.policy.lock().await.clone();
-        let eff = self.effective_policy().await;
-        let now = now_secs();
-        let seq = self.inner.announce_seq.fetch_add(1, Ordering::Relaxed);
-
+    fn advertised_capabilities(
+        &self,
+        policy: &NetworkPolicyConfig,
+        eff: &EffectivePolicy,
+        peer: Option<NodeId>,
+    ) -> Capabilities {
         let mut cap_bits = Capabilities::PARTICIPANT
             | Capabilities::EXIT_FLOW_V2
             | Capabilities::TLS_TCP
@@ -939,7 +946,7 @@ impl KeystoneNode {
             cap_bits |= Capabilities::QUIC_DATAGRAM;
         }
         if let Some(link) = self.inner.ip_link.as_ref() {
-            if !link.gateway || eff.exit_allowed {
+            if peer.is_none_or(|id| id == link.peer) && (!link.gateway || eff.exit_allowed) {
                 cap_bits |= link.capability();
             }
         }
@@ -960,6 +967,16 @@ impl KeystoneNode {
             }
         }
 
+        Capabilities::new(cap_bits)
+    }
+
+    pub async fn build_signed_announcement(&self) -> Result<NodeAnnouncement> {
+        let policy = self.inner.policy.lock().await.clone();
+        let eff = self.effective_policy().await;
+        let now = now_secs();
+        let seq = self.inner.announce_seq.fetch_add(1, Ordering::Relaxed);
+
+        let capabilities = self.advertised_capabilities(&policy, &eff, None);
         let roles = RoleFlags {
             participant: true,
             relay: policy.roles.relay && eff.transit.allowed,
@@ -986,7 +1003,7 @@ impl KeystoneNode {
             seq_no: seq,
             issued_at_secs: now,
             expires_at_secs: now + 300,
-            capabilities: Capabilities::new(cap_bits),
+            capabilities,
             roles,
             transports,
             exit_policy: if roles.exit { policy.exit_policy } else { None },
@@ -3618,54 +3635,47 @@ impl KeystoneNode {
                 if init.initiator_id != src || init.session_id != session_id {
                     bail!("handshake origin or session mismatch");
                 }
-                let advertised = self.build_signed_announcement().await?.body.capabilities;
-                let local_caps = Capabilities::new(
-                    (advertised.bits() & !(Capabilities::RAW_IP_TUN | Capabilities::EXIT_IP_TUN))
-                        | self.ip_capability_for(src).await,
-                );
-                let (session, resp) =
-                    respond_e2e_handshake(&self.inner.identity, local_caps, &init)?;
+                if init.target_id != self.node_id()
+                    || init.signature.len() != 64
+                    || ProtocolVersion::CURRENT.negotiated(init.version).is_none()
                 {
+                    bail!("invalid handshake target, signature length or version");
+                }
+                let key = (src, session_id);
+                let (flight, original_session) = {
                     let sessions = self.inner.e2e_sessions.lock().await;
-                    if sessions
-                        .get(&src)
-                        .is_some_and(|s| s.session_id == session_id)
-                        || (sessions.len() >= MAX_SESSIONS && !sessions.contains_key(&src))
+                    let original = sessions.get(&src).map(|s| s.session_id);
+                    if original == Some(session_id)
+                        || (original.is_none() && sessions.len() >= MAX_SESSIONS)
                     {
                         bail!("duplicate handshake or session capacity reached");
                     }
-                    let mut pending = self.inner.pending_responders.lock().await;
-                    let now = Instant::now();
-                    pending.retain(|_, entry| {
-                        now.duration_since(entry.created) < RESPONDER_PROOF_TIMEOUT
-                    });
-                    if pending.len() >= MAX_PENDING
-                        || pending
-                            .keys()
-                            .filter(|(peer, _)| *peer == src)
-                            .take(2)
-                            .count()
-                            == 2
-                    {
-                        bail!("responder proof capacity reached");
-                    }
-                    let mut seen = self.inner.seen_handshakes.lock().await;
-                    if seen.contains(&(src, session_id)) {
-                        bail!("recently used handshake");
-                    }
-                    if seen.len() == 4096 {
-                        seen.pop_front();
-                    }
-                    seen.push_back((src, session_id));
-                    pending.insert(
-                        (src, session_id),
-                        PendingResponder {
-                            session,
-                            created: now,
-                        },
-                    );
-                }
+                    (
+                        self.inner.responder_admission.reserve(key, via_neighbor)?,
+                        original,
+                    )
+                };
+                let policy = self.inner.policy.lock().await.clone();
+                let effective = self.effective_policy().await;
+                let local_caps = self.advertised_capabilities(&policy, &effective, Some(src));
+                let identity = self.inner.identity.clone();
+                // If this link retires during verification, the blocking worker keeps
+                // its slot until the operation really finishes. No queue of waiters.
+                let (flight, (session, resp)) = tokio::task::spawn_blocking(move || {
+                    respond_e2e_handshake(&identity, local_caps, &init)
+                        .map(|result| (flight, result))
+                })
+                .await??;
                 let resp_bytes = E2eEnvelope::HandshakeResp(resp).encode()?;
+                let reply = {
+                    let sessions = self.inner.e2e_sessions.lock().await;
+                    if sessions.get(&src).map(|s| s.session_id) != original_session
+                        || (original_session.is_none() && sessions.len() >= MAX_SESSIONS)
+                    {
+                        bail!("session changed during handshake");
+                    }
+                    flight.install(session)?
+                };
                 self.send_return_packet(
                     via_neighbor,
                     src,
@@ -3676,6 +3686,7 @@ impl KeystoneNode {
                     TrafficBucket::SessionSetup,
                 )
                 .await?;
+                reply.sent();
             }
             E2eEnvelope::HandshakeResp(resp) => {
                 if resp.responder_id != src || resp.session_id != session_id {
@@ -3695,17 +3706,11 @@ impl KeystoneNode {
                 };
                 let mut sessions = self.inner.e2e_sessions.lock().await;
                 let peer = session.remote_id;
-                if sessions.len() >= MAX_SESSIONS && !sessions.contains_key(&peer) {
-                    let _ = tx.send(Err(anyhow!("session capacity reached")));
-                    return Ok(TrafficBucket::SessionSetup);
+                let result = self.install_session(&mut sessions, session);
+                if result.is_ok() {
+                    self.inner.responder_admission.forget_peer_proofs(peer);
                 }
-                sessions.insert(peer, session);
-                self.inner
-                    .pending_responders
-                    .lock()
-                    .await
-                    .retain(|(candidate, _), _| *candidate != peer);
-                let _ = tx.send(Ok(()));
+                let _ = tx.send(result);
             }
             E2eEnvelope::Data { .. } => {
                 let inner_msg = {
@@ -3719,18 +3724,11 @@ impl KeystoneNode {
                         if sessions.len() >= MAX_SESSIONS && !sessions.contains_key(&src) {
                             bail!("session capacity reached");
                         }
-                        let mut pending = self.inner.pending_responders.lock().await;
-                        let key = (src, session_id);
-                        let responder = pending
-                            .get_mut(&key)
-                            .filter(|entry| entry.created.elapsed() < RESPONDER_PROOF_TIMEOUT)
-                            .ok_or_else(|| anyhow!("data session mismatch"))?;
-                        let message = responder.session.open(&env)?;
-                        let created = responder.created;
-                        let responder = pending.remove(&key).expect("pending responder held");
-                        // A delayed confirmation of an older flight cannot roll the peer back.
-                        pending.retain(|(peer, _), other| *peer != src || other.created > created);
-                        sessions.insert(src, responder.session);
+                        let (session, message) = self
+                            .inner
+                            .responder_admission
+                            .confirm((src, session_id), &env)?;
+                        self.install_session(&mut sessions, session)?;
                         message
                     }
                 };

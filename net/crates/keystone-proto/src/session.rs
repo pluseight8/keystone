@@ -10,6 +10,7 @@
 //!
 //! Intermediate relays forward opaque ciphertext bytes and NEVER receive E2E keys.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ring::aead::{self, Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
@@ -18,7 +19,7 @@ use ring::digest;
 use ring::hkdf;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::identity::{verify_for_node, NodeId, NodeIdentity};
 use crate::{Capabilities, ProtoError, ProtocolVersion, Result, MAX_E2E_PAYLOAD_BYTES};
@@ -239,14 +240,52 @@ impl ReplayWindow {
     }
 }
 
+// Only these explicitly zeroized allocations retain key bytes between records.
+// A move of the session moves pointers. ring's expanded AEAD contexts are
+// transient and are outside the process-wide memory-erasure guarantee.
+type Secret32 = Box<Zeroizing<[u8; 32]>>;
+
+pub(crate) struct DerivedKeys {
+    pub(crate) initiator_to_responder: Secret32,
+    pub(crate) responder_to_initiator: Secret32,
+    pub(crate) rekey: Secret32,
+}
+
+impl DerivedKeys {
+    fn into_epoch(self, is_initiator: bool, epoch: u32) -> (EpochKeys, Secret32) {
+        let (send_key, key) = if is_initiator {
+            (self.initiator_to_responder, self.responder_to_initiator)
+        } else {
+            (self.responder_to_initiator, self.initiator_to_responder)
+        };
+        (
+            EpochKeys {
+                send_key,
+                receive: ReceiveEpoch {
+                    key,
+                    epoch,
+                    replay: ReplayWindow::default(),
+                },
+            },
+            self.rekey,
+        )
+    }
+}
+
+fn record_key(raw: &[u8]) -> Result<LessSafeKey> {
+    UnboundKey::new(&CHACHA20_POLY1305, raw)
+        .map(LessSafeKey::new)
+        .map_err(|_| ProtoError::CryptoFailure)
+}
+
 struct EpochKeys {
-    send_key: LessSafeKey,
+    send_key: Secret32,
     receive: ReceiveEpoch,
 }
 
 struct ReceiveEpoch {
     epoch: u32,
-    key: LessSafeKey,
+    key: Secret32,
     replay: ReplayWindow,
 }
 
@@ -260,16 +299,11 @@ pub struct E2eSession {
     is_initiator: bool,
     current: EpochKeys,
     previous: Option<ReceiveEpoch>,
-    rekey_secret: [u8; 32],
+    rekey_secret: Secret32,
+    retirement_wakeup: Option<Arc<dyn Fn() + Send + Sync>>,
     send_counter: u64,
     rekey_after_packets: u64,
     epoch_started_at: Instant,
-}
-
-impl Drop for E2eSession {
-    fn drop(&mut self) {
-        self.rekey_secret.zeroize();
-    }
 }
 
 /// Initiator handshake state awaiting `E2eHandshakeResp`.
@@ -379,24 +413,22 @@ impl E2eHandshakeInitiator {
         salt[..16].copy_from_slice(&self.init_msg.initiator_nonce);
         salt[16..].copy_from_slice(&resp.responder_nonce);
 
-        let (k_i2r, k_r2i, rekey_secret) = agreement::agree_ephemeral(
+        let keys = agreement::agree_ephemeral(
             self.ephemeral.take().ok_or(ProtoError::CryptoFailure)?,
             &peer_eph,
             |shared_secret| derive_epoch_keys(shared_secret, &salt, &full_transcript, 0),
         )
         .map_err(|_| ProtoError::CryptoFailure)??;
 
-        E2eSession::from_keys(
+        Ok(E2eSession::from_keys(
             self.init_msg.session_id,
             self.local_id,
             resp.responder_id,
             resp.negotiated_version,
             resp.negotiated_capabilities,
             true,
-            k_i2r,
-            k_r2i,
-            rekey_secret,
-        )
+            keys,
+        ))
     }
 }
 
@@ -465,11 +497,10 @@ pub fn respond_e2e_handshake(
     salt[..16].copy_from_slice(&init.initiator_nonce);
     salt[16..].copy_from_slice(&resp.responder_nonce);
 
-    let (k_i2r, k_r2i, rekey_secret) =
-        agreement::agree_ephemeral(ephemeral, &peer_eph, |shared_secret| {
-            derive_epoch_keys(shared_secret, &salt, &full_transcript, 0)
-        })
-        .map_err(|_| ProtoError::CryptoFailure)??;
+    let keys = agreement::agree_ephemeral(ephemeral, &peer_eph, |shared_secret| {
+        derive_epoch_keys(shared_secret, &salt, &full_transcript, 0)
+    })
+    .map_err(|_| ProtoError::CryptoFailure)??;
 
     let session = E2eSession::from_keys(
         init.session_id,
@@ -478,10 +509,8 @@ pub fn respond_e2e_handshake(
         negotiated_version,
         negotiated_capabilities,
         false,
-        k_r2i,
-        k_i2r,
-        rekey_secret,
-    )?;
+        keys,
+    );
 
     Ok((session, resp))
 }
@@ -495,41 +524,24 @@ impl E2eSession {
         negotiated_version: ProtocolVersion,
         negotiated_capabilities: Capabilities,
         is_initiator: bool,
-        mut send_raw: [u8; 32],
-        mut recv_raw: [u8; 32],
-        rekey_secret: [u8; 32],
-    ) -> Result<Self> {
-        let send_key = LessSafeKey::new(
-            UnboundKey::new(&CHACHA20_POLY1305, &send_raw)
-                .map_err(|_| ProtoError::CryptoFailure)?,
-        );
-        let recv_key = LessSafeKey::new(
-            UnboundKey::new(&CHACHA20_POLY1305, &recv_raw)
-                .map_err(|_| ProtoError::CryptoFailure)?,
-        );
-        send_raw.zeroize();
-        recv_raw.zeroize();
-        Ok(Self {
+        keys: DerivedKeys,
+    ) -> Self {
+        let (current, rekey_secret) = keys.into_epoch(is_initiator, 0);
+        Self {
             session_id,
             local_id,
             remote_id,
             negotiated_version,
             negotiated_capabilities,
             is_initiator,
-            current: EpochKeys {
-                send_key,
-                receive: ReceiveEpoch {
-                    epoch: 0,
-                    key: recv_key,
-                    replay: ReplayWindow::default(),
-                },
-            },
+            current,
             previous: None,
             rekey_secret,
+            retirement_wakeup: None,
             send_counter: 0,
             rekey_after_packets: DEFAULT_REKEY_AFTER_PACKETS,
             epoch_started_at: Instant::now(),
-        })
+        }
     }
 
     pub fn set_rekey_after_packets(&mut self, packets: u64) {
@@ -548,57 +560,72 @@ impl E2eSession {
         Ok(self.epoch())
     }
 
-    fn next_epoch_keys(&self) -> Result<(EpochKeys, Zeroizing<[u8; 32]>)> {
-        let next_epoch = self
+    fn next_epoch_keys(&self) -> Result<(EpochKeys, Secret32)> {
+        let epoch = self
             .epoch()
             .checked_add(1)
             .ok_or(ProtoError::CryptoFailure)?;
-        let (k_i2r, k_r2i, mut next_secret) =
-            derive_epoch_keys(&self.rekey_secret, &self.session_id, &[], next_epoch)?;
-        let pending_secret = Zeroizing::new(next_secret);
-        next_secret.zeroize();
-        let (mut send_raw, mut recv_raw) = if self.is_initiator {
-            (k_i2r, k_r2i)
-        } else {
-            (k_r2i, k_i2r)
-        };
-        let next_keys = EpochKeys {
-            send_key: LessSafeKey::new(
-                UnboundKey::new(&CHACHA20_POLY1305, &send_raw)
-                    .map_err(|_| ProtoError::CryptoFailure)?,
-            ),
-            receive: ReceiveEpoch {
-                epoch: next_epoch,
-                key: LessSafeKey::new(
-                    UnboundKey::new(&CHACHA20_POLY1305, &recv_raw)
-                        .map_err(|_| ProtoError::CryptoFailure)?,
-                ),
-                replay: ReplayWindow::default(),
-            },
-        };
-        send_raw.zeroize();
-        recv_raw.zeroize();
-        Ok((next_keys, pending_secret))
+        Ok(
+            derive_epoch_keys(&self.rekey_secret[..], &self.session_id, &[], epoch)?
+                .into_epoch(self.is_initiator, epoch),
+        )
     }
 
-    fn install_epoch(&mut self, next_keys: EpochKeys, next_secret: Zeroizing<[u8; 32]>) {
-        self.rekey_secret.zeroize();
-        self.rekey_secret.copy_from_slice(&next_secret[..]);
+    fn install_epoch(&mut self, next_keys: EpochKeys, next_secret: Secret32) {
+        self.rekey_secret = next_secret;
         let old = std::mem::replace(&mut self.current, next_keys);
         self.previous = Some(old.receive);
         self.send_counter = 0;
         self.epoch_started_at = Instant::now();
+        if let Some(wakeup) = &self.retirement_wakeup {
+            wakeup();
+        }
     }
 
-    fn discard_expired_previous_epoch(&mut self) {
-        if self.previous.is_some() && self.epoch_started_at.elapsed() >= PREVIOUS_EPOCH_GRACE {
-            self.previous = None;
+    /// Register the session owner's nonblocking timer notification. One wakeup
+    /// suffices for any number of rotations before the owner scans its sessions.
+    pub fn set_retirement_wakeup(&mut self, wakeup: Arc<dyn Fn() + Send + Sync>) {
+        if self.previous.is_some() {
+            wakeup();
         }
+        self.retirement_wakeup = Some(wakeup);
+    }
+
+    /// Retire the prior receive key at its monotonic deadline and return the
+    /// next deadline, if present. Call from the owner timer also during idle.
+    pub fn reap_previous_epoch(&mut self, now: Instant) -> Option<Instant> {
+        self.previous.as_ref()?;
+        let deadline = self.epoch_started_at + PREVIOUS_EPOCH_GRACE;
+        if now < deadline {
+            return Some(deadline);
+        }
+        self.previous = None;
+        None
+    }
+
+    /// Enforce continuity of the authenticated endpoint and security profile
+    /// during a live replacement. Service roles retain separate local consent.
+    pub fn check_replacement(&self, candidate: &Self) -> Result<()> {
+        if self.local_id != candidate.local_id
+            || self.remote_id != candidate.remote_id
+            || self.session_id == candidate.session_id
+            || self.negotiated_version.major != candidate.negotiated_version.major
+            || self.negotiated_version > candidate.negotiated_version
+            || (self
+                .negotiated_capabilities
+                .contains(Capabilities::KEY_ROTATION)
+                && !candidate
+                    .negotiated_capabilities
+                    .contains(Capabilities::KEY_ROTATION))
+        {
+            return Err(ProtoError::DowngradeDetected);
+        }
+        Ok(())
     }
 
     /// Encrypt and authenticate an inner message for the remote participant.
     pub fn seal(&mut self, msg: &E2eInnerMessage) -> Result<E2eEnvelope> {
-        self.discard_expired_previous_epoch();
+        self.reap_previous_epoch(Instant::now());
         msg.check_profile(self.negotiated_capabilities)?;
         let epoch_aged = self
             .negotiated_capabilities
@@ -624,8 +651,7 @@ impl E2eSession {
         let flags = 0u8;
         let nonce = make_nonce(epoch, counter);
         let aad_bytes = make_aad(&self.session_id, epoch, counter, flags);
-        self.current
-            .send_key
+        record_key(&self.current.send_key[..])?
             .seal_in_place_append_tag(nonce, Aad::from(&aad_bytes), &mut plaintext)
             .map_err(|_| ProtoError::CryptoFailure)?;
         Ok(E2eEnvelope::Data {
@@ -638,7 +664,7 @@ impl E2eSession {
 
     /// Decrypt, verify authentication tag, and enforce anti-replay protection.
     pub fn open(&mut self, env: &E2eEnvelope) -> Result<E2eInnerMessage> {
-        self.discard_expired_previous_epoch();
+        self.reap_previous_epoch(Instant::now());
         let (epoch, counter, flags, ciphertext) = match env {
             E2eEnvelope::Data {
                 epoch,
@@ -672,8 +698,7 @@ impl E2eSession {
             return Err(ProtoError::DecryptionFailed);
         };
         let mut buf = ciphertext.clone();
-        let plaintext = keys
-            .key
+        let plaintext = record_key(&keys.key[..])?
             .open_in_place(make_nonce(epoch, counter), Aad::from(&aad), &mut buf)
             .map_err(|_| ProtoError::DecryptionFailed)?;
         if !keys.replay.check_and_record(counter) {
@@ -693,7 +718,7 @@ pub(crate) fn derive_epoch_keys(
     salt: &[u8],
     context: &[u8],
     epoch: u32,
-) -> Result<([u8; 32], [u8; 32], [u8; 32])> {
+) -> Result<DerivedKeys> {
     let salt = hkdf::Salt::new(hkdf::HKDF_SHA256, salt);
     let prk = salt.extract(ikm);
     let epoch_bytes = epoch.to_be_bytes();
@@ -701,7 +726,11 @@ pub(crate) fn derive_epoch_keys(
     let k_i2r = expand_32(&prk, &[KEY_INFO_I2R, context, &epoch_bytes])?;
     let k_r2i = expand_32(&prk, &[KEY_INFO_R2I, context, &epoch_bytes])?;
     let rekey = expand_32(&prk, &[KEY_INFO_REKEY, context, &epoch_bytes])?;
-    Ok((k_i2r, k_r2i, rekey))
+    Ok(DerivedKeys {
+        initiator_to_responder: k_i2r,
+        responder_to_initiator: k_r2i,
+        rekey,
+    })
 }
 
 struct Len32;
@@ -711,12 +740,13 @@ impl hkdf::KeyType for Len32 {
     }
 }
 
-fn expand_32(prk: &hkdf::Prk, info: &[&[u8]]) -> Result<[u8; 32]> {
+fn expand_32(prk: &hkdf::Prk, info: &[&[u8]]) -> Result<Secret32> {
     let okm = prk
         .expand(info, Len32)
         .map_err(|_| ProtoError::CryptoFailure)?;
-    let mut out = [0u8; 32];
-    okm.fill(&mut out).map_err(|_| ProtoError::CryptoFailure)?;
+    let mut out = Box::new(Zeroizing::new([0u8; 32]));
+    okm.fill(&mut out[..])
+        .map_err(|_| ProtoError::CryptoFailure)?;
     Ok(out)
 }
 
@@ -821,6 +851,46 @@ mod tests {
             responder.open(&initiator.seal(&message).unwrap()).unwrap(),
             message
         );
+    }
+
+    #[test]
+    fn fresh_handshake_preserves_the_pin_and_security_floor() {
+        let local = NodeIdentity::generate().unwrap();
+        let remote = NodeIdentity::generate().unwrap();
+        let caps = Capabilities::new(Capabilities::PARTICIPANT | Capabilities::KEY_ROTATION);
+        let establish = |peer: &NodeIdentity, accepted| {
+            let (handshake, init) =
+                E2eHandshakeInitiator::start(&local, peer.node_id(), caps).unwrap();
+            let (session, response) = respond_e2e_handshake(peer, accepted, &init).unwrap();
+            (handshake.finish(&response).unwrap(), session)
+        };
+        let (mut old, _) = establish(&remote, caps);
+        let (mut fresh, mut other) = establish(&remote, caps);
+        assert!(old.check_replacement(&fresh).is_ok());
+        assert_eq!(
+            old.check_replacement(&old),
+            Err(ProtoError::DowngradeDetected)
+        );
+        let (weak, _) = establish(&remote, Capabilities::new(Capabilities::PARTICIPANT));
+        assert_eq!(
+            old.check_replacement(&weak),
+            Err(ProtoError::DowngradeDetected)
+        );
+        let (different, _) = establish(&NodeIdentity::generate().unwrap(), caps);
+        assert_eq!(
+            old.check_replacement(&different),
+            Err(ProtoError::DowngradeDetected)
+        );
+        assert_ne!(old.session_id, fresh.session_id);
+        let data = E2eInnerMessage::PeerData {
+            channel_id: 9,
+            data: vec![1, 2, 3],
+        };
+        assert_eq!(
+            other.open(&old.seal(&data).unwrap()),
+            Err(ProtoError::DecryptionFailed)
+        );
+        assert_eq!(other.open(&fresh.seal(&data).unwrap()).unwrap(), data);
     }
 
     #[test]

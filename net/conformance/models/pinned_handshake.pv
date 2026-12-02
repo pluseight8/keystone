@@ -1,0 +1,90 @@
+(* KNP 1.0, epoch zero, at two pinned identities. Public channel includes relays.
+   The current session may expose its ratchet. Long-term identity keys stay private.
+   "ready" denotes the application handshake function returning after probe reply. *)
+free net:channel.
+type signingkey.
+type pubkey.
+type exponent.
+type element.
+type shared.
+type key.
+fun pk(signingkey):pubkey.
+fun sign(bitstring,signingkey):bitstring.
+reduc forall m:bitstring, k:signingkey; verify(sign(m,k),pk(k)) = m.
+fun epk(exponent):element.
+fun dh(element,exponent):shared.
+equation forall a:exponent,b:exponent; dh(epk(a),b) = dh(epk(b),a).
+fun hash(bitstring):bitstring.
+fun derive(shared,bitstring,bitstring,bitstring):key.
+fun next(key,bitstring):key.
+fun seal(bitstring,bitstring,key):bitstring.
+reduc forall m:bitstring, a:bitstring, k:key; openrecord(seal(m,a,k),a,k) = m.
+
+free offerDomain, replyDomain, rotation, base, version, i2r, r2i, ratchet:bitstring.
+free zeroRecord, nextRecord, request, response:bitstring.
+free initiatorData, responderData, exposedEpochData, freshEpochData:bitstring [private].
+
+event replied(bitstring).
+event verifiedReply(bitstring).
+event sentProof(bitstring).
+event responderInstalled(bitstring).
+event ready(bitstring).
+query attacker(initiatorData).
+query attacker(responderData).
+query attacker(freshEpochData).
+(* Positive compromise control: the next symmetric epoch remains decryptable. *)
+query attacker(exposedEpochData).
+query t:bitstring; event(verifiedReply(t)) ==> event(replied(t)).
+query t:bitstring; event(responderInstalled(t)) ==> event(sentProof(t)).
+query t:bitstring; event(ready(t)) ==> event(responderInstalled(t)).
+(* Reachability is deliberately checked separately to detect vacuous proofs. *)
+query t:bitstring; event(ready(t)).
+
+let client(me:signingkey, peer:pubkey, expose:bool) =
+  new sid:bitstring; new ni:bitstring; new x:exponent;
+  let init = (sid,version,rotation,pk(me),peer,epk(x),ni) in
+  out(net,(init,sign((offerDomain,init),me)));
+  in(net,(r:bitstring,sig:bitstring));
+  let (=sid,=version,=rotation,=peer,ep:element,nr:bitstring) = r in
+  let t = hash((init,r)) in
+  let (=replyDomain,=t) = verify(sig,peer) in
+  event verifiedReply(t);
+  let z = dh(ep,x) in
+  let salt = (ni,nr) in
+  let ksend = derive(z,salt,t,i2r) in
+  let krecv = derive(z,salt,t,r2i) in
+  let chain = derive(z,salt,t,ratchet) in
+  (* The old session ratchet can derive its successor with public sid. *)
+  (if expose then (
+    out(net,chain);
+    out(net,seal(exposedEpochData,(sid,nextRecord),next(chain,sid)))
+  ) else out(net,seal(freshEpochData,(sid,nextRecord),next(chain,sid)))) |
+  (new challenge:bitstring;
+   event sentProof(t);
+   out(net,seal((request,challenge,initiatorData),(sid,zeroRecord),ksend));
+   in(net,record:bitstring);
+   let (=response,=challenge,data:bitstring) = openrecord(record,(sid,zeroRecord),krecv) in
+   event ready(t)).
+
+let server(me:signingkey, peer:pubkey, caps:bitstring) =
+  in(net,(init:bitstring,sig:bitstring));
+  let (sid:bitstring,=version,=rotation,=peer,=pk(me),ep:element,ni:bitstring) = init in
+  let (=offerDomain,=init) = verify(sig,peer) in
+  new y:exponent; new nr:bitstring;
+  let r = (sid,version,caps,pk(me),epk(y),nr) in
+  let t = hash((init,r)) in
+  event replied(t);
+  out(net,(r,sign((replyDomain,t),me)));
+  let salt = (ni,nr) in
+  let z = dh(ep,y) in
+  in(net,record:bitstring);
+  let (=request,challenge:bitstring,data:bitstring) =
+    openrecord(record,(sid,zeroRecord),derive(z,salt,t,i2r)) in
+  event responderInstalled(t);
+  out(net,seal((response,challenge,responderData),(sid,zeroRecord),derive(z,salt,t,r2i))).
+
+process
+  new a:signingkey; new b:signingkey;
+  out(net,(pk(a),pk(b)));
+  ( !client(a,pk(b),true) | !client(a,pk(b),false) |
+    !server(b,pk(a),rotation) | !server(b,pk(a),base) )

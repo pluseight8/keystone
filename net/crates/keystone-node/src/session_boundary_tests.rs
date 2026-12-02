@@ -129,7 +129,7 @@ async fn authenticated_relay_preserves_only_valid_endpoint_records() {
     let (_, next) = seal_peer(&client, dst, b"after invalid offers").await;
     fixture_delivery(&relay, src, dst, session_id, &next).await;
     peer_payload(&dest, src, b"after invalid offers").await;
-    assert!(dest.inner.pending_responders.lock().await.is_empty());
+    assert_eq!(dest.inner.responder_admission.proof_count(), 0);
 
     // A genuine signed flight without authenticated follow-up is insufficient
     // to change an existing connection. An ordinary new handshake can replace it.
@@ -150,10 +150,8 @@ async fn authenticated_relay_preserves_only_valid_endpoint_records() {
     );
     assert!(dest
         .inner
-        .pending_responders
-        .lock()
-        .await
-        .contains_key(&(src, signed_init.session_id)));
+        .responder_admission
+        .has_proof((src, signed_init.session_id)));
 
     client.establish_e2e_session(dst, &path).await.unwrap();
     let (replacement_id, marker) = seal_peer(&client, dst, b"new session").await;
@@ -165,9 +163,70 @@ async fn authenticated_relay_preserves_only_valid_endpoint_records() {
         dest.inner.e2e_sessions.lock().await[&src].session_id,
         replacement_id
     );
-    assert!(dest.inner.pending_responders.lock().await.is_empty());
+    assert_eq!(dest.inner.responder_admission.proof_count(), 0);
 
     client.shutdown().await;
     relay.shutdown().await;
+    dest.shutdown().await;
+}
+
+#[tokio::test]
+async fn separate_ingress_establishes_and_carries_data_with_responder_pressure() {
+    let source = NodeIdentity::generate().unwrap();
+    let mut cfg = NodeConfig::test_participant("destination");
+    cfg.policy.allowed_own_device_peers = vec![source.node_id().to_hex()];
+    let dest = KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg)
+        .await
+        .unwrap();
+    let client = KeystoneNode::start(source, NodeConfig::test_participant("client"))
+        .await
+        .unwrap();
+    let src = client.node_id();
+    let dst = dest.node_id();
+    client
+        .connect_neighbor(Some(dst), None, Some(dest.tls_tcp_addr()), SocketClass::Own)
+        .await
+        .unwrap();
+    let path = PathCandidate::direct(dst, TransportKind::TlsTcp);
+
+    // Drive only this fixture's local delivery method. An invalid signature
+    // consumes a verification credit but cannot poison history or retain a proof.
+    let noise = NodeIdentity::generate().unwrap();
+    let (_, mut init) =
+        E2eHandshakeInitiator::start(&noise, dst, Capabilities::new(Capabilities::PARTICIPANT))
+            .unwrap();
+    init.signature[0] ^= 1;
+    let key = (noise.node_id(), init.session_id);
+    let bytes = E2eEnvelope::HandshakeInit(init).encode().unwrap();
+    let noisy = SearchLink {
+        peer: noise.node_id(),
+        generation: 1,
+    };
+    for _ in 0..3 {
+        assert!(dest
+            .handle_e2e_delivery(noisy, key.0, key.1, bytes.clone())
+            .await
+            .is_err());
+    }
+    assert_eq!(dest.inner.responder_admission.proof_count(), 0);
+    // Model two expensive jobs on this same ingress, then offer a bounded
+    // set of duplicate claims while another real TLS neighbor opens its session.
+    let gate = &dest.inner.responder_admission;
+    let held_a = gate.reserve(key, noisy.peer).unwrap();
+    let held_b = gate.reserve((key.0, [0; 16]), noisy.peer).unwrap();
+    for _ in 0..64 {
+        assert!(dest
+            .handle_e2e_delivery(noisy, key.0, key.1, bytes.clone())
+            .await
+            .is_err());
+    }
+    client.establish_e2e_session(dst, &path).await.unwrap();
+    client
+        .send_peer_data(dst, 7, b"isolated ingress")
+        .await
+        .unwrap();
+    peer_payload(&dest, src, b"isolated ingress").await;
+    drop((held_a, held_b));
+    client.shutdown().await;
     dest.shutdown().await;
 }

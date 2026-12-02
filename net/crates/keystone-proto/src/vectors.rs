@@ -65,7 +65,10 @@ pub fn generate_test_vectors() -> Result<ProtocolTestVectors> {
     let ikm = [0x42u8; 32];
     let salt = [0x24u8; 32];
     let context = b"keystone-test-vector-transcript";
-    let (k_i2r, k_r2i, rekey) = derive_epoch_keys(&ikm, &salt, context, 0)?;
+    let keys = derive_epoch_keys(&ikm, &salt, context, 0)?;
+    let hkdf_epoch_0_k_i2r_hex = hex::encode(&keys.initiator_to_responder[..]);
+    let hkdf_epoch_0_k_r2i_hex = hex::encode(&keys.responder_to_initiator[..]);
+    let hkdf_epoch_0_rekey_hex = hex::encode(&keys.rekey[..]);
 
     let session_id = [0x33; 16];
     let responder = NodeIdentity::from_seed([0x22; 32])?;
@@ -76,10 +79,8 @@ pub fn generate_test_vectors() -> Result<ProtocolTestVectors> {
         ProtocolVersion::CURRENT,
         Capabilities::new(Capabilities::E2E_PROBE),
         true,
-        k_i2r,
-        k_r2i,
-        rekey,
-    )?;
+        keys,
+    );
     let probe = session.seal(&E2eInnerMessage::ProbeReq {
         probe_id: 7,
         sent_ms: 300,
@@ -99,9 +100,9 @@ pub fn generate_test_vectors() -> Result<ProtocolTestVectors> {
         hkdf_ikm_hex: hex::encode(ikm),
         hkdf_salt_hex: hex::encode(salt),
         hkdf_context_hex: hex::encode(context),
-        hkdf_epoch_0_k_i2r_hex: hex::encode(k_i2r),
-        hkdf_epoch_0_k_r2i_hex: hex::encode(k_r2i),
-        hkdf_epoch_0_rekey_hex: hex::encode(rekey),
+        hkdf_epoch_0_k_i2r_hex,
+        hkdf_epoch_0_k_r2i_hex,
+        hkdf_epoch_0_rekey_hex,
         probe_data_record_hex: hex::encode(probe.encode()?),
     })
 }

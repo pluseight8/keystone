@@ -1,0 +1,260 @@
+{
+  "binary_sha256": {
+    "before": "27c604ecbc572158e9f9eab67db769ed0a490dd31ed83362c346c9cc9b16fd17",
+    "after": "84fec031fc0c7596b13c4b0b2ad6a955fddecefcc0d7708a7ab52239e440d459"
+  },
+  "rows": [
+    {
+      "pair": 0,
+      "label": "before",
+      "size": 64,
+      "records": 250000,
+      "nanoseconds": 125715388
+    },
+    {
+      "pair": 0,
+      "label": "before",
+      "size": 1200,
+      "records": 100000,
+      "nanoseconds": 255459026
+    },
+    {
+      "pair": 0,
+      "label": "before",
+      "size": 12000,
+      "records": 10000,
+      "nanoseconds": 221711057
+    },
+    {
+      "pair": 0,
+      "label": "after",
+      "size": 64,
+      "records": 250000,
+      "nanoseconds": 139730983
+    },
+    {
+      "pair": 0,
+      "label": "after",
+      "size": 1200,
+      "records": 100000,
+      "nanoseconds": 254946086
+    },
+    {
+      "pair": 0,
+      "label": "after",
+      "size": 12000,
+      "records": 10000,
+      "nanoseconds": 216236707
+    },
+    {
+      "pair": 1,
+      "label": "after",
+      "size": 64,
+      "records": 250000,
+      "nanoseconds": 137167699
+    },
+    {
+      "pair": 1,
+      "label": "after",
+      "size": 1200,
+      "records": 100000,
+      "nanoseconds": 253442948
+    },
+    {
+      "pair": 1,
+      "label": "after",
+      "size": 12000,
+      "records": 10000,
+      "nanoseconds": 213763577
+    },
+    {
+      "pair": 1,
+      "label": "before",
+      "size": 64,
+      "records": 250000,
+      "nanoseconds": 120637964
+    },
+    {
+      "pair": 1,
+      "label": "before",
+      "size": 1200,
+      "records": 100000,
+      "nanoseconds": 251389902
+    },
+    {
+      "pair": 1,
+      "label": "before",
+      "size": 12000,
+      "records": 10000,
+      "nanoseconds": 213376644
+    },
+    {
+      "pair": 2,
+      "label": "before",
+      "size": 64,
+      "records": 250000,
+      "nanoseconds": 123203473
+    },
+    {
+      "pair": 2,
+      "label": "before",
+      "size": 1200,
+      "records": 100000,
+      "nanoseconds": 246996114
+    },
+    {
+      "pair": 2,
+      "label": "before",
+      "size": 12000,
+      "records": 10000,
+      "nanoseconds": 214483174
+    },
+    {
+      "pair": 2,
+      "label": "after",
+      "size": 64,
+      "records": 250000,
+      "nanoseconds": 138558270
+    },
+    {
+      "pair": 2,
+      "label": "after",
+      "size": 1200,
+      "records": 100000,
+      "nanoseconds": 253473922
+    },
+    {
+      "pair": 2,
+      "label": "after",
+      "size": 12000,
+      "records": 10000,
+      "nanoseconds": 217264640
+    },
+    {
+      "pair": 3,
+      "label": "after",
+      "size": 64,
+      "records": 250000,
+      "nanoseconds": 138983785
+    },
+    {
+      "pair": 3,
+      "label": "after",
+      "size": 1200,
+      "records": 100000,
+      "nanoseconds": 255211267
+    },
+    {
+      "pair": 3,
+      "label": "after",
+      "size": 12000,
+      "records": 10000,
+      "nanoseconds": 214790675
+    },
+    {
+      "pair": 3,
+      "label": "before",
+      "size": 64,
+      "records": 250000,
+      "nanoseconds": 121169246
+    },
+    {
+      "pair": 3,
+      "label": "before",
+      "size": 1200,
+      "records": 100000,
+      "nanoseconds": 247404692
+    },
+    {
+      "pair": 3,
+      "label": "before",
+      "size": 12000,
+      "records": 10000,
+      "nanoseconds": 213187332
+    },
+    {
+      "pair": 4,
+      "label": "before",
+      "size": 64,
+      "records": 250000,
+      "nanoseconds": 121752142
+    },
+    {
+      "pair": 4,
+      "label": "before",
+      "size": 1200,
+      "records": 100000,
+      "nanoseconds": 249324663
+    },
+    {
+      "pair": 4,
+      "label": "before",
+      "size": 12000,
+      "records": 10000,
+      "nanoseconds": 212915627
+    },
+    {
+      "pair": 4,
+      "label": "after",
+      "size": 64,
+      "records": 250000,
+      "nanoseconds": 136796250
+    },
+    {
+      "pair": 4,
+      "label": "after",
+      "size": 1200,
+      "records": 100000,
+      "nanoseconds": 255998277
+    },
+    {
+      "pair": 4,
+      "label": "after",
+      "size": 12000,
+      "records": 10000,
+      "nanoseconds": 216655743
+    },
+    {
+      "pair": 5,
+      "label": "after",
+      "size": 64,
+      "records": 250000,
+      "nanoseconds": 137285951
+    },
+    {
+      "pair": 5,
+      "label": "after",
+      "size": 1200,
+      "records": 100000,
+      "nanoseconds": 255063432
+    },
+    {
+      "pair": 5,
+      "label": "after",
+      "size": 12000,
+      "records": 10000,
+      "nanoseconds": 214634663
+    },
+    {
+      "pair": 5,
+      "label": "before",
+      "size": 64,
+      "records": 250000,
+      "nanoseconds": 123360217
+    },
+    {
+      "pair": 5,
+      "label": "before",
+      "size": 1200,
+      "records": 100000,
+      "nanoseconds": 251814169
+    },
+    {
+      "pair": 5,
+      "label": "before",
+      "size": 12000,
+      "records": 10000,
+      "nanoseconds": 212425183
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 //! 6-stage routing, blind relay forwarding, E2E sessions, voluntary Internet Exit,
 //! TUN/local-proxy integration, and an authenticated local control API & dashboard.
 
+mod admission;
 pub mod control;
 mod exit_observation;
 pub mod ip_link;
