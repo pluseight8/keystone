@@ -1,0 +1,835 @@
+{
+  "workers_sha256": {
+    "historical": "c882f116935a99df98709681b3133fbc4377508c4e29dd91597c1111479d5c5c",
+    "corrected_stage_five": "8aa02ef94def655a147b3c00e2681e408daa06ccda791bb03d2858df92e6dc39",
+    "intermediate_stage_six": "0b348a0001f1bd53ad399b765ca45628bfc6255de73b5d4291601bdd00bf1879",
+    "frozen_stage_six": "9d8187b634f782a8a4bf93cd51e3c46622af28b7c3bb947bccff74931cd5fce2"
+  },
+  "external_test_clock_library_sha256": "498d38741ee646027301ac104f35c64f1fa1c9033baaa04bfc72c94126877ec9",
+  "step_seconds": 35712,
+  "sequential_workload": [
+    {
+      "worker": "historical",
+      "offset_seconds": 0,
+      "fixture_exit": 0,
+      "complete_sets_after_step": 5,
+      "ipv6_receive_timeouts": 0
+    },
+    {
+      "worker": "historical",
+      "offset_seconds": 35712,
+      "fixture_exit": 1,
+      "complete_sets_after_step": 0,
+      "ipv6_receive_timeouts": 40
+    },
+    {
+      "worker": "corrected_stage_five",
+      "offset_seconds": 35712,
+      "fixture_exit": 1,
+      "complete_sets_after_step": 0,
+      "ipv6_receive_timeouts": 40
+    },
+    {
+      "worker": "intermediate_stage_six",
+      "offset_seconds": 35712,
+      "fixture_exit": 1,
+      "complete_sets_after_step": 0,
+      "ipv6_receive_timeouts": 40
+    },
+    {
+      "worker": "frozen_stage_six",
+      "offset_seconds": 35712,
+      "fixture_exit": 1,
+      "complete_sets_after_step": 0,
+      "ipv6_receive_timeouts": 40
+    }
+  ],
+  "independent_probes": [
+    {
+      "worker": "historical",
+      "trial": "ordinary publication",
+      "mapped_worker_roles": [
+        "ip-client",
+        "ip-gateway",
+        "start",
+        "start"
+      ],
+      "offset_after_observation_seconds": 35712,
+      "observed_seconds_after_step": 139.933,
+      "verified_sets_before": 5,
+      "sets_after": 28,
+      "client_utc_day_change": 1,
+      "minimum_authenticated_neighbors": 2,
+      "first_announcement_bucket_rx_increase_seconds": 93.617,
+      "first_selection_absent_seconds": 7.772,
+      "first_selection_restored_seconds": 94.122,
+      "status_states": [
+        "Connected",
+        "ProtectedTrafficStopped"
+      ],
+      "underlay_direct_matches": 0,
+      "underlay_capture_drops": 0,
+      "paths": {
+        "udp4": [
+          11,
+          17,
+          4.932,
+          10.63,
+          90.632,
+          95.631
+        ],
+        "udp6": [
+          11,
+          17,
+          4.932,
+          10.63,
+          90.632,
+          95.631
+        ],
+        "tcp4": [
+          11,
+          17,
+          4.932,
+          10.63,
+          90.632,
+          95.631
+        ],
+        "tcp6": [
+          11,
+          17,
+          4.932,
+          10.63,
+          90.632,
+          95.631
+        ],
+        "held_tcp4": [
+          7,
+          21,
+          4.932,
+          10.63,
+          110.631,
+          114.933
+        ]
+      }
+    },
+    {
+      "worker": "frozen_stage_six",
+      "trial": "ordinary publication",
+      "mapped_worker_roles": [
+        "ip-client",
+        "ip-gateway",
+        "start",
+        "start"
+      ],
+      "offset_after_observation_seconds": 35712,
+      "observed_seconds_after_step": 139.99,
+      "verified_sets_before": 5,
+      "sets_after": 28,
+      "client_utc_day_change": 1,
+      "minimum_authenticated_neighbors": 2,
+      "first_announcement_bucket_rx_increase_seconds": 94.066,
+      "first_selection_absent_seconds": 8.28,
+      "first_selection_restored_seconds": 94.57,
+      "status_states": [
+        "Connected",
+        "ProtectedTrafficStopped"
+      ],
+      "underlay_direct_matches": 0,
+      "underlay_capture_drops": 0,
+      "paths": {
+        "udp4": [
+          11,
+          17,
+          4.988,
+          10.687,
+          90.688,
+          95.688
+        ],
+        "udp6": [
+          11,
+          17,
+          4.988,
+          10.687,
+          90.688,
+          95.688
+        ],
+        "tcp4": [
+          11,
+          17,
+          4.988,
+          10.687,
+          90.688,
+          95.688
+        ],
+        "tcp6": [
+          11,
+          17,
+          4.988,
+          10.687,
+          90.688,
+          95.688
+        ],
+        "held_tcp4": [
+          7,
+          21,
+          4.988,
+          10.687,
+          110.689,
+          115.576
+        ]
+      }
+    },
+    {
+      "worker": "frozen_stage_six",
+      "trial": "zero step",
+      "mapped_worker_roles": [
+        "ip-client",
+        "ip-gateway",
+        "start",
+        "start"
+      ],
+      "offset_after_observation_seconds": 0,
+      "observed_seconds_after_step": 139.985,
+      "verified_sets_before": 5,
+      "sets_after": 28,
+      "client_utc_day_change": 0,
+      "minimum_authenticated_neighbors": 2,
+      "first_announcement_bucket_rx_increase_seconds": 94.085,
+      "first_selection_absent_seconds": null,
+      "first_selection_restored_seconds": null,
+      "status_states": [
+        "Connected"
+      ],
+      "underlay_direct_matches": 0,
+      "underlay_capture_drops": 0,
+      "paths": {
+        "udp4": [
+          28,
+          0,
+          null,
+          null,
+          null,
+          null
+        ],
+        "udp6": [
+          28,
+          0,
+          null,
+          null,
+          null,
+          null
+        ],
+        "tcp4": [
+          28,
+          0,
+          null,
+          null,
+          null,
+          null
+        ],
+        "tcp6": [
+          28,
+          0,
+          null,
+          null,
+          null,
+          null
+        ],
+        "held_tcp4": [
+          28,
+          0,
+          null,
+          null,
+          null,
+          null
+        ]
+      }
+    },
+    {
+      "worker": "frozen_stage_six",
+      "trial": "late step after 90 s",
+      "mapped_worker_roles": [
+        "ip-client",
+        "ip-gateway",
+        "start",
+        "start"
+      ],
+      "offset_after_observation_seconds": 35712,
+      "observed_seconds_after_step": 139.941,
+      "verified_sets_before": 19,
+      "sets_after": 28,
+      "client_utc_day_change": 1,
+      "minimum_authenticated_neighbors": 2,
+      "first_announcement_bucket_rx_increase_seconds": 24.02,
+      "first_selection_absent_seconds": 24.02,
+      "first_selection_restored_seconds": 24.525,
+      "status_states": [
+        "Connected",
+        "ProtectedTrafficStopped"
+      ],
+      "underlay_direct_matches": 0,
+      "underlay_capture_drops": 0,
+      "paths": {
+        "udp4": [
+          28,
+          0,
+          null,
+          null,
+          null,
+          null
+        ],
+        "udp6": [
+          28,
+          0,
+          null,
+          null,
+          null,
+          null
+        ],
+        "tcp4": [
+          28,
+          0,
+          null,
+          null,
+          null,
+          null
+        ],
+        "tcp6": [
+          28,
+          0,
+          null,
+          null,
+          null,
+          null
+        ],
+        "held_tcp4": [
+          28,
+          0,
+          null,
+          null,
+          null,
+          null
+        ]
+      }
+    },
+    {
+      "worker": "frozen_stage_six",
+      "trial": "republish on relays",
+      "mapped_worker_roles": [
+        "ip-client",
+        "ip-gateway",
+        "start",
+        "start"
+      ],
+      "offset_after_observation_seconds": 35712,
+      "observed_seconds_after_step": 139.949,
+      "verified_sets_before": 5,
+      "sets_after": 28,
+      "client_utc_day_change": 1,
+      "minimum_authenticated_neighbors": 2,
+      "first_announcement_bucket_rx_increase_seconds": 12.859,
+      "first_selection_absent_seconds": 8.277,
+      "first_selection_restored_seconds": 94.156,
+      "status_states": [
+        "Connected",
+        "ProtectedTrafficStopped"
+      ],
+      "underlay_direct_matches": 0,
+      "underlay_capture_drops": 0,
+      "republication": {
+        "roles": {
+          "relay": 2
+        },
+        "seconds_after_step": 12.354
+      },
+      "paths": {
+        "udp4": [
+          11,
+          17,
+          4.947,
+          10.647,
+          90.648,
+          95.647
+        ],
+        "udp6": [
+          11,
+          17,
+          4.947,
+          10.647,
+          90.648,
+          95.647
+        ],
+        "tcp4": [
+          11,
+          17,
+          4.947,
+          10.647,
+          90.648,
+          95.647
+        ],
+        "tcp6": [
+          11,
+          17,
+          4.947,
+          10.647,
+          90.648,
+          95.647
+        ],
+        "held_tcp4": [
+          7,
+          21,
+          4.947,
+          10.647,
+          110.647,
+          115.507
+        ]
+      }
+    },
+    {
+      "worker": "frozen_stage_six",
+      "trial": "republish on relays and gateway",
+      "mapped_worker_roles": [
+        "ip-client",
+        "ip-gateway",
+        "start",
+        "start"
+      ],
+      "offset_after_observation_seconds": 35712,
+      "observed_seconds_after_step": 139.935,
+      "verified_sets_before": 5,
+      "sets_after": 28,
+      "client_utc_day_change": 1,
+      "minimum_authenticated_neighbors": 2,
+      "first_announcement_bucket_rx_increase_seconds": 12.796,
+      "first_selection_absent_seconds": 8.203,
+      "first_selection_restored_seconds": 12.796,
+      "status_states": [
+        "Connected",
+        "ProtectedTrafficStopped"
+      ],
+      "underlay_direct_matches": 0,
+      "underlay_capture_drops": 0,
+      "republication": {
+        "roles": {
+          "gateway": 1,
+          "relay": 2
+        },
+        "seconds_after_step": 12.291
+      },
+      "paths": {
+        "udp4": [
+          27,
+          1,
+          4.933,
+          10.631,
+          10.631,
+          14.932
+        ],
+        "udp6": [
+          27,
+          1,
+          4.933,
+          10.631,
+          10.631,
+          14.932
+        ],
+        "tcp4": [
+          27,
+          1,
+          4.933,
+          10.631,
+          10.631,
+          14.932
+        ],
+        "tcp6": [
+          27,
+          1,
+          4.933,
+          10.631,
+          10.631,
+          14.932
+        ],
+        "held_tcp4": [
+          27,
+          1,
+          4.933,
+          10.631,
+          10.631,
+          14.932
+        ]
+      }
+    },
+    {
+      "worker": "frozen_stage_six",
+      "trial": "fast client only",
+      "mapped_worker_roles": [
+        "ip-client"
+      ],
+      "offset_after_observation_seconds": 35712,
+      "observed_seconds_after_step": 140.669,
+      "verified_sets_before": 5,
+      "sets_after": 28,
+      "client_utc_day_change": 1,
+      "minimum_authenticated_neighbors": 2,
+      "first_announcement_bucket_rx_increase_seconds": 94.512,
+      "first_selection_absent_seconds": 8.705,
+      "first_selection_restored_seconds": null,
+      "status_states": [
+        "Connected",
+        "ProtectedTrafficStopped"
+      ],
+      "underlay_direct_matches": 0,
+      "underlay_capture_drops": 0,
+      "paths": {
+        "udp4": [
+          1,
+          27,
+          4.968,
+          10.667,
+          140.669,
+          null
+        ],
+        "udp6": [
+          1,
+          27,
+          4.968,
+          10.667,
+          140.669,
+          null
+        ],
+        "tcp4": [
+          1,
+          27,
+          4.968,
+          10.667,
+          140.669,
+          null
+        ],
+        "tcp6": [
+          1,
+          27,
+          4.968,
+          10.667,
+          140.669,
+          null
+        ],
+        "held_tcp4": [
+          1,
+          27,
+          4.968,
+          10.667,
+          140.669,
+          null
+        ]
+      }
+    },
+    {
+      "worker": "frozen_stage_six",
+      "trial": "fast relays and gateway only",
+      "mapped_worker_roles": [
+        "ip-gateway",
+        "start",
+        "start"
+      ],
+      "offset_after_observation_seconds": 35712,
+      "observed_seconds_after_step": 340.617,
+      "verified_sets_before": 5,
+      "sets_after": 68,
+      "client_utc_day_change": 0,
+      "minimum_authenticated_neighbors": 2,
+      "first_announcement_bucket_rx_increase_seconds": 94.048,
+      "first_selection_absent_seconds": 278.66,
+      "first_selection_restored_seconds": null,
+      "status_states": [
+        "Connected",
+        "ProtectedTrafficStopped"
+      ],
+      "underlay_direct_matches": 0,
+      "underlay_capture_drops": 0,
+      "paths": {
+        "udp4": [
+          55,
+          13,
+          274.918,
+          280.616,
+          340.617,
+          null
+        ],
+        "udp6": [
+          55,
+          13,
+          274.918,
+          280.616,
+          340.617,
+          null
+        ],
+        "tcp4": [
+          55,
+          13,
+          274.918,
+          280.616,
+          340.617,
+          null
+        ],
+        "tcp6": [
+          55,
+          13,
+          274.918,
+          280.616,
+          340.617,
+          null
+        ],
+        "held_tcp4": [
+          55,
+          13,
+          274.918,
+          280.616,
+          340.617,
+          null
+        ]
+      }
+    },
+    {
+      "worker": "frozen_stage_six",
+      "trial": "fast client only, subsecond edge probe",
+      "mapped_worker_roles": [
+        "ip-client"
+      ],
+      "offset_after_observation_seconds": 35712,
+      "observed_seconds_after_step": 140.644,
+      "verified_sets_before": 5,
+      "sets_after": 28,
+      "client_utc_day_change": 1,
+      "minimum_authenticated_neighbors": 2,
+      "first_announcement_bucket_rx_increase_seconds": 94.181,
+      "first_selection_absent_seconds": 8.261,
+      "first_selection_restored_seconds": null,
+      "status_states": [
+        "Connected",
+        "ProtectedTrafficStopped"
+      ],
+      "underlay_direct_matches": 0,
+      "underlay_capture_drops": 0,
+      "first_client_utc_day_change_seconds": 2.203,
+      "subsecond_ipv6_udp": {
+        "measured_seconds_after_step": 35.853,
+        "verified": 33,
+        "failed": 110,
+        "last_verified_before_failure_seconds": 8.194,
+        "first_failed_seconds": 8.592,
+        "first_verified_after_last_failure_seconds": null,
+        "verified_after_client_day_change_before_first_failure": 24
+      },
+      "gateway_and_relay_a_b_utc_day_changes": [
+        0,
+        0,
+        0
+      ],
+      "paths": {
+        "udp4": [
+          1,
+          27,
+          4.943,
+          10.642,
+          140.644,
+          null
+        ],
+        "udp6": [
+          1,
+          27,
+          4.943,
+          10.642,
+          140.644,
+          null
+        ],
+        "tcp4": [
+          1,
+          27,
+          4.943,
+          10.642,
+          140.644,
+          null
+        ],
+        "tcp6": [
+          1,
+          27,
+          4.943,
+          10.642,
+          140.644,
+          null
+        ],
+        "held_tcp4": [
+          1,
+          27,
+          4.943,
+          10.642,
+          140.644,
+          null
+        ]
+      }
+    },
+    {
+      "worker": "frozen_stage_six",
+      "trial": "individual worker clock witnesses",
+      "mapped_worker_roles": [
+        "ip-client",
+        "ip-gateway",
+        "start",
+        "start"
+      ],
+      "offset_after_observation_seconds": 35712,
+      "observed_seconds_after_step": 139.953,
+      "verified_sets_before": 5,
+      "sets_after": 28,
+      "client_utc_day_change": 1,
+      "minimum_authenticated_neighbors": 2,
+      "first_announcement_bucket_rx_increase_seconds": 94.236,
+      "first_selection_absent_seconds": 8.303,
+      "first_selection_restored_seconds": 94.76,
+      "status_states": [
+        "Connected",
+        "ProtectedTrafficStopped"
+      ],
+      "underlay_direct_matches": 0,
+      "underlay_capture_drops": 0,
+      "gateway_and_relay_a_b_utc_day_changes": [
+        1,
+        1,
+        1
+      ],
+      "paths": {
+        "udp4": [
+          11,
+          17,
+          4.951,
+          10.65,
+          90.651,
+          95.651
+        ],
+        "udp6": [
+          11,
+          17,
+          4.951,
+          10.65,
+          90.651,
+          95.651
+        ],
+        "tcp4": [
+          11,
+          17,
+          4.951,
+          10.65,
+          90.651,
+          95.651
+        ],
+        "tcp6": [
+          11,
+          17,
+          4.951,
+          10.65,
+          90.651,
+          95.651
+        ],
+        "held_tcp4": [
+          6,
+          22,
+          4.951,
+          10.65,
+          115.651,
+          119.953
+        ]
+      }
+    },
+    {
+      "worker": "frozen_stage_six",
+      "trial": "individual worker clock witnesses, fast client only",
+      "mapped_worker_roles": [
+        "ip-client"
+      ],
+      "offset_after_observation_seconds": 35712,
+      "observed_seconds_after_step": 140.641,
+      "verified_sets_before": 5,
+      "sets_after": 28,
+      "client_utc_day_change": 1,
+      "minimum_authenticated_neighbors": 2,
+      "first_announcement_bucket_rx_increase_seconds": 94.181,
+      "first_selection_absent_seconds": 8.265,
+      "first_selection_restored_seconds": null,
+      "status_states": [
+        "Connected",
+        "ProtectedTrafficStopped"
+      ],
+      "underlay_direct_matches": 0,
+      "underlay_capture_drops": 0,
+      "gateway_and_relay_a_b_utc_day_changes": [
+        0,
+        0,
+        0
+      ],
+      "paths": {
+        "udp4": [
+          1,
+          27,
+          4.941,
+          10.639,
+          140.641,
+          null
+        ],
+        "udp6": [
+          1,
+          27,
+          4.941,
+          10.639,
+          140.641,
+          null
+        ],
+        "tcp4": [
+          1,
+          27,
+          4.941,
+          10.639,
+          140.641,
+          null
+        ],
+        "tcp6": [
+          1,
+          27,
+          4.941,
+          10.639,
+          140.641,
+          null
+        ],
+        "held_tcp4": [
+          1,
+          27,
+          4.941,
+          10.639,
+          140.641,
+          null
+        ]
+      }
+    }
+  ],
+  "path_fields": [
+    "verified_sets",
+    "failed_sets",
+    "last_verified_seconds_before_first_failure",
+    "first_failed_set_seconds",
+    "last_failed_set_seconds",
+    "first_verified_seconds_after_last_failure"
+  ],
+  "time_units": "All times are real elapsed seconds relative to the clock step. Probe completion times include the remaining parallel probes in the same set. A null recovery value with no failures means uninterrupted service at the sample cadence.",
+  "preliminary_high_probe_rate": {
+    "cadence_seconds": 1.5,
+    "zero_step_fresh_failures": {
+      "udp4": 33,
+      "udp6": 35,
+      "tcp4": 26,
+      "tcp6": 29,
+      "held_tcp4": 0
+    },
+    "first_observed_client_utc_day_change_seconds": 1.2,
+    "last_protected_reply_after_step_seconds": 6.0,
+    "first_absent_selected_path_seconds": 7.22
+  }
+}
