@@ -23,7 +23,7 @@ type SessionId = [u8; 16];
 enum Phase {
     Offer {
         initiator: E2eHandshakeInitiator,
-        tx: oneshot::Sender<E2eSession>,
+        tx: oneshot::Sender<()>,
         checks: VecDeque<(Instant, NodeId)>,
     },
     Proof {
@@ -31,10 +31,11 @@ enum Phase {
         probe: u64,
         sent_ms: u64,
         expires: Deadline,
-        tx: oneshot::Sender<E2eSession>,
+        tx: oneshot::Sender<()>,
     },
-    PreparingProof,
-    Confirmed,
+    PreparingProof(E2eSession),
+    Confirmed(E2eSession),
+    Taken,
 }
 
 struct Slot {
@@ -58,7 +59,7 @@ impl Initiations {
         peer: NodeId,
         id: SessionId,
         offer: E2eHandshakeInitiator,
-    ) -> Result<(Attempt, oneshot::Receiver<E2eSession>)> {
+    ) -> Result<(Attempt, oneshot::Receiver<()>)> {
         let mut table = self.0.lock().unwrap();
         ensure!(
             table.len() < 128 && !table.contains_key(&peer),
@@ -146,10 +147,12 @@ impl Initiations {
         checks.push_back((now, ingress));
         // A bad signature cannot displace the genuine signed response.
         let candidate = initiator.try_finish(resp)?;
-        let Phase::Offer { tx, .. } = std::mem::replace(&mut *phase, Phase::PreparingProof) else {
+        let Phase::Offer { tx, .. } =
+            std::mem::replace(&mut *phase, Phase::PreparingProof(candidate))
+        else {
             unreachable!()
         };
-        let _ = tx.send(candidate);
+        let _ = tx.send(());
         Ok(())
     }
 
@@ -188,11 +191,12 @@ impl Initiations {
             } if probe_id == *probe && echo_sent_ms == *sent_ms => {}
             _ => bail!("expected the provisional session confirmation"),
         }
-        let Phase::Proof { candidate, tx, .. } = std::mem::replace(&mut *phase, Phase::Confirmed)
+        let Phase::Proof { candidate, tx, .. } = std::mem::replace(&mut *phase, Phase::Taken)
         else {
             unreachable!()
         };
-        let _ = tx.send(candidate);
+        *phase = Phase::Confirmed(candidate);
+        let _ = tx.send(());
         Ok(true)
     }
 
@@ -210,23 +214,26 @@ impl Initiations {
 impl Attempt {
     pub(crate) fn arm(
         &self,
-        candidate: E2eSession,
         probe: u64,
         sent_ms: u64,
-    ) -> Result<oneshot::Receiver<E2eSession>> {
-        ensure!(
-            candidate.remote_id == self.peer && candidate.session_id == self.id,
-            "provisional endpoint mismatch"
-        );
+        check: impl FnOnce(&E2eSession) -> Result<()>,
+    ) -> Result<oneshot::Receiver<()>> {
         let slot = self
             .book
             .slot(self.peer, self.id)
             .ok_or_else(|| anyhow!("superseded handshake"))?;
         let mut phase = slot.phase.lock().unwrap();
+        let Phase::PreparingProof(candidate) = &*phase else {
+            bail!("incorrect provisional phase");
+        };
         ensure!(
-            matches!(&*phase, Phase::PreparingProof),
-            "incorrect provisional phase"
+            candidate.remote_id == self.peer && candidate.session_id == self.id,
+            "provisional endpoint mismatch"
         );
+        check(candidate)?;
+        let Phase::PreparingProof(candidate) = std::mem::replace(&mut *phase, Phase::Taken) else {
+            unreachable!()
+        };
         let (tx, rx) = oneshot::channel();
         *phase = Phase::Proof {
             candidate,
@@ -262,21 +269,28 @@ impl Attempt {
                     })?
                     .encode()?,
             )),
-            Phase::Confirmed => Ok(None),
+            Phase::Confirmed(_) => Ok(None),
             _ => bail!("incorrect provisional phase"),
         }
     }
 
-    pub(crate) fn finish(&self) -> Result<()> {
+    pub(crate) fn finish(&self) -> Result<E2eSession> {
         let mut table = self.book.0.lock().unwrap();
+        let slot = table
+            .get(&self.peer)
+            .filter(|s| s.id == self.id && Deadline::now() < s.expires)
+            .ok_or_else(|| anyhow!("handshake superseded before promotion"))?;
+        let mut phase = slot.phase.lock().unwrap();
         ensure!(
-            table.get(&self.peer).is_some_and(|slot| slot.id == self.id
-                && Deadline::now() < slot.expires
-                && matches!(*slot.phase.lock().unwrap(), Phase::Confirmed)),
-            "handshake superseded before promotion"
+            matches!(&*phase, Phase::Confirmed(_)),
+            "handshake proof missing"
         );
+        let Phase::Confirmed(candidate) = std::mem::replace(&mut *phase, Phase::Taken) else {
+            unreachable!()
+        };
+        drop(phase);
         table.remove(&self.peer);
-        Ok(())
+        Ok(candidate)
     }
 }
 
@@ -328,6 +342,65 @@ impl Drop for UseGuard {
         *count -= 1;
         if *count == 0 {
             table.remove(&self.peer);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use keystone_proto::identity::NodeIdentity;
+    use keystone_proto::session::respond_e2e_handshake;
+    use keystone_proto::Capabilities;
+
+    #[tokio::test(start_paused = true)]
+    async fn ready_unpolled_notifications_cannot_keep_provisional_keys_alive() {
+        let local = NodeIdentity::generate().unwrap();
+        let remote = NodeIdentity::generate().unwrap();
+        let peer = remote.node_id();
+        let caps = Capabilities::new(Capabilities::E2E_PROBE);
+        let book = Arc::new(Initiations::default());
+        for confirmed in [false, true] {
+            let (offer, init) = E2eHandshakeInitiator::start(&local, peer, caps).unwrap();
+            let (mut other, response) = respond_e2e_handshake(&remote, caps, &init).unwrap();
+            let (attempt, mut signed) = book.begin(peer, init.session_id, offer).unwrap();
+            book.response(peer, peer, &response).unwrap();
+            // The marker follows the candidate's actual lifetime through each phase.
+            let marker = Arc::new(());
+            let weak = Arc::downgrade(&marker);
+            {
+                let slot = book.slot(peer, init.session_id).unwrap();
+                let mut phase = slot.phase.lock().unwrap();
+                let Phase::PreparingProof(candidate) = &mut *phase else {
+                    panic!("missing candidate")
+                };
+                candidate.set_retirement_wakeup(Arc::new(move || {
+                    let _ = &marker;
+                }));
+            }
+            let mut proof = if confirmed {
+                let ready = attempt.arm(12, 34, |_| Ok(())).unwrap();
+                let echo = other
+                    .seal(&E2eInnerMessage::ProbeResp {
+                        probe_id: 12,
+                        echo_sent_ms: 34,
+                    })
+                    .unwrap();
+                assert!(book.confirmation(peer, init.session_id, &echo).unwrap());
+                Some(ready)
+            } else {
+                None
+            };
+            assert!(weak.upgrade().is_some());
+            tokio::time::advance(INITIATION_LIFETIME).await;
+            assert!(book.reap(Deadline::now()).is_none());
+            assert!(weak.upgrade().is_none());
+            // These receivers were left ready and unpolled through expiry.
+            assert_eq!(signed.try_recv(), Ok(()));
+            if let Some(ready) = &mut proof {
+                assert_eq!(ready.try_recv(), Ok(()));
+            }
+            assert!(attempt.finish().is_err());
         }
     }
 }

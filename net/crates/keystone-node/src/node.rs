@@ -1595,7 +1595,7 @@ impl KeystoneNode {
             (baseline, replacement, attempt, response)
         };
 
-        let candidate = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::time::timeout(Duration::from_secs(3), async {
             self.send_relay_packet(
                 target,
                 path,
@@ -1617,8 +1617,9 @@ impl KeystoneNode {
             if sessions.baseline(&target) != baseline {
                 bail!("active session changed");
             }
-            sessions.check_replacement(&candidate)?;
-            let proof = attempt.arm(candidate, probe_id, now_ms())?;
+            let proof = attempt.arm(probe_id, now_ms(), |candidate| {
+                sessions.check_replacement(candidate)
+            })?;
             // Once a proof can leave, the peer may switch even if this caller
             // is cancelled. Only successful installation clears the deadline.
             if baseline.is_some() {
@@ -1657,7 +1658,7 @@ impl KeystoneNode {
             proof.await.context("provisional handshake cancelled")
         })
         .await;
-        let candidate = match confirmation {
+        match confirmation {
             Ok(result) => result?,
             Err(_) => {
                 let _ = self.record_path_measurement(path, first_link, None).await;
@@ -1679,7 +1680,7 @@ impl KeystoneNode {
         if sessions.baseline(&target) != baseline {
             bail!("active session changed before confirmation");
         }
-        attempt.finish()?;
+        let candidate = attempt.finish()?;
         self.install_session(&mut sessions, candidate)?;
         self.inner.responder_admission.forget_peer_proofs(target);
         Ok(())

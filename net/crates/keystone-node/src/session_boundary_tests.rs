@@ -273,8 +273,8 @@ async fn provisional_keys_require_the_exact_return_and_late_proof_cannot_replace
         node.inner.e2e_sessions.lock().await[&peer].session_id,
         original
     );
-    let candidate = result.await.unwrap();
-    let waiting = attempt.arm(candidate, 42, 18).unwrap();
+    result.await.unwrap();
+    let waiting = attempt.arm(42, 18, |_| Ok(())).unwrap();
     for message in [
         E2eInnerMessage::PeerData {
             channel_id: 7,
