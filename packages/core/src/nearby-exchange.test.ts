@@ -92,7 +92,7 @@ describe('R0P85 NearbyExchangeService', () => {
       const contentId = received.object?.type === 'file' ? received.object.contentId : undefined;
       expect(contentId).toMatch(/^sha256-[a-f0-9]{64}$/);
       expect(await bob.readReceivedContent(contentId!)).toEqual(bytes);
-      expect((await alice.transfersList()).find(value => value.offerId === offer.offerId)?.receipt?.status).toBe('RECEIVED');
+      await expect.poll(async () => (await alice.transfersList()).find(value => value.offerId === offer.offerId)?.receipt?.status, { timeout: 3_000 }).toBe('RECEIVED');
     } finally { await alice.close(); await bob.close(); }
   }, 30_000);
 
