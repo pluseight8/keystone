@@ -107,7 +107,9 @@ async fn authenticated_relay_preserves_only_valid_endpoint_records() {
         Err(mpsc::error::TryRecvError::Empty)
     ));
 
-    let offer = Capabilities::new(Capabilities::PARTICIPANT | Capabilities::E2E_PROBE);
+    let offer = Capabilities::new(
+        Capabilities::PARTICIPANT | Capabilities::E2E_PROBE | Capabilities::KEY_ROTATION,
+    );
     let (_, signed_init) =
         E2eHandshakeInitiator::start(&client.inner.identity, dst, offer).unwrap();
     let mut redirected = signed_init.clone();
@@ -229,4 +231,221 @@ async fn separate_ingress_establishes_and_carries_data_with_responder_pressure()
     drop((held_a, held_b));
     client.shutdown().await;
     dest.shutdown().await;
+}
+
+#[tokio::test]
+async fn provisional_keys_require_the_exact_return_and_late_proof_cannot_replace_the_active_session(
+) {
+    let identity = NodeIdentity::generate().unwrap();
+    let remote = NodeIdentity::generate().unwrap();
+    let caps = Capabilities::new(Capabilities::PARTICIPANT | Capabilities::E2E_PROBE);
+    let (active, old_offer) =
+        E2eHandshakeInitiator::start(&identity, remote.node_id(), caps).unwrap();
+    let (_, signed) = respond_e2e_handshake(&remote, caps, &old_offer).unwrap();
+    let old = active.finish(&signed).unwrap();
+    let original = old.session_id;
+    let (next, offer) = E2eHandshakeInitiator::start(&identity, remote.node_id(), caps).unwrap();
+    let (mut other, signed) = respond_e2e_handshake(&remote, caps, &offer).unwrap();
+    let node = KeystoneNode::start(identity, NodeConfig::test_participant("proof"))
+        .await
+        .unwrap();
+    let peer = remote.node_id();
+    node.inner.e2e_sessions.lock().await.insert(peer, old);
+    let (attempt, result) = node
+        .inner
+        .initiations
+        .begin(peer, offer.session_id, next)
+        .unwrap();
+    let via = SearchLink {
+        peer,
+        generation: 1,
+    };
+    node.handle_e2e_delivery(
+        via,
+        peer,
+        offer.session_id,
+        E2eEnvelope::HandshakeResp(signed).encode().unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        node.inner.e2e_sessions.lock().await[&peer].session_id,
+        original
+    );
+    let candidate = result.await.unwrap();
+    let waiting = attempt.arm(candidate, 42, 18).unwrap();
+    for message in [
+        E2eInnerMessage::PeerData {
+            channel_id: 7,
+            data: b"premature".to_vec(),
+        },
+        E2eInnerMessage::ProbeResp {
+            probe_id: 42,
+            echo_sent_ms: 17,
+        },
+        E2eInnerMessage::ProbeResp {
+            probe_id: 41,
+            echo_sent_ms: 18,
+        },
+    ] {
+        let bytes = other.seal(&message).unwrap().encode().unwrap();
+        assert!(node
+            .handle_e2e_delivery(via, peer, offer.session_id, bytes)
+            .await
+            .is_err());
+    }
+    assert!(matches!(
+        node.peer_inbox_rx.lock().await.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+    drop(attempt);
+    assert!(waiting.await.is_err());
+    let late = other
+        .seal(&E2eInnerMessage::ProbeResp {
+            probe_id: 42,
+            echo_sent_ms: 18,
+        })
+        .unwrap()
+        .encode()
+        .unwrap();
+    assert!(node
+        .handle_e2e_delivery(via, peer, offer.session_id, late)
+        .await
+        .is_err());
+    assert_eq!(
+        node.inner.e2e_sessions.lock().await[&peer].session_id,
+        original
+    );
+    node.shutdown().await;
+}
+
+#[tokio::test]
+async fn simultaneous_crossed_handshakes_converge_on_the_lower_initiator() {
+    let a = KeystoneNode::start(
+        NodeIdentity::generate().unwrap(),
+        NodeConfig::test_participant("a"),
+    )
+    .await
+    .unwrap();
+    let b = KeystoneNode::start(
+        NodeIdentity::generate().unwrap(),
+        NodeConfig::test_participant("b"),
+    )
+    .await
+    .unwrap();
+    let (lower, higher) = if a.node_id() < b.node_id() {
+        (&a, &b)
+    } else {
+        (&b, &a)
+    };
+    lower
+        .connect_neighbor(
+            Some(higher.node_id()),
+            None,
+            Some(higher.tls_tcp_addr()),
+            SocketClass::Own,
+        )
+        .await
+        .unwrap();
+    let to_higher = PathCandidate::direct(higher.node_id(), TransportKind::TlsTcp);
+    let to_lower = PathCandidate::direct(lower.node_id(), TransportKind::TlsTcp);
+    lower
+        .establish_e2e_session(higher.node_id(), &to_higher)
+        .await
+        .unwrap();
+    let old = lower.inner.e2e_sessions.lock().await[&higher.node_id()].session_id;
+    lower.faults().added_latency_ms.store(20, Ordering::Relaxed);
+    higher
+        .faults()
+        .added_latency_ms
+        .store(20, Ordering::Relaxed);
+    // Both endpoints start before either signed offer can arrive.
+    let (first, second) = tokio::join!(
+        lower.establish_e2e_session(higher.node_id(), &to_higher),
+        higher.establish_e2e_session(lower.node_id(), &to_lower)
+    );
+    first.unwrap();
+    assert!(second.is_err());
+    let current = lower.inner.e2e_sessions.lock().await[&higher.node_id()].session_id;
+    assert_ne!(old, current);
+    assert_eq!(
+        higher.inner.e2e_sessions.lock().await[&lower.node_id()].session_id,
+        current
+    );
+    lower
+        .probe_path(higher.node_id(), &to_higher)
+        .await
+        .unwrap();
+    higher.probe_path(lower.node_id(), &to_lower).await.unwrap();
+    a.shutdown().await;
+    b.shutdown().await;
+}
+
+#[tokio::test]
+async fn lost_confirmations_keep_the_initiator_on_its_previous_session() {
+    let a = KeystoneNode::start(
+        NodeIdentity::generate().unwrap(),
+        NodeConfig::test_participant("initiator"),
+    )
+    .await
+    .unwrap();
+    let b = KeystoneNode::start(
+        NodeIdentity::generate().unwrap(),
+        NodeConfig::test_participant("responder"),
+    )
+    .await
+    .unwrap();
+    a.connect_neighbor(
+        Some(b.node_id()),
+        None,
+        Some(b.tls_tcp_addr()),
+        SocketClass::Own,
+    )
+    .await
+    .unwrap();
+    let path = PathCandidate::direct(b.node_id(), TransportKind::TlsTcp);
+    a.establish_e2e_session(b.node_id(), &path).await.unwrap();
+    let original = a.inner.e2e_sessions.lock().await[&b.node_id()].session_id;
+
+    // Signed first flight goes through; the request for key confirmation is lost.
+    a.faults().drop_every_n.store(2, Ordering::Relaxed);
+    assert!(a
+        .establish_e2e_session(b.node_id(), &path)
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("confirmation timed out"));
+    a.faults().drop_every_n.store(0, Ordering::Relaxed);
+    assert_eq!(
+        a.inner.e2e_sessions.lock().await[&b.node_id()].session_id,
+        original
+    );
+    assert_eq!(
+        b.inner.e2e_sessions.lock().await[&a.node_id()].session_id,
+        original
+    );
+    a.probe_path(b.node_id(), &path).await.unwrap();
+
+    // If only the last reply is lost, the responder has already received a
+    // valid proof. KNP 1.0 makes no atomic two-host cutover guarantee.
+    b.faults().drop_every_n.store(2, Ordering::Relaxed);
+    assert!(a
+        .establish_e2e_session(b.node_id(), &path)
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("confirmation timed out"));
+    b.faults().drop_every_n.store(0, Ordering::Relaxed);
+    assert_eq!(
+        a.inner.e2e_sessions.lock().await[&b.node_id()].session_id,
+        original
+    );
+    assert_ne!(
+        b.inner.e2e_sessions.lock().await[&a.node_id()].session_id,
+        original
+    );
+    a.establish_e2e_session(b.node_id(), &path).await.unwrap();
+    a.probe_path(b.node_id(), &path).await.unwrap();
+    a.shutdown().await;
+    b.shutdown().await;
 }

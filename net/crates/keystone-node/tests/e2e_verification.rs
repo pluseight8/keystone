@@ -313,7 +313,7 @@ async fn e2e_multi_hop_tcp_udp_dns_ipv6_and_blind_relay_proof() {
     .unwrap();
 
     // Topology: Client <-> Relay-1 <-> Exit (NO direct Client <-> Exit link!)
-    relay1
+    let (_, exit_transport) = relay1
         .connect_neighbor(
             Some(exit_node.node_id()),
             exit_node.quic_endpoint(),
@@ -380,6 +380,14 @@ async fn e2e_multi_hop_tcp_udp_dns_ipv6_and_blind_relay_proof() {
         )
         .await
         .unwrap();
+    let reverse = PathCandidate::relayed(vec![relay1.node_id()], client.node_id(), exit_transport);
+    for (node, peer, path) in [
+        (&client, exit_node.node_id(), &path1),
+        (&exit_node, client.node_id(), &reverse),
+    ] {
+        let refusal = node.establish_e2e_session(peer, path).await.unwrap_err();
+        assert!(refusal.to_string().contains("active TCP stream"));
+    }
     stream.write(secret_msg).await.unwrap();
     let resp = stream.read().await.unwrap().unwrap();
     assert_eq!(resp, b"SVC:SUPER-SECRET-PAYLOAD-98765");

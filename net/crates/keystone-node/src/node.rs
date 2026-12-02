@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::admission::ResponderAdmission;
+use crate::initiation::{Initiations, SessionUses, Use, UseGuard};
 use crate::introductions::{IntroductionBook, IntroductionRule};
 use crate::ip_link::IpLink;
 use anyhow::{anyhow, bail, Context, Result};
@@ -277,8 +278,9 @@ struct NodeInner {
     neighbors: Mutex<HashMap<NodeId, NeighborEntry>>,
     e2e_sessions: Mutex<HashMap<NodeId, E2eSession>>,
     key_retirement: Arc<tokio::sync::Notify>,
-    pending_handshakes:
-        Mutex<HashMap<[u8; 16], (E2eHandshakeInitiator, oneshot::Sender<Result<()>>)>>,
+    initiations: Arc<Initiations>,
+    session_uses: Arc<SessionUses>,
+    served_streams: Arc<SessionUses>,
     responder_admission: Arc<ResponderAdmission>,
     pending_probes: Mutex<HashMap<PeerRequest, PendingProbe>>,
     pending_tcp_opens: Mutex<HashMap<PeerRequest, oneshot::Sender<Result<(), String>>>>,
@@ -323,6 +325,7 @@ struct NodeInner {
 
 /// Client handle for an E2E encrypted TCP stream through a voluntary Exit node.
 pub struct ExitTcpStreamHandle {
+    _session_use: UseGuard,
     pub flow_id: u64,
     pub exit_id: NodeId,
     node: KeystoneNode,
@@ -550,7 +553,9 @@ impl KeystoneNode {
             neighbors: Mutex::new(HashMap::new()),
             e2e_sessions: Mutex::new(HashMap::new()),
             key_retirement: Arc::new(tokio::sync::Notify::new()),
-            pending_handshakes: Mutex::new(HashMap::new()),
+            initiations: Arc::new(Initiations::default()),
+            session_uses: Arc::new(SessionUses::default()),
+            served_streams: Arc::new(SessionUses::default()),
             responder_admission: Arc::new(ResponderAdmission::default()),
             pending_probes: Mutex::new(HashMap::new()),
             pending_tcp_opens: Mutex::new(HashMap::new()),
@@ -795,7 +800,7 @@ impl KeystoneNode {
         }
         drop(neighbors);
         self.inner.e2e_sessions.lock().await.clear();
-        self.inner.pending_handshakes.lock().await.clear();
+        self.inner.initiations.clear();
         let _dispatch = self.inner.transit_gate.lock().await;
         let _ = self.inner.ledger.lock().await.close();
     }
@@ -1546,18 +1551,39 @@ impl KeystoneNode {
         let (initiator, init_msg) =
             E2eHandshakeInitiator::start(&self.inner.identity, target, caps)?;
         let session_id = init_msg.session_id;
-        let (tx, rx) = oneshot::channel();
         let env_bytes = E2eEnvelope::HandshakeInit(init_msg).encode()?;
-        {
-            let mut pending = self.inner.pending_handshakes.lock().await;
-            pending.retain(|_, (_, waiter)| !waiter.is_closed());
-            if pending.len() >= MAX_PENDING {
-                bail!("handshake capacity reached");
+        let (baseline, _replacement, attempt, response) = {
+            let sessions = self.inner.e2e_sessions.lock().await;
+            if self.inner.shutdown.load(Ordering::Acquire) {
+                bail!("node shut down");
             }
-            pending.insert(session_id, (initiator, tx));
-        }
-        if let Err(e) = self
-            .send_relay_packet(
+            let baseline = sessions.get(&target).map(|s| s.session_id);
+            if baseline.is_none() && sessions.len() >= MAX_SESSIONS {
+                bail!("session capacity reached");
+            }
+            let replacement = if baseline.is_some() {
+                Some((
+                    self.inner.session_uses.take(target, Use::Replacement)?,
+                    self.inner.served_streams.take(target, Use::Replacement)?,
+                ))
+            } else {
+                None
+            };
+            if self.node_id() > target && self.inner.responder_admission.has_peer_proof(target) {
+                bail!("peer's incoming handshake has priority");
+            }
+            let (attempt, response) = self
+                .inner
+                .initiations
+                .begin(target, session_id, initiator)?;
+            if self.node_id() < target {
+                self.inner.responder_admission.forget_peer_proofs(target);
+            }
+            (baseline, replacement, attempt, response)
+        };
+
+        let mut candidate = tokio::time::timeout(Duration::from_secs(3), async {
+            self.send_relay_packet(
                 target,
                 path,
                 session_id,
@@ -1567,43 +1593,69 @@ impl KeystoneNode {
                 false,
                 Some(first_link),
             )
-            .await
+            .await?;
+            response.await.context("handshake superseded or cancelled")
+        })
+        .await
+        .context("E2E handshake timed out")??;
         {
-            self.inner
-                .pending_handshakes
-                .lock()
-                .await
-                .remove(&session_id);
-            return Err(e);
-        }
-
-        match tokio::time::timeout(Duration::from_secs(3), rx).await {
-            Ok(Ok(res)) => {
-                res?;
-                // An authenticated response binds the remote key. A probe proves our key
-                // possession to the responder before the caller starts using the session.
-                if let Err(error) = self.probe_path(target, path).await {
-                    let mut sessions = self.inner.e2e_sessions.lock().await;
-                    if sessions
-                        .get(&target)
-                        .is_some_and(|session| session.session_id == session_id)
-                    {
-                        sessions.remove(&target);
-                    }
-                    return Err(error.context("confirming the E2E handshake"));
-                }
-                Ok(())
+            let sessions = self.inner.e2e_sessions.lock().await;
+            if sessions.get(&target).map(|s| s.session_id) != baseline {
+                bail!("active session changed");
             }
-            Ok(Err(_)) => bail!("handshake waiter dropped"),
+            if let Some(active) = sessions.get(&target) {
+                active.check_replacement(&candidate)?;
+            }
+        }
+        let probe_id = self.inner.next_probe_id.fetch_add(1, Ordering::Relaxed);
+        let sent_ms = now_ms();
+        let probe = candidate
+            .seal(&E2eInnerMessage::ProbeReq {
+                probe_id,
+                sent_ms,
+                pad_bytes: 0,
+            })?
+            .encode()?;
+        let proof = attempt.arm(candidate, probe_id, sent_ms)?;
+        let started = Instant::now();
+        let confirmation = tokio::time::timeout(Duration::from_millis(800), async {
+            // Reliable delivery avoids dropping the sole key confirmation merely because
+            // this path lacks QUIC DATAGRAM support. There are no automatic proof retries.
+            self.send_relay_packet(
+                target,
+                path,
+                session_id,
+                TrafficClass::Control,
+                probe,
+                TrafficBucket::PathMaintenance,
+                false,
+                Some(first_link),
+            )
+            .await?;
+            proof.await.context("provisional handshake cancelled")
+        })
+        .await;
+        let candidate = match confirmation {
+            Ok(result) => result?,
             Err(_) => {
-                self.inner
-                    .pending_handshakes
-                    .lock()
-                    .await
-                    .remove(&session_id);
-                bail!("E2E handshake timed out");
+                let _ = self.record_path_measurement(path, first_link, None).await;
+                bail!("E2E confirmation timed out");
             }
+        };
+        self.record_path_measurement(
+            path,
+            first_link,
+            Some((started.elapsed().as_secs_f64() * 1000.0, false)),
+        )
+        .await?;
+        let mut sessions = self.inner.e2e_sessions.lock().await;
+        if sessions.get(&target).map(|s| s.session_id) != baseline {
+            bail!("active session changed before confirmation");
         }
+        attempt.finish()?;
+        self.install_session(&mut sessions, candidate)?;
+        self.inner.responder_admission.forget_peer_proofs(target);
+        Ok(())
     }
 
     /// Send an authenticated E2E probe along a specific `path` and record real RTT in the router.
@@ -2316,6 +2368,13 @@ impl KeystoneNode {
         target: &str,
         port: u16,
     ) -> Result<ExitTcpStreamHandle> {
+        let session_use = {
+            let sessions = self.inner.e2e_sessions.lock().await;
+            if !sessions.contains_key(&exit_id) {
+                bail!("exit session unavailable");
+            }
+            self.inner.session_uses.take(exit_id, Use::Stream)?
+        };
         let flow_id = self.new_exit_flow_id(exit_id)?;
         let (ack_tx, ack_rx) = oneshot::channel();
         let (data_tx, data_rx) = mpsc::channel(64);
@@ -2385,6 +2444,7 @@ impl KeystoneNode {
                         .await;
                 }
                 Ok(ExitTcpStreamHandle {
+                    _session_use: session_use,
                     flow_id,
                     exit_id,
                     node: self.clone(),
@@ -3757,7 +3817,14 @@ impl KeystoneNode {
                     {
                         bail!("session changed during handshake");
                     }
-                    flight.install(session)?
+                    if let Some(active) = sessions.get(&src) {
+                        active.check_replacement(&session)?;
+                    }
+                    let reservation = original_session
+                        .map(|_| self.inner.session_uses.take(src, Use::Replacement))
+                        .transpose()?;
+                    self.inner.initiations.accept_inbound(self.node_id(), src)?;
+                    flight.install(session, reservation)?
                 };
                 self.send_return_packet(
                     via_neighbor,
@@ -3775,25 +3842,7 @@ impl KeystoneNode {
                 if resp.responder_id != src || resp.session_id != session_id {
                     bail!("handshake response identity or session mismatch");
                 }
-                let (session, tx) = {
-                    let mut pending = self.inner.pending_handshakes.lock().await;
-                    let Some((initiator, _)) = pending.get_mut(&resp.session_id) else {
-                        return Ok(TrafficBucket::SessionSetup);
-                    };
-                    // A relay's invalid response must not consume the real waiter.
-                    let session = initiator.try_finish(&resp)?;
-                    let (_, tx) = pending
-                        .remove(&resp.session_id)
-                        .expect("pending initiator held");
-                    (session, tx)
-                };
-                let mut sessions = self.inner.e2e_sessions.lock().await;
-                let peer = session.remote_id;
-                let result = self.install_session(&mut sessions, session);
-                if result.is_ok() {
-                    self.inner.responder_admission.forget_peer_proofs(peer);
-                }
-                let _ = tx.send(result);
+                self.inner.initiations.response(src, via_neighbor, &resp)?;
             }
             E2eEnvelope::Data { .. } => {
                 let inner_msg = {
@@ -3802,7 +3851,9 @@ impl KeystoneNode {
                         .get_mut(&src)
                         .filter(|s| s.session_id == session_id)
                     {
-                        session.open(&env)?
+                        Some(session.open(&env)?)
+                    } else if self.inner.initiations.confirmation(src, session_id, &env)? {
+                        None
                     } else {
                         if sessions.len() >= MAX_SESSIONS && !sessions.contains_key(&src) {
                             bail!("session capacity reached");
@@ -3811,8 +3862,13 @@ impl KeystoneNode {
                             .inner
                             .responder_admission
                             .confirm((src, session_id), &env)?;
+                        // A restarted peer no longer owns handles to the streams it
+                        // opened on its previous session. Only its authenticated proof
+                        // can revoke those upstreams. Never replay their payloads.
+                        let mut served = self.inner.exit_tcp_flows.lock().await;
                         self.install_session(&mut sessions, session)?;
-                        message
+                        served.retain(|(owner, id, _), _| *owner != src || *id == session_id);
+                        Some(message)
                     }
                 };
                 if !self.inner.discovery_pins.is_empty() {
@@ -3827,6 +3883,9 @@ impl KeystoneNode {
                     .lock()
                     .await
                     .insert(src, via_neighbor);
+                let Some(inner_msg) = inner_msg else {
+                    return Ok(TrafficBucket::PathMaintenance);
+                };
                 let specific = match &inner_msg {
                     E2eInnerMessage::ProbeResp { probe_id, .. } => self
                         .inner
@@ -4228,6 +4287,16 @@ impl KeystoneNode {
         target: String,
         port: u16,
     ) -> Result<()> {
+        let session_use = {
+            let sessions = self.inner.e2e_sessions.lock().await;
+            if sessions
+                .get(&client_id)
+                .is_none_or(|s| s.session_id != session_id)
+            {
+                bail!("original exit session ended");
+            }
+            self.inner.served_streams.take(client_id, Use::Stream)?
+        };
         let eff = self.effective_policy().await;
         let guard = self.inner.egress_guard.lock().await.clone();
         let Some(guard) = guard.filter(|_| eff.exit_allowed) else {
@@ -4373,6 +4442,13 @@ impl KeystoneNode {
             if !self.effective_policy().await.exit_allowed {
                 bail!("exit permission revoked");
             }
+            let sessions = self.inner.e2e_sessions.lock().await;
+            if sessions
+                .get(&client_id)
+                .is_none_or(|s| s.session_id != session_id)
+            {
+                bail!("exit session changed during upstream open");
+            }
             let mut flows = self.inner.exit_tcp_flows.lock().await;
             if flows.contains_key(&(client_id, session_id, flow_id)) {
                 bail!("duplicate flow");
@@ -4391,6 +4467,7 @@ impl KeystoneNode {
         let (ready, opened) = oneshot::channel();
         let node = self.clone();
         tokio::spawn(async move {
+            let _session_use = session_use;
             let _slot = slot;
             let upstream_io = async {
                 opened.await.map_err(|_| anyhow!("flow open cancelled"))?;

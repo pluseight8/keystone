@@ -23,6 +23,7 @@ const PROOF_TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_SEEN: usize = 4096;
 
 struct Proof {
+    _replacement: Option<crate::initiation::UseGuard>,
     session: E2eSession,
     ingress: NodeId,
     serial: u64,
@@ -152,6 +153,15 @@ impl ResponderAdmission {
         Ok((confirmed.session, msg))
     }
 
+    pub(crate) fn has_peer_proof(&self, peer: NodeId) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .proofs
+            .iter()
+            .any(|(key, proof)| key.0 == peer && proof.deadline > Instant::now())
+    }
+
     pub(crate) fn forget_peer_proofs(&self, peer: NodeId) {
         self.state
             .lock()
@@ -203,7 +213,11 @@ impl ResponderAdmission {
 }
 
 impl Flight {
-    pub(crate) fn install(mut self, session: E2eSession) -> Result<PendingReply> {
+    pub(crate) fn install(
+        mut self,
+        session: E2eSession,
+        replacement: Option<crate::initiation::UseGuard>,
+    ) -> Result<PendingReply> {
         let mut s = self.gate.state.lock().unwrap();
         if s.closed || s.working.remove(&self.key).is_none() {
             bail!("handshake no longer reserved");
@@ -221,6 +235,7 @@ impl Flight {
         s.proofs.insert(
             self.key,
             Proof {
+                _replacement: replacement,
                 session,
                 ingress: self.ingress,
                 serial: self.serial,
@@ -335,7 +350,7 @@ mod tests {
             let permit = gate
                 .reserve_at(proof_key, ingress, || start + WINDOW * u32::from(n / 32))
                 .unwrap();
-            permit.install(session).unwrap().sent();
+            permit.install(session, None).unwrap().sent();
             if n == 120 {
                 assert!(gate
                     .reserve_at(key(700), ingress, || start + WINDOW * 3)
@@ -362,7 +377,7 @@ mod tests {
         let second = gate.reserve(same_endpoint, id(4)).unwrap();
         assert!(gate.reserve((key.0, [1; 16]), id(5)).is_err());
         drop(second);
-        let reply = original.install(session).unwrap();
+        let reply = original.install(session, None).unwrap();
         assert!(gate.has_proof(key));
         drop(reply); // cancelled/failing response transmission
         assert!(!gate.has_proof(key));
@@ -371,7 +386,7 @@ mod tests {
         let (key, session) = proof();
         gate.reserve(key, ingress)
             .unwrap()
-            .install(session)
+            .install(session, None)
             .unwrap()
             .sent();
         gate.state
