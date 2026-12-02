@@ -1,0 +1,192 @@
+{
+  "protocol": "KNP 1.0",
+  "source_commit": "ee7a5fdc416e8daa925aa083034d9482ccc4238f",
+  "linux": {
+    "client": "0.1.0",
+    "sha256": "8aa02ef94def655a147b3c00e2681e408daa06ccda791bb03d2858df92e6dc39",
+    "scoped_app": {
+      "traffic": {
+        "v4.knp.test": {
+          "https_bytes": 2097152,
+          "seconds": 0.103415
+        },
+        "v6.knp.test": {
+          "https_bytes": 2097152,
+          "seconds": 0.095552
+        }
+      },
+      "recovery_seconds": {
+        "same-tcp": 0.828,
+        "destination-failed": 0.678,
+        "destination-recovered": 0.077,
+        "egress-failed": 2.934,
+        "egress-recovered": 0.153,
+        "partition-failed": 2.932,
+        "partition-recovered": 3.698,
+        "worker-recovered": 3.006,
+        "exit-failed": 2.887,
+        "exit-recovered": 7.394,
+        "pmtu": 0.076,
+        "tun-failed": 0.09
+      },
+      "status": {
+        "initial": "Connected",
+        "initial_external": "observed",
+        "egress_lost": "Connected",
+        "egress_lost_external": "observed",
+        "partition": "ProtectedTrafficStopped"
+      },
+      "saved_profile": true,
+      "held_tcp_seconds": 4.819,
+      "alternate_relay_verified": true,
+      "observed_ipv4_pmtu": 1100,
+      "service_observations": {
+        "dns": 10,
+        "doh": 2,
+        "https": 1,
+        "https-bulk": 2,
+        "tcp": 9,
+        "udp": 5
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 8434
+    },
+    "soak": {
+      "seconds": 300.0,
+      "sets": 30,
+      "tcp_echoes": 30,
+      "started_at_utc": "2026-12-02T14:43:11.191637+00:00",
+      "finished_at_utc": "2026-12-02T14:48:11.619921+00:00",
+      "observed_epoch_steps": 0,
+      "transit_policy_cycles": 1,
+      "peak_neighbors": 2,
+      "peak_scheduler_bytes": 0,
+      "sampled_knp_overhead_bytes": 8327,
+      "sampled_knp_path_maintenance_bytes": 3835,
+      "udp_median_ms": 1.024,
+      "udp_timeouts": 0,
+      "https_bytes": 10487685,
+      "induced_loss_periods": 2,
+      "underlay_recovery_pending": false,
+      "peak_worker_rss_kib": 11716,
+      "worker_cpu_ms": 410,
+      "recovered_loss_periods": 2,
+      "last_underlay_recovery_ms": 2616.26,
+      "max_underlay_recovery_ms": 2883.321
+    },
+    "soak_underlay_frames": 29434,
+    "soak_direct_service_matches": 0
+  },
+  "android": {
+    "client": "0.1.4-alpha-test",
+    "version_code": 5,
+    "sha256": "4dbe0b0c9c83fabd1368fdfbf5944d376fe4a5c6826f59226de24a4175c632fd",
+    "signer_cert_sha256": "b46e6c8a3797a5df2fc8dd65261fbc57a534ca0d65b5131be73457ba112317cf",
+    "apk_v3": true,
+    "zipalign_16k": true,
+    "abis": [
+      "arm64-v8a",
+      "x86_64"
+    ],
+    "runtime": "Android 15/API 35 x86_64 emulator",
+    "signed_backup": true,
+    "primary_reachable": false,
+    "ipv4_https_bytes": 2097152,
+    "ipv6_https_bytes": 2097152,
+    "regular_uid_tcp_udp_dns_doh_webview": true,
+    "always_on_offline_boot_explicit_wifi_return": true,
+    "protected_direct_tcp_decoy_connections": 0,
+    "manual_disconnect_and_system_forget": true,
+    "fresh_os_consent_after_revocation": true,
+    "fresh_tcp_seconds_on_alternating_virtual_links": [
+      2.97,
+      7.52,
+      3.23
+    ],
+    "held_tcp_outcomes": [
+      "interrupted",
+      "continued",
+      "interrupted"
+    ],
+    "third_transition_screen_locked": true,
+    "fresh_tcp_seconds_after_both_radios_restored_wifi": 7.83,
+    "physical_device_tested": false
+  },
+  "separate_upgrade_test": {
+    "old_code": 4,
+    "old_commit": "df64e2c303cf3daf07117545543b56101f224cb7",
+    "old_resigned_sha256": "31d3770825553bd5d0ed0586f6d7c706664c247d1f92fb59747b3538b0b97438",
+    "new_code": 5,
+    "new_resigned_sha256": "a0378f177c6071f7862337b8a505c80cb4378736c8a0cb0c248f9ba6e210d67f",
+    "other_signer_sha256": "0f97358093b110f8eca913e7b74a63f9e3921d51226670ef117a76129a9cae18",
+    "same_signer_identity_preserved": true,
+    "other_signer_rejected": true
+  },
+  "tls_interleaved": {
+    "order": "AB BA AB",
+    "request_bytes": 32768,
+    "reply_bytes": 49152,
+    "trials": [
+      {
+        "build": "df64e2c",
+        "passed": false,
+        "error": "received 23624 of 49152 bytes",
+        "relay_frames": 19,
+        "relay_policy_blocks": 0,
+        "queued_transit": 0,
+        "exit_usage": {
+          "rx_bytes": 49152,
+          "tx_bytes": 32768
+        }
+      },
+      {
+        "build": "ee7a5fd",
+        "passed": true,
+        "request_bytes": 32768,
+        "reply_bytes": 49152,
+        "relay_packets": 23,
+        "sha256": "8aa02ef94def655a147b3c00e2681e408daa06ccda791bb03d2858df92e6dc39"
+      },
+      {
+        "build": "ee7a5fd",
+        "passed": true,
+        "request_bytes": 32768,
+        "reply_bytes": 49152,
+        "relay_packets": 24,
+        "sha256": "8aa02ef94def655a147b3c00e2681e408daa06ccda791bb03d2858df92e6dc39"
+      },
+      {
+        "build": "df64e2c",
+        "passed": false,
+        "error": "received 23624 of 49152 bytes",
+        "relay_frames": 19,
+        "relay_policy_blocks": 0,
+        "queued_transit": 0,
+        "exit_usage": {
+          "rx_bytes": 49152,
+          "tx_bytes": 32768
+        }
+      },
+      {
+        "build": "df64e2c",
+        "passed": false,
+        "error": "received 23624 of 49152 bytes",
+        "relay_frames": 19,
+        "relay_policy_blocks": 0,
+        "queued_transit": 0,
+        "exit_usage": {
+          "rx_bytes": 49152,
+          "tx_bytes": 32768
+        }
+      },
+      {
+        "build": "ee7a5fd",
+        "passed": true,
+        "request_bytes": 32768,
+        "reply_bytes": 49152,
+        "relay_packets": 25,
+        "sha256": "8aa02ef94def655a147b3c00e2681e408daa06ccda791bb03d2858df92e6dc39"
+      }
+    ]
+  }
+}
