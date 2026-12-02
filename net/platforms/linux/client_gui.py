@@ -115,7 +115,10 @@ class Client(Adw.Application):
         body.set_margin_bottom(20)
         layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         layout.append(Adw.HeaderBar())
-        layout.append(body)
+        scroll = Gtk.ScrolledWindow(vexpand=True)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_child(body)
+        layout.append(scroll)
         self.window.set_content(layout)
         title = Gtk.Label(label=tr("Protected application", "Защищённое приложение"), xalign=0)
         title.add_css_class("title-1")
@@ -216,8 +219,18 @@ class Client(Adw.Application):
                       "ProtectedTrafficStopped": tr("Protected traffic stopped", "Защищённый трафик остановлен"),
                       "PartialNetwork": tr("Limited connectivity", "Связность ограничена")}
             fields = [labels.get(self.current_state, tr("Unknown state", "Состояние неизвестно"))]
-            if status["exit_connectivity"]["external"]["state"] == "observed":
+            exit_state = status["exit_connectivity"]
+            fields.append(tr("Scope · launched application", "Область защиты · запущенное приложение"))
+            fields.append(tr("Network · neighbor reachable", "Сеть · сосед доступен") if exit_state["network_reachable"]
+                          else tr("Network · no reachable neighbor", "Сеть · доступных соседей нет"))
+            fields.append(tr("Selected exit verified", "Выбранный выход подтверждён") if exit_state["identity_verified"]
+                          else tr("Exit awaiting verification", "Ожидание подтверждения выхода"))
+            if exit_state["external"]["state"] == "observed":
                 fields.append(tr("External reply observed", "Получен ответ внешнего узла"))
+            else:
+                fields.append(tr("External reply unconfirmed", "Внешний ответ не подтверждён"))
+            fields.append(tr("Transit allowed", "Транзит разрешён") if status["assist_allowed"]
+                          else tr("Transit disabled", "Транзит отключён"))
             rtt = status.get("active_exit_rtt")
             if rtt and rtt.get("count"):
                 fields.append(tr("Median path RTT", "Медиана RTT пути") + f" {rtt['p50_ms']:.1f} ms")

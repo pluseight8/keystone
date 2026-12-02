@@ -95,7 +95,13 @@ def drive(binary, work, endpoint, worker):
             phases.append("verified_dual_stack_payload_and_path")
             worker.terminate()
         elif len(phases) == 2 and client.current_state == "ProtectedTrafficStopped":
-            if tr("Own traffic today", "Свой трафик за день") not in client.label.get_label():
+            blocked = client.label.get_label()
+            if not all(text in blocked for text in (
+                tr("Own traffic today", "Свой трафик за день"),
+                tr("External reply unconfirmed", "Внешний ответ не подтверждён"),
+                tr("Exit awaiting verification", "Ожидание подтверждения выхода"),
+                tr("Scope · launched application", "Область защиты · запущенное приложение"),
+            )):
                 client.window.close()
                 return False
             client.action.emit("clicked")

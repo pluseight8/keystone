@@ -125,7 +125,7 @@ Use an ordinary separate UID for transfers. Record a successful long TCP upload 
 
 ## Android Alpha test client
 
-Version 0.1.4-alpha-test (5) includes the TLS burst receive fix and retains the device identity inside Android Keystore-protected storage. Enter the independently obtained destination NodeId and choose peer or internet scope. For an exit, enter the assigned tunnel addresses and resolvers. The selected exit and DNS scope require explicit approval. Subsequent connections with the same profile use the Connect button. Revoking the VPN in Android Settings requires fresh VPN consent. Up to eight named profiles and three approved alternate contacts per destination are stored in the application's private preferences. Save or load a profile while disconnected. Personal peer mode only dials the pinned personal peer. Exit mode can rotate among approved neighbors while checking the same pinned exit.
+Version 0.1.5-alpha-test (6) puts the live VPN state above the profile settings, announces changes to accessibility services and retains the device identity inside Android Keystore-protected storage. Enter the independently obtained destination NodeId and choose peer or internet scope. For an exit, enter the assigned tunnel addresses and resolvers. The selected exit and DNS scope require explicit approval. Subsequent connections with the same profile use the Connect button. Revoking the VPN in Android Settings requires fresh VPN consent. Up to eight named profiles and three approved alternate contacts per destination are stored in the application's private preferences. Save or load a profile while disconnected. Personal peer mode only dials the pinned personal peer. Exit mode can rotate among approved neighbors while checking the same pinned exit.
 
 In **Manage backup contacts**, select the destination, enter the contact’s independently obtained full NodeId and open a signed JSON invitation in Android’s file picker. Review the verified pin and socket, then set the contact as the primary or add it as a backup. Removing a saved contact prevents new dials to it after reconnecting with the revised profile. A verified invitation authorizes storage of the approved socket. TLS and KNP authenticate the pin again on every dial. An unreachable primary advances to the next approved contact on the same bound underlay, with one active attempt, a minimum two-second dial spacing and bounded retry backoff. An operator can issue a five-minute invitation for an explicitly supplied NAT-mapped or local TLS address.
 
@@ -145,3 +145,16 @@ For power, use an unplugged owner test phone at a stable charge and temperature.
 
 
 For signed backup and permission acceptance on a disposable Android 15 emulator, run the established isolated host namespace and probe setup above. Add `--check-backup --check-lockdown --offline-boot --check-revoke` to `emulator_internet.py`. The primary fixture contact is unreachable. The operator loads the saved profile and imports a signed alternative using DocumentsUI and an independently provided full pin. Offline boot disables both virtual radios before reboot. The fixture checks that the direct decoy stays blocked before it restores the simulated Wi-Fi. System Forget must remove both defaults and show fresh Android VPN consent. A separate fresh run with `--check-backup --check-handover` exercises both virtual radios and an existing TCP socket. An isolated SSID may require explicit reselection when the OS marks its Internet access unvalidated. Keep the emulator service journal private.
+
+For a physical trial, select the authorized phone by its own serial. Keep the output of the device list local. Confirm the published digest and the independently trusted signer before installing. Android enforces signer continuity on an in-place upgrade.
+
+```sh
+adb devices -l
+sha256sum "$APK"
+"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
+adb -s "$PHONE_SERIAL" install -r "$APK"
+adb -s "$PHONE_SERIAL" shell am start -n org.keystone.net/.MainActivity
+adb -s "$PHONE_SERIAL" shell dumpsys package org.keystone.net | grep versionCode
+```
+
+Record the displayed device identity locally before and after the upgrade, then compare. A signer mismatch requires a build signed by the original authorized key to preserve the installed identity. For a battery trial record elapsed screen-off time, charging state, traffic volumes and the package's battery estimates before and after the same workload on each underlay. Keep full device diagnostics local. The VPN's voluntary transit capability needs separate physical battery and carrier-policy evidence before it can be enabled.

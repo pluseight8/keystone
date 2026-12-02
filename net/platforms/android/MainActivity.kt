@@ -79,8 +79,18 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
         override fun run() {
-            status.text = KeystoneVpnService.serviceStatus ?: Bridge.status()
-            val stopped = status.text == "Stopped"
+            val raw = KeystoneVpnService.serviceStatus ?: Bridge.status()
+            val stopped = raw == "Stopped"
+            val displayed = when (raw) {
+                "Stopped" -> words("Stopped", "VPN остановлен")
+                "Authenticated internet exit" -> words(raw, "Выбранный интернет-выход подтверждён")
+                "Authenticated peer route" -> words(raw, "Защищённый путь к устройству подтверждён")
+                "Recovering" -> words(raw, "Восстановление связи")
+                "Recovering · internet traffic blocked" -> words(raw, "Восстановление связи · интернет-трафик остановлен")
+                "Tunnel unavailable · internet traffic blocked" -> words(raw, "Туннель недоступен · интернет-трафик остановлен")
+                else -> raw
+            }
+            if (status.text != displayed) status.text = displayed
             connect.isEnabled = hasKey && stopped
             disconnect.isEnabled = !stopped && !KeystoneVpnService.alwaysOn
             editable.forEach { it.isEnabled = stopped }
@@ -218,6 +228,10 @@ class MainActivity : Activity() {
             }
         }
         label("Keystone").textSize = 24f
+        status = label(words("Reading VPN status…", "Определение состояния VPN…")).apply {
+            textSize = 19f
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         val scope = label("")
         label(words("This device's NodeId", "NodeId этого устройства"))
         val own = runCatching { val seed = DeviceKey.load(this); try { Bridge.identity(seed) } finally { seed.fill(0) } }.getOrNull()
@@ -307,14 +321,13 @@ class MainActivity : Activity() {
         fun updateMode() {
             settings.visibility = if (mode.isChecked) View.VISIBLE else View.GONE
             scope.text = if (mode.isChecked) {
-                "IPv4, IPv6 and system DNS use the pinned exit. Enable Android VPN blocking to protect traffic after process loss."
+                words("Profile scope when connected: IPv4, IPv6 and system DNS through the selected exit.", "Область профиля при подключении: IPv4, IPv6 и системный DNS через выбранный выход.")
             } else {
-                "Keystone carries TCP and UDP to 192.0.2.2 and 2001:db8:1::2. Other addresses and DNS use system routes."
+                words("Profile scope when connected: TCP and UDP to the paired device at 192.0.2.2 and 2001:db8:1::2. DNS uses system routes.", "Область профиля при подключении: TCP и UDP к связанному устройству по адресам 192.0.2.2 и 2001:db8:1::2. DNS использует системные маршруты.")
             }
         }
         mode.setOnCheckedChangeListener { _, _ -> updateMode() }
         updateMode()
-        status = label("Stopped")
         fun consent() {
             val intent = VpnService.prepare(this)
             if (intent != null) startActivityForResult(intent, 31) else startTunnel()
@@ -373,7 +386,11 @@ class MainActivity : Activity() {
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 31 && resultCode == RESULT_OK) startTunnel()
+        if (requestCode == 31) {
+            if (resultCode == RESULT_OK) startTunnel()
+            else message(words("VPN permission was declined. Tap Connect to request it again.",
+                               "Разрешение VPN отклонено. Нажмите «Подключиться», чтобы запросить его снова."))
+        }
         if (requestCode == 32 && resultCode == RESULT_OK && importTarget.isNotBlank() && importPin.isNotBlank())
             data?.data?.let { importContact(it, importTarget, importPin) }
     }
