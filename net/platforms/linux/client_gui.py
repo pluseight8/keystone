@@ -219,6 +219,15 @@ class Client(Adw.Application):
                       "ProtectedTrafficStopped": tr("Protected traffic stopped", "Защищённый трафик остановлен"),
                       "PartialNetwork": tr("Limited connectivity", "Связность ограничена")}
             fields = [labels.get(self.current_state, tr("Unknown state", "Состояние неизвестно"))]
+            clock = {
+                "local_time_rollback": tr("Device clock stopped or moved back. Check automatic time.",
+                                          "Часы остановились или переведены назад. Проверьте синхронизацию."),
+                "peer_time_mismatch": tr("Check time on both devices.", "Проверьте часы на обоих устройствах."),
+                "announcement_expired": tr("Route authorization expired. Check time and connectivity.",
+                                           "Разрешение маршрута истекло. Проверьте время и связь.")
+            }.get(status.get("clock_status"))
+            if clock:
+                fields.append(clock)
             exit_state = status["exit_connectivity"]
             fields.append(tr("Scope · launched application", "Область защиты · запущенное приложение"))
             fields.append(tr("Network · neighbor reachable", "Сеть · сосед доступен") if exit_state["network_reachable"]
@@ -234,9 +243,13 @@ class Client(Adw.Application):
             rtt = status.get("active_exit_rtt")
             if rtt and rtt.get("count"):
                 fields.append(tr("Median path RTT", "Медиана RTT пути") + f" {rtt['p50_ms']:.1f} ms")
-            counts = status["accounting"]["daily_own_app"]
-            fields.append(tr("Own traffic today", "Свой трафик за день") +
-                          f" · {(counts['rx_bytes'] + counts['tx_bytes']) / 1024:.1f} KiB")
+                fields.append(f"p95 {rtt['p95_ms']:.1f} · p99 {rtt['p99_ms']:.1f} ms · n={rtt['count']}")
+                fields.append(tr("Jitter", "Джиттер") + f" {rtt['jitter_ms']:.1f} ms")
+            for name, title in (("daily_own_app", tr("Own traffic today", "Свой трафик за день")),
+                                ("daily_transit", tr("Transit today", "Транзит за день")),
+                                ("daily_overhead", tr("KNP overhead today", "Служебный трафик KNP за день"))):
+                counts = status["accounting"][name]
+                fields.append(title + f" · {(counts['rx_bytes'] + counts['tx_bytes']) / 1024:.1f} KiB")
             self.label.set_label("\n".join(fields))
         return False
 

@@ -1,4 +1,3 @@
-use std::fmt::Write;
 use std::fs::File;
 use std::net::{IpAddr, SocketAddr};
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -10,7 +9,7 @@ use jni::objects::{GlobalRef, JByteArray, JObject, JString, JValue};
 use jni::sys::{jint, jlong, jstring};
 use jni::{JNIEnv, JavaVM};
 use keystone_node::ip_link::{drive_linux_tun, IpLink, IpPair};
-use keystone_node::{KeystoneNode, NodeConfig, PathEvent, ProtectionScope, Reachability};
+use keystone_node::{KeystoneNode, NodeConfig, ProtectionScope, Reachability};
 use keystone_policy::{SocketClass, UnderlayState};
 use keystone_proto::identity::{NodeId, NodeIdentity};
 use keystone_router::{PathCandidate, PathMetrics};
@@ -384,13 +383,15 @@ fn start(
             }
             *path_status.lock().unwrap() = recovering;
             worker.disconnect_neighbor(first_hop).await;
-            contact_index = (contact_index + 1) % contacts.len();
-            // Try the remaining authenticated contacts before lengthening the retry delay.
-            let retry_delay = if contact_index == 0 { backoff } else { 2 };
             if *changes.borrow() != opened {
+                // Moving to a new radio invalidates the socket. Retry this
+                // authorized contact first, including a working backup.
+                // A failed dial on the new radio resumes ordinary rotation.
                 backoff = 2;
                 continue;
             }
+            contact_index = (contact_index + 1) % contacts.len();
+            let retry_delay = if contact_index == 0 { backoff } else { 2 };
             transport.event(opened.generation, "retry-backoff");
             let woke = tokio::select! {
                 open = changed_binding(&mut changes, opened) => {
@@ -434,53 +435,56 @@ fn start(
             } else {
                 metrics.lock().unwrap().percentiles()
             };
-            let rtt = path_metric.map_or_else(
-                || "waiting for authenticated path".to_owned(),
-                |dist| format!("p50 {:.1} ms, p95 {:.1} ms ({} probes)", dist.p50_ms, dist.p95_ms, dist.count),
-            );
-            let mut details = format!(
-                "{:?} · {:?} · {}\nAuthenticated {} RTT: {}\nToday, KNP bytes: own {}, transit {}, overhead {} (route checks {})\nRelay off · Exit operation off",
-                snapshot.active_profile,
-                snapshot.underlay.link_type,
-                if snapshot.underlay.metered { "metered" } else { "unmetered" },
-                if internet { "exit" } else { "peer" },
-                rtt,
-                ledger.daily_own_app.total(),
-                ledger.daily_transit.total(),
-                ledger.daily_overhead.total(),
-                ledger.daily_path_maintenance.total(),
-            );
-            if internet {
-                let exit = snapshot.exit_connectivity;
-                let _ = write!(
-                    details,
-                    "\nKeystone: {} · Selected exit: {}",
-                    if exit.network_reachable { "neighbor reachable" } else { "no reachable neighbor" },
-                    if exit.identity_verified { "identity verified" } else { "awaiting verification" },
-                );
-                let last = match exit.external {
-                    Reachability::Observed { last_success_unix_ms } => {
-                        details.push_str("\nObserved external reply through the selected exit");
-                        Some(last_success_unix_ms)
-                    }
-                    Reachability::Unconfirmed { reason, last_success_unix_ms } => {
-                        let _ = write!(details, "\nExternal availability unconfirmed · {reason}");
-                        last_success_unix_ms
-                    }
-                };
-                if let Some(last) = last {
-                    let wall_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
-                    let _ = write!(details, "\nLast external reply: {} s ago", wall_ms.saturating_sub(last.into()) / 1000);
-                }
-                if let Some(event) = exit.last_change {
-                    details.push_str(match event.kind {
-                        PathEvent::RelayChanged => "\nLast change: relay switched, same exit",
-                        PathEvent::ExitSessionReestablished => "\nLast change: exit session re-established",
-                        PathEvent::ExitChanged => "\nLast change: a different exit was selected",
-                    });
-                }
-            }
-            *presentation.lock().unwrap() = Screen { status: shown, details };
+            let exit = snapshot.exit_connectivity;
+            let (observed, last) = match exit.external {
+                Reachability::Observed {
+                    last_success_unix_ms,
+                } => (true, Some(last_success_unix_ms)),
+                Reachability::Unconfirmed {
+                    last_success_unix_ms,
+                    ..
+                } => (false, last_success_unix_ms),
+            };
+            let age = last.and_then(|last| {
+                let wall_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .ok()?
+                    .as_millis();
+                wall_ms.checked_sub(last.into()).map(|delta| delta / 1000)
+            });
+            // A deliberately small export surface. Never serialize NodeSnapshot or a
+            // diagnostic string from a peer into the shareable part of this record.
+            let rtt = path_metric.map(|p| {
+                serde_json::json!({
+                    "count": p.count, "p50_ms": p.p50_ms, "p95_ms": p.p95_ms,
+                    "p99_ms": p.p99_ms, "jitter_ms": p.jitter_ms,
+                })
+            });
+            let details = serde_json::json!({
+                "metrics": {
+                    "schema": 1,
+                    "profile": format!("{:?}", snapshot.active_profile),
+                    "underlay": format!("{:?}", snapshot.underlay.link_type),
+                    "metered": snapshot.underlay.metered,
+                    "clock_status": snapshot.clock_status,
+                    "internet_profile": internet,
+                    "neighbor_reachable": exit.network_reachable,
+                    "exit_verified": internet && exit.identity_verified,
+                    "external_reply": internet && observed,
+                    "rtt": rtt,
+                    "own_bytes": ledger.daily_own_app.total(),
+                    "transit_bytes": ledger.daily_transit.total(),
+                    "overhead_bytes": ledger.daily_overhead.total(),
+                    "route_check_bytes": ledger.daily_path_maintenance.total(),
+                },
+                "reply_age_s": age,
+                "last_change": exit.last_change.map(|event| event.kind),
+            })
+            .to_string();
+            *presentation.lock().unwrap() = Screen {
+                status: shown,
+                details,
+            };
         }
     });
     Ok(Client {

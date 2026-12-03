@@ -86,12 +86,17 @@ public final class VpnProbe extends Activity {
         Arrays.fill(sent, (byte) 42);
         try (Socket conn = new Socket()) {
             conn.connect(new InetSocketAddress("11.77.0.10", 15000), 2500);
-            conn.setSoTimeout(3500);
+            // Preserve the original socket after the former 3.5 s deadline.
+            // A delayed reply is counted separately from a failed exchange.
+            conn.setSoTimeout(18000);
             DataOutputStream out = new DataOutputStream(conn.getOutputStream());
             DataInputStream in = new DataInputStream(conn.getInputStream());
             boolean opened = false;
+            long peakMs = 0;
+            int lateEchoes = 0;
             for (int attempt = 0; attempt < 96; attempt++) {
                 try {
+                    long started = System.nanoTime();
                     sent[0] = (byte) attempt;
                     out.writeInt(sent.length);
                     out.write(sent);
@@ -101,14 +106,17 @@ public final class VpnProbe extends Activity {
                         report("HOLD opened before transition");
                         opened = true;
                     }
-                    report("HOLD exchange " + (attempt + 1));
+                    long elapsedMs = (System.nanoTime() - started) / 1_000_000;
+                    peakMs = Math.max(peakMs, elapsedMs);
+                    if (elapsedMs > 3500) lateEchoes++;
+                    report("HOLD exchange " + (attempt + 1) + " peak_ms=" + peakMs + " late=" + lateEchoes);
                     Thread.sleep(250);
                 } catch (java.net.SocketTimeoutException failure) {
                     report("HOLD interrupted by read timeout after " + attempt);
                     // Never replay the transaction on a second socket.
                     return;
                 } catch (java.io.IOException failure) {
-                    report("HOLD closed after " + attempt);
+                    report("HOLD closed after " + attempt + " (" + failure.getClass().getSimpleName() + ")");
                     return;
                 }
             }

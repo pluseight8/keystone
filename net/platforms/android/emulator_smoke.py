@@ -21,6 +21,7 @@ def main():
     parser.add_argument("--check-metered-wifi", action="store_true")
     parser.add_argument("--expect-cost-generation-stable", action="store_true")
     parser.add_argument("--cost-settle-seconds", type=int, default=0)
+    parser.add_argument("--check-diagnostics", action="store_true")
     parser.add_argument("--check-reboot", action="store_true")
     parser.add_argument("--check-sleep", action="store_true")
     parser.add_argument("--check-emulated-cellular", action="store_true")
@@ -246,6 +247,37 @@ def main():
         action_row(nodes(), connected=True)
         print("System consent, pinned TLS connection and authenticated E2E probe succeeded", flush=True)
         check_data()
+        if args.check_diagnostics:
+            location = "/sdcard/Download/keystone-diagnostics.json"
+            if shell("sh", "-c", "'test -e " + location + " && echo exists || echo free'").strip() != "free":
+                raise RuntimeError("diagnostics check requires a fresh disposable download directory")
+            tap(find_visible(lambda n: n.get("text", "").casefold() == "export diagnostics" and
+                             n.get("enabled") == "true", True, "export button"))
+            tree = nodes()
+            raw = next(n.get("text") for n in tree if n.get("resource-id") == "android:id/message")
+            data = json.loads(raw)
+            keys = {"client", "schema", "profile", "underlay", "metered", "clock_status", "rtt",
+                    "internet_profile", "neighbor_reachable", "exit_verified", "external_reply",
+                    "own_bytes", "transit_bytes", "overhead_bytes", "route_check_bytes"}
+            if (set(data) != keys or data["transit_bytes"] != 0 or data["schema"] != 1
+                    or data["internet_profile"] or data["clock_status"] != "ok"
+                    or re.search(r"[0-9a-f]{32}|(?:[0-9]+[.]){3}[0-9]+", raw)):
+                raise RuntimeError("unexpected diagnostics fields or identifiers")
+            if data["rtt"] and set(data["rtt"]) != {"count", "p50_ms", "p95_ms", "p99_ms", "jitter_ms"}:
+                raise RuntimeError("unexpected path statistics")
+            # Use the Android system document picker on a fresh disposable image.
+            tap(next(n for n in tree if n.get("text", "").lower() == "save"))
+            picker = nodes()
+            if not any(n.get("package", "").endswith(".documentsui") for n in picker):
+                raise RuntimeError("expected Android system document picker")
+            tap(next(n for n in picker if n.get("text", "").lower() == "save"))
+            wait_text("Diagnostics saved")
+            tap(text_node(nodes(), "OK"))
+            saved = shell("cat", location)
+            if json.loads(saved) != data:
+                raise RuntimeError("saved file differs from preview")
+            shell("rm", location)
+            print("Diagnostics preview, field allowlist and saved JSON verified", flush=True)
         if args.check_metered_wifi:
             records = shell("cmd", "netpolicy", "list", "wifi-networks").splitlines()
             if "AndroidWifi;none" not in records:

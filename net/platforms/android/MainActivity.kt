@@ -23,6 +23,7 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.json.JSONObject
 import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -71,6 +72,10 @@ object DeviceKey {
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var details: TextView
+    private lateinit var clockWarning: TextView
+    private lateinit var export: Button
+    private var pendingExport: String? = null
+    private var diagnostics: JSONObject? = null
     private lateinit var connect: Button
     private lateinit var disconnect: Button
     private lateinit var systemPolicy: TextView
@@ -95,7 +100,22 @@ class MainActivity : Activity() {
             disconnect.isEnabled = !stopped && !KeystoneVpnService.alwaysOn
             editable.forEach { it.isEnabled = stopped }
             systemPolicy.text = KeystoneVpnService.systemPolicy
-            details.text = Bridge.details()
+            val result = Bridge.details().takeIf { it.isNotEmpty() }?.let { JSONObject(it) }
+            val metrics = result?.getJSONObject("metrics")
+            diagnostics = metrics
+            export.isEnabled = metrics != null
+            val warning = when (metrics?.optString("clock_status")) {
+                "local_time_rollback" -> words("Clock stopped or moved back. Check automatic time.",
+                                               "Часы остановились или переведены назад. Проверьте синхронизацию.")
+                "peer_time_mismatch" -> words("Contact time differs. Check the clocks on both devices.",
+                                              "Время контакта отличается. Проверьте часы обоих устройств.")
+                "announcement_expired" -> words("Route authorization expired. Check connectivity and time.",
+                                                "Срок разрешения маршрута истёк. Проверьте сеть и время.")
+                else -> ""
+            }
+            if (clockWarning.text != warning) clockWarning.text = warning
+            clockWarning.visibility = if (warning.isEmpty()) View.GONE else View.VISIBLE
+            details.text = if (metrics == null) "" else describe(result, metrics)
             handler.postDelayed(this, 1500)
         }
     }
@@ -110,6 +130,73 @@ class MainActivity : Activity() {
 
     private fun message(text: String) {
         AlertDialog.Builder(this).setMessage(text).setPositiveButton(android.R.string.ok, null).show()
+    }
+
+    private fun describe(snapshot: JSONObject, metrics: JSONObject): String {
+        val profile = when (metrics.getString("profile")) {
+            "Economy" -> words("Economy", "Экономный")
+            "Normal" -> words("Normal", "Обычный")
+            else -> metrics.getString("profile")
+        }
+        val network = when (metrics.getString("underlay")) {
+            "Cellular" -> words("Cellular", "Мобильная сеть")
+            "Wifi" -> words("Wifi", "Wi-Fi")
+            "Unknown" -> words("Unknown", "Сеть неизвестна")
+            else -> metrics.getString("underlay")
+        }
+        val cost = if (metrics.getBoolean("metered")) words("metered", "тарифицируемая")
+                   else words("unmetered", "безлимитная")
+        val rows = mutableListOf("$profile · $network · $cost")
+        val internet = metrics.getBoolean("internet_profile")
+        if (internet) {
+            rows += if (metrics.getBoolean("neighbor_reachable")) words("Neighbor reachable", "Сосед доступен")
+                    else words("No reachable neighbor", "Нет доступного соседа")
+            rows += if (metrics.getBoolean("exit_verified")) words("Selected exit verified", "Выбранный выход подтверждён")
+                    else words("Awaiting exit verification", "Ожидание подтверждения выхода")
+            rows += if (metrics.getBoolean("external_reply")) words("External reply observed", "Получен внешний ответ")
+                    else words("External availability unconfirmed", "Внешняя доступность не подтверждена")
+            if (!snapshot.isNull("reply_age_s")) {
+                val age = snapshot.getLong("reply_age_s")
+                rows += words("Last reply $age s ago", "Последний ответ $age с назад")
+            }
+            when (snapshot.optString("last_change")) {
+                "relay_changed" -> rows += words("Relay switched, same exit", "Сменился ретранслятор, выход прежний")
+                "exit_session_reestablished" -> rows += words("Exit session renewed", "Сессия выхода обновлена")
+                "exit_changed" -> rows += words("Exit changed", "Выход изменён")
+            }
+        }
+        val path = if (internet) words("Exit", "Выход") else words("Peer", "Устройство")
+        metrics.optJSONObject("rtt")?.let {
+            rows += "$path RTT · " + words("ms", "мс") + " · n=" + it.getInt("count")
+            rows += "p50 %.1f · p95 %.1f · p99 %.1f".format(
+                it.getDouble("p50_ms"), it.getDouble("p95_ms"), it.getDouble("p99_ms"))
+            rows += words("Jitter", "Джиттер") + " %.1f ".format(it.getDouble("jitter_ms")) + words("ms", "мс")
+        }
+        rows += words("KNP bytes today", "Байт KNP за день")
+        rows += words("Own", "Свой трафик") + " " + metrics.getLong("own_bytes") + " · " +
+            words("Transit", "Транзит") + " " + metrics.getLong("transit_bytes")
+        rows += words("Overhead", "Служебный") + " " + metrics.getLong("overhead_bytes") + " · " +
+            words("including route checks", "из них проверки пути") + " " + metrics.getLong("route_check_bytes")
+        rows += words("Phone relay unavailable · Exit operation off", "Транзит на телефоне недоступен · Выход выключен")
+        return rows.joinToString("\n")
+    }
+
+    private fun saveDiagnostics(metrics: JSONObject) {
+        val report = JSONObject(metrics.toString())
+        report.put("client", packageManager.getPackageInfo(packageName, 0).versionName)
+        val contents = report.toString(2)
+        AlertDialog.Builder(this)
+            .setTitle(words("Review diagnostics", "Проверка диагностики"))
+            .setMessage(contents)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(words("Save", "Сохранить")) { _, _ ->
+                pendingExport = contents
+                startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_TITLE, "keystone-diagnostics.json")
+                }, 33)
+            }.show()
     }
 
     private fun manageContacts(target: String) {
@@ -232,6 +319,10 @@ class MainActivity : Activity() {
         label("Keystone").textSize = 24f
         status = label(words("Reading VPN status…", "Определение состояния VPN…")).apply {
             textSize = 19f
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        clockWarning = label("").apply {
+            visibility = View.GONE
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         val scope = label("")
@@ -376,6 +467,13 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
         } })
         details = label("")
+        export = Button(this).apply {
+            text = words("Export diagnostics", "Экспорт диагностики")
+            isEnabled = false
+            setOnClickListener { diagnostics?.let(::saveDiagnostics) }
+        }
+        pendingExport = savedInstanceState?.getString("pending_export")
+        column.addView(export)
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(pad, pad / 4, pad, pad / 4)
@@ -395,6 +493,25 @@ class MainActivity : Activity() {
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 33) {
+            val contents = pendingExport
+            pendingExport = null
+            if (resultCode == RESULT_OK && contents != null) {
+                val uri = data?.data ?: return
+                Thread {
+                    val saved = runCatching {
+                        requireNotNull(contentResolver.openOutputStream(uri, "wt")).use {
+                            it.write(contents.toByteArray(Charsets.UTF_8))
+                        }
+                    }.isSuccess
+                    runOnUiThread {
+                        if (!isDestroyed) message(if (saved) words("Diagnostics saved", "Диагностика сохранена")
+                                                   else words("Could not save diagnostics", "Ошибка сохранения диагностики"))
+                    }
+                }.start()
+            }
+            return
+        }
         if (requestCode == 31) {
             if (resultCode == RESULT_OK) startTunnel()
             else message(words("VPN permission was declined. Tap Connect to request it again.",
@@ -404,6 +521,7 @@ class MainActivity : Activity() {
             data?.data?.let { importContact(it, importTarget, importPin) }
     }
     override fun onSaveInstanceState(out: Bundle) {
+        out.putString("pending_export", pendingExport)
         out.putString("import_target", importTarget)
         out.putString("import_pin", importPin)
         super.onSaveInstanceState(out)

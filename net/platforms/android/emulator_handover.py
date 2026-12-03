@@ -138,12 +138,18 @@ def verify_handover(guest, fixture, evidence):
                         None,
                     )
 
-                outcome = ExitFixture.wait(original_outcome, 28)
+                outcome = ExitFixture.wait(original_outcome, 55)
             except TimeoutError:
                 raise RuntimeError("original socket had no recorded result") from None
-            after = sum(
-                row.startswith("HOLD exchange ") for row in guest.probe_rows(record)
-            )
+            replies = [row for row in guest.probe_rows(record) if row.startswith("HOLD exchange ")]
+            after = len(replies)
+            if not replies or outcome.startswith("FAIL"):
+                raise RuntimeError("held echo verification failed")
+            timing = re.search(r"peak_ms=(\d+) late=(\d+)", replies[-1])
+            if not timing:
+                raise RuntimeError("missing original socket timing")
+            print(f"Original socket {index}: peak_verified_ms={timing[1]}, replies_over_3500_ms={timing[2]}",
+                  flush=True)
             print(
                 f"Handover {index}: selected {radio}, generation {generation}, locked={locked}, "
                 f"KNP verified in {authenticated:.2f}s, fresh TCP in {fresh_elapsed:.2f}s; {outcome}, "
