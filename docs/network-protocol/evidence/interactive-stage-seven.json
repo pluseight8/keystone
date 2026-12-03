@@ -1,0 +1,3433 @@
+{
+  "new_client_source": "30425004def089b5afa2915cb132dbb41ca6161e",
+  "old_worker_source": "47c90f1ce0afbde873b1baff32d53931a5772439",
+  "new_worker_sha256": "29a785c1260e8e266eab23ee8168e9e9ce6e2808fff9a6c0ee2d58d282390fbf",
+  "old_worker_sha256": "87e84fa9fc82cb2e0d980eb87f567f3b81c7318735f6bd4ee7bdabd95bd42929",
+  "lab": "c11fea7891057939c886256df94aa5f2f3f726b6",
+  "repeats_use_frozen_lab": true,
+  "cases": {
+    "new-client-heavy": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 28,
+            "duplicates": 0,
+            "bytes_in_window": 87744,
+            "replies_by_150ms": 16,
+            "rtt_ms": {
+              "50": 473.929,
+              "95": 688.936,
+              "99": 737.412,
+              "100": 814.915
+            },
+            "adjacent_delta_ms": {
+              "50": 5.903,
+              "95": 25.96,
+              "99": 60.798,
+              "100": 305.685
+            },
+            "send_lag_ms": {
+              "50": 0.07,
+              "95": 0.119,
+              "99": 0.379,
+              "100": 1.497
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 24,
+            "duplicates": 0,
+            "bytes_in_window": 182720,
+            "replies_by_150ms": 13,
+            "rtt_ms": {
+              "50": 472.538,
+              "95": 688.498,
+              "99": 736.254,
+              "100": 824.848
+            },
+            "adjacent_delta_ms": {
+              "50": 6.158,
+              "95": 26.754,
+              "99": 60.962,
+              "100": 303.367
+            },
+            "send_lag_ms": {
+              "50": 0.071,
+              "95": 0.121,
+              "99": 0.156,
+              "100": 1.269
+            }
+          },
+          "video": {
+            "offered": 15840,
+            "sent": 14894,
+            "send_errors": 946,
+            "missing_at_cutoff": 6917,
+            "duplicates": 0,
+            "bytes_in_window": 6603940,
+            "replies_by_150ms": 48,
+            "rtt_ms": {
+              "50": 580.339,
+              "95": 789.397,
+              "99": 885.755,
+              "100": 956.844
+            },
+            "adjacent_delta_ms": {
+              "50": 1.496,
+              "95": 10.655,
+              "99": 33.02,
+              "100": 118.59
+            },
+            "send_lag_ms": {
+              "50": 0.062,
+              "95": 0.092,
+              "99": 0.117,
+              "100": 2.786
+            }
+          }
+        },
+        "tcp": {
+          "verified": 49,
+          "rtt_ms": {
+            "50": 444.209,
+            "95": 696.714,
+            "99": 2234.15,
+            "100": 2234.15
+          },
+          "error": null
+        },
+        "on_time_jain": 0.8316485605672197,
+        "case": "heavy",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 29.509
+        },
+        "client_cpu_ms": 1350.0,
+        "client_end_rss_kib": 11512,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 21271296,
+            "transit": 0,
+            "overhead": 295,
+            "path_maintenance": 295
+          },
+          {
+            "own_app": 0,
+            "transit": 42563926,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 1552,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ],
+        "client_fq_drops": 6759
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 34179,
+      "capture_dropped_packets": 0
+    },
+    "new-client-near": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 8,
+            "duplicates": 0,
+            "bytes_in_window": 89664,
+            "replies_by_150ms": 14,
+            "rtt_ms": {
+              "50": 370.727,
+              "95": 670.612,
+              "99": 806.648,
+              "100": 951.585
+            },
+            "adjacent_delta_ms": {
+              "50": 4.675,
+              "95": 20.368,
+              "99": 40.682,
+              "100": 439.513
+            },
+            "send_lag_ms": {
+              "50": 0.077,
+              "95": 0.142,
+              "99": 0.519,
+              "100": 1.327
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 4,
+            "duplicates": 0,
+            "bytes_in_window": 187200,
+            "replies_by_150ms": 11,
+            "rtt_ms": {
+              "50": 368.336,
+              "95": 670.116,
+              "99": 811.431,
+              "100": 938.406
+            },
+            "adjacent_delta_ms": {
+              "50": 4.985,
+              "95": 20.092,
+              "99": 53.003,
+              "100": 249.908
+            },
+            "send_lag_ms": {
+              "50": 0.076,
+              "95": 0.131,
+              "99": 0.472,
+              "100": 2.449
+            }
+          },
+          "video": {
+            "offered": 7440,
+            "sent": 7440,
+            "send_errors": 0,
+            "missing_at_cutoff": 30,
+            "duplicates": 0,
+            "bytes_in_window": 6231560,
+            "replies_by_150ms": 65,
+            "rtt_ms": {
+              "50": 370.932,
+              "95": 671.503,
+              "99": 809.685,
+              "100": 956.51
+            },
+            "adjacent_delta_ms": {
+              "50": 3.067,
+              "95": 8.31,
+              "99": 26.237,
+              "100": 448.123
+            },
+            "send_lag_ms": {
+              "50": 0.074,
+              "95": 0.114,
+              "99": 0.538,
+              "100": 8.775
+            }
+          }
+        },
+        "tcp": {
+          "verified": 61,
+          "rtt_ms": {
+            "50": 326.309,
+            "95": 651.05,
+            "99": 1602.198,
+            "100": 1602.198
+          },
+          "error": null
+        },
+        "on_time_jain": 0.9980838246892805,
+        "case": "near",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 26.379
+        },
+        "client_cpu_ms": 1620.0,
+        "client_end_rss_kib": 11408,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 20116714,
+            "transit": 0,
+            "overhead": 2034,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 40262648,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ],
+        "client_fq_drops": 0
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 34361,
+      "capture_dropped_packets": 0
+    },
+    "new-paced-heavy": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 92032,
+            "replies_by_150ms": 1362,
+            "rtt_ms": {
+              "50": 43.524,
+              "95": 157.181,
+              "99": 266.18,
+              "100": 391.868
+            },
+            "adjacent_delta_ms": {
+              "50": 2.613,
+              "95": 12.317,
+              "99": 19.96,
+              "100": 107.453
+            },
+            "send_lag_ms": {
+              "50": 0.072,
+              "95": 0.124,
+              "99": 0.151,
+              "100": 0.987
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 191840,
+            "replies_by_150ms": 1136,
+            "rtt_ms": {
+              "50": 44.952,
+              "95": 154.515,
+              "99": 266.107,
+              "100": 392.53
+            },
+            "adjacent_delta_ms": {
+              "50": 2.976,
+              "95": 11.513,
+              "99": 19.896,
+              "100": 141.755
+            },
+            "send_lag_ms": {
+              "50": 0.07,
+              "95": 0.117,
+              "99": 0.137,
+              "100": 1.044
+            }
+          },
+          "video": {
+            "offered": 15840,
+            "sent": 15184,
+            "send_errors": 656,
+            "missing_at_cutoff": 10481,
+            "duplicates": 0,
+            "bytes_in_window": 3999860,
+            "replies_by_150ms": 1163,
+            "rtt_ms": {
+              "50": 238.073,
+              "95": 450.991,
+              "99": 520.838,
+              "100": 571.09
+            },
+            "adjacent_delta_ms": {
+              "50": 1.051,
+              "95": 7.364,
+              "99": 13.847,
+              "100": 19.862
+            },
+            "send_lag_ms": {
+              "50": 0.061,
+              "95": 0.094,
+              "99": 0.119,
+              "100": 1.19
+            }
+          }
+        },
+        "tcp": {
+          "verified": 220,
+          "rtt_ms": {
+            "50": 89.383,
+            "95": 148.053,
+            "99": 270.893,
+            "100": 717.316
+          },
+          "error": null
+        },
+        "on_time_jain": 0.7172390651070414,
+        "case": "heavy",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 18.295
+        },
+        "client_cpu_ms": 1340.0,
+        "client_end_rss_kib": 11248,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 18871312,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 37681472,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ],
+        "gateway_fq_drops": 2640,
+        "client_fq_drops": 7959
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 42179,
+      "capture_dropped_packets": 0
+    },
+    "new-paced-light": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 92096,
+            "replies_by_150ms": 1426,
+            "rtt_ms": {
+              "50": 37.305,
+              "95": 50.1,
+              "99": 144.377,
+              "100": 278.066
+            },
+            "adjacent_delta_ms": {
+              "50": 3.069,
+              "95": 12.914,
+              "99": 16.601,
+              "100": 96.655
+            },
+            "send_lag_ms": {
+              "50": 0.07,
+              "95": 0.112,
+              "99": 0.135,
+              "100": 1.165
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 191840,
+            "replies_by_150ms": 1189,
+            "rtt_ms": {
+              "50": 38.004,
+              "95": 57.561,
+              "99": 137.177,
+              "100": 274.754
+            },
+            "adjacent_delta_ms": {
+              "50": 3.067,
+              "95": 17.065,
+              "99": 19.594,
+              "100": 93.35
+            },
+            "send_lag_ms": {
+              "50": 0.073,
+              "95": 0.119,
+              "99": 0.151,
+              "100": 1.602
+            }
+          },
+          "video": {
+            "offered": 1320,
+            "sent": 1320,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 1134340,
+            "replies_by_150ms": 1307,
+            "rtt_ms": {
+              "50": 40.244,
+              "95": 52.841,
+              "99": 144.421,
+              "100": 285.571
+            },
+            "adjacent_delta_ms": {
+              "50": 2.225,
+              "95": 13.067,
+              "99": 17.266,
+              "100": 95.106
+            },
+            "send_lag_ms": {
+              "50": 0.07,
+              "95": 0.113,
+              "99": 0.148,
+              "100": 1.417
+            }
+          }
+        },
+        "tcp": {
+          "verified": 238,
+          "rtt_ms": {
+            "50": 55.91,
+            "95": 76.068,
+            "99": 92.662,
+            "100": 211.722
+          },
+          "error": null
+        },
+        "on_time_jain": 0.9999999105772226,
+        "case": "light",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 17.953
+        },
+        "client_cpu_ms": 890.0,
+        "client_end_rss_kib": 11364,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 9389009,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 18803234,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ],
+        "gateway_fq_drops": 96,
+        "client_fq_drops": 0
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 28973,
+      "capture_dropped_packets": 0
+    },
+    "new-paced-mobile": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 90304,
+            "replies_by_150ms": 995,
+            "rtt_ms": {
+              "50": 133.02,
+              "95": 316.511,
+              "99": 501.713,
+              "100": 550.607
+            },
+            "adjacent_delta_ms": {
+              "50": 6.867,
+              "95": 33.406,
+              "99": 117.625,
+              "100": 278.601
+            },
+            "send_lag_ms": {
+              "50": 0.076,
+              "95": 0.136,
+              "99": 1.006,
+              "100": 18.84
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 188160,
+            "replies_by_150ms": 826,
+            "rtt_ms": {
+              "50": 133.81,
+              "95": 329.763,
+              "99": 508.812,
+              "100": 563.298
+            },
+            "adjacent_delta_ms": {
+              "50": 6.679,
+              "95": 38.332,
+              "99": 119.274,
+              "100": 283.35
+            },
+            "send_lag_ms": {
+              "50": 0.076,
+              "95": 0.141,
+              "99": 0.598,
+              "100": 3.715
+            }
+          },
+          "video": {
+            "offered": 3120,
+            "sent": 3120,
+            "send_errors": 0,
+            "missing_at_cutoff": 1198,
+            "duplicates": 0,
+            "bytes_in_window": 1621960,
+            "replies_by_150ms": 148,
+            "rtt_ms": {
+              "50": 263.754,
+              "95": 572.082,
+              "99": 628.244,
+              "100": 753.763
+            },
+            "adjacent_delta_ms": {
+              "50": 3.102,
+              "95": 21.145,
+              "99": 86.162,
+              "100": 262.377
+            },
+            "send_lag_ms": {
+              "50": 0.075,
+              "95": 0.117,
+              "99": 0.423,
+              "100": 2.966
+            }
+          }
+        },
+        "tcp": {
+          "verified": 106,
+          "rtt_ms": {
+            "50": 202.551,
+            "95": 320.998,
+            "99": 471.586,
+            "100": 618.358
+          },
+          "error": null
+        },
+        "on_time_jain": 0.7116240745570604,
+        "case": "mobile",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 31.323
+        },
+        "client_cpu_ms": 1190.0,
+        "client_end_rss_kib": 11452,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 10617599,
+            "transit": 0,
+            "overhead": 473,
+            "path_maintenance": 295
+          },
+          {
+            "own_app": 0,
+            "transit": 760396,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 20444932,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ],
+        "gateway_fq_drops": 1374,
+        "client_fq_drops": 0
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 30548,
+      "capture_dropped_packets": 0
+    },
+    "new-paced-near": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 92032,
+            "replies_by_150ms": 1388,
+            "rtt_ms": {
+              "50": 43.772,
+              "95": 132.704,
+              "99": 196.705,
+              "100": 255.592
+            },
+            "adjacent_delta_ms": {
+              "50": 2.631,
+              "95": 9.656,
+              "99": 20.968,
+              "100": 88.859
+            },
+            "send_lag_ms": {
+              "50": 0.068,
+              "95": 0.116,
+              "99": 0.142,
+              "100": 1.255
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 191680,
+            "replies_by_150ms": 1159,
+            "rtt_ms": {
+              "50": 44.14,
+              "95": 132.982,
+              "99": 199.193,
+              "100": 243.099
+            },
+            "adjacent_delta_ms": {
+              "50": 2.881,
+              "95": 16.177,
+              "99": 24.497,
+              "100": 80.062
+            },
+            "send_lag_ms": {
+              "50": 0.073,
+              "95": 0.122,
+              "99": 0.141,
+              "100": 1.491
+            }
+          },
+          "video": {
+            "offered": 7440,
+            "sent": 7440,
+            "send_errors": 0,
+            "missing_at_cutoff": 2723,
+            "duplicates": 0,
+            "bytes_in_window": 4041140,
+            "replies_by_150ms": 2575,
+            "rtt_ms": {
+              "50": 119.565,
+              "95": 340.197,
+              "99": 369.172,
+              "100": 457.649
+            },
+            "adjacent_delta_ms": {
+              "50": 0.857,
+              "95": 4.873,
+              "99": 14.175,
+              "100": 80.121
+            },
+            "send_lag_ms": {
+              "50": 0.065,
+              "95": 0.099,
+              "99": 0.126,
+              "100": 1.69
+            }
+          }
+        },
+        "tcp": {
+          "verified": 228,
+          "rtt_ms": {
+            "50": 89.885,
+            "95": 134.33,
+            "99": 215.888,
+            "100": 256.153
+          },
+          "error": null
+        },
+        "on_time_jain": 0.8711998113579057,
+        "case": "near",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 18.324
+        },
+        "client_cpu_ms": 1360.0,
+        "client_end_rss_kib": 11308,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 18868839,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 37683694,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ],
+        "gateway_fq_drops": 2535,
+        "client_fq_drops": 279
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 41733,
+      "capture_dropped_packets": 0
+    },
+    "new-plain-heavy": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 880,
+            "duplicates": 0,
+            "bytes_in_window": 30656,
+            "replies_by_150ms": 9,
+            "rtt_ms": {
+              "50": 3050.199,
+              "95": 4117.689,
+              "99": 4294.413,
+              "100": 4323.517
+            },
+            "adjacent_delta_ms": {
+              "50": 16.488,
+              "95": 195.148,
+              "99": 233.703,
+              "100": 277.734
+            },
+            "send_lag_ms": {
+              "50": 0.085,
+              "95": 0.219,
+              "99": 0.786,
+              "100": 3.518
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 735,
+            "duplicates": 0,
+            "bytes_in_window": 63520,
+            "replies_by_150ms": 8,
+            "rtt_ms": {
+              "50": 3046.335,
+              "95": 4125.396,
+              "99": 4285.81,
+              "100": 4320.538
+            },
+            "adjacent_delta_ms": {
+              "50": 19.761,
+              "95": 191.363,
+              "99": 242.123,
+              "100": 316.347
+            },
+            "send_lag_ms": {
+              "50": 0.075,
+              "95": 0.13,
+              "99": 0.322,
+              "100": 3.379
+            }
+          },
+          "video": {
+            "offered": 15840,
+            "sent": 15840,
+            "send_errors": 0,
+            "missing_at_cutoff": 9597,
+            "duplicates": 0,
+            "bytes_in_window": 4590680,
+            "replies_by_150ms": 93,
+            "rtt_ms": {
+              "50": 3028.059,
+              "95": 4125.093,
+              "99": 4294.558,
+              "100": 4337.448
+            },
+            "adjacent_delta_ms": {
+              "50": 1.498,
+              "95": 1.56,
+              "99": 163.012,
+              "100": 334.572
+            },
+            "send_lag_ms": {
+              "50": 0.069,
+              "95": 0.103,
+              "99": 0.2,
+              "100": 6.282
+            }
+          }
+        },
+        "tcp": {
+          "verified": 6,
+          "rtt_ms": {
+            "50": 322.34,
+            "95": 4700.378,
+            "99": 4700.378,
+            "100": 4700.378
+          },
+          "error": "TimeoutError"
+        },
+        "on_time_jain": 0.9973163395195354,
+        "case": "heavy",
+        "window_s": 24,
+        "https": {
+          "exit_code": 28,
+          "verified_bytes": 0,
+          "elapsed_s": 35.01
+        },
+        "client_cpu_ms": 1010.0,
+        "client_end_rss_kib": 11112,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 21914569,
+            "transit": 0,
+            "overhead": 4162715,
+            "path_maintenance": 296
+          },
+          {
+            "own_app": 0,
+            "transit": 2867400,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 49273408,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ]
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 31099,
+      "capture_dropped_packets": 0
+    },
+    "new-plain-light": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 92032,
+            "replies_by_150ms": 1374,
+            "rtt_ms": {
+              "50": 38.981,
+              "95": 148.074,
+              "99": 189.891,
+              "100": 279.741
+            },
+            "adjacent_delta_ms": {
+              "50": 3.557,
+              "95": 14.695,
+              "99": 25.138,
+              "100": 61.882
+            },
+            "send_lag_ms": {
+              "50": 0.084,
+              "95": 0.202,
+              "99": 1.063,
+              "100": 2.754
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 191680,
+            "replies_by_150ms": 1144,
+            "rtt_ms": {
+              "50": 40.248,
+              "95": 148.581,
+              "99": 189.726,
+              "100": 289.511
+            },
+            "adjacent_delta_ms": {
+              "50": 4.07,
+              "95": 16.146,
+              "99": 23.615,
+              "100": 86.887
+            },
+            "send_lag_ms": {
+              "50": 0.086,
+              "95": 0.201,
+              "99": 1.005,
+              "100": 2.666
+            }
+          },
+          "video": {
+            "offered": 1320,
+            "sent": 1320,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 1133480,
+            "replies_by_150ms": 1253,
+            "rtt_ms": {
+              "50": 41.256,
+              "95": 150.409,
+              "99": 191.58,
+              "100": 293.154
+            },
+            "adjacent_delta_ms": {
+              "50": 3.956,
+              "95": 15.938,
+              "99": 24.319,
+              "100": 88.529
+            },
+            "send_lag_ms": {
+              "50": 0.083,
+              "95": 0.204,
+              "99": 1.212,
+              "100": 3.683
+            }
+          }
+        },
+        "tcp": {
+          "verified": 228,
+          "rtt_ms": {
+            "50": 56.7,
+            "95": 141.139,
+            "99": 188.642,
+            "100": 253.109
+          },
+          "error": null
+        },
+        "on_time_jain": 0.9999948930218998,
+        "case": "light",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 17.974
+        },
+        "client_cpu_ms": 1360.0,
+        "client_end_rss_kib": 9656,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 9166525,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 18375226,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ]
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 27459,
+      "capture_dropped_packets": 0
+    },
+    "new-plain-mobile": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 92,
+            "duplicates": 0,
+            "bytes_in_window": 84544,
+            "replies_by_150ms": 14,
+            "rtt_ms": {
+              "50": 504.362,
+              "95": 959.714,
+              "99": 1124.856,
+              "100": 1186.836
+            },
+            "adjacent_delta_ms": {
+              "50": 10.876,
+              "95": 33.925,
+              "99": 333.92,
+              "100": 553.688
+            },
+            "send_lag_ms": {
+              "50": 0.074,
+              "95": 0.121,
+              "99": 0.139,
+              "100": 1.275
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 72,
+            "duplicates": 0,
+            "bytes_in_window": 176960,
+            "replies_by_150ms": 12,
+            "rtt_ms": {
+              "50": 507.241,
+              "95": 962.6,
+              "99": 1118.232,
+              "100": 1173.538
+            },
+            "adjacent_delta_ms": {
+              "50": 13.676,
+              "95": 42.212,
+              "99": 353.787,
+              "100": 550.369
+            },
+            "send_lag_ms": {
+              "50": 0.074,
+              "95": 0.119,
+              "99": 0.158,
+              "100": 1.464
+            }
+          },
+          "video": {
+            "offered": 3120,
+            "sent": 3120,
+            "send_errors": 0,
+            "missing_at_cutoff": 194,
+            "duplicates": 0,
+            "bytes_in_window": 2465620,
+            "replies_by_150ms": 32,
+            "rtt_ms": {
+              "50": 505.448,
+              "95": 962.933,
+              "99": 1123.872,
+              "100": 1191.923
+            },
+            "adjacent_delta_ms": {
+              "50": 7.463,
+              "95": 11.072,
+              "99": 101.942,
+              "100": 562.4
+            },
+            "send_lag_ms": {
+              "50": 0.072,
+              "95": 0.116,
+              "99": 0.142,
+              "100": 1.999
+            }
+          }
+        },
+        "tcp": {
+          "verified": 33,
+          "rtt_ms": {
+            "50": 546.293,
+            "95": 2262.329,
+            "99": 3143.251,
+            "100": 3143.251
+          },
+          "error": null
+        },
+        "on_time_jain": 0.9995236999878641,
+        "case": "mobile",
+        "window_s": 24,
+        "https": {
+          "exit_code": 28,
+          "verified_bytes": 0,
+          "elapsed_s": 35.008
+        },
+        "client_cpu_ms": 940.0,
+        "client_end_rss_kib": 11404,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 10672982,
+            "transit": 0,
+            "overhead": 52139,
+            "path_maintenance": 295
+          },
+          {
+            "own_app": 0,
+            "transit": 20019374,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 1450996,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ]
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 28335,
+      "capture_dropped_packets": 0
+    },
+    "new-plain-near": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 7,
+            "duplicates": 0,
+            "bytes_in_window": 89664,
+            "replies_by_150ms": 13,
+            "rtt_ms": {
+              "50": 329.524,
+              "95": 631.91,
+              "99": 734.833,
+              "100": 881.106
+            },
+            "adjacent_delta_ms": {
+              "50": 4.587,
+              "95": 18.969,
+              "99": 35.276,
+              "100": 432.18
+            },
+            "send_lag_ms": {
+              "50": 0.078,
+              "95": 0.197,
+              "99": 1.73,
+              "100": 6.211
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 7,
+            "duplicates": 0,
+            "bytes_in_window": 186720,
+            "replies_by_150ms": 11,
+            "rtt_ms": {
+              "50": 328.922,
+              "95": 632.5,
+              "99": 731.574,
+              "100": 874.582
+            },
+            "adjacent_delta_ms": {
+              "50": 4.918,
+              "95": 20.755,
+              "99": 35.465,
+              "100": 410.711
+            },
+            "send_lag_ms": {
+              "50": 0.08,
+              "95": 0.26,
+              "99": 1.383,
+              "100": 4.61
+            }
+          },
+          "video": {
+            "offered": 7440,
+            "sent": 7440,
+            "send_errors": 0,
+            "missing_at_cutoff": 41,
+            "duplicates": 0,
+            "bytes_in_window": 6221240,
+            "replies_by_150ms": 65,
+            "rtt_ms": {
+              "50": 330.494,
+              "95": 633.211,
+              "99": 729.958,
+              "100": 888.414
+            },
+            "adjacent_delta_ms": {
+              "50": 2.98,
+              "95": 9.321,
+              "99": 24.447,
+              "100": 253.655
+            },
+            "send_lag_ms": {
+              "50": 0.076,
+              "95": 0.182,
+              "99": 1.718,
+              "100": 19.851
+            }
+          }
+        },
+        "tcp": {
+          "verified": 68,
+          "rtt_ms": {
+            "50": 302.744,
+            "95": 618.115,
+            "99": 1294.417,
+            "100": 1294.417
+          },
+          "error": null
+        },
+        "on_time_jain": 0.9996015661036056,
+        "case": "near",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 27.439
+        },
+        "client_cpu_ms": 1860.0,
+        "client_end_rss_kib": 11592,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 20173905,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 40373026,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ]
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 33461,
+      "capture_dropped_packets": 0
+    },
+    "old-heavy": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 1232,
+            "duplicates": 0,
+            "bytes_in_window": 13312,
+            "replies_by_150ms": 9,
+            "rtt_ms": {
+              "50": 1368.124,
+              "95": 2371.509,
+              "99": 2667.672,
+              "100": 8207.617
+            },
+            "adjacent_delta_ms": {
+              "50": 16.323,
+              "95": 47.02,
+              "99": 123.538,
+              "100": 5544.987
+            },
+            "send_lag_ms": {
+              "50": 0.088,
+              "95": 0.312,
+              "99": 1.031,
+              "100": 3.263
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 1027,
+            "duplicates": 0,
+            "bytes_in_window": 27680,
+            "replies_by_150ms": 8,
+            "rtt_ms": {
+              "50": 1378.038,
+              "95": 2374.804,
+              "99": 2683.936,
+              "100": 4942.709
+            },
+            "adjacent_delta_ms": {
+              "50": 19.471,
+              "95": 51.434,
+              "99": 104.953,
+              "100": 2278.207
+            },
+            "send_lag_ms": {
+              "50": 0.077,
+              "95": 0.142,
+              "99": 0.464,
+              "100": 3.468
+            }
+          },
+          "video": {
+            "offered": 15840,
+            "sent": 15840,
+            "send_errors": 0,
+            "missing_at_cutoff": 13562,
+            "duplicates": 0,
+            "bytes_in_window": 1959080,
+            "replies_by_150ms": 94,
+            "rtt_ms": {
+              "50": 1375.631,
+              "95": 2369.986,
+              "99": 2678.24,
+              "100": 8211.489
+            },
+            "adjacent_delta_ms": {
+              "50": 1.505,
+              "95": 7.779,
+              "99": 56.452,
+              "100": 3272.731
+            },
+            "send_lag_ms": {
+              "50": 0.071,
+              "95": 0.117,
+              "99": 0.425,
+              "100": 4.812
+            }
+          }
+        },
+        "tcp": {
+          "verified": 6,
+          "rtt_ms": {
+            "50": 325.424,
+            "95": 1697.092,
+            "99": 1697.092,
+            "100": 1697.092
+          },
+          "error": "TimeoutError"
+        },
+        "on_time_jain": 0.9977270763927027,
+        "case": "heavy",
+        "window_s": 24,
+        "https": {
+          "exit_code": 28,
+          "verified_bytes": 0,
+          "elapsed_s": 35.01
+        },
+        "client_cpu_ms": 1310.0,
+        "client_end_rss_kib": 11444,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 15042119,
+            "transit": 0,
+            "overhead": 590,
+            "path_maintenance": 590
+          },
+          {
+            "own_app": 0,
+            "transit": 6880,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 15337012,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ],
+        "native_ip": {
+          "udp": {
+            "game": {
+              "offered": 1440,
+              "sent": 1440,
+              "send_errors": 0,
+              "missing_at_cutoff": 945,
+              "duplicates": 0,
+              "bytes_in_window": 31360,
+              "replies_by_150ms": 12,
+              "rtt_ms": {
+                "50": 263.191,
+                "95": 273.097,
+                "99": 277.024,
+                "100": 290.862
+              },
+              "adjacent_delta_ms": {
+                "50": 1.581,
+                "95": 8.105,
+                "99": 36.133,
+                "100": 37.094
+              },
+              "send_lag_ms": {
+                "50": 0.076,
+                "95": 0.127,
+                "99": 0.565,
+                "100": 1.871
+              }
+            },
+            "voice": {
+              "offered": 1200,
+              "sent": 1200,
+              "send_errors": 0,
+              "missing_at_cutoff": 665,
+              "duplicates": 0,
+              "bytes_in_window": 84320,
+              "replies_by_150ms": 10,
+              "rtt_ms": {
+                "50": 264.145,
+                "95": 273.712,
+                "99": 279.205,
+                "100": 288.521
+              },
+              "adjacent_delta_ms": {
+                "50": 1.374,
+                "95": 4.074,
+                "99": 19.573,
+                "100": 40.036
+              },
+              "send_lag_ms": {
+                "50": 0.066,
+                "95": 0.129,
+                "99": 0.425,
+                "100": 1.601
+              }
+            },
+            "video": {
+              "offered": 15840,
+              "sent": 15840,
+              "send_errors": 0,
+              "missing_at_cutoff": 2875,
+              "duplicates": 0,
+              "bytes_in_window": 11029500,
+              "replies_by_150ms": 130,
+              "rtt_ms": {
+                "50": 265.298,
+                "95": 275.455,
+                "99": 281.754,
+                "100": 294.3
+              },
+              "adjacent_delta_ms": {
+                "50": 0.291,
+                "95": 0.506,
+                "99": 1.378,
+                "100": 22.378
+              },
+              "send_lag_ms": {
+                "50": 0.065,
+                "95": 0.101,
+                "99": 0.305,
+                "100": 4.86
+              }
+            }
+          },
+          "tcp": {
+            "verified": 14,
+            "rtt_ms": {
+              "50": 1478.74,
+              "95": 4393.492,
+              "99": 4393.492,
+              "100": 4393.492
+            },
+            "error": null
+          },
+          "on_time_jain": 0.9999484682177731,
+          "case": "heavy",
+          "window_s": 24,
+          "https": {
+            "exit_code": 28,
+            "verified_bytes": 0,
+            "elapsed_s": 35.012
+          }
+        }
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 15877,
+      "capture_dropped_packets": 0
+    },
+    "old-light": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 92032,
+            "replies_by_150ms": 1413,
+            "rtt_ms": {
+              "50": 38.106,
+              "95": 122.671,
+              "99": 193.57,
+              "100": 321.532
+            },
+            "adjacent_delta_ms": {
+              "50": 3.54,
+              "95": 15.188,
+              "99": 21.111,
+              "100": 71.061
+            },
+            "send_lag_ms": {
+              "50": 0.077,
+              "95": 0.124,
+              "99": 0.314,
+              "100": 4.004
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 191840,
+            "replies_by_150ms": 1175,
+            "rtt_ms": {
+              "50": 37.875,
+              "95": 121.962,
+              "99": 196.837,
+              "100": 324.797
+            },
+            "adjacent_delta_ms": {
+              "50": 3.674,
+              "95": 16.334,
+              "99": 21.834,
+              "100": 103.73
+            },
+            "send_lag_ms": {
+              "50": 0.079,
+              "95": 0.126,
+              "99": 0.353,
+              "100": 3.489
+            }
+          },
+          "video": {
+            "offered": 1320,
+            "sent": 1320,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 1133480,
+            "replies_by_150ms": 1291,
+            "rtt_ms": {
+              "50": 39.196,
+              "95": 123.514,
+              "99": 186.06,
+              "100": 314.305
+            },
+            "adjacent_delta_ms": {
+              "50": 3.354,
+              "95": 15.858,
+              "99": 20.617,
+              "100": 70.951
+            },
+            "send_lag_ms": {
+              "50": 0.076,
+              "95": 0.115,
+              "99": 0.285,
+              "100": 3.722
+            }
+          }
+        },
+        "tcp": {
+          "verified": 230,
+          "rtt_ms": {
+            "50": 55.915,
+            "95": 132.987,
+            "99": 162.516,
+            "100": 270.097
+          },
+          "error": null
+        },
+        "on_time_jain": 0.9999981471916716,
+        "case": "light",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 17.955
+        },
+        "client_cpu_ms": 1080.0,
+        "client_end_rss_kib": 11084,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 9195292,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 18431768,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ],
+        "native_ip": {
+          "udp": {
+            "game": {
+              "offered": 1440,
+              "sent": 1440,
+              "send_errors": 0,
+              "missing_at_cutoff": 0,
+              "duplicates": 0,
+              "bytes_in_window": 92096,
+              "replies_by_150ms": 1440,
+              "rtt_ms": {
+                "50": 31.738,
+                "95": 79.142,
+                "99": 123.616,
+                "100": 134.401
+              },
+              "adjacent_delta_ms": {
+                "50": 2.068,
+                "95": 13.156,
+                "99": 15.371,
+                "100": 24.818
+              },
+              "send_lag_ms": {
+                "50": 0.076,
+                "95": 0.12,
+                "99": 0.337,
+                "100": 3.441
+              }
+            },
+            "voice": {
+              "offered": 1200,
+              "sent": 1200,
+              "send_errors": 0,
+              "missing_at_cutoff": 0,
+              "duplicates": 0,
+              "bytes_in_window": 191840,
+              "replies_by_150ms": 1200,
+              "rtt_ms": {
+                "50": 32.298,
+                "95": 78.809,
+                "99": 124.946,
+                "100": 136.037
+              },
+              "adjacent_delta_ms": {
+                "50": 2.054,
+                "95": 12.048,
+                "99": 17.538,
+                "100": 22.511
+              },
+              "send_lag_ms": {
+                "50": 0.079,
+                "95": 0.126,
+                "99": 0.59,
+                "100": 4.491
+              }
+            },
+            "video": {
+              "offered": 1320,
+              "sent": 1320,
+              "send_errors": 0,
+              "missing_at_cutoff": 0,
+              "duplicates": 0,
+              "bytes_in_window": 1134340,
+              "replies_by_150ms": 1320,
+              "rtt_ms": {
+                "50": 34.478,
+                "95": 81.336,
+                "99": 119.898,
+                "100": 136.796
+              },
+              "adjacent_delta_ms": {
+                "50": 1.49,
+                "95": 13.117,
+                "99": 15.824,
+                "100": 23.249
+              },
+              "send_lag_ms": {
+                "50": 0.076,
+                "95": 0.124,
+                "99": 0.41,
+                "100": 4.658
+              }
+            }
+          },
+          "tcp": {
+            "verified": 239,
+            "rtt_ms": {
+              "50": 48.501,
+              "95": 95.541,
+              "99": 124.599,
+              "100": 141.745
+            },
+            "error": null
+          },
+          "on_time_jain": 1.0,
+          "case": "light",
+          "window_s": 24,
+          "https": {
+            "exit_code": 0,
+            "verified_bytes": 2097152,
+            "elapsed_s": 17.939
+          }
+        }
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 27609,
+      "capture_dropped_packets": 0
+    },
+    "old-mobile": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 92,
+            "duplicates": 0,
+            "bytes_in_window": 84928,
+            "replies_by_150ms": 15,
+            "rtt_ms": {
+              "50": 595.194,
+              "95": 970.933,
+              "99": 1278.632,
+              "100": 1492.695
+            },
+            "adjacent_delta_ms": {
+              "50": 16.233,
+              "95": 46.804,
+              "99": 271.916,
+              "100": 741.815
+            },
+            "send_lag_ms": {
+              "50": 0.075,
+              "95": 0.126,
+              "99": 0.212,
+              "100": 1.711
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 76,
+            "duplicates": 0,
+            "bytes_in_window": 176960,
+            "replies_by_150ms": 13,
+            "rtt_ms": {
+              "50": 594.475,
+              "95": 972.825,
+              "99": 1285.141,
+              "100": 1502.659
+            },
+            "adjacent_delta_ms": {
+              "50": 19.214,
+              "95": 55.382,
+              "99": 366.71,
+              "100": 738.501
+            },
+            "send_lag_ms": {
+              "50": 0.078,
+              "95": 0.132,
+              "99": 0.264,
+              "100": 3.039
+            }
+          },
+          "video": {
+            "offered": 3120,
+            "sent": 3120,
+            "send_errors": 0,
+            "missing_at_cutoff": 204,
+            "duplicates": 0,
+            "bytes_in_window": 2467340,
+            "replies_by_150ms": 33,
+            "rtt_ms": {
+              "50": 594.198,
+              "95": 968.049,
+              "99": 1283.677,
+              "100": 1496.489
+            },
+            "adjacent_delta_ms": {
+              "50": 7.558,
+              "95": 11.86,
+              "99": 103.643,
+              "100": 710.502
+            },
+            "send_lag_ms": {
+              "50": 0.077,
+              "95": 0.117,
+              "99": 0.253,
+              "100": 2.068
+            }
+          }
+        },
+        "tcp": {
+          "verified": 28,
+          "rtt_ms": {
+            "50": 637.885,
+            "95": 2592.404,
+            "99": 2862.479,
+            "100": 2862.479
+          },
+          "error": null
+        },
+        "on_time_jain": 0.9997384181598631,
+        "case": "mobile",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 34.087
+        },
+        "client_cpu_ms": 1110.0,
+        "client_end_rss_kib": 11252,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 10645739,
+            "transit": 0,
+            "overhead": 107351,
+            "path_maintenance": 295
+          },
+          {
+            "own_app": 0,
+            "transit": 20155508,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 1367344,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ],
+        "native_ip": {
+          "udp": {
+            "game": {
+              "offered": 1440,
+              "sent": 1440,
+              "send_errors": 0,
+              "missing_at_cutoff": 160,
+              "duplicates": 0,
+              "bytes_in_window": 81600,
+              "replies_by_150ms": 327,
+              "rtt_ms": {
+                "50": 298.92,
+                "95": 325.106,
+                "99": 344.034,
+                "100": 367.331
+              },
+              "adjacent_delta_ms": {
+                "50": 3.782,
+                "95": 10.779,
+                "99": 22.149,
+                "100": 69.135
+              },
+              "send_lag_ms": {
+                "50": 0.075,
+                "95": 0.121,
+                "99": 0.185,
+                "100": 3.05
+              }
+            },
+            "voice": {
+              "offered": 1200,
+              "sent": 1200,
+              "send_errors": 0,
+              "missing_at_cutoff": 116,
+              "duplicates": 0,
+              "bytes_in_window": 172640,
+              "replies_by_150ms": 270,
+              "rtt_ms": {
+                "50": 299.553,
+                "95": 325.6,
+                "99": 341.951,
+                "100": 365.287
+              },
+              "adjacent_delta_ms": {
+                "50": 4.27,
+                "95": 11.896,
+                "99": 22.428,
+                "100": 38.256
+              },
+              "send_lag_ms": {
+                "50": 0.075,
+                "95": 0.126,
+                "99": 0.243,
+                "100": 3.353
+              }
+            },
+            "video": {
+              "offered": 3120,
+              "sent": 3120,
+              "send_errors": 0,
+              "missing_at_cutoff": 138,
+              "duplicates": 0,
+              "bytes_in_window": 2553340,
+              "replies_by_150ms": 694,
+              "rtt_ms": {
+                "50": 302.632,
+                "95": 328.901,
+                "99": 350.857,
+                "100": 372.323
+              },
+              "adjacent_delta_ms": {
+                "50": 3.19,
+                "95": 8.315,
+                "99": 14.027,
+                "100": 39.511
+              },
+              "send_lag_ms": {
+                "50": 0.073,
+                "95": 0.114,
+                "99": 0.293,
+                "100": 3.586
+              }
+            }
+          },
+          "tcp": {
+            "verified": 51,
+            "rtt_ms": {
+              "50": 356.89,
+              "95": 749.656,
+              "99": 1877.889,
+              "100": 1877.889
+            },
+            "error": null
+          },
+          "on_time_jain": 0.9999285429933271,
+          "case": "mobile",
+          "window_s": 24,
+          "https": {
+            "exit_code": 0,
+            "verified_bytes": 2097152,
+            "elapsed_s": 19.058
+          }
+        }
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 27216,
+      "capture_dropped_packets": 0
+    },
+    "old-near": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 90112,
+            "replies_by_150ms": 13,
+            "rtt_ms": {
+              "50": 404.374,
+              "95": 762.18,
+              "99": 796.6,
+              "100": 855.6
+            },
+            "adjacent_delta_ms": {
+              "50": 4.633,
+              "95": 20.213,
+              "99": 39.14,
+              "100": 78.538
+            },
+            "send_lag_ms": {
+              "50": 0.073,
+              "95": 0.123,
+              "99": 0.16,
+              "100": 1.64
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 187680,
+            "replies_by_150ms": 10,
+            "rtt_ms": {
+              "50": 405.42,
+              "95": 763.28,
+              "99": 797.377,
+              "100": 845.649
+            },
+            "adjacent_delta_ms": {
+              "50": 4.848,
+              "95": 20.675,
+              "99": 42.055,
+              "100": 93.395
+            },
+            "send_lag_ms": {
+              "50": 0.074,
+              "95": 0.125,
+              "99": 0.184,
+              "100": 1.705
+            }
+          },
+          "video": {
+            "offered": 7440,
+            "sent": 7440,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 6253060,
+            "replies_by_150ms": 64,
+            "rtt_ms": {
+              "50": 405.49,
+              "95": 762.09,
+              "99": 793.925,
+              "100": 853.948
+            },
+            "adjacent_delta_ms": {
+              "50": 3.159,
+              "95": 10.244,
+              "99": 26.541,
+              "100": 91.916
+            },
+            "send_lag_ms": {
+              "50": 0.069,
+              "95": 0.103,
+              "99": 0.144,
+              "100": 2.621
+            }
+          }
+        },
+        "tcp": {
+          "verified": 61,
+          "rtt_ms": {
+            "50": 345.005,
+            "95": 735.614,
+            "99": 823.656,
+            "100": 823.656
+          },
+          "error": null
+        },
+        "on_time_jain": 0.9989098321096829,
+        "case": "near",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 26.387
+        },
+        "client_cpu_ms": 1530.0,
+        "client_end_rss_kib": 11344,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 20144845,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 40315930,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ],
+        "native_ip": {
+          "udp": {
+            "game": {
+              "offered": 1440,
+              "sent": 1440,
+              "send_errors": 0,
+              "missing_at_cutoff": 64,
+              "duplicates": 0,
+              "bytes_in_window": 88000,
+              "replies_by_150ms": 1004,
+              "rtt_ms": {
+                "50": 46.875,
+                "95": 165.661,
+                "99": 176.165,
+                "100": 187.827
+              },
+              "adjacent_delta_ms": {
+                "50": 2.087,
+                "95": 12.298,
+                "99": 16.685,
+                "100": 29.03
+              },
+              "send_lag_ms": {
+                "50": 0.071,
+                "95": 0.123,
+                "99": 0.206,
+                "100": 1.106
+              }
+            },
+            "voice": {
+              "offered": 1200,
+              "sent": 1200,
+              "send_errors": 0,
+              "missing_at_cutoff": 47,
+              "duplicates": 0,
+              "bytes_in_window": 184320,
+              "replies_by_150ms": 837,
+              "rtt_ms": {
+                "50": 47.563,
+                "95": 166.198,
+                "99": 176.55,
+                "100": 190.927
+              },
+              "adjacent_delta_ms": {
+                "50": 2.492,
+                "95": 13.497,
+                "99": 16.721,
+                "100": 27.461
+              },
+              "send_lag_ms": {
+                "50": 0.073,
+                "95": 0.122,
+                "99": 0.208,
+                "100": 1.333
+              }
+            },
+            "video": {
+              "offered": 7440,
+              "sent": 7440,
+              "send_errors": 0,
+              "missing_at_cutoff": 81,
+              "duplicates": 0,
+              "bytes_in_window": 6320140,
+              "replies_by_150ms": 5051,
+              "rtt_ms": {
+                "50": 48.514,
+                "95": 168.484,
+                "99": 178.445,
+                "100": 196.343
+              },
+              "adjacent_delta_ms": {
+                "50": 1.406,
+                "95": 2.26,
+                "99": 11.812,
+                "100": 26.48
+              },
+              "send_lag_ms": {
+                "50": 0.067,
+                "95": 0.1,
+                "99": 0.148,
+                "100": 2.052
+              }
+            }
+          },
+          "tcp": {
+            "verified": 198,
+            "rtt_ms": {
+              "50": 50.298,
+              "95": 173.24,
+              "99": 198.35,
+              "100": 323.17
+            },
+            "error": null
+          },
+          "on_time_jain": 0.9998414401152991,
+          "case": "near",
+          "window_s": 24,
+          "https": {
+            "exit_code": 0,
+            "verified_bytes": 2097152,
+            "elapsed_s": 17.95
+          }
+        }
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 32684,
+      "capture_dropped_packets": 0
+    },
+    "old-paced-heavy": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 92032,
+            "replies_by_150ms": 1304,
+            "rtt_ms": {
+              "50": 51.728,
+              "95": 183.809,
+              "99": 253.599,
+              "100": 347.178
+            },
+            "adjacent_delta_ms": {
+              "50": 3.366,
+              "95": 16.391,
+              "99": 34.051,
+              "100": 75.017
+            },
+            "send_lag_ms": {
+              "50": 0.097,
+              "95": 0.905,
+              "99": 2.576,
+              "100": 12.02
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 191680,
+            "replies_by_150ms": 1086,
+            "rtt_ms": {
+              "50": 52.636,
+              "95": 184.664,
+              "99": 256.617,
+              "100": 346.416
+            },
+            "adjacent_delta_ms": {
+              "50": 4.211,
+              "95": 19.154,
+              "99": 39.809,
+              "100": 78.34
+            },
+            "send_lag_ms": {
+              "50": 0.084,
+              "95": 0.623,
+              "99": 2.278,
+              "100": 17.03
+            }
+          },
+          "video": {
+            "offered": 15840,
+            "sent": 15391,
+            "send_errors": 449,
+            "missing_at_cutoff": 10657,
+            "duplicates": 0,
+            "bytes_in_window": 4020500,
+            "replies_by_150ms": 707,
+            "rtt_ms": {
+              "50": 257.929,
+              "95": 460.964,
+              "99": 517.344,
+              "100": 631.582
+            },
+            "adjacent_delta_ms": {
+              "50": 1.456,
+              "95": 8.896,
+              "99": 14.946,
+              "100": 21.382
+            },
+            "send_lag_ms": {
+              "50": 0.077,
+              "95": 0.499,
+              "99": 2.534,
+              "100": 17.649
+            }
+          }
+        },
+        "tcp": {
+          "verified": 214,
+          "rtt_ms": {
+            "50": 94.152,
+            "95": 196.169,
+            "99": 258.001,
+            "100": 269.609
+          },
+          "error": null
+        },
+        "on_time_jain": 0.6990913927520614,
+        "case": "heavy",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 18.515
+        },
+        "client_cpu_ms": 2320.0,
+        "client_end_rss_kib": 11676,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 18858686,
+            "transit": 0,
+            "overhead": 295,
+            "path_maintenance": 295
+          },
+          {
+            "own_app": 0,
+            "transit": 37658858,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ],
+        "gateway_fq_drops": 2629,
+        "client_fq_drops": 8135
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 39421,
+      "capture_dropped_packets": 0
+    },
+    "repeat-both-2": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 92032,
+            "replies_by_150ms": 1356,
+            "rtt_ms": {
+              "50": 45.507,
+              "95": 154.059,
+              "99": 222.881,
+              "100": 316.39
+            },
+            "adjacent_delta_ms": {
+              "50": 3.004,
+              "95": 13.166,
+              "99": 23.075,
+              "100": 123.91
+            },
+            "send_lag_ms": {
+              "50": 0.084,
+              "95": 0.14,
+              "99": 0.386,
+              "100": 4.68
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 191680,
+            "replies_by_150ms": 1130,
+            "rtt_ms": {
+              "50": 45.896,
+              "95": 154.688,
+              "99": 222.603,
+              "100": 328.764
+            },
+            "adjacent_delta_ms": {
+              "50": 3.037,
+              "95": 16.305,
+              "99": 30.362,
+              "100": 156.844
+            },
+            "send_lag_ms": {
+              "50": 0.076,
+              "95": 0.121,
+              "99": 0.25,
+              "100": 10.446
+            }
+          },
+          "video": {
+            "offered": 15840,
+            "sent": 14986,
+            "send_errors": 854,
+            "missing_at_cutoff": 10266,
+            "duplicates": 0,
+            "bytes_in_window": 4005020,
+            "replies_by_150ms": 458,
+            "rtt_ms": {
+              "50": 246.151,
+              "95": 418.397,
+              "99": 512.708,
+              "100": 638.527
+            },
+            "adjacent_delta_ms": {
+              "50": 1.062,
+              "95": 8.579,
+              "99": 17.087,
+              "100": 22.028
+            },
+            "send_lag_ms": {
+              "50": 0.068,
+              "95": 0.107,
+              "99": 0.369,
+              "100": 8.813
+            }
+          }
+        },
+        "tcp": {
+          "verified": 224,
+          "rtt_ms": {
+            "50": 90.376,
+            "95": 150.006,
+            "99": 233.394,
+            "100": 320.044
+          },
+          "error": null
+        },
+        "on_time_jain": 0.6869701483378372,
+        "case": "heavy",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 18.319
+        },
+        "client_cpu_ms": 1730.0,
+        "client_end_rss_kib": 11192,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 18864586,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 37672244,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ],
+        "gateway_fq_drops": 2569,
+        "client_fq_drops": 7813
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 41691,
+      "capture_dropped_packets": 0
+    },
+    "repeat-both-3": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 91968,
+            "replies_by_150ms": 1344,
+            "rtt_ms": {
+              "50": 44.872,
+              "95": 175.569,
+              "99": 273.62,
+              "100": 409.575
+            },
+            "adjacent_delta_ms": {
+              "50": 2.662,
+              "95": 11.522,
+              "99": 22.723,
+              "100": 144.464
+            },
+            "send_lag_ms": {
+              "50": 0.078,
+              "95": 0.131,
+              "99": 0.767,
+              "100": 8.165
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 191680,
+            "replies_by_150ms": 1119,
+            "rtt_ms": {
+              "50": 45.401,
+              "95": 176.698,
+              "99": 276.55,
+              "100": 409.524
+            },
+            "adjacent_delta_ms": {
+              "50": 3.05,
+              "95": 15.441,
+              "99": 25.818,
+              "100": 144.521
+            },
+            "send_lag_ms": {
+              "50": 0.074,
+              "95": 0.126,
+              "99": 0.393,
+              "100": 8.343
+            }
+          },
+          "video": {
+            "offered": 15840,
+            "sent": 15152,
+            "send_errors": 688,
+            "missing_at_cutoff": 10462,
+            "duplicates": 0,
+            "bytes_in_window": 3952560,
+            "replies_by_150ms": 1025,
+            "rtt_ms": {
+              "50": 243.006,
+              "95": 453.633,
+              "99": 511.456,
+              "100": 561.358
+            },
+            "adjacent_delta_ms": {
+              "50": 0.967,
+              "95": 6.72,
+              "99": 13.567,
+              "100": 17.565
+            },
+            "send_lag_ms": {
+              "50": 0.066,
+              "95": 0.103,
+              "99": 0.445,
+              "100": 22.099
+            }
+          }
+        },
+        "tcp": {
+          "verified": 224,
+          "rtt_ms": {
+            "50": 89.75,
+            "95": 135.473,
+            "99": 292.146,
+            "100": 359.757
+          },
+          "error": null
+        },
+        "on_time_jain": 0.7119973976371726,
+        "case": "heavy",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 18.325
+        },
+        "client_cpu_ms": 1600.0,
+        "client_end_rss_kib": 11444,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 18931147,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 37792278,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 0,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ],
+        "gateway_fq_drops": 2716,
+        "client_fq_drops": 7968
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 41089,
+      "capture_dropped_packets": 0
+    },
+    "repeat-off-2": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 942,
+            "duplicates": 0,
+            "bytes_in_window": 29568,
+            "replies_by_150ms": 9,
+            "rtt_ms": {
+              "50": 3173.832,
+              "95": 5284.08,
+              "99": 5712.155,
+              "100": 5792.843
+            },
+            "adjacent_delta_ms": {
+              "50": 16.533,
+              "95": 185.267,
+              "99": 295.766,
+              "100": 475.149
+            },
+            "send_lag_ms": {
+              "50": 0.077,
+              "95": 0.129,
+              "99": 0.156,
+              "100": 1.085
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 784,
+            "duplicates": 0,
+            "bytes_in_window": 61600,
+            "replies_by_150ms": 7,
+            "rtt_ms": {
+              "50": 3164.925,
+              "95": 5273.908,
+              "99": 5743.14,
+              "100": 5792.842
+            },
+            "adjacent_delta_ms": {
+              "50": 19.874,
+              "95": 214.5,
+              "99": 369.681,
+              "100": 472.036
+            },
+            "send_lag_ms": {
+              "50": 0.072,
+              "95": 0.117,
+              "99": 0.144,
+              "100": 1.141
+            }
+          },
+          "video": {
+            "offered": 15840,
+            "sent": 15840,
+            "send_errors": 0,
+            "missing_at_cutoff": 10334,
+            "duplicates": 0,
+            "bytes_in_window": 4409220,
+            "replies_by_150ms": 90,
+            "rtt_ms": {
+              "50": 3170.311,
+              "95": 5258.542,
+              "99": 5699.18,
+              "100": 6180.077
+            },
+            "adjacent_delta_ms": {
+              "50": 1.5,
+              "95": 1.564,
+              "99": 160.361,
+              "100": 490.042
+            },
+            "send_lag_ms": {
+              "50": 0.062,
+              "95": 0.096,
+              "99": 0.124,
+              "100": 3.756
+            }
+          }
+        },
+        "tcp": {
+          "verified": 4,
+          "rtt_ms": {
+            "50": 195.707,
+            "95": 731.753,
+            "99": 731.753,
+            "100": 731.753
+          },
+          "error": "TimeoutError"
+        },
+        "on_time_jain": 0.998356957739319,
+        "case": "heavy",
+        "window_s": 24,
+        "https": {
+          "exit_code": 28,
+          "verified_bytes": 0,
+          "elapsed_s": 35.008
+        },
+        "client_cpu_ms": 780.0,
+        "client_end_rss_kib": 11284,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 20750264,
+            "transit": 0,
+            "overhead": 2894359,
+            "path_maintenance": 885
+          },
+          {
+            "own_app": 0,
+            "transit": 45166150,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 2040344,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ]
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 29221,
+      "capture_dropped_packets": 0
+    },
+    "repeat-off-3": {
+      "mixed": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 860,
+            "duplicates": 0,
+            "bytes_in_window": 31424,
+            "replies_by_150ms": 9,
+            "rtt_ms": {
+              "50": 3032.543,
+              "95": 3795.011,
+              "99": 3889.887,
+              "100": 3982.758
+            },
+            "adjacent_delta_ms": {
+              "50": 16.517,
+              "95": 190.546,
+              "99": 261.065,
+              "100": 460.157
+            },
+            "send_lag_ms": {
+              "50": 0.072,
+              "95": 0.124,
+              "99": 0.158,
+              "100": 1.574
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 699,
+            "duplicates": 0,
+            "bytes_in_window": 67840,
+            "replies_by_150ms": 7,
+            "rtt_ms": {
+              "50": 3043.537,
+              "95": 3789.252,
+              "99": 3876.955,
+              "100": 3972.997
+            },
+            "adjacent_delta_ms": {
+              "50": 19.877,
+              "95": 203.431,
+              "99": 266.802,
+              "100": 456.943
+            },
+            "send_lag_ms": {
+              "50": 0.041,
+              "95": 0.098,
+              "99": 0.154,
+              "100": 1.714
+            }
+          },
+          "video": {
+            "offered": 15840,
+            "sent": 15840,
+            "send_errors": 0,
+            "missing_at_cutoff": 9392,
+            "duplicates": 0,
+            "bytes_in_window": 4679260,
+            "replies_by_150ms": 92,
+            "rtt_ms": {
+              "50": 3045.72,
+              "95": 3793.619,
+              "99": 3882.722,
+              "100": 3989.902
+            },
+            "adjacent_delta_ms": {
+              "50": 1.498,
+              "95": 1.555,
+              "99": 156.146,
+              "100": 475.194
+            },
+            "send_lag_ms": {
+              "50": 0.063,
+              "95": 0.097,
+              "99": 0.123,
+              "100": 2.472
+            }
+          }
+        },
+        "tcp": {
+          "verified": 4,
+          "rtt_ms": {
+            "50": 195.504,
+            "95": 733.569,
+            "99": 733.569,
+            "100": 733.569
+          },
+          "error": "TimeoutError"
+        },
+        "on_time_jain": 0.9988468849227963,
+        "case": "heavy",
+        "window_s": 24,
+        "https": {
+          "exit_code": 28,
+          "verified_bytes": 0,
+          "elapsed_s": 35.008
+        },
+        "client_cpu_ms": 800.0,
+        "client_end_rss_kib": 11424,
+        "client_then_relays_bytes": [
+          {
+            "own_app": 21337536,
+            "transit": 0,
+            "overhead": 3625162,
+            "path_maintenance": 295
+          },
+          {
+            "own_app": 0,
+            "transit": 47313498,
+            "overhead": 0,
+            "path_maintenance": 0
+          },
+          {
+            "own_app": 0,
+            "transit": 2597690,
+            "overhead": 0,
+            "path_maintenance": 0
+          }
+        ]
+      },
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 30103,
+      "capture_dropped_packets": 0
+    }
+  },
+  "wireguard": {
+    "utility_version": "1.0.20260223",
+    "utility_sha256": "1e5a2936870b30cef1a4fc74453b57c1527d7b7f619bd9dd30aa613e6d09a0ec",
+    "kernel": "Linux 7.3.6",
+    "harness_sha256": "8b72d7a6be158da248c507df9332446f59bcdd66fd3ff8c8b30fb8ab6e140353",
+    "cases": {
+      "heavy": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 1080,
+            "duplicates": 0,
+            "bytes_in_window": 22592,
+            "replies_by_150ms": 10,
+            "rtt_ms": {
+              "50": 271.018,
+              "95": 293.653,
+              "99": 297.278,
+              "100": 301.326
+            },
+            "adjacent_delta_ms": {
+              "50": 1.114,
+              "95": 10.178,
+              "99": 36.181,
+              "100": 36.181
+            },
+            "send_lag_ms": {
+              "50": 0.074,
+              "95": 0.123,
+              "99": 0.265,
+              "100": 2.262
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 770,
+            "duplicates": 0,
+            "bytes_in_window": 68160,
+            "replies_by_150ms": 8,
+            "rtt_ms": {
+              "50": 271.259,
+              "95": 294.43,
+              "99": 296.407,
+              "100": 297.762
+            },
+            "adjacent_delta_ms": {
+              "50": 1.747,
+              "95": 6.217,
+              "99": 27.812,
+              "100": 44.334
+            },
+            "send_lag_ms": {
+              "50": 0.071,
+              "95": 0.124,
+              "99": 0.178,
+              "100": 1.917
+            }
+          },
+          "video": {
+            "offered": 15840,
+            "sent": 15840,
+            "send_errors": 0,
+            "missing_at_cutoff": 3758,
+            "duplicates": 0,
+            "bytes_in_window": 10270980,
+            "replies_by_150ms": 101,
+            "rtt_ms": {
+              "50": 272.862,
+              "95": 294.909,
+              "99": 297.616,
+              "100": 303.057
+            },
+            "adjacent_delta_ms": {
+              "50": 0.425,
+              "95": 0.546,
+              "99": 1.144,
+              "100": 95.161
+            },
+            "send_lag_ms": {
+              "50": 0.062,
+              "95": 0.095,
+              "99": 0.166,
+              "100": 3.672
+            }
+          }
+        },
+        "tcp": {
+          "verified": 3,
+          "rtt_ms": {
+            "50": 145.557,
+            "95": 3916.071,
+            "99": 3916.071,
+            "100": 3916.071
+          },
+          "error": "TimeoutError"
+        },
+        "on_time_jain": 0.9987891237967464,
+        "case": "heavy",
+        "window_s": 24,
+        "https": {
+          "exit_code": 28,
+          "verified_bytes": 0,
+          "elapsed_s": 35.008
+        }
+      },
+      "light": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 92096,
+            "replies_by_150ms": 1440,
+            "rtt_ms": {
+              "50": 32.39,
+              "95": 83.419,
+              "99": 122.05,
+              "100": 139.352
+            },
+            "adjacent_delta_ms": {
+              "50": 2.417,
+              "95": 12.952,
+              "99": 16.185,
+              "100": 23.062
+            },
+            "send_lag_ms": {
+              "50": 0.07,
+              "95": 0.112,
+              "99": 0.142,
+              "100": 1.649
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 191840,
+            "replies_by_150ms": 1200,
+            "rtt_ms": {
+              "50": 32.723,
+              "95": 82.844,
+              "99": 119.146,
+              "100": 142.068
+            },
+            "adjacent_delta_ms": {
+              "50": 2.217,
+              "95": 13.419,
+              "99": 17.172,
+              "100": 26.261
+            },
+            "send_lag_ms": {
+              "50": 0.085,
+              "95": 0.125,
+              "99": 0.155,
+              "100": 1.455
+            }
+          },
+          "video": {
+            "offered": 1320,
+            "sent": 1320,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 1134340,
+            "replies_by_150ms": 1320,
+            "rtt_ms": {
+              "50": 35.041,
+              "95": 84.77,
+              "99": 125.545,
+              "100": 141.562
+            },
+            "adjacent_delta_ms": {
+              "50": 1.56,
+              "95": 12.317,
+              "99": 15.592,
+              "100": 26.887
+            },
+            "send_lag_ms": {
+              "50": 0.07,
+              "95": 0.115,
+              "99": 0.148,
+              "100": 1.641
+            }
+          }
+        },
+        "tcp": {
+          "verified": 238,
+          "rtt_ms": {
+            "50": 51.51,
+            "95": 98.079,
+            "99": 124.414,
+            "100": 145.659
+          },
+          "error": null
+        },
+        "on_time_jain": 1.0,
+        "case": "light",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 17.937
+        }
+      },
+      "mobile": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 58,
+            "duplicates": 0,
+            "bytes_in_window": 87360,
+            "replies_by_150ms": 57,
+            "rtt_ms": {
+              "50": 279.202,
+              "95": 313.286,
+              "99": 326.819,
+              "100": 343.001
+            },
+            "adjacent_delta_ms": {
+              "50": 2.186,
+              "95": 8.254,
+              "99": 14.559,
+              "100": 45.59
+            },
+            "send_lag_ms": {
+              "50": 0.076,
+              "95": 0.13,
+              "99": 0.325,
+              "100": 4.733
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 34,
+            "duplicates": 0,
+            "bytes_in_window": 184320,
+            "replies_by_150ms": 44,
+            "rtt_ms": {
+              "50": 282.431,
+              "95": 315.37,
+              "99": 327.987,
+              "100": 345.624
+            },
+            "adjacent_delta_ms": {
+              "50": 4.304,
+              "95": 10.406,
+              "99": 16.624,
+              "100": 65.207
+            },
+            "send_lag_ms": {
+              "50": 0.076,
+              "95": 0.128,
+              "99": 0.183,
+              "100": 4.959
+            }
+          },
+          "video": {
+            "offered": 3120,
+            "sent": 3120,
+            "send_errors": 0,
+            "missing_at_cutoff": 55,
+            "duplicates": 0,
+            "bytes_in_window": 2602360,
+            "replies_by_150ms": 94,
+            "rtt_ms": {
+              "50": 285.141,
+              "95": 317.393,
+              "99": 330.716,
+              "100": 347.519
+            },
+            "adjacent_delta_ms": {
+              "50": 2.771,
+              "95": 5.444,
+              "99": 8.829,
+              "100": 42.285
+            },
+            "send_lag_ms": {
+              "50": 0.074,
+              "95": 0.119,
+              "99": 0.234,
+              "100": 5.216
+            }
+          }
+        },
+        "tcp": {
+          "verified": 34,
+          "rtt_ms": {
+            "50": 701.437,
+            "95": 1318.321,
+            "99": 1442.142,
+            "100": 1442.142
+          },
+          "error": null
+        },
+        "on_time_jain": 0.9877229541985548,
+        "case": "mobile",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 24.255
+        }
+      },
+      "near": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 20,
+            "duplicates": 0,
+            "bytes_in_window": 90752,
+            "replies_by_150ms": 882,
+            "rtt_ms": {
+              "50": 90.635,
+              "95": 159.915,
+              "99": 165.792,
+              "100": 173.347
+            },
+            "adjacent_delta_ms": {
+              "50": 1.457,
+              "95": 6.869,
+              "99": 11.115,
+              "100": 30.787
+            },
+            "send_lag_ms": {
+              "50": 0.069,
+              "95": 0.114,
+              "99": 0.146,
+              "100": 1.549
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 16,
+            "duplicates": 0,
+            "bytes_in_window": 189280,
+            "replies_by_150ms": 738,
+            "rtt_ms": {
+              "50": 91.279,
+              "95": 160.379,
+              "99": 165.116,
+              "100": 173.711
+            },
+            "adjacent_delta_ms": {
+              "50": 2.069,
+              "95": 7.483,
+              "99": 12.418,
+              "100": 25.036
+            },
+            "send_lag_ms": {
+              "50": 0.07,
+              "95": 0.122,
+              "99": 0.163,
+              "100": 1.501
+            }
+          },
+          "video": {
+            "offered": 7440,
+            "sent": 7440,
+            "send_errors": 0,
+            "missing_at_cutoff": 28,
+            "duplicates": 0,
+            "bytes_in_window": 6364860,
+            "replies_by_150ms": 4499,
+            "rtt_ms": {
+              "50": 94.91,
+              "95": 161.301,
+              "99": 166.031,
+              "100": 173.031
+            },
+            "adjacent_delta_ms": {
+              "50": 1.258,
+              "95": 4.2,
+              "99": 5.353,
+              "100": 21.187
+            },
+            "send_lag_ms": {
+              "50": 0.063,
+              "95": 0.098,
+              "99": 0.126,
+              "100": 1.568
+            }
+          }
+        },
+        "tcp": {
+          "verified": 108,
+          "rtt_ms": {
+            "50": 140.977,
+            "95": 565.86,
+            "99": 730.975,
+            "100": 787.398
+          },
+          "error": null
+        },
+        "on_time_jain": 0.999948460877963,
+        "case": "near",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 17.964
+        }
+      },
+      "paced": {
+        "udp": {
+          "game": {
+            "offered": 1440,
+            "sent": 1440,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 92032,
+            "replies_by_150ms": 1440,
+            "rtt_ms": {
+              "50": 39.658,
+              "95": 51.017,
+              "99": 55.725,
+              "100": 61.359
+            },
+            "adjacent_delta_ms": {
+              "50": 2.502,
+              "95": 12.959,
+              "99": 16.327,
+              "100": 22.087
+            },
+            "send_lag_ms": {
+              "50": 0.082,
+              "95": 0.146,
+              "99": 0.396,
+              "100": 1.896
+            }
+          },
+          "voice": {
+            "offered": 1200,
+            "sent": 1200,
+            "send_errors": 0,
+            "missing_at_cutoff": 0,
+            "duplicates": 0,
+            "bytes_in_window": 191680,
+            "replies_by_150ms": 1200,
+            "rtt_ms": {
+              "50": 40.271,
+              "95": 48.317,
+              "99": 55.473,
+              "100": 59.792
+            },
+            "adjacent_delta_ms": {
+              "50": 2.293,
+              "95": 12.522,
+              "99": 16.605,
+              "100": 21.458
+            },
+            "send_lag_ms": {
+              "50": 0.071,
+              "95": 0.126,
+              "99": 0.22,
+              "100": 2.091
+            }
+          },
+          "video": {
+            "offered": 15840,
+            "sent": 15267,
+            "send_errors": 573,
+            "missing_at_cutoff": 10511,
+            "duplicates": 0,
+            "bytes_in_window": 4035120,
+            "replies_by_150ms": 1904,
+            "rtt_ms": {
+              "50": 180.179,
+              "95": 398.855,
+              "99": 464.95,
+              "100": 525.307
+            },
+            "adjacent_delta_ms": {
+              "50": 1.195,
+              "95": 9.474,
+              "99": 14.22,
+              "100": 20.752
+            },
+            "send_lag_ms": {
+              "50": 0.065,
+              "95": 0.099,
+              "99": 0.152,
+              "100": 10.162
+            }
+          }
+        },
+        "tcp": {
+          "verified": 240,
+          "rtt_ms": {
+            "50": 85.725,
+            "95": 91.808,
+            "99": 94.879,
+            "100": 95.85
+          },
+          "error": null
+        },
+        "on_time_jain": 0.7438357693113539,
+        "case": "heavy",
+        "window_s": 24,
+        "https": {
+          "exit_code": 0,
+          "verified_bytes": 2097152,
+          "elapsed_s": 18.201
+        },
+        "client_fq_drops": 8106,
+        "gateway_fq_drops": 2487
+      }
+    }
+  }
+}

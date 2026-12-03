@@ -1,0 +1,39 @@
+{
+  "build": {
+    "notice_toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "package_commit": "c11fea7891057939c886256df94aa5f2f3f726b6",
+    "scripts_sha256": {
+      "app_profile.py": "30936478fc0b675ccfb874103f09e22223fd488165e1d6ecd13ba72b47192a6b",
+      "client_gui.py": "608369508de158dd8312e6ed0964f46b645e2241f98f1c4f4fd42bbafd012c01",
+      "ip_client.py": "6a65f6536f3bd25b8a5651ebaeb5618807de3c5ad5262e9c87b4e52fbfb72635",
+      "ip_gateway.py": "67ce540c54563391f720bfbcf35fe5ca3c2cd9bc98cff6c941718d8036bd3f19",
+      "netns_lab.py": "97e4bb8403daae61766d332bd15e442967922b39d1b71739b9bcf3dd38832556"
+    },
+    "worker_commit": "30425004def089b5afa2915cb132dbb41ca6161e",
+    "worker_sha256": "29a785c1260e8e266eab23ee8168e9e9ce6e2808fff9a6c0ee2d58d282390fbf"
+  },
+  "bytes": 3698557,
+  "evidence": {
+    "changed_entries": 0,
+    "checked_entries_per_version": 393,
+    "gtk_exercise": [
+      "isolated display and D-Bus session",
+      "set outbound limit to 2600 kbit/s",
+      "launch protected application",
+      "confirm tbf and fq_codel on the scoped TUN using tc",
+      "UDP replies over both IP families",
+      "show RTT and externally observed reply",
+      "show loss of exit",
+      "stop application"
+    ],
+    "modes_verified": true,
+    "no_services_or_hooks": true,
+    "notice_crates": 118,
+    "uninstall_preserved_private_profile": true
+  },
+  "filename": "keystone-scope-0.1.0.r107.gc11fea789105-1-x86_64.pkg.tar.zst",
+  "package_sha256": "ca264dd26dedb8161746e9dd9c1ae01082ed58e5fccb7c651885419f5e1039bc",
+  "previous_version": "0.1.0.r105.g30425004def0-1",
+  "scope": "Local unsigned Arch Linux per-application package",
+  "version": "0.1.0.r107.gc11fea789105-1"
+}

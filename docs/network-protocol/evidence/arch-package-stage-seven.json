@@ -1,0 +1,37 @@
+{
+  "build": {
+    "notice_toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "package_commit": "30425004def089b5afa2915cb132dbb41ca6161e",
+    "scripts_sha256": {
+      "app_profile.py": "30936478fc0b675ccfb874103f09e22223fd488165e1d6ecd13ba72b47192a6b",
+      "client_gui.py": "c35b619e7325dd811f4b47b9b2359d31d34de2587efcd950b65afac39972f3dd",
+      "ip_client.py": "b4b274d7ebc1462b40cee69681bae291099e79084451fd111e74adb89db892fc",
+      "ip_gateway.py": "e954017dddc9bf580af4c9c5e1ca21ba1f2f0573a41568af1decb5e0b4bb7248",
+      "netns_lab.py": "97e4bb8403daae61766d332bd15e442967922b39d1b71739b9bcf3dd38832556"
+    },
+    "worker_commit": "30425004def089b5afa2915cb132dbb41ca6161e",
+    "worker_sha256": "29a785c1260e8e266eab23ee8168e9e9ce6e2808fff9a6c0ee2d58d282390fbf"
+  },
+  "bytes": 3697245,
+  "evidence": {
+    "changed_entries": 0,
+    "checked_entries_per_version": 393,
+    "gtk_exercise": [
+      "isolated display and D-Bus session",
+      "launch protected application",
+      "UDP replies over both IP families",
+      "show RTT and externally observed reply",
+      "show loss of exit",
+      "stop application"
+    ],
+    "modes_verified": true,
+    "no_services_or_hooks": true,
+    "notice_crates": 118,
+    "uninstall_preserved_private_profile": true
+  },
+  "filename": "keystone-scope-0.1.0.r105.g30425004def0-1-x86_64.pkg.tar.zst",
+  "package_sha256": "59d795350415fc5c8083720c4e0854abeb8b97dcc63aefb2687144e6098c237f",
+  "previous_version": "0.1.0.r92.gaa4b99ff7ff0-1",
+  "scope": "Local unsigned Arch Linux per-application package",
+  "version": "0.1.0.r105.g30425004def0-1"
+}
