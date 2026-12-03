@@ -1,6 +1,9 @@
 package org.keystone.net.probe;
 
 import android.app.Activity;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.util.Log;
 import android.webkit.WebView;
@@ -46,8 +49,8 @@ public final class VpnProbe extends Activity {
         }
         new Thread(() -> {
             try {
-                if ("hold".equals(action)) {
-                    hold();
+                if ("hold".equals(action) || "bound".equals(action)) {
+                    hold("bound".equals(action));
                 } else if ("ready".equals(action)) {
                     try (Socket conn = new Socket()) {
                         conn.connect(new InetSocketAddress("11.77.0.10", 15000), 1500);
@@ -80,11 +83,18 @@ public final class VpnProbe extends Activity {
     }
 
     /** One connection opened before the host switches the emulated radio. */
-    private void hold() throws Exception {
+    private void hold(boolean bind) throws Exception {
         byte[] sent = new byte[8192];
         byte[] received = new byte[sent.length];
         Arrays.fill(sent, (byte) 42);
         try (Socket conn = new Socket()) {
+            if (bind) {
+                ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+                Network vpn = cm.getActiveNetwork();
+                NetworkCapabilities caps = vpn == null ? null : cm.getNetworkCapabilities(vpn);
+                check(caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN), "VPN required");
+                vpn.bindSocket(conn);
+            }
             conn.connect(new InetSocketAddress("11.77.0.10", 15000), 2500);
             // Preserve the original socket after the former 3.5 s deadline.
             // A delayed reply is counted separately from a failed exchange.

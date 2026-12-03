@@ -573,10 +573,14 @@ def main():
         action="store_true",
         help="exercise repeat radio changes, a kept TCP socket, both radios down and screen lock",
     )
+    parser.add_argument("--compare-bound", nargs="?", const="second", choices=("first", "second"),
+                        help="also hold a separate application socket explicitly bound to the VPN")
     parser.add_argument("--check-backup", action="store_true",
                         help="import a signed alternative using DocumentsUI and recover from an unreachable primary")
     parser.add_argument("--offline-boot", action="store_true", help="boot under lockdown with both virtual radios off, then restore fixture Wi-Fi")
     args = parser.parse_args()
+    if args.compare_bound and not args.check_handover:
+        parser.error("--compare-bound requires --check-handover")
     if args.offline_boot and not args.check_lockdown:
         parser.error("--offline-boot requires --check-lockdown")
     if args.focus_lockdown and not args.check_lockdown:
@@ -677,7 +681,7 @@ def main():
         if args.check_handover:
             from emulator_handover import verify_handover
 
-            verify_handover(guest, fixture, args.evidence)
+            verify_handover(guest, fixture, args.evidence, args.compare_bound)
         if not args.focus_lockdown:
             guest.probe("suite", "PASS suite", timeout=60)
             guest.probe("browser", "PASS WebView HTTPS")

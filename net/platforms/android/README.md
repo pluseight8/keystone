@@ -178,3 +178,28 @@ python3 net/platforms/android/emulator_upgrade.py --adb-port "$PORT" --serial "$
 While connected, scroll to Export diagnostics. Review the snapshot before choosing a destination in the Android document picker. It contains the client version, measured RTT percentiles, sample count, jitter, profile, radio type, cost, coarse path and clock status, and KNP byte counters. It omits addresses, keys, NodeIds, wall times, contact names and free-form errors. Exact counts and timing can still correlate activity. Prefer local storage. Android relay and exit operation remain unavailable. Economy keeps the same authentication and encryption.
 
 A change of physical network retries the current approved contact first. Failure returns to the approved list for the same target. An unchanged tunnel and target can allow TCP retransmissions to recover. Applications with short deadlines, changed egress addresses or expired flow state can still lose connections. Never automatically repeat a payment or other state-changing request after an ambiguous interruption.
+
+## Stage-seven emulator acceptance
+
+[Physical-device instructions in Russian](../../../docs/network-protocol/phone-stage-seven.ru.md) · [Build and handover measurements](../../../docs/network-protocol/evidence/clients-stage-seven.json)
+
+A closed Android 15 x86_64 emulator used two working radios, an unreachable first contact and a signed backup to the same pinned test exit. The probe in a separate application UID keeps a TCP socket open for 96 numbered 8 KiB exchanges. A longer 18 s socket timeout and peak verified exchange time distinguish replies exceeding the former 3.5 s read deadline from closure. No application request is replayed. Fresh TCP is tested from a second activity after path authentication. These timings include Android radio selection and probe launch.
+
+| Direction | Fresh TCP, code 8 | Fresh TCP, code 9 | Same ordinary socket, code 9 |
+|---|---:|---:|---|
+| Wi-Fi to cellular | 3.17 s | 1.04 s | 96/96 |
+| Cellular to Wi-Fi | 7.53 s | 5.49 s | SocketException after 17 exchanges |
+| Wi-Fi to cellular, screen locked | 3.36 s | 1.08 s | 96/96 |
+
+The longer probe also kept the code 8 socket alive on both transitions to cellular, with peaks of 3.840 and 4.410 s. The previous deadline overstated the incidence of irrevocable connection loss. In two additional code 9 runs, the application opened two simultaneous connections, reversing their creation order in the second run. It explicitly bound one socket to a checked VPN network. That socket survived all six transitions. The ordinary socket closed on both returns to Wi-Fi. Fresh TCP took up to 7.01 s. The client cannot impose this choice on unrelated applications. The operator and exit address stayed constant throughout.
+
+Reproduce only in the disposable isolated emulator network described above. Use a fresh app installation for each suite and a new private evidence directory. The public receipt excludes console logs, IDs, addresses and test profiles.
+
+```sh
+python3 emulator_internet.py --serial "$AVD" --adb-port "$ADB_PORT" --binary "$WORKER" --apk "$APK" \
+  --evidence "$NEW_PRIVATE_DIR" --check-backup --check-handover --check-lockdown --offline-boot --check-revoke
+python3 emulator_smoke.py --serial "$AVD" --adb-port "$ADB_PORT" --binary "$WORKER" --apk "$APK" \
+  --check-metered-wifi --check-sleep --check-emulated-cellular --check-reboot --check-diagnostics
+```
+
+For paired controls use `--check-backup --check-handover --compare-bound second`, then `--compare-bound first`. The probe checks the VPN transport before explicitly binding its comparison socket. Radio billing overrides caused a network rebind in this emulator. Physical roaming, energy use, prolonged sleep and vendor-specific background restrictions still need owner tests. The APK upgrades a compatible test installation. A package signed by another key failed the in-place upgrade.

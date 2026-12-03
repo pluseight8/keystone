@@ -1,0 +1,860 @@
+{
+  "runtime_source_commit": "30425004def089b5afa2915cb132dbb41ca6161e",
+  "protocol": "KNP 1.0",
+  "compiler": "rustc 1.99.1",
+  "workspace_tests": {
+    "passed": 112,
+    "ignored": 1
+  },
+  "jni_tests": {
+    "passed": 1,
+    "ignored": 0
+  },
+  "linux_worker_sha256": "29a785c1260e8e266eab23ee8168e9e9ce6e2808fff9a6c0ee2d58d282390fbf",
+  "clean_rebuild_sha256": "29a785c1260e8e266eab23ee8168e9e9ce6e2808fff9a6c0ee2d58d282390fbf",
+  "arch_packages": [
+    "arch-package-stage-seven.json",
+    "arch-package-paced-stage-seven.json"
+  ],
+  "android": {
+    "version": "0.1.8-alpha-test",
+    "version_code": 9,
+    "apk_sha256": "14641ff51de4d365f6c6ed9236ee1beff1839694dd37f429282df68ade429480",
+    "certificate_sha256": "fdebe2c8e978ac58c510156b23bff10909f6a65879ea3c6997d2c3954228b983",
+    "abis": [
+      "arm64-v8a",
+      "x86_64"
+    ],
+    "runtime": "Android 15 x86_64 disposable emulator",
+    "checked": [
+      "signer_continuity",
+      "upgrade_identity",
+      "foreign_signer_refused",
+      "both_default_routes",
+      "blocked_decoy",
+      "dual_stack_tcp_udp_dns_https",
+      "doh",
+      "webview",
+      "backup",
+      "lockdown",
+      "forced_stop",
+      "offline_reboot",
+      "forget_vpn",
+      "metered_wifi",
+      "radio",
+      "screen_lock",
+      "diagnostic_json_review_and_save"
+    ],
+    "old_apk_sha256": "57c0a6a4e535e381062b44c14bbb77ff545ae531b1470b18d18c7a7d8520fed2",
+    "old_worker_sha256": "87e84fa9fc82cb2e0d980eb87f567f3b81c7318735f6bd4ee7bdabd95bd42929",
+    "ordinary_8": [
+      {
+        "explicit_vpn_binding": false,
+        "transition": 1,
+        "radio": "Cellular",
+        "screen_locked": false,
+        "path_s": 2.91,
+        "fresh_tcp_s": 3.17,
+        "finished": true,
+        "early_end": null,
+        "verified_before": 2,
+        "verified_total": 96,
+        "largest_verified_ms": 3840,
+        "over_3500ms": 1
+      },
+      {
+        "explicit_vpn_binding": false,
+        "transition": 2,
+        "radio": "Wifi",
+        "screen_locked": false,
+        "path_s": 7.29,
+        "fresh_tcp_s": 7.53,
+        "finished": false,
+        "early_end": "SocketException",
+        "verified_before": 4,
+        "verified_total": 18,
+        "largest_verified_ms": 102,
+        "over_3500ms": 0
+      },
+      {
+        "explicit_vpn_binding": false,
+        "transition": 3,
+        "radio": "Cellular",
+        "screen_locked": true,
+        "path_s": 2.99,
+        "fresh_tcp_s": 3.36,
+        "finished": true,
+        "early_end": null,
+        "verified_before": 3,
+        "verified_total": 96,
+        "largest_verified_ms": 4410,
+        "over_3500ms": 1
+      }
+    ],
+    "ordinary_9": [
+      {
+        "explicit_vpn_binding": false,
+        "transition": 1,
+        "radio": "Cellular",
+        "screen_locked": false,
+        "path_s": 0.82,
+        "fresh_tcp_s": 1.04,
+        "finished": true,
+        "early_end": null,
+        "verified_before": 2,
+        "verified_total": 96,
+        "largest_verified_ms": 1020,
+        "over_3500ms": 0
+      },
+      {
+        "explicit_vpn_binding": false,
+        "transition": 2,
+        "radio": "Wifi",
+        "screen_locked": false,
+        "path_s": 5.24,
+        "fresh_tcp_s": 5.49,
+        "finished": false,
+        "early_end": "SocketException",
+        "verified_before": 2,
+        "verified_total": 17,
+        "largest_verified_ms": 75,
+        "over_3500ms": 0
+      },
+      {
+        "explicit_vpn_binding": false,
+        "transition": 3,
+        "radio": "Cellular",
+        "screen_locked": true,
+        "path_s": 0.75,
+        "fresh_tcp_s": 1.08,
+        "finished": true,
+        "early_end": null,
+        "verified_before": 3,
+        "verified_total": 96,
+        "largest_verified_ms": 815,
+        "over_3500ms": 0
+      }
+    ],
+    "paired_9_ordinary_first": [
+      {
+        "explicit_vpn_binding": false,
+        "transition": 1,
+        "radio": "Cellular",
+        "screen_locked": false,
+        "path_s": 0.9,
+        "fresh_tcp_s": 1.19,
+        "finished": true,
+        "early_end": null,
+        "verified_before": 3,
+        "verified_total": 96,
+        "largest_verified_ms": 1131,
+        "over_3500ms": 0
+      },
+      {
+        "explicit_vpn_binding": true,
+        "transition": 1,
+        "radio": "Cellular",
+        "screen_locked": false,
+        "path_s": 0.9,
+        "fresh_tcp_s": 1.19,
+        "finished": true,
+        "early_end": null,
+        "verified_before": 2,
+        "verified_total": 96,
+        "largest_verified_ms": 933,
+        "over_3500ms": 0
+      },
+      {
+        "explicit_vpn_binding": false,
+        "transition": 2,
+        "radio": "Wifi",
+        "screen_locked": false,
+        "path_s": 6.79,
+        "fresh_tcp_s": 7.01,
+        "finished": false,
+        "early_end": "SocketException",
+        "verified_before": 4,
+        "verified_total": 18,
+        "largest_verified_ms": 84,
+        "over_3500ms": 0
+      },
+      {
+        "explicit_vpn_binding": true,
+        "transition": 2,
+        "radio": "Wifi",
+        "screen_locked": false,
+        "path_s": 6.79,
+        "fresh_tcp_s": 7.01,
+        "finished": true,
+        "early_end": null,
+        "verified_before": 2,
+        "verified_total": 96,
+        "largest_verified_ms": 3400,
+        "over_3500ms": 0
+      },
+      {
+        "explicit_vpn_binding": false,
+        "transition": 3,
+        "radio": "Cellular",
+        "screen_locked": true,
+        "path_s": 0.85,
+        "fresh_tcp_s": 1.18,
+        "finished": true,
+        "early_end": null,
+        "verified_before": 4,
+        "verified_total": 96,
+        "largest_verified_ms": 818,
+        "over_3500ms": 0
+      },
+      {
+        "explicit_vpn_binding": true,
+        "transition": 3,
+        "radio": "Cellular",
+        "screen_locked": true,
+        "path_s": 0.85,
+        "fresh_tcp_s": 1.18,
+        "finished": true,
+        "early_end": null,
+        "verified_before": 2,
+        "verified_total": 96,
+        "largest_verified_ms": 886,
+        "over_3500ms": 0
+      }
+    ],
+    "paired_9_bound_first": [
+      {
+        "explicit_vpn_binding": true,
+        "transition": 1,
+        "radio": "Cellular",
+        "screen_locked": false,
+        "path_s": 0.99,
+        "fresh_tcp_s": 1.19,
+        "finished": true,
+        "early_end": null,
+        "verified_before": 3,
+        "verified_total": 96,
+        "largest_verified_ms": 893,
+        "over_3500ms": 0
+      },
+      {
+        "explicit_vpn_binding": false,
+        "transition": 1,
+        "radio": "Cellular",
+        "screen_locked": false,
+        "path_s": 0.99,
+        "fresh_tcp_s": 1.19,
+        "finished": true,
+        "early_end": null,
+        "verified_before": 2,
+        "verified_total": 96,
+        "largest_verified_ms": 858,
+        "over_3500ms": 0
+      },
+      {
+        "explicit_vpn_binding": true,
+        "transition": 2,
+        "radio": "Wifi",
+        "screen_locked": false,
+        "path_s": 5.16,
+        "fresh_tcp_s": 5.42,
+        "finished": true,
+        "early_end": null,
+        "verified_before": 3,
+        "verified_total": 96,
+        "largest_verified_ms": 1622,
+        "over_3500ms": 0
+      },
+      {
+        "explicit_vpn_binding": false,
+        "transition": 2,
+        "radio": "Wifi",
+        "screen_locked": false,
+        "path_s": 5.16,
+        "fresh_tcp_s": 5.42,
+        "finished": false,
+        "early_end": "SocketException",
+        "verified_before": 2,
+        "verified_total": 17,
+        "largest_verified_ms": 84,
+        "over_3500ms": 0
+      },
+      {
+        "explicit_vpn_binding": true,
+        "transition": 3,
+        "radio": "Cellular",
+        "screen_locked": true,
+        "path_s": 0.98,
+        "fresh_tcp_s": 1.34,
+        "finished": true,
+        "early_end": null,
+        "verified_before": 4,
+        "verified_total": 96,
+        "largest_verified_ms": 1678,
+        "over_3500ms": 0
+      },
+      {
+        "explicit_vpn_binding": false,
+        "transition": 3,
+        "radio": "Cellular",
+        "screen_locked": true,
+        "path_s": 0.98,
+        "fresh_tcp_s": 1.34,
+        "finished": true,
+        "early_end": null,
+        "verified_before": 3,
+        "verified_total": 96,
+        "largest_verified_ms": 869,
+        "over_3500ms": 0
+      }
+    ]
+  },
+  "metered_example_sha256": "7f2773c02b73b0a2d2bcb31fd351f12e1adb7cd07a4dd7a4403267e551b223d7",
+  "own_transit_eco_private_linux": {
+    "cellular": {
+      "foreign_application_bytes": 0,
+      "knp": {
+        "announcements": {
+          "rx": 0,
+          "tx": 0
+        },
+        "backup_probes": {
+          "rx": 0,
+          "tx": 0
+        },
+        "bootstrap_retries": 0,
+        "control": {
+          "rx": 131,
+          "tx": 132
+        },
+        "control_tx_reserved": 132,
+        "dial_groups_started": 0,
+        "failed_after_admission": 0,
+        "own": {
+          "rx": 174253,
+          "tx": 174253
+        },
+        "passive_handshakes_started": 0,
+        "refused_before_handshake": 6,
+        "route_probes": {
+          "rx": 131,
+          "tx": 132
+        },
+        "session_setup": {
+          "rx": 0,
+          "tx": 0
+        },
+        "transit": {
+          "rx": 0,
+          "tx": 0
+        }
+      },
+      "metered_transit_bytes": 0,
+      "observed": {
+        "foreign_access": {
+          "ipv4_bytes": 2328,
+          "node_rx_ipv4_bytes": 1720,
+          "node_rx_tcp_payload_bytes": 1012,
+          "node_tx_ipv4_bytes": 608,
+          "node_tx_tcp_payload_bytes": 0,
+          "packets": 25,
+          "tcp_payload_bytes": 1012
+        },
+        "foreign_udp": {
+          "ipv4_bytes": 2456,
+          "node_rx_ipv4_bytes": 2456,
+          "node_rx_udp_payload_bytes": 2400,
+          "packets": 2,
+          "udp_payload_bytes": 2400
+        },
+        "own": {
+          "ipv4_bytes": 389285,
+          "node_rx_ipv4_bytes": 194616,
+          "node_rx_tcp_payload_bytes": 180368,
+          "node_tx_ipv4_bytes": 194669,
+          "node_tx_tcp_payload_bytes": 180369,
+          "packets": 549,
+          "tcp_payload_bytes": 360737
+        }
+      },
+      "own_application_bytes": 277504,
+      "profile": "Economy",
+      "relay_frames": 0
+    },
+    "metered_wifi": {
+      "foreign_application_bytes": 0,
+      "knp": {
+        "announcements": {
+          "rx": 0,
+          "tx": 0
+        },
+        "backup_probes": {
+          "rx": 0,
+          "tx": 0
+        },
+        "bootstrap_retries": 0,
+        "control": {
+          "rx": 0,
+          "tx": 0
+        },
+        "control_tx_reserved": 0,
+        "dial_groups_started": 0,
+        "failed_after_admission": 0,
+        "own": {
+          "rx": 176182,
+          "tx": 176182
+        },
+        "passive_handshakes_started": 0,
+        "refused_before_handshake": 6,
+        "route_probes": {
+          "rx": 0,
+          "tx": 0
+        },
+        "session_setup": {
+          "rx": 0,
+          "tx": 0
+        },
+        "transit": {
+          "rx": 0,
+          "tx": 0
+        }
+      },
+      "metered_transit_bytes": 0,
+      "observed": {
+        "foreign_access": {
+          "ipv4_bytes": 2288,
+          "node_rx_ipv4_bytes": 1668,
+          "node_rx_tcp_payload_bytes": 1012,
+          "node_tx_ipv4_bytes": 620,
+          "node_tx_tcp_payload_bytes": 0,
+          "packets": 24,
+          "tcp_payload_bytes": 1012
+        },
+        "foreign_udp": {
+          "ipv4_bytes": 2456,
+          "node_rx_ipv4_bytes": 2456,
+          "node_rx_udp_payload_bytes": 2400,
+          "packets": 2,
+          "udp_payload_bytes": 2400
+        },
+        "own": {
+          "ipv4_bytes": 393072,
+          "node_rx_ipv4_bytes": 196510,
+          "node_rx_tcp_payload_bytes": 182210,
+          "node_tx_ipv4_bytes": 196562,
+          "node_tx_tcp_payload_bytes": 182210,
+          "packets": 551,
+          "tcp_payload_bytes": 364420
+        }
+      },
+      "own_application_bytes": 280576,
+      "profile": "Economy",
+      "relay_frames": 0
+    },
+    "wifi_after": {
+      "foreign_application_bytes": 280576,
+      "knp": {
+        "announcements": {
+          "rx": 0,
+          "tx": 0
+        },
+        "backup_probes": {
+          "rx": 0,
+          "tx": 0
+        },
+        "bootstrap_retries": 0,
+        "control": {
+          "rx": 0,
+          "tx": 0
+        },
+        "control_tx_reserved": 0,
+        "dial_groups_started": 0,
+        "failed_after_admission": 0,
+        "own": {
+          "rx": 177468,
+          "tx": 177468
+        },
+        "passive_handshakes_started": 0,
+        "refused_before_handshake": 0,
+        "route_probes": {
+          "rx": 0,
+          "tx": 0
+        },
+        "session_setup": {
+          "rx": 0,
+          "tx": 0
+        },
+        "transit": {
+          "rx": 369971,
+          "tx": 352371
+        }
+      },
+      "metered_transit_bytes": 0,
+      "observed": {
+        "foreign_access": {
+          "ipv4_bytes": 402079,
+          "node_rx_ipv4_bytes": 205440,
+          "node_rx_tcp_payload_bytes": 191036,
+          "node_tx_ipv4_bytes": 196639,
+          "node_tx_tcp_payload_bytes": 182235,
+          "packets": 554,
+          "tcp_payload_bytes": 373271
+        },
+        "foreign_egress": {
+          "ipv4_bytes": 402079,
+          "node_rx_ipv4_bytes": 205387,
+          "node_rx_tcp_payload_bytes": 191035,
+          "node_tx_ipv4_bytes": 196692,
+          "node_tx_tcp_payload_bytes": 182236,
+          "packets": 554,
+          "tcp_payload_bytes": 373271
+        },
+        "own": {
+          "ipv4_bytes": 395940,
+          "node_rx_ipv4_bytes": 197944,
+          "node_rx_tcp_payload_bytes": 183540,
+          "node_tx_ipv4_bytes": 197996,
+          "node_tx_tcp_payload_bytes": 183540,
+          "packets": 555,
+          "tcp_payload_bytes": 367080
+        }
+      },
+      "own_application_bytes": 282624,
+      "profile": "Normal",
+      "relay_frames": 550
+    },
+    "wifi_before": {
+      "foreign_application_bytes": 277504,
+      "knp": {
+        "announcements": {
+          "rx": 0,
+          "tx": 0
+        },
+        "backup_probes": {
+          "rx": 0,
+          "tx": 0
+        },
+        "bootstrap_retries": 0,
+        "control": {
+          "rx": 131,
+          "tx": 132
+        },
+        "control_tx_reserved": 0,
+        "dial_groups_started": 0,
+        "failed_after_admission": 0,
+        "own": {
+          "rx": 174643,
+          "tx": 174643
+        },
+        "passive_handshakes_started": 0,
+        "refused_before_handshake": 0,
+        "route_probes": {
+          "rx": 131,
+          "tx": 132
+        },
+        "session_setup": {
+          "rx": 0,
+          "tx": 0
+        },
+        "transit": {
+          "rx": 365671,
+          "tx": 348263
+        }
+      },
+      "metered_transit_bytes": 0,
+      "observed": {
+        "foreign_access": {
+          "ipv4_bytes": 397327,
+          "node_rx_ipv4_bytes": 203016,
+          "node_rx_tcp_payload_bytes": 188820,
+          "node_tx_ipv4_bytes": 194311,
+          "node_tx_tcp_payload_bytes": 180115,
+          "packets": 546,
+          "tcp_payload_bytes": 368935
+        },
+        "foreign_egress": {
+          "ipv4_bytes": 397431,
+          "node_rx_ipv4_bytes": 203015,
+          "node_rx_tcp_payload_bytes": 188819,
+          "node_tx_ipv4_bytes": 194416,
+          "node_tx_tcp_payload_bytes": 180116,
+          "packets": 548,
+          "tcp_payload_bytes": 368935
+        },
+        "own": {
+          "ipv4_bytes": 390057,
+          "node_rx_ipv4_bytes": 194976,
+          "node_rx_tcp_payload_bytes": 180780,
+          "node_tx_ipv4_bytes": 195081,
+          "node_tx_tcp_payload_bytes": 180781,
+          "packets": 548,
+          "tcp_payload_bytes": 361561
+        }
+      },
+      "own_application_bytes": 278528,
+      "profile": "Normal",
+      "relay_frames": 544
+    }
+  },
+  "mixed_version_forwarding": [
+    {
+      "protocol": "KNP 1.0",
+      "role_sha256": {
+        "client": "29a785c1260e8e266eab23ee8168e9e9ce6e2808fff9a6c0ee2d58d282390fbf",
+        "relay": "87e84fa9fc82cb2e0d980eb87f567f3b81c7318735f6bd4ee7bdabd95bd42929",
+        "gateway": "87e84fa9fc82cb2e0d980eb87f567f3b81c7318735f6bd4ee7bdabd95bd42929"
+      },
+      "tokio_worker_threads": 2,
+      "only_transport_offered_on_both_hops": "quic",
+      "verified_request_bytes": 32768,
+      "verified_reply_bytes": 49152,
+      "request_sha256": "32ecd7cf6879d4b6fc4c080b3147255f7e36b8f926632c64be3d2eae9c1a95f1",
+      "reply_sha256": "a924a2ba6507fb96cd66a042a49954bb33427f19f36c4ded47ac945d349ec6ea",
+      "forwarded_relay_packets": 25,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 16284,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 10436,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 10280,
+          "live_threads": 4
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true,
+      "instrumented_client_glibc_allocations": {
+        "total_heap_requested_bytes": 7331492,
+        "peak_tracked_heap_bytes": 6584705,
+        "malloc": {
+          "calls": 1231,
+          "requested_bytes": 975259,
+          "failures": 0
+        },
+        "realloc": {
+          "calls": 502,
+          "requested_bytes": 273612,
+          "failures": 0
+        },
+        "calloc": {
+          "calls": 42,
+          "requested_bytes": 6082621,
+          "failures": 0
+        },
+        "most_frequent_size_bins": [
+          {
+            "glibc_bucket": "16-31",
+            "calls": 298
+          },
+          {
+            "glibc_bucket": "32-47",
+            "calls": 258
+          },
+          {
+            "glibc_bucket": "0-15",
+            "calls": 189
+          }
+        ]
+      },
+      "instrument_library_sha256": "5453c166a9eff0ab878ad54096e4d451928eb521403d06e9e24bbf227224a241"
+    },
+    {
+      "protocol": "KNP 1.0",
+      "role_sha256": {
+        "client": "29a785c1260e8e266eab23ee8168e9e9ce6e2808fff9a6c0ee2d58d282390fbf",
+        "relay": "87e84fa9fc82cb2e0d980eb87f567f3b81c7318735f6bd4ee7bdabd95bd42929",
+        "gateway": "87e84fa9fc82cb2e0d980eb87f567f3b81c7318735f6bd4ee7bdabd95bd42929"
+      },
+      "tokio_worker_threads": 2,
+      "only_transport_offered_on_both_hops": "tls",
+      "verified_request_bytes": 32768,
+      "verified_reply_bytes": 49152,
+      "request_sha256": "32ecd7cf6879d4b6fc4c080b3147255f7e36b8f926632c64be3d2eae9c1a95f1",
+      "reply_sha256": "a924a2ba6507fb96cd66a042a49954bb33427f19f36c4ded47ac945d349ec6ea",
+      "forwarded_relay_packets": 24,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 13284,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 10344,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 10180,
+          "live_threads": 4
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true,
+      "instrumented_client_glibc_allocations": {
+        "total_heap_requested_bytes": 4259010,
+        "peak_tracked_heap_bytes": 3599426,
+        "malloc": {
+          "calls": 1038,
+          "requested_bytes": 940249,
+          "failures": 0
+        },
+        "realloc": {
+          "calls": 506,
+          "requested_bytes": 302561,
+          "failures": 0
+        },
+        "calloc": {
+          "calls": 20,
+          "requested_bytes": 3016200,
+          "failures": 0
+        },
+        "most_frequent_size_bins": [
+          {
+            "glibc_bucket": "16-31",
+            "calls": 271
+          },
+          {
+            "glibc_bucket": "32-47",
+            "calls": 203
+          },
+          {
+            "glibc_bucket": "0-15",
+            "calls": 186
+          }
+        ]
+      },
+      "instrument_library_sha256": "5453c166a9eff0ab878ad54096e4d451928eb521403d06e9e24bbf227224a241"
+    },
+    {
+      "protocol": "KNP 1.0",
+      "role_sha256": {
+        "client": "87e84fa9fc82cb2e0d980eb87f567f3b81c7318735f6bd4ee7bdabd95bd42929",
+        "relay": "29a785c1260e8e266eab23ee8168e9e9ce6e2808fff9a6c0ee2d58d282390fbf",
+        "gateway": "29a785c1260e8e266eab23ee8168e9e9ce6e2808fff9a6c0ee2d58d282390fbf"
+      },
+      "tokio_worker_threads": 2,
+      "only_transport_offered_on_both_hops": "quic",
+      "verified_request_bytes": 32768,
+      "verified_reply_bytes": 49152,
+      "request_sha256": "32ecd7cf6879d4b6fc4c080b3147255f7e36b8f926632c64be3d2eae9c1a95f1",
+      "reply_sha256": "a924a2ba6507fb96cd66a042a49954bb33427f19f36c4ded47ac945d349ec6ea",
+      "forwarded_relay_packets": 24,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 15840,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 10560,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 10524,
+          "live_threads": 4
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true,
+      "instrumented_client_glibc_allocations": {
+        "total_heap_requested_bytes": 7327394,
+        "peak_tracked_heap_bytes": 6596883,
+        "malloc": {
+          "calls": 1201,
+          "requested_bytes": 971413,
+          "failures": 0
+        },
+        "realloc": {
+          "calls": 502,
+          "requested_bytes": 273606,
+          "failures": 0
+        },
+        "calloc": {
+          "calls": 40,
+          "requested_bytes": 6082375,
+          "failures": 0
+        },
+        "most_frequent_size_bins": [
+          {
+            "glibc_bucket": "16-31",
+            "calls": 295
+          },
+          {
+            "glibc_bucket": "32-47",
+            "calls": 254
+          },
+          {
+            "glibc_bucket": "0-15",
+            "calls": 189
+          }
+        ]
+      },
+      "instrument_library_sha256": "5453c166a9eff0ab878ad54096e4d451928eb521403d06e9e24bbf227224a241"
+    },
+    {
+      "protocol": "KNP 1.0",
+      "role_sha256": {
+        "client": "87e84fa9fc82cb2e0d980eb87f567f3b81c7318735f6bd4ee7bdabd95bd42929",
+        "relay": "29a785c1260e8e266eab23ee8168e9e9ce6e2808fff9a6c0ee2d58d282390fbf",
+        "gateway": "29a785c1260e8e266eab23ee8168e9e9ce6e2808fff9a6c0ee2d58d282390fbf"
+      },
+      "tokio_worker_threads": 2,
+      "only_transport_offered_on_both_hops": "tls",
+      "verified_request_bytes": 32768,
+      "verified_reply_bytes": 49152,
+      "request_sha256": "32ecd7cf6879d4b6fc4c080b3147255f7e36b8f926632c64be3d2eae9c1a95f1",
+      "reply_sha256": "a924a2ba6507fb96cd66a042a49954bb33427f19f36c4ded47ac945d349ec6ea",
+      "forwarded_relay_packets": 24,
+      "live_process_sample": {
+        "client": {
+          "high_water_rss_kib": 12688,
+          "live_threads": 3
+        },
+        "relay": {
+          "high_water_rss_kib": 10656,
+          "live_threads": 3
+        },
+        "gateway": {
+          "high_water_rss_kib": 10332,
+          "live_threads": 4
+        }
+      },
+      "exit_observed_as_service_source": true,
+      "successful_client_exit": true,
+      "instrumented_client_glibc_allocations": {
+        "total_heap_requested_bytes": 4330174,
+        "peak_tracked_heap_bytes": 3577776,
+        "malloc": {
+          "calls": 1032,
+          "requested_bytes": 974677,
+          "failures": 0
+        },
+        "realloc": {
+          "calls": 513,
+          "requested_bytes": 339297,
+          "failures": 0
+        },
+        "calloc": {
+          "calls": 20,
+          "requested_bytes": 3016200,
+          "failures": 0
+        },
+        "most_frequent_size_bins": [
+          {
+            "glibc_bucket": "16-31",
+            "calls": 264
+          },
+          {
+            "glibc_bucket": "32-47",
+            "calls": 196
+          },
+          {
+            "glibc_bucket": "0-15",
+            "calls": 186
+          }
+        ]
+      },
+      "instrument_library_sha256": "5453c166a9eff0ab878ad54096e4d451928eb521403d06e9e24bbf227224a241"
+    }
+  ]
+}

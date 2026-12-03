@@ -71,7 +71,7 @@ def blocked(guest, fixture, expected_decoys):
     ), "direct decoy was reached while full protection was active"
 
 
-def verify_handover(guest, fixture, evidence):
+def verify_handover(guest, fixture, evidence, compare_bound=False):
     # Positive decoy control happened before the VPN. The receiver is run by a
     # separate regular app and protected by the same OS VPN rules as other apps.
     assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1
@@ -89,8 +89,16 @@ def verify_handover(guest, fixture, evidence):
             ],
             1,
         ):
-            record = guest.probe_start("hold")
-            guest.probe_result(record, "HOLD opened before transition", timeout=12)
+            modes = [("Original", "hold")]
+            if compare_bound:
+                modes.append(("Bound", "bound"))
+                if compare_bound == "first":
+                    modes.reverse()
+            sockets = {}
+            for kind, mode in modes:
+                record = guest.probe_start(mode, reset=not sockets)
+                guest.probe_result(record, "HOLD opened before transition", timeout=12)
+                sockets[kind] = record
             if locked:
                 guest.shell("input", "keyevent", "KEYCODE_SLEEP")
                 ExitFixture.wait(
@@ -101,9 +109,8 @@ def verify_handover(guest, fixture, evidence):
                     10,
                 )
             cursor = len(stage_events(guest))
-            before = sum(
-                row.startswith("HOLD exchange ") for row in guest.probe_rows(record)
-            )
+            before = {kind: sum(row.startswith("HOLD exchange ") for row in guest.probe_rows(rec))
+                      for kind, rec in sockets.items()}
             started = time.monotonic()
             select_radio(guest, radio)
             generation = wait_radio(guest, radio, cursor)
@@ -118,44 +125,45 @@ def verify_handover(guest, fixture, evidence):
             fresh = guest.probe_start("ready", reset=False)
             guest.probe_result(fresh, "PASS exit ready", timeout=16)
             fresh_elapsed = time.monotonic() - started
-            try:
+            for kind, record in sockets.items():
+                try:
 
-                def original_outcome(record=record):
-                    rows = guest.probe_rows(record)
-                    return next(
-                        (
-                            row
-                            for row in rows
-                            if row.startswith(
-                                (
-                                    "HOLD closed",
-                                    "HOLD interrupted",
-                                    "HOLD finished",
-                                    "FAIL",
+                    def original_outcome(record=record):
+                        rows = guest.probe_rows(record)
+                        return next(
+                            (
+                                row
+                                for row in rows
+                                if row.startswith(
+                                    (
+                                        "HOLD closed",
+                                        "HOLD interrupted",
+                                        "HOLD finished",
+                                        "FAIL",
+                                    )
                                 )
-                            )
-                        ),
-                        None,
-                    )
+                            ),
+                            None,
+                        )
 
-                outcome = ExitFixture.wait(original_outcome, 55)
-            except TimeoutError:
-                raise RuntimeError("original socket had no recorded result") from None
-            replies = [row for row in guest.probe_rows(record) if row.startswith("HOLD exchange ")]
-            after = len(replies)
-            if not replies or outcome.startswith("FAIL"):
-                raise RuntimeError("held echo verification failed")
-            timing = re.search(r"peak_ms=(\d+) late=(\d+)", replies[-1])
-            if not timing:
-                raise RuntimeError("missing original socket timing")
-            print(f"Original socket {index}: peak_verified_ms={timing[1]}, replies_over_3500_ms={timing[2]}",
-                  flush=True)
-            print(
-                f"Handover {index}: selected {radio}, generation {generation}, locked={locked}, "
-                f"KNP verified in {authenticated:.2f}s, fresh TCP in {fresh_elapsed:.2f}s; {outcome}, "
-                f"original socket replies before/after trigger={before}/{after}",
-                flush=True,
-            )
+                    outcome = ExitFixture.wait(original_outcome, 55)
+                except TimeoutError:
+                    raise RuntimeError("original socket had no recorded result") from None
+                replies = [row for row in guest.probe_rows(record) if row.startswith("HOLD exchange ")]
+                after = len(replies)
+                if not replies or outcome.startswith("FAIL"):
+                    raise RuntimeError("held echo verification failed")
+                timing = re.search(r"peak_ms=(\d+) late=(\d+)", replies[-1])
+                if not timing:
+                    raise RuntimeError("missing original socket timing")
+                print(f"{kind} socket {index}: peak_verified_ms={timing[1]}, replies_over_3500_ms={timing[2]}",
+                      flush=True)
+                print(
+                    f"Handover {index}: selected {radio}, generation {generation}, locked={locked}, "
+                    f"KNP verified in {authenticated:.2f}s, fresh TCP in {fresh_elapsed:.2f}s; {outcome}, "
+                    f"{kind.lower()} socket replies before/after trigger={before[kind]}/{after}",
+                    flush=True,
+                )
             blocked(guest, fixture, 1)
 
         cursor = len(stage_events(guest))

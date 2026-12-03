@@ -24,6 +24,7 @@ cat > "$work/AndroidManifest.xml" <<'XML'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.keystone.net.probe">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <application android:label="Keystone lab probe" android:networkSecurityConfig="@xml/network">
         <activity android:name=".VpnProbe" android:exported="true"/>
     </application>
