@@ -4,7 +4,7 @@
 use std::future::IntoFuture;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use keystone_policy::SocketClass;
@@ -18,14 +18,70 @@ use tokio::sync::mpsc;
 use crate::cert::{
     build_client_tls_config, build_server_tls_config, node_id_from_cert, NodeTlsMaterial,
 };
-use crate::{FaultProfile, Result, TransportError};
+use crate::queue::{ReliableSender, INBOUND_FRAMES};
+use crate::{FaultProfile, ReceivedFrame, Result, TransportError};
+
+// Quinn retains ordered writes until acknowledgment. Track one congestion window
+// plus a small scheduling allowance, with a ceiling even on a very fast path.
+fn write_window(cwnd: u64) -> u64 {
+    cwnd.saturating_add(4 * 1024).clamp(16 * 1024, 512 * 1024)
+}
+
+// MAX_DATA credit cannot be withdrawn. Start conservatively and grant more
+// only after sustained delivery into the bounded receive queue. A separate
+// per-stream ceiling also limits previously granted credit after a slowdown.
+const INITIAL_CREDIT: u32 = 32 * 1024;
+const MAX_CREDIT: u32 = 512 * 1024;
+
+struct ReceiveCredit {
+    window: u32,
+    delivered: u64,
+    start: Instant,
+}
+
+impl ReceiveCredit {
+    fn new() -> Self {
+        Self {
+            window: INITIAL_CREDIT,
+            delivered: 0,
+            start: Instant::now(),
+        }
+    }
+
+    fn delivered(&mut self, conn: &Connection, bytes: usize) {
+        self.delivered += bytes as u64;
+        if self.delivered < u64::from(self.window) {
+            return;
+        }
+        let span = self.start.elapsed();
+        let rtt = conn.min_rtt();
+        if span < Duration::from_millis(20) || span / 2 < rtt {
+            return;
+        }
+        // Two bandwidth-delay products leave room for credit updates.
+        // Minimum RTT avoids treating standing queues as propagation time.
+        let target = ((self.delivered as u128 * 2 * rtt.as_micros()) / span.as_micros())
+            .clamp(INITIAL_CREDIT as u128, MAX_CREDIT as u128) as u32;
+        if self.window.abs_diff(target) >= self.window / 4 {
+            conn.set_receive_window(VarInt::from_u32(target));
+            self.window = target;
+            #[cfg(feature = "benchmark-observer")]
+            tracing::trace!(target: "knp_queue", receive_credit = u64::from(target));
+        }
+        self.delivered = 0;
+        self.start = Instant::now();
+    }
+}
 
 fn make_transport_config() -> Arc<TransportConfig> {
     let mut tc = TransportConfig::default();
     tc.max_concurrent_uni_streams(1u8.into());
     tc.max_concurrent_bidi_streams(0u8.into());
-    tc.datagram_receive_buffer_size(Some(256 * 1024));
-    tc.datagram_send_buffer_size(256 * 1024);
+    tc.send_window(write_window(0));
+    tc.receive_window(VarInt::from_u32(INITIAL_CREDIT));
+    tc.stream_receive_window(VarInt::from_u32(MAX_CREDIT));
+    tc.datagram_receive_buffer_size(Some(64 * 1024));
+    tc.datagram_send_buffer_size(16 * 1024);
     tc.max_idle_timeout(Some(VarInt::from_u32(30_000).into()));
     tc.keep_alive_interval(Some(Duration::from_secs(10)));
     tc.initial_mtu(1232);
@@ -49,8 +105,8 @@ pub struct QuicLink {
     peer_id: NodeId,
     socket_class: SocketClass,
     faults: Arc<FaultProfile>,
-    ordered_tx: mpsc::Sender<Vec<u8>>,
-    rx: Arc<tokio::sync::Mutex<mpsc::Receiver<Result<(WireFrame, usize)>>>>,
+    ordered_tx: ReliableSender,
+    rx: Arc<tokio::sync::Mutex<mpsc::Receiver<ReceivedFrame>>>,
 }
 
 impl QuicLink {
@@ -60,8 +116,8 @@ impl QuicLink {
         socket_class: SocketClass,
         faults: Arc<FaultProfile>,
     ) -> Self {
-        let (tx, rx) = mpsc::channel(256);
-        let (ordered_tx, mut ordered_rx) = mpsc::channel::<Vec<u8>>(256);
+        let (tx, rx) = mpsc::channel(INBOUND_FRAMES);
+        let (ordered_tx, mut ordered_rx) = ReliableSender::new();
 
         // Task 0: single persistent ordered unidirectional stream for FIFO reliable frames
         // (avoids per-frame stream creation overhead AND prevents EOF overtaking data!)
@@ -70,10 +126,25 @@ impl QuicLink {
             let Ok(mut stream) = conn_out.open_uni().await else {
                 return;
             };
+            let mut window = write_window(0);
+            let mut since_sample = 16;
             while let Some(framed) = ordered_rx.recv().await {
-                if stream.write_all(&framed).await.is_err() {
+                if since_sample >= 16 {
+                    let target = write_window(conn_out.stats().path.cwnd);
+                    if target != window {
+                        conn_out.set_send_window(target);
+                        window = target;
+                    }
+                    since_sample = 0;
+                }
+                since_sample += 1;
+                #[cfg(feature = "benchmark-observer")]
+                tracing::trace!(target: "knp_queue", writing = framed.bytes.len(), window);
+                if stream.write_all(&framed.bytes).await.is_err() {
                     break;
                 }
+                #[cfg(feature = "benchmark-observer")]
+                tracing::trace!(target: "knp_queue", submitted = framed.bytes.len());
             }
             let _ = stream.finish();
         });
@@ -92,6 +163,8 @@ impl QuicLink {
                 let res = WireFrame::decode(&dg)
                     .map(|f| (f, len))
                     .map_err(TransportError::Proto);
+                #[cfg(feature = "benchmark-observer")]
+                tracing::trace!(target: "knp_queue", parsed = len);
                 if tx_dg.send(res).await.is_err() {
                     return;
                 }
@@ -104,6 +177,9 @@ impl QuicLink {
         let tx_st = tx;
         tokio::spawn(async move {
             let receive_ordered = async {
+                let mut credit = ReceiveCredit::new();
+                #[cfg(feature = "benchmark-observer")]
+                tracing::trace!(target: "knp_queue", receive_credit = u64::from(credit.window));
                 while let Ok(mut recv) = conn_st.accept_uni().await {
                     loop {
                         let mut len_buf = [0u8; 4];
@@ -127,9 +203,12 @@ impl QuicLink {
                         let res = WireFrame::decode(&buf)
                             .map(|f| (f, frame_len + 4))
                             .map_err(TransportError::Proto);
+                        #[cfg(feature = "benchmark-observer")]
+                        tracing::trace!(target: "knp_queue", parsed = frame_len + 4);
                         if tx_st.send(res).await.is_err() {
                             return;
                         }
+                        credit.delivered(&conn_st, frame_len + 4);
                     }
                 }
                 let _ = tx_st.send(Err(TransportError::Closed)).await;
@@ -235,15 +314,7 @@ impl QuicLink {
             return Ok(len);
         }
 
-        let mut framed = Vec::with_capacity(4 + encoded.len());
-        framed.extend_from_slice(&(encoded.len() as u32).to_be_bytes());
-        framed.extend_from_slice(&encoded);
-        let total = framed.len();
-        self.ordered_tx
-            .send(framed)
-            .await
-            .map_err(|_| TransportError::Closed)?;
-        Ok(total)
+        self.ordered_tx.send(encoded).await
     }
 
     pub async fn recv_frame(&self) -> Result<(WireFrame, usize)> {
@@ -353,9 +424,26 @@ mod tests {
         )
         .unwrap();
         let first_stream_frames = 257;
-        let frame = |seq| WireFrame::Keepalive {
-            seq,
-            timestamp_ms: 0,
+        let frame = |seq| {
+            if seq == 1 {
+                // One frame larger than the initial credit must make partial
+                // write/read progress without a second stream or split records.
+                WireFrame::RelayPacket {
+                    packet_id: [0; 12],
+                    src: client_id.node_id(),
+                    dst: server_id.node_id(),
+                    hop_limit: 1,
+                    next_hops: Vec::new(),
+                    session_id: [0; 16],
+                    traffic_class: keystone_proto::wire::TrafficClass::Bulk,
+                    ciphertext: vec![0x43; MAX_WIRE_FRAME_BYTES - 256],
+                }
+            } else {
+                WireFrame::Keepalive {
+                    seq,
+                    timestamp_ms: 0,
+                }
+            }
         };
 
         tokio::time::timeout(Duration::from_secs(5), async {

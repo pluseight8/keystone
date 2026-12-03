@@ -10,6 +10,7 @@
 //!   immediately severed on underlay changes (Wi-Fi -> Cellular) without leaking transit.
 
 pub mod cert;
+mod queue;
 pub mod quic;
 pub mod tls_tcp;
 
@@ -51,6 +52,7 @@ pub enum TransportError {
 }
 
 pub type Result<T> = std::result::Result<T, TransportError>;
+type ReceivedFrame = Result<(WireFrame, usize)>;
 
 /// Configurable fault-injection hooks for reproducible testbed verification.
 /// All faults default to disabled (`false` / `0`).
@@ -82,7 +84,7 @@ impl FaultProfile {
             return false;
         }
         let c = self.packet_counter.fetch_add(1, Ordering::Relaxed) + 1;
-        (c % (n as u64)) == 0
+        c.is_multiple_of(n as u64)
     }
 
     pub async fn maybe_delay(&self) {

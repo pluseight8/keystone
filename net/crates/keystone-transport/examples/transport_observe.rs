@@ -1,4 +1,5 @@
 //! Link echo workload for the isolated transport_lab.py fixture.
+mod observe;
 use keystone_policy::SocketClass;
 use keystone_proto::identity::{NodeId, NodeIdentity};
 use keystone_proto::wire::{TrafficClass, WireFrame};
@@ -42,18 +43,49 @@ async fn server(addr: SocketAddr, mode: &str, pause_us: u64) -> Result<()> {
     }
 }
 
-async fn echo(link: NeighborLink, mode: &str, pause_us: u64) -> Result<()> {
-    while let Ok((frame, _)) = link.recv_frame().await {
-        if pause_us > 0 {
-            sleep(Duration::from_micros(pause_us)).await;
+async fn sample_scheduler(link: &NeighborLink) {
+    let mut timer = tokio::time::interval(Duration::from_millis(20));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        let lag = timer.tick().await.elapsed().as_micros() as u64;
+        tracing::trace!(target: "knp_queue", lag_us = lag);
+        if let NeighborLink::Quic(q) = link {
+            tracing::trace!(target: "knp_queue", cwnd = q.connection_stats().path.cwnd);
         }
-        link.send_frame(&frame, mode == "datagram").await?;
     }
-    Ok(())
+}
+
+async fn echo(link: NeighborLink, mode: &str, pause_us: u64) -> Result<()> {
+    let observer = observe::Observer::install();
+    let run = async {
+        while let Ok((frame, bytes)) = link.recv_frame().await {
+            tracing::trace!(target: "knp_queue", delivered = bytes);
+            let now = Instant::now();
+            if pause_us > 0 {
+                sleep(Duration::from_micros(pause_us)).await;
+            }
+            link.send_frame(&frame, mode == "datagram").await?;
+            tracing::trace!(target: "knp_queue", echo_us = now.elapsed().as_micros() as u64);
+        }
+        Ok(())
+    };
+    if let Some(observer) = observer {
+        counters(&link, "start");
+        let result = tokio::select! {
+            res = run => res,
+            _ = sample_scheduler(&link) => unreachable!(),
+            _ = tokio::signal::ctrl_c() => Ok(()),
+        };
+        counters(&link, "end");
+        observer.report();
+        result
+    } else {
+        run.await
+    }
 }
 
 fn payload_len(seq: usize, bulk: usize) -> usize {
-    if seq % 20 == 0 {
+    if seq.is_multiple_of(20) {
         64
     } else {
         bulk
@@ -128,6 +160,7 @@ async fn probe(
     mode: &str,
     plan: Plan,
 ) -> Result<()> {
+    let observer = observe::Observer::install();
     let count = plan.seconds * plan.rate;
     let start = Instant::now();
     let stop = start + Duration::from_secs(plan.seconds as u64);
@@ -185,7 +218,8 @@ async fn probe(
                 _ = sleep_until(deadline) => break,
                 sent = &mut completed, if remaining.is_none() => { remaining = Some(sent?); }
                 result = link.recv_frame() => {
-                    let (received, _) = result?;
+                    let (received, bytes) = result?;
+                    tracing::trace!(target: "knp_queue", delivered = bytes);
                     let now = Instant::now();
                     let WireFrame::RelayPacket { packet_id, ciphertext, src, dst, .. } = received else {
                         return Err("unexpected echo frame".into());
@@ -196,13 +230,16 @@ async fn probe(
                        ciphertext[8..].iter().any(|b| *b != seq as u8) {
                         return Err("invalid or duplicate echo".into());
                     }
+                    if mode != "datagram" && seq != latencies.len() {
+                        return Err("non-contiguous reliable echo".into());
+                    }
                     seen[seq] = true;
                     if seq < high_seq { reordered += 1; }
                     high_seq = high_seq.max(seq);
                     let stamp = u64::from_be_bytes(ciphertext[..8].try_into()?);
                     let rtt = ((now - start).as_nanos() as u64).checked_sub(stamp).ok_or("invalid timestamp")? / 1000;
                     latencies.push(rtt);
-                    if seq % 20 == 0 { controls.push(rtt); }
+                    if seq.is_multiple_of(20) { controls.push(rtt); }
                     if let Some(prior) = previous { jitter.push(prior.abs_diff(rtt)); }
                     previous = Some(rtt);
                     max_gap_us = max_gap_us.max((now - last_arrival).as_micros() as u64);
@@ -220,8 +257,18 @@ async fn probe(
             max_gap_us,
         ))
     };
+    let run = async { tokio::try_join!(send, receive) };
     let ((sent, enqueue, late), (rtt, controls, jitter, bytes, reordered, gap)) =
-        tokio::try_join!(send, receive)?;
+        if let Some(observer) = observer {
+            let result = tokio::select! {
+                result = run => result?,
+                _ = sample_scheduler(&link) => unreachable!(),
+            };
+            observer.report();
+            result
+        } else {
+            run.await?
+        };
     counters(&link, "end");
     println!(
         "TOTAL {count} {sent} {} {bytes} {reordered} {gap}",
