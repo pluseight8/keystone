@@ -3,6 +3,8 @@
 """Compare bounded route discovery on identical synthetic networks; no sockets or external hosts."""
 import argparse
 from collections import Counter, deque
+from dataclasses import dataclass
+from typing import Callable
 import json
 import random
 
@@ -79,10 +81,23 @@ def classify(graph, origin, target, online, physical, permitted, usable, unrelia
     return "bounded_search_miss"
 
 
-def simulate(kind, seed, reuse, n=96, ticks=96, *, audit=False, rotate=False):
+@dataclass
+class NetworkTick:
+    graph: list
+    online: list
+    unreliable: list
+    capacity: list
+    invalid: set
+    permitted: Callable
+    physical: Callable
+    usable: Callable
+    requests: list
+
+
+def network(kind, seed, n, ticks, audit):
+    """Yield the same exogenous events for each policy. Consume a tick before advancing."""
     rng = random.Random(seed)
     graph = topology(kind, n, rng)
-    state = [Node() for _ in graph]
     online = [True] * n
     mobile = [rng.random() < 0.30 for _ in graph]
     unreliable = [rng.random() < 0.06 for _ in graph]
@@ -95,7 +110,6 @@ def simulate(kind, seed, reuse, n=96, ticks=96, *, audit=False, rotate=False):
         for _ in range(3):
             local |= {hop for peer in local for hop in graph[peer]}
         targets.append(rng.sample(sorted(local - {i}), 2))
-    stats = Counter()
     # Opt-in and stable across schemes. A denied relay can still be a destination.
     def permitted(node):
         return not audit or (node * 31 + seed) % 13 != 0
@@ -116,14 +130,23 @@ def simulate(kind, seed, reuse, n=96, ticks=96, *, audit=False, rotate=False):
         def usable(a, b):
             return physical(a, b) and (min(a,b), max(a,b)) not in congested
 
+        requests = [(i, targets[i][tick // 12 % 2]) for i in schedule if online[i]]
+        yield NetworkTick(graph, online, unreliable, capacity, invalid, permitted, physical, usable, requests)
+
+
+def simulate(kind, seed, reuse, n=96, ticks=96, *, audit=False, rotate=False):
+    stats = Counter()
+    state = [Node() for _ in range(n)]
+    for tick, world in enumerate(network(kind, seed, n, ticks, audit)):
+        graph, online, unreliable = world.graph, world.online, world.unreliable
+        capacity, invalid = world.capacity.copy(), world.invalid
+        permitted, physical, usable = world.permitted, world.physical, world.usable
+
         def prove(path):
             stats["challenge_hop_attempts"] += len(path) - 1
             return all(usable(a,b) for a,b in zip(path, path[1:])) and not any(unreliable[x] for x in path[1:-1])
 
-        for origin in schedule:
-            if not online[origin]:
-                continue
-            target = targets[origin][tick // 12 % 2]
+        for origin, target in world.requests:
             stats["searches"] += 1
             first = [x for x in graph[origin] if usable(origin,x) and x not in invalid]
             if audit:

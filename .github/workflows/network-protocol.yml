@@ -82,6 +82,7 @@ jobs:
           set -o pipefail
           python3 net/sim/discovery.py | diff -u docs/network-protocol/evidence/route-model-stage-five.json -
           python3 net/sim/discovery.py --oracle --nodes 96 384 | diff -u docs/network-protocol/evidence/discovery-oracle-stage-six.json -
+          python3 net/sim/discovery_study.py | diff -u docs/network-protocol/evidence/discovery-stage-seven.jsonl -
       - name: Check loss, stale proof and simultaneous offer model controls
         if: runner.os == 'Linux'
         run: python3 net/conformance/models/confirmation_loss.py
