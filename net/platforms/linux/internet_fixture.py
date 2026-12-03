@@ -8,6 +8,7 @@ import hashlib
 import http.server
 import json
 import socket
+import socketserver
 import ssl
 import struct
 import threading
@@ -25,7 +26,10 @@ BULK_SHA256 = hashlib.sha256(BULK).hexdigest()
 HTML = b"<!doctype html><title>KNP HTTPS</title><p>Verified HTTPS through KNP exit</p>"
 
 
-def certificate(directory):
+def certificate(directory, workload_seconds=0):
+    # Certificates use UTC while the soak clock excludes sleep. Reserve four
+    # calendar days per active day for the long private fixtures.
+    days = str(max(2, (4 * workload_seconds + 86399) // 86400))
     ca, signing, key, csr, cert, ext = (
         directory / file
         for file in (
@@ -48,7 +52,7 @@ def certificate(directory):
         "rsa:2048",
         "-nodes",
         "-days",
-        "2",
+        days,
         "-subj",
         "/CN=Keystone isolated test CA",
         "-keyout",
@@ -83,7 +87,7 @@ def certificate(directory):
         signing,
         "-CAcreateserial",
         "-days",
-        "2",
+        days,
         "-extfile",
         ext,
         "-out",
@@ -163,7 +167,15 @@ class Https(http.server.BaseHTTPRequestHandler):
         self.doh(self.rfile.read(length))
 
 
-class V6Https(http.server.ThreadingHTTPServer):
+class FixtureHttps(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer normally performs a reverse lookup on this isolated interface.
+        # The resolver is part of this same fixture and starts after the listener.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+class V6Https(FixtureHttps):
     address_family = socket.AF_INET6
 
 
@@ -240,7 +252,7 @@ def serve(directory, http3):
     with contextlib.ExitStack() as stack:
         for host, family in [(SERVICE4, socket.AF_INET), (SERVICE6, socket.AF_INET6)]:
             server_cls = (
-                http.server.ThreadingHTTPServer if family == socket.AF_INET else V6Https
+                FixtureHttps if family == socket.AF_INET else V6Https
             )
             https = stack.enter_context(server_cls((host, 443), Https))
             https.socket = ctx.wrap_socket(https.socket, server_side=True)

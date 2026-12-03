@@ -259,7 +259,11 @@ def app_soak(directory, curl, soak):
     )
 
 
-def check_app(directory, http3, browser, soak, soak_only, udp_diagnose):
+def check_app(directory, http3, browser, soak, soak_only, udp_diagnose, dns_diagnose=False):
+    # Only the isolated application uses this resolver. Operator overrides
+    # for service startup can truncate DNS during a planned link outage.
+    os.environ.pop("RES_OPTIONS", None)
+    os.environ.pop("LOCALDOMAIN", None)
     import hashlib
 
     protected_status()
@@ -330,6 +334,10 @@ def check_app(directory, http3, browser, soak, soak_only, udp_diagnose):
             payload_exchange(long, sequence)
             time.sleep(0.4)
         publish(directory / "ready", measurements)
+        if dns_diagnose:
+            from udp_diagnostic_lab import dns_application
+            dns_application(directory, curl)
+            return
         if udp_diagnose:
             from udp_diagnostic_lab import application
             application(directory)
@@ -787,7 +795,7 @@ def verify(args, work, gateway, service, stack):
             (work / name).symlink_to(target)
         for suffix in (".samples.jsonl", ".events.jsonl", ".service-udp.jsonl"):
             args.result.with_suffix(suffix).write_text("")
-    ca = certificate(work)
+    ca = certificate(work, args.soak)
     if args.browser:
         configure_browser_trust(work, ca)
     links(gateway, service)
@@ -987,6 +995,8 @@ def verify(args, work, gateway, service, stack):
         launch.append("--soak-only")
     if args.udp_diagnose:
         launch.append("--udp-diagnose")
+    if args.dns_diagnose:
+        launch.append("--dns-diagnose")
     client = stack.enter_context(process(launch))
     client_details = read_connection(client)
     # Diagnostic startup details contain a bearer token. Do not copy the JSON to results.
@@ -1010,9 +1020,12 @@ def verify(args, work, gateway, service, stack):
         assert initial_status["protection_scope"]["kind"] == "linux_application"
         summary["status"]["initial_external"] = reachability["external"]["state"]
 
-    if args.udp_diagnose:
-        from udp_diagnostic_lab import supervise
-        summary["udp_diagnosis"] = supervise(work, gateway)
+    if args.udp_diagnose or args.dns_diagnose:
+        from udp_diagnostic_lab import supervise, supervise_dns
+        if args.dns_diagnose:
+            summary["dns_diagnosis"] = supervise_dns(work)
+        else:
+            summary["udp_diagnosis"] = supervise(work, gateway)
         assert client.wait(8) == 0
         return finish_observation(summary, service_log, capture_stop, sniffer, capture,
                                   direct_packets, args.http3)
@@ -1237,6 +1250,8 @@ def main():
     parser.add_argument("--browser", action="store_true")
     parser.add_argument("--saved-profile", action="store_true", help="create and reopen a private application profile")
     parser.add_argument("--soak", type=int, default=0)
+    parser.add_argument("--dns-diagnose", action="store_true",
+                        help="compare two resolver budgets during the same private underlay outage")
     parser.add_argument("--udp-diagnose", action="store_true",
                         help="exercise IPv6 route, short underlay loss and idle UDP tuple controls")
     parser.add_argument(
@@ -1251,10 +1266,12 @@ def main():
         parser.error("soak duration must be in [0,259200]")
     if args.soak_only and not args.soak:
         parser.error("--soak-only requires --soak")
+    if args.dns_diagnose and (args.soak or args.udp_diagnose):
+        parser.error("--dns-diagnose runs separately from other workloads")
     if args.soak and args.udp_diagnose:
         parser.error("--udp-diagnose runs separately from --soak")
     if args.app:
-        check_app(args.app, args.http3, args.browser, args.soak, args.soak_only, args.udp_diagnose)
+        check_app(args.app, args.http3, args.browser, args.soak, args.soak_only, args.udp_diagnose, args.dns_diagnose)
         return
     if not args.isolated:
         os.execvp(

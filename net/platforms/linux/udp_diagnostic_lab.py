@@ -1,4 +1,4 @@
-"""Ordinary UDP application controls for the historical long-workload failure."""
+"""Private UDP and DNS controls for the long-workload failures."""
 
 import os
 import socket
@@ -101,3 +101,49 @@ def supervise(work, gateway):
         run("tc", "qdisc", "del", "dev", "under0", "root")
     wait_signal(work, "udp-diagnosis", 155)
     return json.loads((work / "udp-diagnosis").read_text())
+
+
+def dns_application(work, curl):
+    from concurrent.futures import ThreadPoolExecutor
+    import subprocess
+    from full_ip_lab import HTML, NAME4, publish, wait_signal
+
+    def request(short):
+        env = os.environ.copy()
+        if short:
+            env["RES_OPTIONS"] = "timeout:1 attempts:1"
+        begin = time.monotonic()
+        result = subprocess.run([*curl, f"https://{NAME4}/"], capture_output=True,
+                                check=False, env=env, timeout=25)
+        return {"exit": result.returncode, "verified": result.stdout == HTML,
+                "elapsed_ms": round(1000 * (time.monotonic() - begin), 3)}
+
+    with ThreadPoolExecutor(2) as threads:
+        (work / "dns-ready").touch()
+        wait_signal(work, "dns-loss")
+        short = threads.submit(request, True)
+        normal = threads.submit(request, False)
+        evidence = {"short": short.result(), "normal": normal.result(),
+                    "short_after_recovery": request(True)}
+    publish(work / "dns-diagnosis", evidence)
+    for name in ("normal", "short_after_recovery"):
+        assert evidence[name]["exit"] == 0 and evidence[name]["verified"], evidence
+
+
+def supervise_dns(work):
+    import json
+    from full_ip_lab import run, wait_signal
+
+    wait_signal(work, "dns-ready")
+    run("tc", "qdisc", "replace", "dev", "under0", "root", "netem", "loss", "100%")
+    start = time.monotonic()
+    try:
+        (work / "dns-loss").touch()
+        time.sleep(2)
+    finally:
+        run("tc", "qdisc", "del", "dev", "under0", "root")
+    elapsed = time.monotonic() - start
+    wait_signal(work, "dns-diagnosis", 55)
+    result = json.loads((work / "dns-diagnosis").read_text())
+    result["blackout_ms"] = round(elapsed * 1000, 3)
+    return result
