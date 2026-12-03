@@ -43,7 +43,7 @@ IKEv2 discusses simultaneous rekey and separate security associations. QUIC desc
 
 ## Offline review copy
 
-From a clean checkout, set `REVIEW_COMMIT` to the full Git SHA in the accompanying verification record. The following archive contains the committed protocol workspace, its licenses, the independent wire checker, the models, the test runners and the published evidence. The commit embedded in the tar header identifies the tree. Device artifacts, build directories and personal profiles are outside this source archive.
+From a clean checkout, set `REVIEW_COMMIT` to the full Git SHA in the accompanying verification record. The following archive contains the committed protocol workspace, its licenses, the independent wire checker, the models, the test runners and the published evidence. The commit embedded in the tar header identifies the tree. To rebuild without network access, provision Rust 1.99.1 and cache the locked Cargo dependencies in advance. The symbolic checks use ProVerif 2.05 and the state explorer uses Python 3. Device artifacts, build directories and personal profiles are outside this source archive.
 
 ```sh
 git archive --format=tar --prefix=keystone-audit/ "$REVIEW_COMMIT" \

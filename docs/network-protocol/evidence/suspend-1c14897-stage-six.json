@@ -1,0 +1,23 @@
+{
+  "worker_sha256": "87e84fa9fc82cb2e0d980eb87f567f3b81c7318735f6bd4ee7bdabd95bd42929",
+  "event": "observed Linux s2idle across both independent workloads",
+  "worker_source": "47c90f1ce0afbde873b1baff32d53931a5772439",
+  "linux_suspend_s": 56903.413,
+  "kernel_journal_elapsed_s": 56906.491,
+  "kernel_journal_active_s": 3.078,
+  "last_set_before_entry_s": 1.094,
+  "first_set_after_exit_s": 5.826,
+  "sampled_seconds_after_exit": 90,
+  "verified_sets": 9,
+  "udp_v4_timeouts": 0,
+  "udp_v6_timeouts": 0,
+  "historical_replay": {
+    "binary_sha256": "c882f116935a99df98709681b3133fbc4377508c4e29dd91597c1111479d5c5c",
+    "active_interval_s": [
+      5350,
+      5470
+    ],
+    "verified_sets": 13,
+    "udp_v6_timeouts": 0
+  }
+}
