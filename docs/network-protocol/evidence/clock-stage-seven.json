@@ -1,0 +1,549 @@
+{
+  "client_version": "0.1.8-alpha-test",
+  "groups": [
+    {
+      "clock_library_sha256": "498d38741ee646027301ac104f35c64f1fa1c9033baaa04bfc72c94126877ec9",
+      "source": "a0ca9bd06e41074ab1ded1f298f58a85872595a1",
+      "trials": {
+        "forward-client": {
+          "after_clock_witness": [
+            35712,
+            -0.0
+          ],
+          "before_clock_witness": [
+            0,
+            -0.0
+          ],
+          "capture_drops": 0,
+          "clock_statuses": [
+            "announcement_expired",
+            "ok"
+          ],
+          "direct_packets": 0,
+          "final_clock_status": "announcement_expired",
+          "first_path_absent_seconds": 8.423,
+          "first_restored_selection_seconds": null,
+          "instrumented_roles": [
+            "ip-client"
+          ],
+          "measured_seconds_after_step": 140.666,
+          "observed_states": [
+            "Connected",
+            "ProtectedTrafficStopped"
+          ],
+          "paths": {
+            "held_tcp4": {
+              "failed_probes": 28,
+              "first_failure_seconds": 5.663,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 0
+            },
+            "tcp4": {
+              "failed_probes": 28,
+              "first_failure_seconds": 5.663,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 0
+            },
+            "tcp6": {
+              "failed_probes": 28,
+              "first_failure_seconds": 5.663,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 0
+            },
+            "udp4": {
+              "failed_probes": 28,
+              "first_failure_seconds": 5.663,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 0
+            },
+            "udp6": {
+              "failed_probes": 28,
+              "first_failure_seconds": 5.663,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 0
+            }
+          },
+          "post_step_sets": 28,
+          "pre_step_verified_sets": 5,
+          "requested_utc_step_seconds": 35712,
+          "worker_hash_stable": true
+        },
+        "forward-common": {
+          "after_clock_witness": [
+            35712,
+            -0.0
+          ],
+          "before_clock_witness": [
+            0,
+            -0.0
+          ],
+          "capture_drops": 0,
+          "clock_statuses": [
+            "announcement_expired",
+            "ok"
+          ],
+          "direct_packets": 0,
+          "final_clock_status": "ok",
+          "first_path_absent_seconds": 2.277,
+          "first_restored_selection_seconds": 6.338,
+          "instrumented_roles": [
+            "ip-client",
+            "ip-gateway",
+            "start",
+            "start"
+          ],
+          "measured_seconds_after_step": 139.924,
+          "observed_states": [
+            "Connected",
+            "ProtectedTrafficStopped"
+          ],
+          "paths": {
+            "held_tcp4": {
+              "failed_probes": 1,
+              "first_failure_seconds": 5.62,
+              "first_verified_after_last_failure_seconds": 9.922,
+              "verified_probes": 27
+            },
+            "tcp4": {
+              "failed_probes": 1,
+              "first_failure_seconds": 5.62,
+              "first_verified_after_last_failure_seconds": 9.922,
+              "verified_probes": 27
+            },
+            "tcp6": {
+              "failed_probes": 1,
+              "first_failure_seconds": 5.62,
+              "first_verified_after_last_failure_seconds": 9.922,
+              "verified_probes": 27
+            },
+            "udp4": {
+              "failed_probes": 1,
+              "first_failure_seconds": 5.62,
+              "first_verified_after_last_failure_seconds": 9.922,
+              "verified_probes": 27
+            },
+            "udp6": {
+              "failed_probes": 1,
+              "first_failure_seconds": 5.62,
+              "first_verified_after_last_failure_seconds": 9.922,
+              "verified_probes": 27
+            }
+          },
+          "post_step_sets": 28,
+          "pre_step_verified_sets": 5,
+          "requested_utc_step_seconds": 35712,
+          "worker_hash_stable": true
+        },
+        "forward-speakers": {
+          "after_clock_witness": [
+            35712,
+            -0.0
+          ],
+          "before_clock_witness": [
+            0,
+            -0.0
+          ],
+          "capture_drops": 0,
+          "clock_statuses": [
+            "ok",
+            "peer_time_mismatch"
+          ],
+          "direct_packets": 0,
+          "final_clock_status": "peer_time_mismatch",
+          "first_path_absent_seconds": 278.354,
+          "first_restored_selection_seconds": null,
+          "instrumented_roles": [
+            "ip-gateway",
+            "start",
+            "start"
+          ],
+          "measured_seconds_after_step": 340.62,
+          "observed_states": [
+            "Connected",
+            "ProtectedTrafficStopped"
+          ],
+          "paths": {
+            "held_tcp4": {
+              "failed_probes": 14,
+              "first_failure_seconds": 275.619,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 54
+            },
+            "tcp4": {
+              "failed_probes": 14,
+              "first_failure_seconds": 275.619,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 54
+            },
+            "tcp6": {
+              "failed_probes": 14,
+              "first_failure_seconds": 275.619,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 54
+            },
+            "udp4": {
+              "failed_probes": 14,
+              "first_failure_seconds": 275.619,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 54
+            },
+            "udp6": {
+              "failed_probes": 14,
+              "first_failure_seconds": 275.619,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 54
+            }
+          },
+          "post_step_sets": 68,
+          "pre_step_verified_sets": 5,
+          "requested_utc_step_seconds": 35712,
+          "worker_hash_stable": true
+        },
+        "rollback-client": {
+          "after_clock_witness": [
+            -35712,
+            -0.0
+          ],
+          "before_clock_witness": [
+            0,
+            -0.0
+          ],
+          "capture_drops": 0,
+          "clock_statuses": [
+            "local_time_rollback",
+            "ok"
+          ],
+          "direct_packets": 0,
+          "final_clock_status": "ok",
+          "first_path_absent_seconds": 8.374,
+          "first_restored_selection_seconds": 37.81,
+          "instrumented_roles": [
+            "ip-client"
+          ],
+          "measured_seconds_after_step": 139.934,
+          "observed_states": [
+            "Connected",
+            "ProtectedTrafficStopped"
+          ],
+          "paths": {
+            "held_tcp4": {
+              "failed_probes": 11,
+              "first_failure_seconds": 5.631,
+              "first_verified_after_last_failure_seconds": 59.933,
+              "verified_probes": 17
+            },
+            "tcp4": {
+              "failed_probes": 7,
+              "first_failure_seconds": 5.631,
+              "first_verified_after_last_failure_seconds": 40.631,
+              "verified_probes": 21
+            },
+            "tcp6": {
+              "failed_probes": 7,
+              "first_failure_seconds": 5.631,
+              "first_verified_after_last_failure_seconds": 40.631,
+              "verified_probes": 21
+            },
+            "udp4": {
+              "failed_probes": 7,
+              "first_failure_seconds": 5.631,
+              "first_verified_after_last_failure_seconds": 40.631,
+              "verified_probes": 21
+            },
+            "udp6": {
+              "failed_probes": 7,
+              "first_failure_seconds": 5.631,
+              "first_verified_after_last_failure_seconds": 40.631,
+              "verified_probes": 21
+            }
+          },
+          "post_step_sets": 28,
+          "pre_step_verified_sets": 5,
+          "requested_utc_step_seconds": -35712,
+          "restored_after_seconds": 30.001,
+          "restored_clock_witness": [
+            0,
+            -0.0
+          ],
+          "worker_hash_stable": true
+        }
+      },
+      "worker_sha256": "a11dda27b444eaf155289506ac7d16ced72af522244e893235c0b7b6909a4503"
+    },
+    {
+      "clock_library_sha256": "498d38741ee646027301ac104f35c64f1fa1c9033baaa04bfc72c94126877ec9",
+      "source": "30425004def089b5afa2915cb132dbb41ca6161e",
+      "trials": {
+        "forward-client": {
+          "after_clock_witness": [
+            35712,
+            -0.0
+          ],
+          "before_clock_witness": [
+            0,
+            -0.0
+          ],
+          "capture_drops": 0,
+          "clock_statuses": [
+            "announcement_expired",
+            "ok"
+          ],
+          "direct_packets": 0,
+          "final_clock_status": "announcement_expired",
+          "first_path_absent_seconds": 7.964,
+          "first_restored_selection_seconds": null,
+          "instrumented_roles": [
+            "ip-client"
+          ],
+          "measured_seconds_after_step": 140.67,
+          "observed_states": [
+            "Connected",
+            "ProtectedTrafficStopped"
+          ],
+          "paths": {
+            "held_tcp4": {
+              "failed_probes": 28,
+              "first_failure_seconds": 5.668,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 0
+            },
+            "tcp4": {
+              "failed_probes": 28,
+              "first_failure_seconds": 5.668,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 0
+            },
+            "tcp6": {
+              "failed_probes": 28,
+              "first_failure_seconds": 5.668,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 0
+            },
+            "udp4": {
+              "failed_probes": 28,
+              "first_failure_seconds": 5.668,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 0
+            },
+            "udp6": {
+              "failed_probes": 28,
+              "first_failure_seconds": 5.668,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 0
+            }
+          },
+          "post_step_sets": 28,
+          "pre_step_verified_sets": 5,
+          "requested_utc_step_seconds": 35712,
+          "worker_hash_stable": true
+        },
+        "forward-common": {
+          "after_clock_witness": [
+            35712,
+            -0.0
+          ],
+          "before_clock_witness": [
+            0,
+            -0.0
+          ],
+          "capture_drops": 0,
+          "clock_statuses": [
+            "ok",
+            "peer_time_mismatch"
+          ],
+          "direct_packets": 0,
+          "final_clock_status": "ok",
+          "first_path_absent_seconds": 8.392,
+          "first_restored_selection_seconds": 8.897,
+          "instrumented_roles": [
+            "ip-client",
+            "ip-gateway",
+            "start",
+            "start"
+          ],
+          "measured_seconds_after_step": 139.959,
+          "observed_states": [
+            "Connected",
+            "ProtectedTrafficStopped"
+          ],
+          "paths": {
+            "held_tcp4": {
+              "failed_probes": 2,
+              "first_failure_seconds": 5.656,
+              "first_verified_after_last_failure_seconds": 14.975,
+              "verified_probes": 26
+            },
+            "tcp4": {
+              "failed_probes": 1,
+              "first_failure_seconds": 5.656,
+              "first_verified_after_last_failure_seconds": 10.655,
+              "verified_probes": 27
+            },
+            "tcp6": {
+              "failed_probes": 1,
+              "first_failure_seconds": 5.656,
+              "first_verified_after_last_failure_seconds": 10.655,
+              "verified_probes": 27
+            },
+            "udp4": {
+              "failed_probes": 1,
+              "first_failure_seconds": 5.656,
+              "first_verified_after_last_failure_seconds": 10.655,
+              "verified_probes": 27
+            },
+            "udp6": {
+              "failed_probes": 1,
+              "first_failure_seconds": 5.656,
+              "first_verified_after_last_failure_seconds": 10.655,
+              "verified_probes": 27
+            }
+          },
+          "post_step_sets": 28,
+          "pre_step_verified_sets": 5,
+          "requested_utc_step_seconds": 35712,
+          "worker_hash_stable": true
+        },
+        "forward-speakers": {
+          "after_clock_witness": [
+            35712,
+            -0.0
+          ],
+          "before_clock_witness": [
+            0,
+            -0.0
+          ],
+          "capture_drops": 0,
+          "clock_statuses": [
+            "ok",
+            "peer_time_mismatch"
+          ],
+          "direct_packets": 0,
+          "final_clock_status": "peer_time_mismatch",
+          "first_path_absent_seconds": 278.269,
+          "first_restored_selection_seconds": null,
+          "instrumented_roles": [
+            "ip-gateway",
+            "start",
+            "start"
+          ],
+          "measured_seconds_after_step": 340.649,
+          "observed_states": [
+            "Connected",
+            "ProtectedTrafficStopped"
+          ],
+          "paths": {
+            "held_tcp4": {
+              "failed_probes": 14,
+              "first_failure_seconds": 275.647,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 54
+            },
+            "tcp4": {
+              "failed_probes": 14,
+              "first_failure_seconds": 275.647,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 54
+            },
+            "tcp6": {
+              "failed_probes": 14,
+              "first_failure_seconds": 275.647,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 54
+            },
+            "udp4": {
+              "failed_probes": 14,
+              "first_failure_seconds": 275.647,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 54
+            },
+            "udp6": {
+              "failed_probes": 14,
+              "first_failure_seconds": 275.647,
+              "first_verified_after_last_failure_seconds": null,
+              "verified_probes": 54
+            }
+          },
+          "post_step_sets": 68,
+          "pre_step_verified_sets": 5,
+          "requested_utc_step_seconds": 35712,
+          "worker_hash_stable": true
+        },
+        "rollback-client": {
+          "after_clock_witness": [
+            -35712,
+            -0.0
+          ],
+          "before_clock_witness": [
+            0,
+            -0.0
+          ],
+          "capture_drops": 0,
+          "clock_statuses": [
+            "local_time_rollback",
+            "ok"
+          ],
+          "direct_packets": 0,
+          "final_clock_status": "ok",
+          "first_path_absent_seconds": 8.366,
+          "first_restored_selection_seconds": 37.395,
+          "instrumented_roles": [
+            "ip-client"
+          ],
+          "measured_seconds_after_step": 139.954,
+          "observed_states": [
+            "Connected",
+            "ProtectedTrafficStopped"
+          ],
+          "paths": {
+            "held_tcp4": {
+              "failed_probes": 11,
+              "first_failure_seconds": 5.653,
+              "first_verified_after_last_failure_seconds": 59.954,
+              "verified_probes": 17
+            },
+            "tcp4": {
+              "failed_probes": 7,
+              "first_failure_seconds": 5.653,
+              "first_verified_after_last_failure_seconds": 40.653,
+              "verified_probes": 21
+            },
+            "tcp6": {
+              "failed_probes": 7,
+              "first_failure_seconds": 5.653,
+              "first_verified_after_last_failure_seconds": 40.653,
+              "verified_probes": 21
+            },
+            "udp4": {
+              "failed_probes": 7,
+              "first_failure_seconds": 5.653,
+              "first_verified_after_last_failure_seconds": 40.653,
+              "verified_probes": 21
+            },
+            "udp6": {
+              "failed_probes": 7,
+              "first_failure_seconds": 5.653,
+              "first_verified_after_last_failure_seconds": 40.653,
+              "verified_probes": 21
+            }
+          },
+          "post_step_sets": 28,
+          "pre_step_verified_sets": 5,
+          "requested_utc_step_seconds": -35712,
+          "restored_after_seconds": 30.001,
+          "restored_clock_witness": [
+            0,
+            -0.0
+          ],
+          "worker_hash_stable": true
+        }
+      },
+      "worker_sha256": "29a785c1260e8e266eab23ee8168e9e9ce6e2808fff9a6c0ee2d58d282390fbf"
+    }
+  ],
+  "harness_sha256": {
+    "udp_clock_lab.py": "74f202da9d205cbc07f21e5199ff56cb9c44d952b67c72c3413a1ef320c2151c",
+    "udp_clock_recovery.py": "62e5fe4d6b44ede0f6a4a659728d9f34e8cc59e91884d3552648e429633a31a0"
+  },
+  "probe_set_cadence_seconds": 5,
+  "timing_origin": "worker UTC step"
+}

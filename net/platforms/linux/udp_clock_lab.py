@@ -116,6 +116,8 @@ def recovery_result(out, changed, minimum_span):
             "first_announcement_rx_increase_seconds": delay(advanced[0]["monotonic_ns"]) if advanced else None,
             "utc_accounting_days_advanced": routes[-1]["day"] - old["day"],
             "observed_states": sorted({row["state"] for row in routes}),
+            "clock_statuses": sorted({row["clock_status"] for row in routes}),
+            "final_clock_status": routes[-1]["clock_status"],
             "direct_packets": receipt["plain_outer_service_packets"],
             "capture_drops": receipt["capture_dropped_packets"]}
 
@@ -125,7 +127,9 @@ def main():
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--clock-library", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--step", type=int, choices=[0, 35712], required=True)
+    parser.add_argument("--step", type=int, choices=[-35712, 0, 35712], required=True)
+    parser.add_argument("--restore-after", type=int, choices=[30],
+                        help="remove the worker UTC offset after 30 active seconds")
     parser.add_argument("--edge-probe", action="store_true", help="sample a single held UDP6 tuple four times a second near the step")
     parser.add_argument("--scope", choices=["all", "client", "speakers"], default="all",
                         help="which private worker processes receive the UTC offset")
@@ -136,6 +140,8 @@ def main():
     args = parser.parse_args()
     if (args.refresh or args.edge_probe) and not args.recovery:
         parser.error("--refresh and --edge-probe require --recovery")
+    if args.restore_after and (not args.recovery or not args.step):
+        parser.error("--restore-after requires --recovery and a nonzero step")
     if not args.isolated:
         os.execvp("unshare", ["unshare", "-Urnpf", "--kill-child", "--mount-proc",
                               sys.executable, __file__, "--isolated", *sys.argv[1:]])
@@ -203,7 +209,7 @@ def main():
             if any(abs(value) > 1 for value in result["before_clock_witness"]):
                 raise RuntimeError("baseline clock witness failed")
             staging = out / "new-offset"
-            staging.write_text(f"+{args.step}\n")
+            staging.write_text(f"{args.step:+d}\n")
             changed = time.monotonic_ns()
             staging.replace(clock_file)
             result["changed_monotonic_ns"] = changed
@@ -219,6 +225,15 @@ def main():
                 metadata = json.loads(issued.read_text())
                 result["same_profile_republished"] = {
                     "roles": metadata["roles"], "seconds_after_step": round((metadata["ended_ns"] - changed) / 1e9, 3)}
+            if args.restore_after:
+                time.sleep(max(0, changed / 1e9 + args.restore_after - time.monotonic()))
+                staging.write_text("+0\n")
+                staging.replace(clock_file)
+                result["intervention"] = "temporary worker UTC offset, clocks continue advancing"
+                result["restored_after_seconds"] = round((time.monotonic_ns() - changed) / 1e9, 3)
+                result["restored_clock_witness"] = clock_witness(witness_env)
+                if any(abs(value) > 1 for value in result["restored_clock_witness"]):
+                    raise RuntimeError("restored clock witness failed")
             result["fixture_exit"] = fixture.wait(followup + 20 if args.recovery else 90)
             if args.recovery:
                 if result["fixture_exit"]:

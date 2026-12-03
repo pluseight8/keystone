@@ -61,6 +61,8 @@ The reference responder retains a newly offered session in a short, bounded pend
 
 The stage-six reference initiator accepts a provisional session only after a matching authenticated echo. It can retransmit a control probe with fresh record counters inside a bounded window. On ambiguous replacement the local implementation fences the prior traffic keys, retains the negotiated security floor and permits a fresh handshake to the pinned peer. Independent implementations can interoperate with the existing signed messages, record tags and vectors. Final-message loss can still interrupt application traffic. [Reference transition and deadlines](session-stage-six.md) · [Bounded loss model](audit-stage-six.md)
 
+The stage-seven reference node retires idle endpoint keys and return hops after 15 monotonic minutes. It retains the previously negotiated version, capabilities and session identity within the running process. A fresh handshake must still meet these requirements after retirement. Admission reserves capacity for configured contacts, with independent bounds of 256 live key sets and 4,096 continuity records. Local UTC rollback or a stopped clock suspends time-sensitive authorization. Validity of a signed announcement ends at its expiry second. Local limits and diagnostics introduce no new wire fields. [Endpoint state](session-stage-seven.md) · [Time and expiry](clock-stage-seven.md)
+
 ### Encrypted application registry
 
 | Tag | Message | Payload in wire order |

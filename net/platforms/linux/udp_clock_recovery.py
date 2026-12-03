@@ -177,6 +177,7 @@ def observe(work, client, seconds, result_path, client_details, *_callbacks, end
             announcements = account.get("monthly_service", {}).get("announcements")
             events = sorted({item["event_kind"] for item in status.get("route_history", [])})
             row = {"monotonic_ns": time.monotonic_ns(), "day": account["day_index"],
+                   "clock_status": status.get("clock_status", "unknown"),
                    "speaker_days": speaker_days,
                    "announcements": announcements, "events": events,
                    "neighbors": len(status["neighbors"]), "epoch": connectivity.get("key_epoch"),
