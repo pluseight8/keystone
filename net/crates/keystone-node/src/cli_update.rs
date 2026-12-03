@@ -4,7 +4,7 @@ use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{symlink, DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, ensure, Context, Result};
 use clap::Subcommand;
@@ -216,6 +216,51 @@ fn clean_file(path: &Path) -> Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.into()),
     }
+}
+
+/// Called under the exclusive store lock. Preserve an observed expiry across
+/// installer invocations, including rejected candidates. Only device UTC is
+/// written here; a timestamp from an input manifest must never move this floor.
+fn checkpoint_utc(dir: &Path, wall: u64) -> Result<()> {
+    let path = dir.join("clock.floor");
+    if has_entry(&path)? {
+        let bytes = bounded(stored(&path)?, 8)?;
+        let floor = u64::from_be_bytes(bytes.as_slice().try_into()?);
+        ensure!(
+            wall >= floor,
+            "device time moved backwards; check automatic date and time"
+        );
+        if wall == floor {
+            return Ok(());
+        }
+    }
+    let tmp = dir.join("clock.tmp");
+    clean_file(&tmp)?;
+    put(&tmp, &wall.to_be_bytes())?;
+    fs::rename(tmp, path)?;
+    Ok(File::open(dir)?.sync_all()?)
+}
+
+fn check_activation_time(start: u64, elapsed: u64, wall: u64, expiry: u64) -> Result<()> {
+    ensure!(wall >= start, "device time moved backwards during update");
+    ensure!(
+        wall.max(start.saturating_add(elapsed)) < expiry,
+        "update expired during installation"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn update_expiry_survives_reopening_and_staging() {
+    let dir = tempfile::tempdir().unwrap();
+    checkpoint_utc(dir.path(), 200).unwrap();
+    assert!(checkpoint_utc(dir.path(), 199).is_err());
+    checkpoint_utc(dir.path(), 201).unwrap();
+    assert!(check_activation_time(201, 2, 200, 300).is_err());
+    assert!(check_activation_time(201, 2, 300, 300).is_err());
+    assert!(check_activation_time(201, 99, 201, 300).is_err());
+    check_activation_time(201, 98, 299, 300).unwrap();
 }
 
 // A separate committed floor detects an accidentally reversed selector. A
@@ -465,7 +510,9 @@ impl Store {
 
     fn install(&self, encoded: &[u8], source: File, next_policy: Option<&Policy>) -> Result<()> {
         let manifest = SignedUpdateManifest::decode(encoded)?;
+        let start = Instant::now();
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        checkpoint_utc(&self.path, now)?;
         let next = next_policy.unwrap_or(&self.policy);
         if next_policy.is_some() {
             ensure!(
@@ -534,6 +581,20 @@ impl Store {
         File::open(&dir)?.sync_all()?;
         Selection::new(slot, floor, next, Some(encoded))
             .persist(&self.path, "selection.prepared")?;
+        let observed = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        checkpoint_utc(&self.path, observed)?;
+        let wall = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        ensure!(
+            wall >= observed,
+            "device time moved backwards during update"
+        );
+        let elapsed = start.elapsed().as_secs();
+        if let Err(error) =
+            check_activation_time(now, elapsed, wall, installed.body.expires_at_secs)
+        {
+            checkpoint_utc(&self.path, wall.max(now.saturating_add(elapsed)))?;
+            return Err(error);
+        }
         activate(&self.path, slot, &self._lock)?;
         fs::rename(
             self.path.join("selection.prepared"),

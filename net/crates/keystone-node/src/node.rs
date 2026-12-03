@@ -41,6 +41,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{mpsc, oneshot, Mutex};
 
+use crate::clock::{Clock, ClockStatus};
 use crate::exit_observation::{
     positive_reply, ExitConnectivity, ExitObservation, ProtectionScope, SelectedPath,
 };
@@ -148,6 +149,8 @@ pub struct NodeSnapshot {
     pub quic_addr: Option<String>,
     pub tls_tcp_addr: String,
     pub connection_state: NodeConnectionState,
+    #[serde(default)]
+    pub clock_status: ClockStatus,
     pub protection_mode: String,
     #[serde(default)]
     pub protection_scope: ProtectionScope,
@@ -265,6 +268,7 @@ struct NodeInner {
     policy: Mutex<NetworkPolicyConfig>,
     underlay: Mutex<UnderlayState>,
     ledger: Mutex<TrafficLedger>,
+    clock: Clock,
     router: Mutex<RoutingEngine>,
     scheduler: Mutex<FairScheduler<RelayWork>>,
     transit_gate: Mutex<TransitBudget>,
@@ -301,7 +305,6 @@ struct NodeInner {
     next_probe_id: AtomicU64,
     next_link_id: AtomicU64,
     listener_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
-    return_neighbors: Mutex<HashMap<NodeId, NodeId>>,
     pending_searches: Mutex<HashMap<[u8; 16], OriginSearch>>,
     discovery_pins: Vec<NodeId>,
     introductions: IntroductionBook,
@@ -532,6 +535,13 @@ impl KeystoneNode {
             }
         };
 
+        let sessions = session_lifecycle::Sessions::new(
+            cfg.static_contacts
+                .iter()
+                .filter_map(|c| c.node_id)
+                .chain(cfg.discovery_pins.iter().copied())
+                .chain(cfg.ip_link.iter().map(|link| link.peer)),
+        );
         let inner = Arc::new(NodeInner {
             persistent_usage: cfg.ledger_path.is_some(),
             ip_link: cfg.ip_link,
@@ -539,6 +549,7 @@ impl KeystoneNode {
             identity: identity.clone(),
             policy: Mutex::new(cfg.policy),
             underlay: Mutex::new(cfg.initial_underlay),
+            clock: Clock::new(ledger.snapshot().latest_utc_secs),
             ledger: Mutex::new(ledger),
             router: Mutex::new(RoutingEngine::new(identity.node_id(), cfg.router)),
             scheduler: Mutex::new(scheduler),
@@ -551,7 +562,7 @@ impl KeystoneNode {
             egress_guard: Mutex::new(egress_guard),
             exit_dns_upstream: cfg.exit_dns_upstream,
             neighbors: Mutex::new(HashMap::new()),
-            e2e_sessions: Mutex::new(session_lifecycle::Sessions::default()),
+            e2e_sessions: Mutex::new(sessions),
             key_retirement: Arc::new(tokio::sync::Notify::new()),
             initiations: Arc::new(Initiations::default()),
             session_uses: Arc::new(SessionUses::default()),
@@ -577,7 +588,6 @@ impl KeystoneNode {
             next_probe_id: AtomicU64::new(1),
             next_link_id: AtomicU64::new(1),
             listener_tasks: Mutex::new(Vec::new()),
-            return_neighbors: Mutex::new(HashMap::new()),
             path_watch: Mutex::new(None),
             pending_searches: Mutex::new(HashMap::new()),
             discovery_pins: cfg.discovery_pins,
@@ -604,12 +614,15 @@ impl KeystoneNode {
         };
 
         // Self-ingest own announcement so neighbors/PEX can always fetch it.
-        let self_ann = node.build_signed_announcement().await?;
-        node.inner
-            .router
-            .lock()
-            .await
-            .ingest_announcement(self_ann, now_secs())?;
+        // Keep local diagnostics available if the persisted UTC floor is ahead.
+        if node.inner.clock.utc().is_ok() {
+            let self_ann = node.build_signed_announcement().await?;
+            node.inner
+                .router
+                .lock()
+                .await
+                .ingest_announcement(self_ann, node.inner.clock.utc()?)?;
+        }
 
         let node_q = node.clone();
         let quic_task = tokio::spawn(async move {
@@ -812,19 +825,30 @@ impl KeystoneNode {
         self.inner.e2e_sessions.lock().await.clear();
         self.inner.initiations.clear();
         let _dispatch = self.inner.transit_gate.lock().await;
-        let _ = self.inner.ledger.lock().await.close();
+        let mut ledger = self.inner.ledger.lock().await;
+        ledger.roll_window(self.inner.clock.accounting_time());
+        let _ = ledger.close();
     }
 
     pub async fn effective_policy(&self) -> EffectivePolicy {
         let policy = self.inner.policy.lock().await.clone();
         let underlay = self.inner.underlay.lock().await.clone();
         let mut ledger = self.inner.ledger.lock().await;
-        ledger.roll_window(now_secs());
-        policy.evaluate(
+        let wall = self.inner.clock.utc();
+        if let Ok(now) = wall {
+            ledger.roll_window(now);
+        }
+        let mut effective = policy.evaluate(
             &underlay,
             ledger.daily_transit_total(),
             ledger.monthly_transit_total(),
-        )
+        );
+        if wall.is_err() {
+            effective.transit.allowed = false;
+            effective.transit.pause_reason = Some(AssistPauseReason::ClockRollback);
+            effective.exit_allowed = false;
+        }
+        effective
     }
 
     /// Update OS-reported underlay state (e.g. Wi-Fi -> Cellular, metered Wi-Fi, hotspot,
@@ -994,7 +1018,7 @@ impl KeystoneNode {
     pub async fn build_signed_announcement(&self) -> Result<NodeAnnouncement> {
         let policy = self.inner.policy.lock().await.clone();
         let eff = self.effective_policy().await;
-        let now = now_secs();
+        let now = self.inner.clock.utc()?;
         let seq = self.inner.announce_seq.fetch_add(1, Ordering::Relaxed);
 
         let capabilities = self.advertised_capabilities(&policy, &eff, None);
@@ -1251,7 +1275,7 @@ impl KeystoneNode {
                     link.close("hello_identity_mismatch");
                     bail!("peer NeighborHello node_id does not match TLS cert identity");
                 }
-                peer_hello.verify(now_secs())?;
+                self.check_hello_time(&peer_hello, true)?;
             }
             _ => {
                 link.close("expected_hello");
@@ -1286,7 +1310,15 @@ impl KeystoneNode {
             link.close("hello_identity_mismatch");
             bail!("NeighborHello node_id does not match TLS cert identity");
         }
-        hello.verify(now_secs())?;
+        let pinned = self.personal_inbound_pin() == Some(peer_id)
+            || self
+                .inner
+                .static_contacts
+                .lock()
+                .await
+                .iter()
+                .any(|c| c.node_id == Some(peer_id));
+        self.check_hello_time(&hello, pinned)?;
 
         let local_roles = self.inner.policy.lock().await.roles;
         let eff = self.effective_policy().await;
@@ -1422,13 +1454,53 @@ impl KeystoneNode {
         Ok(())
     }
 
+    fn check_hello_time(&self, hello: &NeighborHello, trusted: bool) -> Result<()> {
+        let wall = self.inner.clock.utc()?;
+        if let Err(error) = hello.verify(wall) {
+            if trusted
+                && matches!(error, keystone_proto::ProtoError::Expired)
+                && hello.verify(hello.timestamp_secs).is_ok()
+            {
+                self.inner
+                    .clock
+                    .peer_hint(hello.node_id, ClockStatus::PeerTimeMismatch);
+            }
+            return Err(error.into());
+        }
+        self.inner.clock.clear_hint(hello.node_id);
+        Ok(())
+    }
+
+    fn ingest_current(
+        &self,
+        router: &mut RoutingEngine,
+        ann: NodeAnnouncement,
+        wall: u64,
+    ) -> Result<bool, keystone_proto::ProtoError> {
+        let peer = ann.body.node_id;
+        if self.internet_client().is_some_and(|(pin, _)| peer == pin)
+            && ann.body.issued_at_secs > wall.saturating_add(keystone_proto::MAX_CLOCK_SKEW_SECS)
+        {
+            // Authenticate diagnostic evidence only. Never install an announcement
+            // verified at peer time, or adjust the local clock from gossip.
+            if ann.verify(ann.body.issued_at_secs).is_ok() {
+                self.inner
+                    .clock
+                    .peer_hint(peer, ClockStatus::PeerTimeMismatch);
+            }
+            return Err(keystone_proto::ProtoError::Expired);
+        }
+        let result = router.ingest_announcement(ann, wall);
+        if result.is_ok() {
+            self.inner.clock.clear_hint(peer);
+        }
+        result
+    }
+
     /// Manually ingest a signed announcement (e.g. from out-of-band contact or discovery).
     pub async fn ingest_announcement(&self, ann: NodeAnnouncement) -> Result<()> {
-        self.inner
-            .router
-            .lock()
-            .await
-            .ingest_announcement(ann, now_secs())?;
+        let mut router = self.inner.router.lock().await;
+        self.ingest_current(&mut router, ann, self.inner.clock.utc()?)?;
         Ok(())
     }
 
@@ -1473,8 +1545,10 @@ impl KeystoneNode {
         }
         let mut router = self.inner.router.lock().await;
         match rtt {
-            Some((ms, data)) => router.record_e2e_rtt(path, ms, data, now_ms()),
-            None => router.record_e2e_failure(path, now_ms()),
+            Some((ms, data)) => {
+                router.record_e2e_rtt(path, ms, data, self.inner.clock.measurement_ms())
+            }
+            None => router.record_e2e_failure(path, self.inner.clock.measurement_ms()),
         }
         Ok(())
     }
@@ -1508,7 +1582,7 @@ impl KeystoneNode {
             .router
             .lock()
             .await
-            .ingest_announcement(ann.clone(), now_secs())?;
+            .ingest_announcement(ann.clone(), self.inner.clock.utc()?)?;
         let frame = WireFrame::Announce {
             hop_limit: 2,
             announcement: ann,
@@ -1572,7 +1646,7 @@ impl KeystoneNode {
         let session_id = init_msg.session_id;
         let env_bytes = E2eEnvelope::HandshakeInit(init_msg).encode()?;
         let (baseline, _replacement, attempt, response) = {
-            let sessions = self.inner.e2e_sessions.lock().await;
+            let mut sessions = self.inner.e2e_sessions.lock().await;
             if self.inner.shutdown.load(Ordering::Acquire) {
                 bail!("node shut down");
             }
@@ -1580,9 +1654,7 @@ impl KeystoneNode {
             if expected.is_some() && expected != baseline {
                 bail!("session changed since path confirmation failed");
             }
-            if !sessions.can_admit(&target) {
-                bail!("session capacity reached");
-            }
+            sessions.admit(&target)?;
             let replacement = if baseline.is_some() {
                 Some((
                     self.inner.session_uses.take(target, Use::Replacement)?,
@@ -1627,6 +1699,7 @@ impl KeystoneNode {
             if sessions.baseline(&target) != baseline {
                 bail!("active session changed");
             }
+            sessions.admit(&target)?;
             let proof = attempt.arm(probe_id, now_ms(), |candidate| {
                 sessions.check_replacement(candidate)
             })?;
@@ -1690,8 +1763,9 @@ impl KeystoneNode {
         if sessions.baseline(&target) != baseline {
             bail!("active session changed before confirmation");
         }
-        let candidate = attempt.finish()?;
+        let (candidate, ingress) = attempt.finish()?;
         self.install_session(&mut sessions, candidate)?;
+        sessions.received(&target, ingress);
         self.inner.responder_admission.forget_peer_proofs(target);
         Ok(())
     }
@@ -1879,7 +1953,7 @@ impl KeystoneNode {
                 let pair = self.inner.router.lock().await.recent_path_pair(
                     &eligible,
                     &self.inner.discovery_pins,
-                    now_ms(),
+                    self.inner.clock.measurement_ms(),
                 );
                 if let Some([first, second]) = pair {
                     if self.probe_candidate(exit, &first, false).await.is_ok()
@@ -1952,11 +2026,14 @@ impl KeystoneNode {
             .collect::<Vec<_>>();
         let candidate = {
             let router = self.inner.router.lock().await;
+            let Ok(wall) = self.inner.clock.utc() else {
+                return;
+            };
             book.next(
                 target,
                 &live,
                 auxiliary,
-                now_secs(),
+                wall,
                 Instant::now(),
                 |id, signature| {
                     router
@@ -2034,7 +2111,8 @@ impl KeystoneNode {
         {
             let router = self.inner.router.lock().await;
             neighbors.retain(|(link, _)| {
-                link.peer != target && router.relay_current(&link.peer, now_secs())
+                link.peer != target
+                    && router.relay_current(&link.peer, self.inner.clock.route_time())
             });
             drop(router);
             if !neighbors.is_empty() {
@@ -2091,7 +2169,7 @@ impl KeystoneNode {
         {
             return Vec::new();
         }
-        router.eligible_candidates(target, req, now_secs())
+        router.eligible_candidates(target, req, self.inner.clock.route_time())
     }
 
     async fn search_round(
@@ -2189,7 +2267,14 @@ impl KeystoneNode {
             let neighbors = self.inner.neighbors.lock().await;
             let mut router = self.inner.router.lock().await;
             self.internet_profile_matches(&router, exit_id)
-                .then(|| router.select_path(exit_id, req, now_secs(), now_ms()))
+                .then(|| {
+                    router.select_path(
+                        exit_id,
+                        req,
+                        self.inner.clock.route_time(),
+                        self.inner.clock.measurement_ms(),
+                    )
+                })
                 .flatten()
                 .and_then(|d| {
                     let first = neighbors.get(&d.primary.first_hop()?)?;
@@ -2295,13 +2380,18 @@ impl KeystoneNode {
         };
         let paths = {
             let router = self.inner.router.lock().await;
-            let mut candidates = router.eligible_candidates(link.peer, &req, now_secs());
+            let mut candidates =
+                router.eligible_candidates(link.peer, &req, self.inner.clock.route_time());
             candidates.sort_by_key(|path| (path.extra_hops(), path.first_hop()));
             candidates.truncate(2);
             candidates.retain(|p| {
-                router
-                    .metrics_for(p)
-                    .is_none_or(|m| now_ms().saturating_sub(m.last_success_ms()) >= 45_000)
+                router.metrics_for(p).is_none_or(|m| {
+                    self.inner
+                        .clock
+                        .measurement_ms()
+                        .saturating_sub(m.last_success_ms())
+                        >= 45_000
+                })
             });
             candidates
         };
@@ -2311,6 +2401,7 @@ impl KeystoneNode {
     }
 
     async fn monitor_paths(&self, clock_change: Arc<tokio::sync::Notify>) {
+        let mut clock_blocked = self.inner.clock.utc().is_err();
         let mut clock_sample = (SystemTime::now(), Instant::now());
         let mut last_early_refresh = None;
         let mut refresh_pending = false;
@@ -2345,6 +2436,13 @@ impl KeystoneNode {
             let current = (SystemTime::now(), check_started);
             // After suspend UTC can advance while the maintenance timer is frozen.
             // Wake the normal signing/policy path; cached signatures keep their expiry.
+            let blocked = self.inner.clock.utc().is_err();
+            if clock_blocked && !blocked {
+                refresh_pending = true;
+                next_discovery = Instant::now();
+                retry_secs = 2;
+            }
+            clock_blocked = blocked;
             refresh_pending |= wall_clock_jumped_forward(clock_sample, current);
             if refresh_pending
                 && last_early_refresh.is_none_or(|last| {
@@ -2399,7 +2497,7 @@ impl KeystoneNode {
                         .router
                         .lock()
                         .await
-                        .eligible_candidates(target, &req, now_secs())
+                        .eligible_candidates(target, &req, self.inner.clock.route_time())
                         .contains(&path)
                 {
                     continue;
@@ -2800,13 +2898,13 @@ impl KeystoneNode {
             return None;
         }
         let router = self.inner.router.lock().await;
-        let now = now_ms();
+        let wall = self.inner.clock.utc().ok()?;
         let exit_req = RouteRequirement {
             require_exit: true,
             ..req.clone()
         };
         (self.internet_profile_matches(&router, target)
-            && router.path_authorized(path, &exit_req, now / 1000, now)
+            && router.path_authorized(path, &exit_req, wall, self.inner.clock.measurement_ms())
             && self.relay_path_allowed(target, path.hops.iter().copied()))
         .then(|| (Arc::clone(path), *generation))
     }
@@ -2887,11 +2985,10 @@ impl KeystoneNode {
                 self.reserve_exit_io(packet.len(), 0, &mut gate).await?;
                 let via = self
                     .inner
-                    .return_neighbors
+                    .e2e_sessions
                     .lock()
                     .await
-                    .get(&link.peer)
-                    .copied()
+                    .return_hop(&link.peer)
                     .ok_or_else(|| anyhow!("no authenticated reverse path"))?;
                 let ciphertext = self
                     .seal_return(
@@ -3018,8 +3115,11 @@ impl KeystoneNode {
             } else if matches!(msg, E2eInnerMessage::ExitIpReply { .. }) {
                 bail!("Internet exit replies must match an admitted request");
             }
-            let env = sess.seal(&msg)?;
-            (sess.session_id, env.encode()?)
+            let record = (sess.session_id, sess.seal(&msg)?.encode()?);
+            if local_message_bucket(&msg) == TrafficBucket::OwnApp {
+                sessions.sent_application(&target);
+            }
+            record
         };
 
         let bucket = local_message_bucket(&msg);
@@ -3055,23 +3155,16 @@ impl KeystoneNode {
             allow_udp_transport: !self.inner.faults.block_udp.load(Ordering::Relaxed),
             ..Default::default()
         };
-        if let Some(d) =
-            self.inner
-                .router
-                .lock()
-                .await
-                .select_path(target, &req, now_secs(), now_ms())
-        {
+        if let Some(d) = self.inner.router.lock().await.select_path(
+            target,
+            &req,
+            self.inner.clock.route_time(),
+            self.inner.clock.measurement_ms(),
+        ) {
             return Ok((d.primary, None));
         }
         if !self.inner.discovery_pins.is_empty() {
-            let via = self
-                .inner
-                .return_neighbors
-                .lock()
-                .await
-                .get(&target)
-                .copied();
+            let via = self.inner.e2e_sessions.lock().await.return_hop(&target);
             if let Some(via) = via {
                 let neighbors = self.inner.neighbors.lock().await;
                 if let Some(entry) = neighbors.get(&via) {
@@ -3184,7 +3277,7 @@ impl KeystoneNode {
                 if hello.node_id != from_neighbor {
                     bail!("mismatched Hello sender");
                 }
-                hello.verify(now_secs())?;
+                self.check_hello_time(&hello, false)?;
             }
             WireFrame::Announce {
                 hop_limit,
@@ -3193,9 +3286,11 @@ impl KeystoneNode {
                 self.record_bytes(TrafficBucket::Announcement, wire_bytes as u64, 0)
                     .await;
                 let inserted = {
-                    let wall = now_secs();
                     let mut router = self.inner.router.lock().await;
-                    let result = router.ingest_announcement(announcement.clone(), wall);
+                    let Ok(wall) = self.inner.clock.utc() else {
+                        return Ok(());
+                    };
+                    let result = self.ingest_current(&mut router, announcement.clone(), wall);
                     let book = &self.inner.introductions;
                     if book.accepts_from(from_neighbor, announcement.body.node_id)
                         && router.get_announcement(&announcement.body.node_id)
@@ -3429,7 +3524,12 @@ impl KeystoneNode {
                                 let router = self.inner.router.lock().await;
                                 let announcement = router
                                     .get_announcement(&from_neighbor)
-                                    .filter(|_| router.relay_current(&from_neighbor, now_secs()))
+                                    .filter(|_| {
+                                        router.relay_current(
+                                            &from_neighbor,
+                                            self.inner.clock.route_time(),
+                                        )
+                                    })
                                     .cloned();
                                 drop(router);
                                 let Some(announcement) = announcement else {
@@ -3495,12 +3595,12 @@ impl KeystoneNode {
                     && (target_announcement.is_none()
                         || !path[1..path.len() - 1]
                             .iter()
-                            .all(|peer| router.relay_current(peer, now_secs())))
+                            .all(|peer| router.relay_current(peer, self.inner.clock.route_time())))
                 {
                     return Ok(());
                 }
                 if let Some(ann) = target_announcement {
-                    match router.ingest_announcement(ann, now_secs()) {
+                    match self.ingest_current(&mut router, ann, self.inner.clock.utc()?) {
                         Ok(_) | Err(keystone_proto::ProtoError::StaleSequence { .. }) => {}
                         Err(_) => return Ok(()),
                     }
@@ -3650,7 +3750,9 @@ impl KeystoneNode {
                 return Ok(());
             }
             let mut router = self.inner.router.lock().await;
-            if visited.len() > 1 && !router.relay_current(&upstream.peer, now_secs()) {
+            if visited.len() > 1
+                && !router.relay_current(&upstream.peer, self.inner.clock.route_time())
+            {
                 return Ok(());
             }
             if !router.mark_seen_query(query_id) {
@@ -3666,7 +3768,7 @@ impl KeystoneNode {
                             || (hop_limit > 1
                                 && !visited.contains(peer)
                                 && self.discovery_pinned(**peer)
-                                && router.relay_current(peer, now_secs()))
+                                && router.relay_current(peer, self.inner.clock.route_time()))
                     })
                     .map(|(&peer, entry)| SearchLink {
                         peer,
@@ -3877,7 +3979,7 @@ impl KeystoneNode {
             item.size_bytes as u64,
             if within_rate { max_tx as u64 } else { 0 },
             metered,
-            now_secs(),
+            self.inner.clock.utc()?,
             policy.daily_transit_quota_bytes,
             policy.monthly_transit_quota_bytes,
         )?;
@@ -3924,15 +4026,14 @@ impl KeystoneNode {
                 }
                 let key = (src, session_id);
                 let (flight, original_session) = {
-                    let sessions = self.inner.e2e_sessions.lock().await;
+                    let mut sessions = self.inner.e2e_sessions.lock().await;
                     let original = sessions.baseline(&src);
-                    if original == Some(session_id) || !sessions.can_admit(&src) {
-                        bail!("duplicate handshake or session capacity reached");
+                    if original == Some(session_id) {
+                        bail!("duplicate handshake");
                     }
-                    (
-                        self.inner.responder_admission.reserve(key, via_neighbor)?,
-                        original,
-                    )
+                    let flight = self.inner.responder_admission.reserve(key, via_neighbor)?;
+                    sessions.admit(&src)?;
+                    (flight, original)
                 };
                 let policy = self.inner.policy.lock().await.clone();
                 let effective = self.effective_policy().await;
@@ -3947,10 +4048,11 @@ impl KeystoneNode {
                 .await??;
                 let resp_bytes = E2eEnvelope::HandshakeResp(resp).encode()?;
                 let reply = {
-                    let sessions = self.inner.e2e_sessions.lock().await;
-                    if sessions.baseline(&src) != original_session || !sessions.can_admit(&src) {
+                    let mut sessions = self.inner.e2e_sessions.lock().await;
+                    if sessions.baseline(&src) != original_session {
                         bail!("session changed during handshake");
                     }
+                    sessions.admit(&src)?;
                     sessions.check_replacement(&session)?;
                     let reservation = original_session
                         .map(|_| self.inner.session_uses.take(src, Use::Replacement))
@@ -3983,13 +4085,17 @@ impl KeystoneNode {
                         .get_mut(&src)
                         .filter(|s| s.session_id == session_id)
                     {
-                        Some(session.open(&env)?)
-                    } else if self.inner.initiations.confirmation(src, session_id, &env)? {
+                        let message = session.open(&env)?;
+                        sessions.received(&src, via_neighbor);
+                        Some(message)
+                    } else if self.inner.initiations.confirmation(
+                        src,
+                        session_id,
+                        via_neighbor,
+                        &env,
+                    )? {
                         None
                     } else {
-                        if !sessions.can_admit(&src) {
-                            bail!("session capacity reached");
-                        }
                         let (session, message) = self.inner.responder_admission.confirm(
                             (src, session_id),
                             sessions.baseline(&src),
@@ -4000,6 +4106,7 @@ impl KeystoneNode {
                         // can revoke those upstreams. Never replay their payloads.
                         let mut served = self.inner.exit_tcp_flows.lock().await;
                         self.install_session(&mut sessions, session)?;
+                        sessions.received(&src, via_neighbor);
                         served.retain(|(owner, id, _), _| *owner != src || *id == session_id);
                         Some(message)
                     }
@@ -4011,11 +4118,6 @@ impl KeystoneNode {
                         Instant::now(),
                     );
                 }
-                self.inner
-                    .return_neighbors
-                    .lock()
-                    .await
-                    .insert(src, via_neighbor);
                 let Some(inner_msg) = inner_msg else {
                     return Ok(TrafficBucket::PathMaintenance);
                 };
@@ -4386,7 +4488,7 @@ impl KeystoneNode {
             rx as u64,
             if admitted { tx as u64 } else { 0 },
             false,
-            now_secs(),
+            self.inner.clock.utc()?,
             policy.daily_transit_quota_bytes,
             policy.monthly_transit_quota_bytes,
         )?;
@@ -4911,11 +5013,10 @@ impl KeystoneNode {
         let env_bytes = self.seal_return(dst, session_id, &msg).await?;
         let via = self
             .inner
-            .return_neighbors
+            .e2e_sessions
             .lock()
             .await
-            .get(&dst)
-            .copied()
+            .return_hop(&dst)
             .unwrap_or(preferred_neighbor);
         let bucket = local_message_bucket(&msg);
         self.send_return_packet(
@@ -4941,7 +5042,11 @@ impl KeystoneNode {
             .get_mut(&dst)
             .filter(|s| s.session_id == session_id)
             .ok_or_else(|| anyhow!("original E2E session ended for {dst}"))?;
-        Ok(session.seal(msg)?.encode()?)
+        let record = session.seal(msg)?.encode()?;
+        if local_message_bucket(msg) == TrafficBucket::OwnApp {
+            sessions.sent_application(&dst);
+        }
+        Ok(record)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5035,7 +5140,7 @@ impl KeystoneNode {
             caps,
             roles,
             nonce,
-            now_secs(),
+            self.inner.clock.utc()?,
             transit_channel,
         )?)
     }
@@ -5045,7 +5150,7 @@ impl KeystoneNode {
             .ledger
             .lock()
             .await
-            .record_service(event, now_secs());
+            .record_service(event, self.inner.clock.accounting_time());
     }
 
     async fn take_service_credit(&self, class: ServiceAdmission, cost: u64) -> bool {
@@ -5090,11 +5195,13 @@ impl KeystoneNode {
 
     async fn record_bytes(&self, bucket: TrafficBucket, rx: u64, tx: u64) {
         let metered = self.inner.underlay.lock().await.is_cost_sensitive();
-        self.inner
-            .ledger
-            .lock()
-            .await
-            .record(bucket, rx, tx, metered, now_secs());
+        self.inner.ledger.lock().await.record(
+            bucket,
+            rx,
+            tx,
+            metered,
+            self.inner.clock.accounting_time(),
+        );
     }
 
     pub async fn relay_audit_samples(&self) -> Vec<RelayAuditSample> {
@@ -5184,7 +5291,18 @@ impl KeystoneNode {
             None => "KNP sessions use E2E ChaCha20-Poly1305 + TLS 1.3. OS traffic protection is unverified.",
         };
 
+        let expires = if let Some(exit) = selected_exit.filter(|_| !path_live) {
+            self.inner
+                .router
+                .lock()
+                .await
+                .get_announcement(&exit)
+                .map(|a| a.body.expires_at_secs)
+        } else {
+            None
+        };
         NodeSnapshot {
+            clock_status: self.inner.clock.status(path_live, expires),
             name: self.inner.name.clone(),
             node_id: self.node_id().to_hex(),
             roles: policy.roles,
@@ -5343,6 +5461,45 @@ mod exit_flow_tests {
         }
         assert!(!client.ip_exit_active().await);
         assert!(client.send_ip_packet(packet.to_vec()).await.is_err());
+        assert_eq!(
+            client.snapshot().await.clock_status,
+            ClockStatus::AnnouncementExpired
+        );
+
+        // A previously expired route must stay blocked if local UTC rolls back.
+        client.inner.clock.set_test_time(Some(expires - 1));
+        assert_eq!(
+            client.snapshot().await.clock_status,
+            ClockStatus::LocalTimeRollback
+        );
+        assert!(client.send_ip_packet(packet.to_vec()).await.is_err());
+        client.inner.clock.set_test_time(None);
+        assert!(!client.ip_exit_active().await);
+
+        // Only signed evidence from the pinned exit can raise the clock hint.
+        let mut future = gateway.build_signed_announcement().await.unwrap().body;
+        future.issued_at_secs += 600;
+        future.expires_at_secs += 600;
+        let future = NodeAnnouncement::sign(&gateway.inner.identity, future).unwrap();
+        let mut corrupt = future.clone();
+        corrupt.signature[0] ^= 1;
+        assert!(client.ingest_announcement(corrupt).await.is_err());
+        assert_eq!(
+            client.snapshot().await.clock_status,
+            ClockStatus::AnnouncementExpired
+        );
+        assert!(client.ingest_announcement(future).await.is_err());
+        assert_eq!(
+            client.snapshot().await.clock_status,
+            ClockStatus::PeerTimeMismatch
+        );
+        assert!(client.send_ip_packet(packet.to_vec()).await.is_err());
+        client
+            .ingest_announcement(gateway.build_signed_announcement().await.unwrap())
+            .await
+            .unwrap();
+        assert_eq!(client.snapshot().await.clock_status, ClockStatus::Ok);
+        client.send_ip_packet(packet.to_vec()).await.unwrap();
         drop(selection);
         client.shutdown().await;
         gateway.shutdown().await;
@@ -5530,13 +5687,18 @@ mod neighbor_lifetime_tests {
         let path = PathCandidate::direct(target, TransportKind::TlsTcp);
         client.establish_e2e_session(target, &path).await.unwrap();
 
-        let stale = now_ms().saturating_sub(100_000);
+        let stale = client.inner.clock.measurement_ms().saturating_sub(100_000);
         let req = RouteRequirement::default();
         {
             let mut router = client.inner.router.lock().await;
             router.record_e2e_rtt(&path, 4.0, false, stale);
             assert!(router
-                .select_path(target, &req, now_secs(), now_ms())
+                .select_path(
+                    target,
+                    &req,
+                    now_secs(),
+                    client.inner.clock.measurement_ms()
+                )
                 .is_none());
         }
         client.refresh_ip_path().await;
@@ -5545,7 +5707,12 @@ mod neighbor_lifetime_tests {
             assert!(router.metrics_for(&path).unwrap().last_success_ms() > stale);
             assert_eq!(
                 router
-                    .select_path(target, &req, now_secs(), now_ms())
+                    .select_path(
+                        target,
+                        &req,
+                        now_secs(),
+                        client.inner.clock.measurement_ms()
+                    )
                     .unwrap()
                     .primary,
                 path

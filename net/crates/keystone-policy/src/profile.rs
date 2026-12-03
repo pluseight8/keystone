@@ -201,6 +201,7 @@ pub enum AssistPauseReason {
     RateLimit,
     DailyQuotaReached,
     MonthlyQuotaReached,
+    ClockRollback,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

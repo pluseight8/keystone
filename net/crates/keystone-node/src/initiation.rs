@@ -34,7 +34,7 @@ enum Phase {
         tx: oneshot::Sender<()>,
     },
     PreparingProof(E2eSession),
-    Confirmed(E2eSession),
+    Confirmed(E2eSession, NodeId),
     Taken,
 }
 
@@ -160,6 +160,7 @@ impl Initiations {
         &self,
         peer: NodeId,
         id: SessionId,
+        ingress: NodeId,
         env: &E2eEnvelope,
     ) -> Result<bool> {
         let Some(slot) = self.slot(peer, id) else {
@@ -195,7 +196,7 @@ impl Initiations {
         else {
             unreachable!()
         };
-        *phase = Phase::Confirmed(candidate);
+        *phase = Phase::Confirmed(candidate, ingress);
         let _ = tx.send(());
         Ok(true)
     }
@@ -269,12 +270,12 @@ impl Attempt {
                     })?
                     .encode()?,
             )),
-            Phase::Confirmed(_) => Ok(None),
+            Phase::Confirmed(..) => Ok(None),
             _ => bail!("incorrect provisional phase"),
         }
     }
 
-    pub(crate) fn finish(&self) -> Result<E2eSession> {
+    pub(crate) fn finish(&self) -> Result<(E2eSession, NodeId)> {
         let mut table = self.book.0.lock().unwrap();
         let slot = table
             .get(&self.peer)
@@ -282,15 +283,16 @@ impl Attempt {
             .ok_or_else(|| anyhow!("handshake superseded before promotion"))?;
         let mut phase = slot.phase.lock().unwrap();
         ensure!(
-            matches!(&*phase, Phase::Confirmed(_)),
+            matches!(&*phase, Phase::Confirmed(..)),
             "handshake proof missing"
         );
-        let Phase::Confirmed(candidate) = std::mem::replace(&mut *phase, Phase::Taken) else {
+        let Phase::Confirmed(candidate, ingress) = std::mem::replace(&mut *phase, Phase::Taken)
+        else {
             unreachable!()
         };
         drop(phase);
         table.remove(&self.peer);
-        Ok(candidate)
+        Ok((candidate, ingress))
     }
 }
 
@@ -386,7 +388,9 @@ mod tests {
                         echo_sent_ms: 34,
                     })
                     .unwrap();
-                assert!(book.confirmation(peer, init.session_id, &echo).unwrap());
+                assert!(book
+                    .confirmation(peer, init.session_id, peer, &echo)
+                    .unwrap());
                 Some(ready)
             } else {
                 None

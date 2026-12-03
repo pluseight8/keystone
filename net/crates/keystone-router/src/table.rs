@@ -244,7 +244,13 @@ impl RoutingEngine {
         ann.verify(now_secs)?;
         let node_id = ann.body.node_id;
         if let Some(existing) = self.announcements.get(&node_id) {
-            if now_secs < existing.body.expires_at_secs && ann.body.seq_no <= existing.body.seq_no {
+            // A reset sequence must describe a *new* interval. In particular an
+            // older, longer-lived grant cannot replace an expired withdrawal.
+            if ann.body.issued_at_secs < existing.body.issued_at_secs
+                || (ann.body.seq_no <= existing.body.seq_no
+                    && (now_secs < existing.body.expires_at_secs
+                        || ann.body.issued_at_secs < existing.body.expires_at_secs))
+            {
                 return Err(ProtoError::StaleSequence {
                     got: ann.body.seq_no,
                     known: existing.body.seq_no,
@@ -532,7 +538,7 @@ impl RoutingEngine {
                 },
             );
             self.push_history(RouteEvent {
-                timestamp_ms: now_ms,
+                timestamp_ms: now_secs.saturating_mul(1000),
                 target,
                 event_kind: "PATH_SWITCH".into(),
                 detail: switch_reason.clone().unwrap_or_default(),
@@ -545,7 +551,7 @@ impl RoutingEngine {
                 Some(old_exit) if old_exit != target => {
                     self.active_exit = Some(target);
                     self.push_history(RouteEvent {
-                        timestamp_ms: now_ms,
+                        timestamp_ms: now_secs.saturating_mul(1000),
                         target,
                         event_kind: "EXIT_SWITCH".into(),
                         detail: format!(
@@ -666,6 +672,28 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn shorter_withdrawal_cannot_be_replaced_by_an_overlapping_grant() {
+        let peer = NodeIdentity::generate().unwrap();
+        let local = NodeIdentity::generate().unwrap();
+        let mut router = RoutingEngine::new(local.node_id(), RouterConfig::default());
+        let grant = make_ann(&peer, 1, RoleFlags::RELAY_NODE, None, None);
+        let mut withdrawal = make_ann(&peer, 2, RoleFlags::PARTICIPANT_ONLY, None, None).body;
+        withdrawal.expires_at_secs = 1100;
+        router.ingest_announcement(grant.clone(), 1000).unwrap();
+        router
+            .ingest_announcement(NodeAnnouncement::sign(&peer, withdrawal).unwrap(), 1050)
+            .unwrap();
+        assert!(router.ingest_announcement(grant.clone(), 1101).is_err());
+        assert!(!router.relay_current(&peer.node_id(), 1101));
+        let mut renewed = grant.body;
+        renewed.issued_at_secs = 1101;
+        router
+            .ingest_announcement(NodeAnnouncement::sign(&peer, renewed).unwrap(), 1101)
+            .unwrap();
+        assert!(router.relay_current(&peer.node_id(), 1101));
     }
 
     #[test]

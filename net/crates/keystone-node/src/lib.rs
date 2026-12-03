@@ -4,6 +4,7 @@
 //! TUN/local-proxy integration, and an authenticated local control API & dashboard.
 
 mod admission;
+mod clock;
 pub mod control;
 mod exit_observation;
 mod introductions;
@@ -15,6 +16,7 @@ pub mod node;
 mod route_discovery;
 pub mod tun;
 
+pub use clock::ClockStatus;
 pub use control::{start_control_server, ControlServerHandle};
 pub use exit_observation::{ExitConnectivity, PathEvent, ProtectionScope, Reachability};
 pub use node::{

@@ -143,6 +143,36 @@ pub fn node_id_from_cert(cert: &CertificateDer<'_>) -> std::result::Result<NodeI
     Ok(NodeId::from_public_key(&pk))
 }
 
+/// The leaf is its own issuer. The expected Keystone identity is checked
+/// separately. Use the same X.509 validity and purpose checks on both TLS roles.
+fn verified_peer(
+    cert: &CertificateDer<'_>,
+    now: UnixTime,
+    usage: webpki::KeyUsage,
+) -> std::result::Result<NodeId, TlsError> {
+    let id = node_id_from_cert(cert)?;
+    let invalid = |error| {
+        TlsError::InvalidCertificate(match error {
+            webpki::Error::CertExpired { .. } => rustls::CertificateError::Expired,
+            webpki::Error::CertNotValidYet { .. } => rustls::CertificateError::NotValidYet,
+            _ => rustls::CertificateError::BadEncoding,
+        })
+    };
+    let leaf = webpki::EndEntityCert::try_from(cert).map_err(invalid)?;
+    let anchor = webpki::anchor_from_trusted_cert(cert).map_err(invalid)?;
+    leaf.verify_for_usage(
+        &[webpki::ring::ED25519],
+        &[anchor],
+        &[],
+        now,
+        usage,
+        None,
+        None,
+    )
+    .map_err(invalid)?;
+    Ok(id)
+}
+
 fn read_der_tlv(input: &[u8], expected_tag: u8) -> std::result::Result<(&[u8], &[u8]), TlsError> {
     let (end, content_start) = read_der_tlv_with_outer(input, expected_tag)?;
     Ok((&input[content_start..end], &input[end..]))
@@ -197,9 +227,9 @@ impl ServerCertVerifier for KeystoneServerCertVerifier {
         _intermediates: &[CertificateDer<'_>],
         _server_name: &ServerName<'_>,
         _ocsp_response: &[u8],
-        _now: UnixTime,
+        now: UnixTime,
     ) -> std::result::Result<ServerCertVerified, TlsError> {
-        let actual_id = node_id_from_cert(end_entity)?;
+        let actual_id = verified_peer(end_entity, now, webpki::KeyUsage::server_auth())?;
         if let Some(expected) = self.expected_peer {
             if actual_id != expected {
                 return Err(TlsError::InvalidCertificate(
@@ -245,9 +275,9 @@ impl ClientCertVerifier for KeystoneClientCertVerifier {
         &self,
         end_entity: &CertificateDer<'_>,
         _intermediates: &[CertificateDer<'_>],
-        _now: UnixTime,
+        now: UnixTime,
     ) -> std::result::Result<ClientCertVerified, TlsError> {
-        let _ = node_id_from_cert(end_entity)?;
+        verified_peer(end_entity, now, webpki::KeyUsage::client_auth())?;
         Ok(ClientCertVerified::assertion())
     }
 
@@ -304,6 +334,8 @@ pub fn build_server_tls_config(material: &NodeTlsMaterial) -> Result<rustls::Ser
         .with_single_cert(vec![material.cert_der.clone()], material.private_key_der())
         .map_err(|e| TransportError::Tls(e.to_string()))?;
     cfg.alpn_protocols = vec![KNP_ALPN.to_vec()];
+    // Every new link must present a currently valid certificate.
+    cfg.send_tls13_tickets = 0;
     Ok(cfg)
 }
 
@@ -319,12 +351,35 @@ pub fn build_client_tls_config(
         .with_client_auth_cert(vec![material.cert_der.clone()], material.private_key_der())
         .map_err(|e| TransportError::Tls(e.to_string()))?;
     cfg.alpn_protocols = vec![KNP_ALPN.to_vec()];
+    cfg.resumption = rustls::client::Resumption::disabled();
     Ok(cfg)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_tls_roles_enforce_certificate_dates() {
+        let id = NodeIdentity::from_seed([0x42; 32]).unwrap();
+        let cert = NodeTlsMaterial::from_identity(&id).unwrap().cert_der;
+        for time in [0, 1_750_000_000, 100_000_000_000] {
+            let now = UnixTime::since_unix_epoch(std::time::Duration::from_secs(time));
+            let client = KeystoneClientCertVerifier.verify_client_cert(&cert, &[], now);
+            let server = KeystoneServerCertVerifier {
+                expected_peer: Some(id.node_id()),
+            }
+            .verify_server_cert(
+                &cert,
+                &[],
+                &ServerName::try_from("knp.invalid").unwrap(),
+                &[],
+                now,
+            );
+            assert_eq!(client.is_ok(), time == 1_750_000_000);
+            assert_eq!(server.is_ok(), time == 1_750_000_000);
+        }
+    }
 
     #[test]
     fn cert_roundtrip_extracts_exact_node_id() {

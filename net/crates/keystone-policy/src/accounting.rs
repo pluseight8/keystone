@@ -72,6 +72,8 @@ pub enum ServiceEvent {
 pub struct AccountingSnapshot {
     #[serde(default)]
     pub calendar_month_utc: bool,
+    #[serde(default)]
+    pub latest_utc_secs: u64,
     pub day_index: u64,
     pub month_index: u64,
     pub daily_own_app: DirectionCounters,
@@ -96,6 +98,7 @@ impl AccountingSnapshot {
     pub fn new(now_secs: u64) -> Self {
         Self {
             calendar_month_utc: true,
+            latest_utc_secs: now_secs,
             day_index: now_secs / 86_400,
             month_index: calendar_month(now_secs),
             daily_own_app: DirectionCounters::default(),
@@ -113,6 +116,9 @@ impl AccountingSnapshot {
     }
 
     pub fn roll_window(&mut self, now_secs: u64) {
+        self.latest_utc_secs = now_secs
+            .max(self.latest_utc_secs)
+            .max(self.day_index.saturating_mul(86_400));
         let day = now_secs / 86_400;
         let month = calendar_month(now_secs);
         if !self.calendar_month_utc {
@@ -359,12 +365,13 @@ impl TrafficLedger {
         monthly_limit: Option<u64>,
     ) -> Result<bool, AccountingError> {
         self.record(TrafficBucket::Transit, rx, 0, metered, now);
-        let allowed = [
-            (daily_limit, self.daily_transit_total()),
-            (monthly_limit, self.monthly_transit_total()),
-        ]
-        .iter()
-        .all(|(limit, used)| limit.is_none_or(|cap| *used <= cap && tx <= cap - *used));
+        let allowed = now >= self.snapshot.latest_utc_secs
+            && [
+                (daily_limit, self.daily_transit_total()),
+                (monthly_limit, self.monthly_transit_total()),
+            ]
+            .iter()
+            .all(|(limit, used)| limit.is_none_or(|cap| *used <= cap && tx <= cap - *used));
         if allowed {
             self.record(TrafficBucket::Transit, 0, tx, metered, now);
         }
@@ -429,8 +436,14 @@ mod tests {
             .reserve_transit(4, 4, false, 42, Some(21), None)
             .unwrap());
         ledger.close().unwrap();
-        let after = TrafficLedger::open(&file, 41).unwrap();
+        let mut after = TrafficLedger::open(&file, 41).unwrap();
         assert_eq!(after.daily_transit_total(), 18);
+        assert!(!after
+            .reserve_transit(0, 1, false, 41, Some(21), None)
+            .unwrap());
+        assert!(after
+            .reserve_transit(0, 1, false, 42, Some(21), None)
+            .unwrap());
     }
 
     #[test]
