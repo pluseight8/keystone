@@ -138,6 +138,21 @@ class Client(Adw.Application):
             field.set_mnemonic_widget(item)
             body.append(field)
             body.append(group)
+        pacing = Gtk.Expander(label=tr("Low latency · optional upload limit",
+                                       "Низкая задержка · лимит отправки"))
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        note = Gtk.Label(xalign=0, wrap=True, use_underline=True, label=tr(
+            "Inner IP rate in _kbit/s (128–50000, 0 disables). Set below your uplink speed. "
+            "Busy flows may lose packets. Download control requires exit support.",
+            "Скорость IP в _кбит/с (128–50000, 0 отключает). Выберите ниже скорости отправки. "
+            "При нагрузке возможны потери пакетов. Для входящего трафика нужна настройка выхода."))
+        self.rate = Gtk.SpinButton.new_with_range(0, 50000, 200)
+        self.rate.set_numeric(True)
+        note.set_mnemonic_widget(self.rate)
+        panel.append(note)
+        panel.append(self.rate)
+        pacing.set_child(panel)
+        body.append(pacing)
         self.action = Gtk.Button(label=tr("Launch protected application", "Запустить с защитой"))
         self.action.add_css_class("suggested-action")
         self.action.connect("clicked", self.toggle)
@@ -175,11 +190,17 @@ class Client(Adw.Application):
             self.label.set_label(tr("Check the private profile and application command.",
                                     "Проверьте приватный профиль и команду приложения."))
             return
+        self.rate.update()
+        rate = self.rate.get_value_as_int()
+        if 0 < rate < 128:
+            self.label.set_label(tr("Choose 0 or at least 128 kbit/s.",
+                                    "Выберите 0 или не менее 128 кбит/с."))
+            return
         rd, wr = os.pipe()
         try:
             self.proc = subprocess.Popen([sys.executable, HERE / "ip_client.py", "--profile", path,
                                           "--binary", self.binary, "--control-port", "0", "--worker-status-fd",
-                                          str(wr), "--", *cmd], pass_fds=(wr,), stdin=subprocess.DEVNULL,
+                                          str(wr), "--inner-kbit", str(rate), "--", *cmd], pass_fds=(wr,), stdin=subprocess.DEVNULL,
                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
             os.close(rd)
@@ -187,7 +208,7 @@ class Client(Adw.Application):
             return
         finally:
             os.close(wr)
-        for widget in (self.profile, self.command, self.choose_button):
+        for widget in (self.profile, self.command, self.choose_button, self.rate):
             widget.set_sensitive(False)
         self.action.set_label(tr("Stop connection", "Остановить подключение"))
         self.label.set_label(tr("Starting application scope…", "Запуск защиты приложения…"))
@@ -204,7 +225,7 @@ class Client(Adw.Application):
             self.stopping = False
             self.action.set_label(tr("Launch protected application", "Запустить с защитой"))
             self.action.set_sensitive(True)
-            for widget in (self.profile, self.command, self.choose_button):
+            for widget in (self.profile, self.command, self.choose_button, self.rate):
                 widget.set_sensitive(True)
             if self.closing:
                 self.window.destroy()
@@ -226,6 +247,9 @@ class Client(Adw.Application):
                 "announcement_expired": tr("Route authorization expired. Check time and connectivity.",
                                            "Разрешение маршрута истекло. Проверьте время и связь.")
             }.get(status.get("clock_status"))
+            if self.rate.get_value_as_int():
+                fields.append(tr("Upload IP limit", "Лимит отправки IP") +
+                              f" · {self.rate.get_value_as_int()} kbit/s")
             if clock:
                 fields.append(clock)
             exit_state = status["exit_connectivity"]

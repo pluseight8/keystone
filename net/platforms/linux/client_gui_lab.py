@@ -60,7 +60,7 @@ def network(binary, work):
         yield details, worker
 
 
-def drive(binary, work, endpoint, worker):
+def drive(binary, work, endpoint, worker, paced):
     from gi.repository import GLib
     from client_gui import Client, tr
     from full_ip_lab import ASSIGNED
@@ -73,6 +73,8 @@ def drive(binary, work, endpoint, worker):
                    check=True)
     marker = work / "verified"
     program = [sys.executable, __file__, "--binary", binary, "--probe", marker]
+    if paced:
+        program.append("--paced")
     client = Client(binary, profile, shlex.join(list(map(str, program))))
     started = time.monotonic()
     phases = []
@@ -87,6 +89,8 @@ def drive(binary, work, endpoint, worker):
         if not seen or seen[-1] != state:
             seen.append(state)
         if not phases:
+            if paced:
+                client.rate.set_value(2600)
             client.action.emit("clicked")
             phases.append("launched")
         elif (phases == ["launched"] and marker.exists() and client.current_state == "Connected"
@@ -123,6 +127,7 @@ def drive(binary, work, endpoint, worker):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--paced", action="store_true")
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--xvfb", type=Path, default=shutil.which("Xvfb"))
     parser.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
@@ -133,6 +138,9 @@ def main():
         from full_ip_lab import protected_status, udp_roundtrip
         from internet_fixture import SERVICE4, SERVICE6
         protected_status()
+        if args.paced:
+            queues = json.loads(subprocess.check_output(["tc", "-j", "qdisc", "show", "dev", "ks0"]))
+            assert {"tbf", "fq_codel"} <= {row["kind"] for row in queues}
         print("application stdout", flush=True)
         for _ in range(20):
             try:
@@ -152,7 +160,7 @@ def main():
         subprocess.run(["mount", "--make-rprivate", "/"], check=True)
         subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
         with network(args.binary, args.drive) as (endpoint, worker):
-            drive(args.binary, args.drive, endpoint, worker)
+            drive(args.binary, args.drive, endpoint, worker, args.paced)
         return
     if not args.xvfb:
         parser.error("supply Xvfb or put it on PATH")
@@ -177,7 +185,7 @@ def main():
                 assert number.isdecimal(), "Xvfb could not start"
                 env["DISPLAY"] = f":{number}"
                 subprocess.run(["dbus-run-session", "--", sys.executable, __file__, "--binary",
-                                args.binary.resolve(), "--drive", work], check=True, env=env, timeout=90)
+                                args.binary.resolve(), "--drive", work, *(["--paced"] if args.paced else [])], check=True, env=env, timeout=90)
             finally:
                 display.send_signal(signal.SIGTERM)
 

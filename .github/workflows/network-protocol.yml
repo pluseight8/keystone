@@ -172,6 +172,7 @@ jobs:
             fi
           fi
           timeout --kill-after=10s 60s /usr/bin/python3 net/platforms/linux/test_day_run.py
+          timeout 30s /usr/bin/python3 net/platforms/linux/test_interactive_lab.py
           timeout --kill-after=10s 120s /usr/bin/python3 net/platforms/linux/cli_lab.py
           timeout --kill-after=10s 180s /usr/bin/python3 net/platforms/linux/netns_lab.py --v6-underlay
           timeout 30s /usr/bin/python3 net/platforms/linux/network_status_lab.py

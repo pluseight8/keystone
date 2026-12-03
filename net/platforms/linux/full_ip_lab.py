@@ -259,7 +259,7 @@ def app_soak(directory, curl, soak):
     )
 
 
-def check_app(directory, http3, browser, soak, soak_only, udp_diagnose, dns_diagnose=False):
+def check_app(directory, http3, browser, soak, soak_only, udp_diagnose, dns_diagnose=False, performance=None):
     # Only the isolated application uses this resolver. Operator overrides
     # for service startup can truncate DNS during a planned link outage.
     os.environ.pop("RES_OPTIONS", None)
@@ -334,6 +334,10 @@ def check_app(directory, http3, browser, soak, soak_only, udp_diagnose, dns_diag
             payload_exchange(long, sequence)
             time.sleep(0.4)
         publish(directory / "ready", measurements)
+        if performance:
+            from interactive_lab import application
+            application(directory, performance)
+            return
         if dns_diagnose:
             from udp_diagnostic_lab import dns_application
             dns_application(directory, curl)
@@ -997,6 +1001,8 @@ def verify(args, work, gateway, service, stack):
         launch.append("--udp-diagnose")
     if args.dns_diagnose:
         launch.append("--dns-diagnose")
+    if args.performance:
+        launch.extend(["--performance", args.performance])
     client = stack.enter_context(process(launch))
     client_details = read_connection(client)
     # Diagnostic startup details contain a bearer token. Do not copy the JSON to results.
@@ -1020,6 +1026,13 @@ def verify(args, work, gateway, service, stack):
         assert initial_status["protection_scope"]["kind"] == "linux_application"
         summary["status"]["initial_external"] = reachability["external"]["state"]
 
+    if args.performance:
+        from interactive_lab import supervise
+        summary["mixed"] = supervise(work, gateway, service, client,
+                                     [client_details, detail_a, detail_b], args.performance,
+                                     args.native_reference, args.underlay_budget)
+        return finish_observation(summary, service_log, capture_stop, sniffer, capture,
+                                  direct_packets, args.http3)
     if args.udp_diagnose or args.dns_diagnose:
         from udp_diagnostic_lab import supervise, supervise_dns
         if args.dns_diagnose:
@@ -1247,6 +1260,11 @@ def main():
     )
     parser.add_argument("--result", type=Path)
     parser.add_argument("--http3", action="store_true")
+    parser.add_argument("--performance", choices=("light", "near", "heavy", "mobile"))
+    parser.add_argument("--underlay-budget", nargs="?", const="both", choices=("both", "client"),
+                        help="test static pacing with fq_codel on both private TUNs or only the client")
+    parser.add_argument("--native-reference", action="store_true",
+                        help="also measure the same workload over private native Linux IP")
     parser.add_argument("--browser", action="store_true")
     parser.add_argument("--saved-profile", action="store_true", help="create and reopen a private application profile")
     parser.add_argument("--soak", type=int, default=0)
@@ -1270,8 +1288,14 @@ def main():
         parser.error("--dns-diagnose runs separately from other workloads")
     if args.soak and args.udp_diagnose:
         parser.error("--udp-diagnose runs separately from --soak")
+    if args.underlay_budget and not args.performance:
+        parser.error("--underlay-budget requires --performance")
+    if args.native_reference and not args.performance:
+        parser.error("--native-reference requires --performance")
+    if args.performance and (args.soak or args.udp_diagnose or args.dns_diagnose):
+        parser.error("--performance runs separately from other workloads")
     if args.app:
-        check_app(args.app, args.http3, args.browser, args.soak, args.soak_only, args.udp_diagnose, args.dns_diagnose)
+        check_app(args.app, args.http3, args.browser, args.soak, args.soak_only, args.udp_diagnose, args.dns_diagnose, args.performance)
         return
     if not args.isolated:
         os.execvp(

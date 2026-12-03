@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 import app_profile
-from ip_gateway import worker_command
+from ip_gateway import inner_rate, pace_tun, worker_command
 from netns_lab import run, tun
 
 FILTER = """table inet keystone_scope {
@@ -27,9 +27,10 @@ FILTER = """table inet keystone_scope {
 """
 
 
-def configure_client(assigned):
+def configure_client(assigned, inner_kbit=0):
     fd = tun()
     try:
+        pace_tun(inner_kbit)
         # Attach the policy before making either address family routable.
         run("nft", "-f", "-", input=FILTER, text=True)
         for address in assigned:
@@ -62,13 +63,13 @@ def configure_client(assigned):
         raise
 
 
-def client_child(transport, assigned, dns, app):
+def client_child(transport, assigned, dns, app, inner_kbit=0):
     with (
         socket.socket(fileno=transport) as pair,
         tempfile.TemporaryDirectory(prefix="knp-resolver-") as work,
     ):
         run("ip", "link", "set", "lo", "up")
-        fd = configure_client(assigned)
+        fd = configure_client(assigned, inner_kbit)
         try:
             files = {
                 "resolv.conf": "".join(f"nameserver {address}\n" for address in dns),
@@ -140,6 +141,7 @@ def supervise(args, app):
         "private",
         sys.executable,
         __file__,
+        "--inner-kbit", str(args.inner_kbit),
         *(v for address in assigned for v in ("--assigned", address)),
         *(v for address in dns for v in ("--dns", address)),
     ]
@@ -212,6 +214,8 @@ def main():
         type=Path,
         default=Path(__file__).resolve().parents[2] / "target/debug/keystone-node",
     )
+    parser.add_argument("--inner-kbit", type=inner_rate, default=0,
+                        help="pace application upload on the private TUN for this launch (0 is off)")
     profiles = parser.add_mutually_exclusive_group()
     profiles.add_argument("--profile", type=Path, help="load a private local application profile")
     profiles.add_argument("--save-profile", type=Path, help="save a new private profile and exit")
@@ -263,7 +267,7 @@ def main():
     if args.child is not None:
         if args.save_profile:
             parser.error("invalid child profile operation")
-        return client_child(args.child, args.assigned, args.dns, app[1:])
+        return client_child(args.child, args.assigned, args.dns, app[1:], args.inner_kbit)
     if args.state_dir is None or not args.exit_id or not (args.contact or args.invite):
         parser.error(
             "--state-dir, --exit-id and at least one pinned contact are required"
@@ -272,6 +276,8 @@ def main():
         parser.error("--restarts must be between 0 and 10")
 
     if args.save_profile:
+        if args.inner_kbit:
+            parser.error("--inner-kbit applies only when launching an application")
         if app:
             parser.error("saving a profile takes no application command")
         try:

@@ -65,7 +65,24 @@ def firewall(assigned, egress, flow_limit):
     return "\n".join(lines)
 
 
-def configure_gateway(assigned, egress, flow_limit):
+def inner_rate(value):
+    rate = int(value)
+    if rate != 0 and not 128 <= rate <= 50_000:
+        raise ValueError("inner IP rate must be 0 (off) or 128..50000 kbit/s")
+    return rate
+
+
+def pace_tun(rate):
+    """Pace inner IP on a dedicated ks0 before KNP admission. No physical device changes."""
+    rate = inner_rate(rate)
+    if rate:
+        run("tc", "qdisc", "add", "dev", "ks0", "root", "handle", "1:", "tbf",
+            "rate", f"{rate}kbit", "burst", "6kb", "latency", "80ms")
+        run("tc", "qdisc", "add", "dev", "ks0", "parent", "1:1", "fq_codel",
+            "flows", "256", "limit", "96", "quantum", "1280")
+
+
+def configure_gateway(assigned, egress, flow_limit, inner_kbit=0):
     if not re.fullmatch(r"[a-zA-Z0-9._-]{1,15}", egress) or egress in {"lo", "ks0"}:
         raise ValueError("specify one dedicated egress interface")
     interfaces = Path("/proc/net/dev").read_text().splitlines()[2:]
@@ -79,6 +96,7 @@ def configure_gateway(assigned, egress, flow_limit):
         raise ValueError("exit policy must permit 1..4096 conntrack entries")
     fd = tun()
     try:
+        pace_tun(inner_kbit)
         # Keep the filter attached when the worker or TUN disappears. Dedicated
         # namespaces are the rollback boundary, and a new descriptor can reuse it.
         table = subprocess.run(
@@ -141,6 +159,8 @@ def main():
         required=True,
         help="already provisioned, named dedicated network namespace",
     )
+    parser.add_argument("--inner-kbit", type=inner_rate, default=0,
+                        help="pace inner IP toward the client on ks0, in kbit/s (0 is off)")
     parser.add_argument("--egress", required=True)
     parser.add_argument(
         "--assigned", type=ipaddress.ip_address, action="append", required=True
@@ -170,7 +190,7 @@ def main():
     if os.path.samefile(ns, "/proc/1/ns/net"):
         parser.error("refusing to alter the initial network namespace")
     policy = json.loads(args.exit_policy.read_text())
-    fd = configure_gateway(args.assigned, args.egress, policy["max_concurrent_flows"])
+    fd = configure_gateway(args.assigned, args.egress, policy["max_concurrent_flows"], args.inner_kbit)
     os.dup2(fd, 0)
     if fd != 0:
         os.close(fd)
