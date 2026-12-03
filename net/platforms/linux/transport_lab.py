@@ -181,10 +181,15 @@ def measure(binary, mode, profile, seed, seconds, trace, observe=False):
         if observe:
             if server.poll() is None:
                 server.send_signal(signal.SIGINT)
-            server.wait(timeout=3)
+            if server.wait(timeout=3) != 0:
+                raise RuntimeError("echo stage observer exited unsuccessfully")
             echo = parse_report(server.stdout.read(), echo=True)
-            if not result.get("stages") or not echo.get("stages"):
-                raise RuntimeError("missing stage instrumentation")
+            for side in (result, echo):
+                stats = side.get("stages", {})
+                if "echo_service_max_us" not in stats or (
+                    mode == "stream" and "stream_hol_max_us" not in stats
+                ):
+                    raise RuntimeError("incomplete stage instrumentation")
             result["echo"] = echo
             result["sampled_peak_bytes"] = stages
         with inside(peer):

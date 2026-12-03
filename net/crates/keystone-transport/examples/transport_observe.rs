@@ -20,7 +20,12 @@ fn ready(addr: SocketAddr, identity: &NodeIdentity) -> Result<()> {
     Ok(())
 }
 
-async fn server(addr: SocketAddr, mode: &str, pause_us: u64) -> Result<()> {
+async fn server(
+    addr: SocketAddr,
+    mode: &str,
+    pause_us: u64,
+    observer: Option<observe::Observer>,
+) -> Result<()> {
     let identity = NodeIdentity::generate()?;
     if mode == "tls" {
         let listener = TlsTcpListener::bind(&identity, addr, FaultProfile::none()).await?;
@@ -29,6 +34,7 @@ async fn server(addr: SocketAddr, mode: &str, pause_us: u64) -> Result<()> {
             NeighborLink::TlsTcp(listener.accept(SocketClass::Own).await?),
             mode,
             pause_us,
+            observer,
         )
         .await
     } else {
@@ -38,6 +44,7 @@ async fn server(addr: SocketAddr, mode: &str, pause_us: u64) -> Result<()> {
             NeighborLink::Quic(listener.accept(SocketClass::Own).await?),
             mode,
             pause_us,
+            observer,
         )
         .await
     }
@@ -55,8 +62,12 @@ async fn sample_scheduler(link: &NeighborLink) {
     }
 }
 
-async fn echo(link: NeighborLink, mode: &str, pause_us: u64) -> Result<()> {
-    let observer = observe::Observer::install();
+async fn echo(
+    link: NeighborLink,
+    mode: &str,
+    pause_us: u64,
+    observer: Option<observe::Observer>,
+) -> Result<()> {
     let run = async {
         while let Ok((frame, bytes)) = link.recv_frame().await {
             tracing::trace!(target: "knp_queue", delivered = bytes);
@@ -159,8 +170,8 @@ async fn probe(
     peer: NodeId,
     mode: &str,
     plan: Plan,
+    observer: Option<observe::Observer>,
 ) -> Result<()> {
-    let observer = observe::Observer::install();
     let count = plan.seconds * plan.rate;
     let start = Instant::now();
     let stop = start + Duration::from_secs(plan.seconds as u64);
@@ -291,10 +302,12 @@ async fn main() -> Result<()> {
             "expected serve MODE ADDR PAUSE_US or probe MODE ADDR PIN SECONDS RATE BULK".into(),
         );
     }
+    // A peer may send STREAM frames alongside its final handshake flight.
+    let observer = observe::Observer::install();
     let mode = a[1].as_str();
     let addr: SocketAddr = a[2].parse()?;
     match (a[0].as_str(), a.len()) {
-        ("serve", 4) => server(addr, mode, a[3].parse()?).await,
+        ("serve", 4) => server(addr, mode, a[3].parse()?, observer).await,
         ("probe", 7) => {
             let peer = NodeId::from_hex(&a[3])?;
             let identity = NodeIdentity::generate()?;
@@ -332,7 +345,7 @@ async fn main() -> Result<()> {
                     .await?,
                 )
             };
-            probe(link, identity.node_id(), peer, mode, plan).await
+            probe(link, identity.node_id(), peer, mode, plan, observer).await
         }
         _ => Err("invalid fixture arguments".into()),
     }

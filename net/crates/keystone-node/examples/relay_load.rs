@@ -1,0 +1,267 @@
+//! Private relay-load fixture. The only exit destination is a local UDP echo.
+use anyhow::{ensure, Context, Result};
+use keystone_node::{KeystoneNode, NodeConfig};
+use keystone_policy::SocketClass;
+use keystone_proto::identity::{NodeId, NodeIdentity};
+use keystone_proto::wire::{ExitPolicySummary, RoleFlags};
+use keystone_router::RouteRequirement;
+use serde_json::{json, Value};
+use std::net::{Ipv4Addr, SocketAddr};
+use std::time::Duration;
+use tokio::net::UdpSocket;
+use tokio::task::JoinSet;
+use tokio::time::{sleep_until, timeout, Instant};
+
+const EXIT: Ipv4Addr = Ipv4Addr::new(198, 18, 25, 2);
+
+fn fixture_input() -> Result<Vec<String>> {
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(line.split_whitespace().map(str::to_owned).collect())
+}
+
+async fn serve(quic: bool) -> Result<()> {
+    let echo = UdpSocket::bind("127.0.0.1:0").await?;
+    let destination = echo.local_addr()?;
+    let mut cfg = NodeConfig::test_participant("exit");
+    cfg.policy.roles = RoleFlags::EXIT_NODE;
+    let pins = fixture_input()?;
+    ensure!(matches!(pins.len(), 3 | 4));
+    for pin in &pins {
+        cfg.discovery_pins.push(NodeId::from_hex(pin)?);
+    }
+    cfg.policy.exit_policy = Some(ExitPolicySummary {
+        allow_tcp: false,
+        allow_udp: true,
+        allow_dns: false,
+        allow_ipv6: false,
+        allowed_ports: vec![destination.port()],
+        ..Default::default()
+    });
+    cfg.exit_testbed_allowlist = vec![destination];
+    if quic {
+        cfg.bind_quic = SocketAddr::from((EXIT, 0));
+    } else {
+        cfg.bind_tls_tcp = SocketAddr::from((EXIT, 0));
+    }
+    let node = KeystoneNode::start(NodeIdentity::generate()?, cfg).await?;
+    let addr = if quic {
+        node.quic_endpoint().context("no QUIC endpoint")?
+    } else {
+        node.tls_tcp_addr()
+    };
+    println!(
+        "READY {} {} {}",
+        node.node_id().to_hex(),
+        addr.port(),
+        destination.port()
+    );
+    let mut buffer = [0; 2048];
+    loop {
+        let (len, sender) = echo.recv_from(&mut buffer).await?;
+        ensure!(sender.ip().is_loopback());
+        echo.send_to(&buffer[..len], sender).await?;
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Run {
+    exit: NodeId,
+    port: u16,
+    seconds: u32,
+    start: Instant,
+}
+
+async fn load(node: &KeystoneNode, run: Run, flow: u8, rate: u32) -> Result<Value> {
+    let len = if flow == 0 { 96 } else { 768 };
+    let count = run.seconds * rate;
+    let end = run.start + Duration::from_secs(u64::from(run.seconds));
+    let mut pending = JoinSet::new();
+    let mut replies = Vec::new();
+    let mut attempted = 0;
+    let mut late = 0;
+    for i in 0..count {
+        let due = run.start + Duration::from_nanos(u64::from(i) * 1_000_000_000 / u64::from(rate));
+        sleep_until(due).await;
+        while let Some(result) = pending.try_join_next() {
+            replies.push(result?);
+        }
+        if Instant::now() >= end || pending.len() >= 96 {
+            continue;
+        }
+        late = late.max(due.elapsed().as_micros());
+        attempted += 1;
+        let node = node.clone();
+        pending.spawn(async move {
+            let mut payload = vec![flow; len];
+            payload[..4].copy_from_slice(&i.to_be_bytes());
+            let start = Instant::now();
+            let request = node.send_exit_udp(run.exit, "127.0.0.1", run.port, &payload);
+            let Ok(Ok(body)) = timeout(Duration::from_secs(4), request).await else {
+                return Ok(None);
+            };
+            ensure!(body == payload, "corrupt or misdirected reply");
+            Ok::<_, anyhow::Error>(Some((start.elapsed().as_micros(), Instant::now() <= end)))
+        });
+    }
+    while let Some(result) = pending.join_next().await {
+        replies.push(result?);
+    }
+    let mut times = Vec::new();
+    let mut bytes = 0;
+    for reply in replies {
+        if let Some((us, on_time)) = reply? {
+            times.push(us);
+            if on_time {
+                bytes += len;
+            }
+        }
+    }
+    ensure!(count == 0 || !times.is_empty(), "flow received no replies");
+    times.sort_unstable();
+    let q = |pc: usize| times.get((times.len() * pc).div_ceil(100).saturating_sub(1));
+    Ok(
+        json!({"offered":count, "attempted":attempted, "verified":times.len(),
+        "returned_bytes_in_window":bytes, "max_schedule_lag_us":late, "payload_bytes": len,
+        "rtt_us":{"p50":q(50),"p95":q(95),"p99":q(99),"max":times.last()}}),
+    )
+}
+
+async fn probe(quic: bool, args: &[String]) -> Result<()> {
+    let seconds = args[0].parse::<u32>()?;
+    let transit_rate = args[1].parse::<u32>()?;
+    let hops = args[2].parse::<usize>()?;
+    ensure!((1..=90).contains(&seconds) && transit_rate <= 500 && (1..=2).contains(&hops));
+    // The runner passes only ephemeral public discovery pins over local pipes.
+    let mut identities = Vec::new();
+    for _ in 0..hops + 2 {
+        identities.push(NodeIdentity::generate()?);
+    }
+    let mut pins: Vec<_> = identities.iter().map(NodeIdentity::node_id).collect();
+    println!(
+        "PINS {}",
+        pins.iter()
+            .map(|p| p.to_hex())
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    let ready = fixture_input()?;
+    ensure!(ready.len() == 3);
+    let exit = NodeId::from_hex(&ready[0])?;
+    let gateway = SocketAddr::from((EXIT, ready[1].parse::<u16>()?));
+    let port = ready[2].parse::<u16>()?;
+    pins.push(exit);
+    let mut nodes = Vec::new();
+    for (index, identity) in identities.into_iter().enumerate() {
+        let mut cfg = NodeConfig::test_participant("relay load");
+        cfg.discovery_pins = pins
+            .iter()
+            .copied()
+            .filter(|id| *id != identity.node_id())
+            .collect();
+        if index < hops {
+            cfg.policy.roles = RoleFlags::RELAY_NODE;
+        }
+        if index == 0 {
+            cfg.policy.low_latency_mode = true;
+            cfg.initial_underlay.own_app_active_load = true;
+        }
+        nodes.push(KeystoneNode::start(identity, cfg).await?);
+    }
+    let relay = &nodes[0];
+    relay
+        .connect_neighbor(
+            Some(exit),
+            quic.then_some(gateway),
+            (!quic).then_some(gateway),
+            SocketClass::Own,
+        )
+        .await?;
+    let request = RouteRequirement {
+        require_exit: true,
+        require_udp: true,
+        allow_udp_transport: quic,
+        ..Default::default()
+    };
+    relay.prepare_exit(exit, &request).await?;
+    // Local first legs always use TLS. Both clients share the shaped last leg.
+    for (index, node) in nodes.iter().enumerate().skip(1) {
+        let upstream = &nodes[index.min(hops) - 1];
+        node.connect_neighbor(
+            Some(upstream.node_id()),
+            None,
+            Some(upstream.tls_tcp_addr()),
+            SocketClass::Own,
+        )
+        .await?;
+    }
+    let clients = &nodes[hops..];
+    for client in clients {
+        let path = client.prepare_exit(exit, &request).await?;
+        ensure!(path.primary.extra_hops() == hops, "unexpected route length");
+    }
+    let before = relay.snapshot().await;
+    ensure!(
+        before.assist_allowed && before.low_latency_mode && before.underlay.own_app_active_load
+    );
+    ensure!(before.active_exit_first_hop == Some(exit.to_hex()));
+    let run = Run {
+        exit,
+        port,
+        seconds,
+        start: Instant::now() + Duration::from_millis(50),
+    };
+    let mut peak_queue = 0;
+    let mut timer = tokio::time::interval(Duration::from_millis(50));
+    let workload = async {
+        tokio::try_join!(
+            load(relay, run, 0, 50),
+            load(&clients[0], run, 1, transit_rate),
+            load(&clients[1], run, 2, transit_rate)
+        )
+    };
+    tokio::pin!(workload);
+    let (own, a, b) = loop {
+        tokio::select! {
+            res = &mut workload => break res?,
+            _ = timer.tick() => {
+                peak_queue = peak_queue.max(relay.snapshot().await.scheduler.current_transit_bytes);
+            }
+        }
+    };
+    let after = relay.snapshot().await;
+    let forwarded = after.relay_packets_forwarded - before.relay_packets_forwarded;
+    ensure!(transit_rate == 0 || forwarded > 0);
+    let (first, last) = (&before.accounting, &after.accounting);
+    ensure!(
+        first.day_index == last.day_index,
+        "ledger date boundary in trial"
+    );
+    let own_bytes = last.daily_own_app.total() - first.daily_own_app.total();
+    let transit_bytes = last.daily_transit.total() - first.daily_transit.total();
+    ensure!(own_bytes > 0 && (transit_rate == 0 || transit_bytes > 0));
+    println!(
+        "{}",
+        json!({
+            "own":own, "transit":[a,b], "forwarded":forwarded,
+            "policy_blocked":after.relay_packets_blocked_policy-before.relay_packets_blocked_policy,
+            "scheduler_transit_dropped":after.scheduler.transit_dropped-before.scheduler.transit_dropped,
+            "sampled_transit_queue_max_bytes":peak_queue,
+            "knp_own_bytes":own_bytes, "knp_transit_bytes":transit_bytes,
+            "knp_overhead_bytes":last.daily_overhead.total()-first.daily_overhead.total(),
+        })
+    );
+    Ok(())
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    ensure!(args.len() >= 2 && matches!(args[1].as_str(), "quic" | "tls"));
+    let quic = args[1] == "quic";
+    match (args[0].as_str(), args.len()) {
+        ("serve", 2) => serve(quic).await,
+        ("probe", 5) => probe(quic, &args[2..]).await,
+        _ => anyhow::bail!("run via relay_load_lab.py"),
+    }
+}
