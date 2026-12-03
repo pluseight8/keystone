@@ -59,3 +59,12 @@ An independent day run started on the same stage-seven executable after validati
 ```sh
 python3 net/platforms/linux/public_day_status.py --output "$RUN_DIR" --binary-sha256 "$WORKER_HASH"
 ```
+
+## Simultaneous local dial regression test
+
+A later [Linux workflow](https://github.com/pluseight8/keystone/actions/runs/47187716499) reported a missing first hop immediately after crossing two TLS dials. With just one CPU available, the original test failed 4 of 450 times. The accepting peer sends Hello before local registration finishes. Only the preferred outbound dial guarantees local readiness at that point. The corrected test asserts that dial's peer ID and transport, establishes one session from its registered sender and verifies both directions. It passed 950 ordinary repetitions including the same 450-run one-CPU control. In a private diagnostic build with an artificial 120 ms delay before registration on the accepting side, the original failed 14 of 30 trials and the corrected test passed 50 of 50. The shipped client logic is unchanged. Applications can still encounter a pending inbound path.
+
+```sh
+cargo test --manifest-path net/Cargo.toml -p keystone-node --locked --test internet_tun \
+  simultaneous_local_dials_keep_one_mutually_authenticated_path -- --exact
+```

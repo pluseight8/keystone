@@ -310,13 +310,23 @@ async fn simultaneous_local_dials_keep_one_mutually_authenticated_path() {
             SocketClass::Own
         ),
     );
-    assert!(a_dial.is_ok() || b_dial.is_ok());
-    let path = keystone_router::PathCandidate::direct(
-        b.node_id(),
-        keystone_proto::wire::TransportKind::TlsTcp,
-    );
-    a.establish_e2e_session(b.node_id(), &path).await.unwrap();
-    a.probe_path(b.node_id(), &path).await.unwrap();
+    // Both peers keep the lower ID's outbound link. Its dial waits for local
+    // registration, while the receiver can still be registering after Hello.
+    let (sender, receiver, dial) = if a.node_id() < b.node_id() {
+        (&a, &b, a_dial)
+    } else {
+        (&b, &a, b_dial)
+    };
+    let tls = keystone_proto::wire::TransportKind::TlsTcp;
+    assert_eq!(dial.unwrap(), (receiver.node_id(), tls));
+    let path = keystone_router::PathCandidate::direct(receiver.node_id(), tls);
+    sender
+        .establish_e2e_session(receiver.node_id(), &path)
+        .await
+        .unwrap();
+    sender.probe_path(receiver.node_id(), &path).await.unwrap();
+    let back = keystone_router::PathCandidate::direct(sender.node_id(), tls);
+    receiver.probe_path(sender.node_id(), &back).await.unwrap();
     a.shutdown().await;
     b.shutdown().await;
 }
