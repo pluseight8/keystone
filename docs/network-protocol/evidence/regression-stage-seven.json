@@ -1,4 +1,27 @@
 {
+  "day": {
+    "status": "running",
+    "planned_seconds": 86400,
+    "binary_sha256": "29a785c1260e8e266eab23ee8168e9e9ce6e2808fff9a6c0ee2d58d282390fbf",
+    "fixture_manifest_sha256": "960e52b045b565b751eb3d6fb2e8341b81f7e0b8b7f6929d36dfeaa2e878cec2",
+    "started_at_utc": "2026-12-03T19:39:21.435704+00:00",
+    "last_heartbeat_utc": "2026-12-03T19:40:31.530843+00:00",
+    "last_workload_sample": {
+      "elapsed_seconds": 65,
+      "observed_epoch_steps": 0,
+      "outer_loss_periods": 0,
+      "recovered_loss_periods": 0,
+      "transit_policy_cycles": 0,
+      "relay_failovers": 1,
+      "worker_restarts": 0,
+      "peak_rss_kib": 12216,
+      "peak_worker_fds": 15,
+      "peak_worker_sockets": 8,
+      "worker_cpu_ms": 80,
+      "host_suspended_seconds": 0,
+      "at_utc": "2026-12-03T19:40:33.150243+00:00"
+    }
+  },
   "short": {
     "status": "completed",
     "planned_seconds": 300,
@@ -53,26 +76,86 @@
     }
   },
   "epochs": {
-    "status": "running",
+    "status": "completed",
     "planned_seconds": 9000,
     "binary_sha256": "29a785c1260e8e266eab23ee8168e9e9ce6e2808fff9a6c0ee2d58d282390fbf",
     "fixture_manifest_sha256": "960e52b045b565b751eb3d6fb2e8341b81f7e0b8b7f6929d36dfeaa2e878cec2",
     "started_at_utc": "2026-12-03T17:09:13.563413+00:00",
-    "last_heartbeat_utc": "2026-12-03T17:23:34.494808+00:00",
-    "last_workload_sample": {
-      "elapsed_seconds": 856,
-      "observed_epoch_steps": 0,
-      "outer_loss_periods": 5,
-      "recovered_loss_periods": 5,
-      "transit_policy_cycles": 1,
+    "finished_at_utc": "2026-12-03T19:39:21.233843+00:00",
+    "last_heartbeat_utc": "2026-12-03T19:39:12.719551+00:00",
+    "exit_code": 0,
+    "fixture_exit_code": 0,
+    "controller_elapsed_seconds": 9007.67,
+    "verified_workload": {
+      "seconds": 9000.0,
+      "sets": 900,
+      "idle_intervals": 899,
+      "tcp_echoes": 900,
+      "udp_ipv4_echoes": 900,
+      "udp_ipv6_echoes": 900,
+      "udp_ipv4_timeouts": 0,
+      "udp_ipv6_timeouts": 90,
+      "observed_epoch_steps": 2,
+      "transit_policy_cycles": 10,
+      "peak_neighbors": 2,
+      "peak_worker_rss_kib": 12196,
+      "peak_worker_fds": 15,
+      "peak_worker_threads": 17,
+      "peak_worker_sockets": 8,
+      "peak_scheduler_bytes": 0,
+      "worker_samples": 8849,
+      "worker_cpu_ms": 4960,
+      "sampled_knp_overhead_bytes": 683220,
+      "sampled_knp_path_maintenance_bytes": 98579,
+      "https_bytes": 62981550,
       "relay_failovers": 1,
       "worker_restarts": 1,
-      "peak_rss_kib": 11952,
-      "peak_worker_fds": 15,
-      "peak_worker_sockets": 8,
-      "worker_cpu_ms": 400,
+      "induced_loss_periods": 50,
+      "recovered_loss_periods": 50,
+      "last_underlay_recovery_ms": 102.047,
+      "max_underlay_recovery_ms": 7983.746,
       "host_suspended_seconds": 0,
-      "at_utc": "2026-12-03T17:23:35.552795+00:00"
+      "plain_outer_service_packets": 0,
+      "underlay_capture_packets": 171521,
+      "capture_dropped_packets": 0
+    },
+    "service_observations": {
+      "tcp": 3,
+      "udp": 1892,
+      "dns": 1810,
+      "doh": 2,
+      "https": 871,
+      "https-bulk": 32
+    }
+  },
+  "epochs_observations": {
+    "active_seconds": 9000,
+    "workload_utc_duration_seconds": 9000.685289,
+    "affected_udp6_sets": 26,
+    "max_udp6_timeouts_per_set": 4,
+    "overlap_with_injected_loss_by_udp6_attempt_interval": 26,
+    "udp6_ms_including_retries": {
+      "50": 1.235,
+      "95": 2.25,
+      "99": 3296.843,
+      "100": 3328.886
+    },
+    "udp4_ms_including_retries": {
+      "50": 0.798,
+      "95": 1.267,
+      "99": 1.691,
+      "100": 7.204
+    },
+    "dns_https_seconds": {
+      "50": 0.0115,
+      "95": 0.0184,
+      "99": 0.1221,
+      "100": 3.1342
+    },
+    "journal_sha256": {
+      "transactions": "27d0e353f6e35b43d014626571cc2a0002ebf33d6af9c6e93b93e4b68dc0918b",
+      "events": "f271c24430d495238e7f3a4e172559a238456a4e98c4bcd408be0f068a63d274",
+      "udp-errors": "f3c473732b5417bf2480133ed513dcc6de09e28619d6948592ca77cf571b896b"
     }
   }
 }

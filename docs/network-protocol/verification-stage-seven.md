@@ -20,6 +20,8 @@ The reference is [b46f4c5](https://github.com/pluseight8/keystone/commit/b46f4c5
 
 The older and newer workers exchanged 32 KiB requests and 48 KiB verified replies via a relay with TLS and QUIC in both version assignments. The glibc instrument counted allocations separately from latency testing. In a separate private experiment the new Linux Eco example returned 277,504 own application bytes on a simulated cellular link and 280,576 on metered Wi-Fi. Both recorded zero transit bytes and zero foreign application bytes. Transit resumed on voluntarily approved unmetered Wi-Fi. This establishes policy behavior under that simulated cost signal. The Android client offers neither forwarding nor exit service.
 
+The source and review tree through [0c9e582](https://github.com/pluseight8/keystone/commit/0c9e582c8473f0e78011f6df22b4f8e2abd3e649) passed [eight protocol jobs](https://github.com/pluseight8/keystone/actions/runs/47161883830) and [three enabled product jobs](https://github.com/pluseight8/keystone/actions/runs/47161883680). Testing the extracted review archive with `cargo test --locked --manifest-path net/Cargo.toml --workspace --all-targets` passed 114 tests including the new WAN example, with the same ignored VM fixture generator. Workspace Clippy still reported warnings.
+
 ## Completed workloads and a failed day trial
 
 | Executable | Active workload | UTC workload interval | Verified sets | IPv6 UDP retries | Epoch advances | Induced loss windows |
@@ -46,9 +48,13 @@ The retry passed the eleventh outage. In its nominal 1,880-second set, UDP had a
 
 ## Separate stage-seven series
 
-On the frozen new executable the 300 s workload completed 30 sets, two recovered outages, one relay failure, one policy cycle and one worker restart. All TCP, UDP4 and UDP6 replies verified without UDP retry. The observer recorded 28,918 frames with zero drops and zero direct service packets. [Dated validation and 9,000 s checkpoint](evidence/regression-stage-seven.json)
+On the frozen new executable the 300 s workload completed 30 sets, two recovered outages, one relay failure, one policy cycle and one worker restart. All TCP, UDP4 and UDP6 replies verified without UDP retry. The observer recorded 28,918 frames with zero drops and zero direct service packets. [Terminal validations and day checkpoint](evidence/regression-stage-seven.json)
 
-The separate 9,000 s trial was running at the checkpoint. A valid receipt gates the 24-hour run, and a valid day gates the 72-hour run. There is no stage-seven day or extended reliability claim. Obtain a fresh aggregate status using the expected digest for each executable. Exit 3 denotes an unfinished workload.
+The new 9,000 s trial also completed with a valid receipt. Active workload time was 9,000 s, the UTC workload interval 9,000.685 s, host suspend 0 s and controller elapsed time 9,007.670 s. The workload crossed the earlier 8,579 s failure point. All 900 held TCP, 900 IPv4 UDP and 900 IPv6 UDP exchanges verified. Two key epochs advanced, all 50 induced outages recovered, and the worker completed 10 policy cycles, one relay failover and one restart. The observer captured 171,521 frames with zero drops and zero direct service packets. Peak worker RSS was 12,196 KiB. The longest wait from restoration to the next verified sample was 7.984 s, including the sampling interval.
+
+There were **90 IPv6 UDP timeouts across 26 sets**, up to four in a single set. All 26 measured attempt intervals overlapped an injected loss window. The nearest-rank IPv6 p99 including retries was 3,296.843 ms, compared with a 1.235 ms median. IPv4 had zero timeouts. The fixture probes the families sequentially. Their opportunities to overlap each outage differ. To check overlap, subtract each IPv6 duration from its verified monotonic timestamp and intersect that interval with every recorded loss interval. The receipt includes hashes of the three private journals. These observations do not identify the cause of the historical failure.
+
+An independent day run started on the same stage-seven executable after validation. Its receipt and the stage-six day receipt are each prerequisites for that executable's own 72-hour run. Both day trials were unfinished at the dated checkpoint. Obtain a fresh aggregate status using the expected digest for each executable. Exit 3 denotes an unfinished workload.
 
 ```sh
 python3 net/platforms/linux/public_day_status.py --output "$RUN_DIR" --binary-sha256 "$WORKER_HASH"
