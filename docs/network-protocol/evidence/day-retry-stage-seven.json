@@ -4,20 +4,20 @@
   "binary_sha256": "87e84fa9fc82cb2e0d980eb87f567f3b81c7318735f6bd4ee7bdabd95bd42929",
   "fixture_manifest_sha256": "960e52b045b565b751eb3d6fb2e8341b81f7e0b8b7f6929d36dfeaa2e878cec2",
   "started_at_utc": "2026-12-03T16:46:40.509887+00:00",
-  "last_heartbeat_utc": "2026-12-03T16:47:30.587178+00:00",
+  "last_heartbeat_utc": "2026-12-03T17:23:33.756301+00:00",
   "last_workload_sample": {
-    "elapsed_seconds": 50,
+    "elapsed_seconds": 2209,
     "observed_epoch_steps": 0,
-    "outer_loss_periods": 0,
-    "recovered_loss_periods": 0,
-    "transit_policy_cycles": 0,
+    "outer_loss_periods": 12,
+    "recovered_loss_periods": 12,
+    "transit_policy_cycles": 3,
     "relay_failovers": 1,
-    "worker_restarts": 0,
+    "worker_restarts": 1,
     "peak_rss_kib": 11880,
     "peak_worker_fds": 15,
     "peak_worker_sockets": 8,
-    "worker_cpu_ms": 40,
+    "worker_cpu_ms": 1220,
     "host_suspended_seconds": 0,
-    "at_utc": "2026-12-03T16:47:37.601722+00:00"
+    "at_utc": "2026-12-03T17:23:36.322844+00:00"
   }
 }

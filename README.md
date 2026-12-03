@@ -14,12 +14,14 @@ Each participant generates a local identity. Devices use the same KNP wire proto
 
 | Starting point | Verified scope |
 | --- | --- |
-| [Linux](net/platforms/linux/README.md) | GTK and CLI launch ordinary applications from private saved profiles. A separate system guard supports a dedicated fixed-underlay VM. |
+| [Linux](net/platforms/linux/README.md) | GTK and CLI launch ordinary applications from private saved profiles. A separate GTK console and guard have been tested with a fixed NetworkManager profile inside a dedicated VM. |
 | [Android](net/platforms/android/README.md) | Test VPN client with saved profiles, signed contact import, backup recovery, Always-on and Lockdown on an Android 15 emulator. |
 | [Windows](net/platforms/windows/README.md) and [Apple](net/platforms/apple/README.md) | Native Rust and build checks. The platform runbooks specify installation, signing and runtime checks still required |
 | [Protocol and research](docs/network-protocol/README.md) | Threat model, conformance vectors, bounded discovery, platform measurements and release criteria |
 
-Initial contacts and trust in a device or internet exit are local choices. Signed introductions can supply current addresses for specific authorized neighbors. A prepared exit path can survive a relay change, and the scoped clients stop protected traffic when every authorized path fails. Stage six checks signed exit and relay permissions when accepting outbound exit traffic, renews announcements after a forward clock jump and bounds recovery after lost key confirmation. It includes verifiable workload receipts and an installable Arch/Omarchy application-scope package. Physical Android and day-scale reliability remain acceptance gates. [Alpha test results](docs/network-protocol/verification-stage-six.md) · [Authorized introductions](docs/network-protocol/introductions-stage-five.md) · [External audit packet](docs/network-protocol/audit-stage-six.md)
+Initial contacts and trust in a device or internet exit are local choices. Signed introductions can supply current addresses for specific authorized neighbors. A prepared exit path can survive a relay change, and the scoped clients stop protected traffic when every authorized path fails. The stage-seven Alpha bounds reliable transport queues, retires idle keys, checks signed authority after clock changes and exposes route quality and traffic counters. Optional Linux IP pacing helped games and voice in an overloaded fixture while dropping much of the offered video. Forwarding other participants' traffic can still hurt local delivery. All clients share KNP 1.0.
+
+[Stage-seven results, builds and open gates](docs/network-protocol/verification-stage-seven.md) · [Transport measurements](docs/network-protocol/latency-stage-seven.md) · [Mixed application tests](docs/network-protocol/applications-stage-seven.md) · [Проверка Android 0.1.8-alpha-test](docs/network-protocol/phone-stage-seven.ru.md) · [Audit packet](docs/network-protocol/audit-stage-seven.md)
 
 ## Development
 
