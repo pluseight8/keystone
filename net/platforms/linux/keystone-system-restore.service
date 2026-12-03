@@ -1,0 +1,11 @@
+[Unit]
+Description=Explicitly release Keystone VM system protection
+Conflicts=keystone-system-client.service keystone-system-guard.service keystone-system-lockdown.service
+After=keystone-system-client.service keystone-system-guard.service keystone-system-lockdown.service
+
+[Service]
+Type=oneshot
+UMask=0077
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_ADMIN
+NoNewPrivileges=yes
+ExecStart=/usr/local/lib/keystone/system_client.py restore

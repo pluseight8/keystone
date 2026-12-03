@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Keystone VM
+Exec=/usr/bin/python3 -I /usr/local/lib/keystone/system_gui.py
+Icon=network-vpn
+Terminal=false
+Categories=Network;

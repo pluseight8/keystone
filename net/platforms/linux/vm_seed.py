@@ -16,6 +16,8 @@ scenarios = parser.add_mutually_exclusive_group()
 scenarios.add_argument("--check-boot-lockdown", action="store_true")
 scenarios.add_argument("--check-managed-underlay", action="store_true",
                        help="test dynamic DHCP/RA on two isolated links; needs dnsmasq-base debs")
+scenarios.add_argument("--check-network-manager", action="store_true",
+                       help="exercise NetworkManager, resolved, GTK and the system guard in the guest")
 args = parser.parse_args()
 repo = Path(__file__).resolve().parent
 output = args.output
@@ -29,11 +31,15 @@ with tempfile.TemporaryDirectory() as d:
         "netns_lab.py",
         "network_status.py",
         "system_client.py",
+        "system_gui.py",
+        "vm_system_gui_lab.py",
+        "vm_network_manager.py",
         "vm_system_lab.py",
         "vm_managed_underlay.py",
         "keystone-system-guard.service",
         "keystone-system-client.service",
         "keystone-system-lockdown.service",
+        "keystone-system-restore.service",
     ):
         shutil.copyfile(repo / fname, base / fname)
     shutil.copyfile(args.binary, base / "keystone-node")
@@ -51,6 +57,8 @@ with tempfile.TemporaryDirectory() as d:
     (base / "network-config").write_text("version: 2\nethernets: {}\n")
     if args.check_managed_underlay:
         (base / "knp-managed-underlay").write_text("disconnected QEMU guest test\n")
+    if args.check_network_manager:
+        (base / "knp-nm-acceptance").write_text("disconnected managed QEMU guest test\n")
     if args.check_boot_lockdown:
         (base / "knp-boot-proof.service").write_text("""[Unit]
 Description=Keystone isolated reboot acceptance probe

@@ -19,7 +19,17 @@ def output(*args):
     return subprocess.check_output(args, text=True)
 
 
-def check_link(index):
+def manage_device(name):
+    # Netlink creation can precede udev and NetworkManager discovery.
+    start = time.monotonic()
+    while name not in output("nmcli", "-g", "DEVICE", "device", "status").splitlines():
+        if time.monotonic() - start > 10:
+            raise RuntimeError("NetworkManager did not discover the guest interface")
+        time.sleep(0.1)
+    run("nmcli", "device", "set", name, "managed", "yes")
+
+
+def check_link(index, *, network_manager=False):
     client = f"ks-five-{index}"
     server = "ks-five-ap"
     namespace = "ks-five-lan"
@@ -50,7 +60,15 @@ def check_link(index):
         proc = subprocess.Popen(args)
         stack.callback(proc.wait, 5)
         stack.callback(proc.terminate)
-        run("networkctl", "reconfigure", client)
+        if network_manager:
+            manage_device(client)
+            run("nmcli", "connection", "add", "type", "ethernet", "ifname", client,
+                "con-name", client, "connection.autoconnect", "no",
+                "ipv4.method", "auto", "ipv6.method", "auto")
+            stack.callback(run, "nmcli", "connection", "delete", client)
+            run("nmcli", "--wait", "30", "connection", "up", client)
+        else:
+            run("networkctl", "reconfigure", client)
         start = time.monotonic()
         while time.monotonic() - start < 35:
             if proc.poll() is not None:
@@ -64,7 +82,10 @@ def check_link(index):
                      for a in addresses)
             dhcp = json.loads(output("ip", "-4", "-j", "route", "show", "dev", client, "proto", "dhcp"))
             ra = json.loads(output("ip", "-6", "-j", "route", "show", "dev", client, "proto", "ra"))
-            managed = output("networkctl", "--no-pager", "status", client)
+            if network_manager:
+                managed = output("resolvectl", "dns", client)
+            else:
+                managed = output("networkctl", "--no-pager", "status", client)
             if (v4 and v6 and any(r.get("dst") == "default" and r.get("gateway") == gateway for r in dhcp)
                     and any(r.get("dst") == "default" for r in ra) and dns4 in managed and dns6 in managed
                     and leases.is_file() and leases.stat().st_size):

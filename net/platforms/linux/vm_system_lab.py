@@ -248,14 +248,17 @@ def node_pin(binary, state, user=None):
     ]
 
 
-def configure(work, gateway, service, stack):
+def configure(work, gateway, service, stack, managed=False):
     from internet_fixture import certificate
 
     links(gateway, service)
-    run("ip", "-6", "addr", "add", "2001:db8:11::1/64", "dev", "under0", "nodad")
-    # Explicit original routes make bypass physically possible, even while the exit is down.
-    run("ip", "route", "replace", SERVICE4, "via", UNDERLAY, "dev", "under0")
-    run("ip", "-6", "route", "replace", SERVICE6, "via", DECOYS[1], "dev", "under0")
+    if managed:
+        from vm_network_manager import activate_fixed
+        activate_fixed(stack)
+    else:
+        run("ip", "-6", "addr", "add", "2001:db8:11::1/64", "dev", "under0", "nodad")
+        run("ip", "route", "replace", SERVICE4, "via", UNDERLAY, "dev", "under0")
+        run("ip", "-6", "route", "replace", SERVICE6, "via", DECOYS[1], "dev", "under0")
     binary = "/usr/local/bin/keystone-node"
     client_state = "/var/lib/keystone-tunnel"
     run(
@@ -439,12 +442,16 @@ def configure_manager_rule(stack):
 
 
 def exercise(work):
+    import vm_network_manager as manager
+
+    managed = manager.MARKER.is_file()
     gateway, service = make_namespace(), make_namespace()
     with contextlib.ExitStack() as stack:
         stack.callback(os.close, gateway)
         stack.callback(os.close, service)
+        observations = manager.setup(stack) if managed else {}
         configure_manager_rule(stack)
-        gateway_proc, calls = configure(work, gateway, service, stack)
+        gateway_proc, calls = configure(work, gateway, service, stack, managed)
         run("systemd-analyze", "verify", *(
             f"/etc/systemd/system/{unit}.service" for unit in
             (LOCKDOWN_SERVICE, GUARD_SERVICE, "keystone-system-client")
@@ -496,13 +503,42 @@ def exercise(work):
         gateway_proc.send_signal(signal.SIGSTOP)
         capture.set_phase("starting")
         try:
-            run("systemctl", "start", "keystone-system-client")
+            if managed:
+                manager.exercise_gui("start")
+            else:
+                run("systemctl", "start", "keystone-system-client")
             transport_checks(established)
             assert not can_exchange(SERVICE4) and not can_exchange(SERVICE6)
         finally:
             gateway_proc.send_signal(signal.SIGCONT)
         assert f"nameserver {SERVICE4}" in resolver.read_text()
         wait_for(lambda: can_exchange(SERVICE4) and can_exchange(SERVICE6), 25)
+        if managed:
+            capture.set_phase("manager_reapplied")
+            denied = subprocess.run(
+                ["runuser", "-u", "nobody", "--", "systemctl", "--no-ask-password",
+                 "start", "keystone-system-restore.service"],
+                check=False, capture_output=True,
+            )
+            assert denied.returncode != 0
+            observations["other_account_restore_denied"] = True
+            run("nmcli", "general", "reload")
+            run("nmcli", "device", "reapply", "under0")
+            assert f"nameserver {SERVICE4}" in resolver.read_text()
+            assert sysout("systemctl", "is-active", "systemd-resolved").strip() == "active"
+            wait_for(lambda: can_exchange(SERVICE4) and can_exchange(SERVICE6), 25)
+            transport_checks(established)
+            observations["fixed_underlay_profile_reapplied"] = True
+            capture.set_phase("manager_disconnected")
+            run("nmcli", "connection", "down", manager.PROFILE)
+            assert not can_exchange(SERVICE4) and not can_exchange(SERVICE6)
+            transport_checks(established)
+            capture.set_phase("manager_reconnected")
+            run("nmcli", "--wait", "25", "connection", "up", manager.PROFILE)
+            wait_for(lambda: can_exchange(SERVICE4) and can_exchange(SERVICE6), 30)
+            transport_checks(established)
+            assert f"nameserver {SERVICE4}" in resolver.read_text()
+            observations["fixed_underlay_reconnected"] = True
         run(
             "runuser",
             "-u",
@@ -569,7 +605,10 @@ def exercise(work):
         wait_for(lambda: can_exchange(SERVICE4) and can_exchange(SERVICE6), 25)
         transport_checks(established)
         capture.set_phase("worker_stopped")
-        run("systemctl", "stop", "keystone-system-client")
+        if managed:
+            manager.exercise_gui("pause")
+        else:
+            run("systemctl", "stop", "keystone-system-client")
         assert not can_exchange(SERVICE4) and not can_exchange(SERVICE6)
         transport_checks(established)
         run(
@@ -600,7 +639,16 @@ def exercise(work):
         transport_checks(established)
         run("systemctl", "stop", GUARD_SERVICE, LOCKDOWN_SERVICE)
         capture.set_phase("restored")
-        run("/usr/local/lib/keystone/system_client.py", "restore")
+        if managed:
+            # The preceding deliberate guard failure remains visible in
+            # systemd even after stop. Acknowledge it before the normal UI test.
+            if subprocess.run(["systemctl", "is-failed", "--quiet", GUARD_SERVICE], check=False).returncode == 0:
+                run("systemctl", "reset-failed", GUARD_SERVICE)
+            run("systemctl", "start", LOCKDOWN_SERVICE)
+            manager.exercise_gui("restore")
+            observations["ordinary_user_gtk_actions"] = ["start", "pause", "cancel_restore", "restore"]
+        else:
+            run("/usr/local/lib/keystone/system_client.py", "restore")
         assert hashlib.sha256(resolver.read_bytes()).hexdigest() == source_dns
         assert rules == [sysout("ip", flag, "rule", "show") for flag in ("-4", "-6")]
         after = main_routes()
@@ -624,7 +672,11 @@ def exercise(work):
             if phase not in {"positive", "lockdown_enabling", "restored"}
             for key in ("ipv4_other", "ipv6_other", "ipv4_dns", "ipv6_dns")
         ), phases
+        if managed:
+            manager.remove_fixture_units()
+            observations["units_removed_after_restore"] = True
         return {
+            **observations,
             "guest_kernel": os.uname().release,
             "guest": sysout("cat", "/etc/debian_version").strip(),
             "capture": phases,
