@@ -35,7 +35,10 @@ static int run_pumps(Bridge *bridge, LPTHREAD_START_ROUTINE a, LPTHREAD_START_RO
     if (!bridge->stop) return 1;
     threads[0] = CreateThread(NULL, 0, a, state, 0, NULL);
     threads[1] = threads[0] ? CreateThread(NULL, 0, b, state, 0, NULL) : NULL;
-    int success = threads[1] && WaitForMultipleObjects(2, threads, FALSE, INFINITE) != WAIT_FAILED;
+    DWORD ended = threads[1] ? WaitForMultipleObjects(2, threads, FALSE, INFINITE) : WAIT_FAILED;
+    DWORD code = 1;
+    int success = ended < WAIT_OBJECT_0 + 2 &&
+        GetExitCodeThread(threads[ended - WAIT_OBJECT_0], &code) && code == 0;
     SetEvent(bridge->stop);
     if (interrupt) interrupt(state);
     for (int i = 0; i < 2; i++) {

@@ -124,23 +124,18 @@ final class KeystonePacketTunnelProvider: NEPacketTunnelProvider {
             guard let self = self, let channel = channel else { return }
             self.state.async {
                 guard self.active === channel else { return }
-                // packetFlow can return a large batch. Admit bounded packets before dispatch.
-                let admitted = zip(packets, families).prefix(32).compactMap { item -> Data? in
-                    let (data, family) = item
-                    guard data.count <= 1280, let expected = Self.family(of: data), family.int32Value == expected else { return nil }
-                    return data
-                }
                 channel.io.enter()
                 channel.writers.async {
                     defer { channel.io.leave() }
-                    for packet in admitted {
-                        let result = packet.withUnsafeBytes {
-                            ks_v2_ip_send(channel.handle, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+                    let ok = PeerBatch.send(packets, families) { packet in
+                        packet.withUnsafeBytes {
+                            ks_v2_ip_send(channel.handle, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) == 0
                         }
-                        if result == -3 { return }
                     }
                     self.state.async {
-                        if self.active === channel { self.readBatch(channel) }
+                        guard self.active === channel else { return }
+                        if ok { self.readBatch(channel) }
+                        else { self.cancelTunnelWithError(TunnelError.packetFlow) }
                     }
                 }
             }

@@ -59,6 +59,8 @@ jobs:
           @"
           @echo off
           call "$vs\Common7\Tools\VsDevCmd.bat" -no_logo -arch=amd64 || exit /b 1
+          cl /nologo /std:c17 /W4 /Fe:pumps.exe "$src\pumps.c" || exit /b 1
+          pumps.exe || exit /b 1
           cl /nologo /std:c17 /W4 /Fe:host-pair.exe "$src\host_pair.c" || exit /b 1
           cl /nologo /std:c17 /W4 /Fe:wfp-session.exe "$src\wfp_session.c" /link fwpuclnt.lib rpcrt4.lib uuid.lib || exit /b 1
           "@ | Set-Content -Encoding ascii native-check.cmd

@@ -33,7 +33,7 @@ static DWORD WINAPI from_pipe(void *ctx)
         memcpy(out, packet, size);
         s->send(s->session, out);
     }
-    return 0;
+    return WaitForSingleObject(s->bridge.stop, 0) == WAIT_OBJECT_0 ? 0 : 1;
 }
 
 static DWORD WINAPI from_adapter(void *ctx)
@@ -54,7 +54,7 @@ static DWORD WINAPI from_adapter(void *ctx)
         s->release(s->session, ip);
         if (keep && !write_packet(s->bridge.pipe, copy, size)) break;
     }
-    return 0;
+    return WaitForSingleObject(s->bridge.stop, 0) == WAIT_OBJECT_0 ? 0 : 1;
 }
 
 static HANDLE local_pipe(char *tag)

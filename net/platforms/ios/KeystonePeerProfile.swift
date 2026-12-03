@@ -53,3 +53,23 @@ struct PeerProfile {
         return settings
     }
 }
+
+// The provider owns only one OS batch while this synchronous sink runs.
+// Visit packets in order without copying or truncating the batch.
+enum PeerBatch {
+    static func send(_ packets: [Data], _ families: [NSNumber],
+                     sink: (Data) -> Bool) -> Bool {
+        guard packets.count == families.count, packets.count <= 1024 else { return false }
+        for (packet, family) in zip(packets, families) {
+            guard let first = packet.first, packet.count <= 1280 else { continue }
+            let v4 = first >> 4 == 4 && family.int32Value == AF_INET && packet.count >= 20
+            let v6 = first >> 4 == 6 && family.int32Value == AF_INET6 && packet.count >= 40
+            guard v4 || v6 else { continue }
+            let kind = packet[packet.startIndex + (v4 ? 9 : 6)]
+            guard kind == 6 || kind == 17 else { continue }
+            // The core checks assignment and the complete packet before transmission.
+            if !sink(packet) { return false }
+        }
+        return true
+    }
+}

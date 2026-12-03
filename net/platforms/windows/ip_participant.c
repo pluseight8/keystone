@@ -59,7 +59,7 @@ static DWORD WINAPI to_network(void *ctx)
            ReadFile(s->bridge.pipe, ip, sizeof(ip), &size, NULL)) {
         if (!size || ks_v2_ip_send(s->node, ip, size) != 0) break;
     }
-    return 0;
+    return WaitForSingleObject(s->bridge.stop, 0) == WAIT_OBJECT_0 ? 0 : 1;
 }
 
 static DWORD WINAPI from_network(void *ctx)
@@ -70,7 +70,7 @@ static DWORD WINAPI from_network(void *ctx)
         int32_t n = ks_v2_ip_read(s->node, ip, sizeof(ip));
         if (n <= 0 || n > IP_MTU || !write_packet(s->bridge.pipe, ip, (DWORD)n)) break;
     }
-    return 0;
+    return WaitForSingleObject(s->bridge.stop, 0) == WAIT_OBJECT_0 ? 0 : 1;
 }
 
 static void interrupt(void *ctx)
