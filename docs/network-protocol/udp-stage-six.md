@@ -1,5 +1,7 @@
 # Historical IPv6 UDP timeout
 
+Both multi-epoch replays have since completed. The first day trial failed during DNS resolution. [Terminal results and separate retry](verification-stage-seven.md)
+
 The original stage-three workload failed while receiving a 600-byte IPv6 UDP echo. The available record establishes the application failure and its retry window. It does not identify which hop lost the request or the reply. Independent controlled trials reproduced the same application symptom by withdrawing only the IPv6 service route. The historical fixture did not deliberately withdraw that route during the day workload. [Frozen workload source](https://github.com/pluseight8/keystone/blob/e091dd67ea887a3c5814ca7b7528147c58858209/net/platforms/linux/full_ip_lab.py) · [Trial measurements](evidence/udp-stage-six.json)
 
 ## What survives from the failed run

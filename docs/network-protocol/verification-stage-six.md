@@ -1,5 +1,7 @@
 # Stage six alpha hardening
 
+Both multi-epoch replays have since completed. The first day trial failed during DNS resolution. [Terminal results and separate retry](verification-stage-seven.md)
+
 Stage six started at [be29017](https://github.com/pluseight8/keystone/commit/be2901739f31982fbffc3709009d2af424acb1f2). That revision's network workflow passed eight jobs. The reference wire version is KNP 1.0. This record identifies each binary by the source and artifact actually tested.
 
 ## Corrected alpha for controlled testing

@@ -1,0 +1,221 @@
+{
+  "historical": {
+    "binary_sha256": "c882f116935a99df98709681b3133fbc4377508c4e29dd91597c1111479d5c5c",
+    "status": "completed",
+    "fixture_exit_code": 0,
+    "controller_active_s": 8713.96,
+    "controller_utc_elapsed_s": 65618.547,
+    "application_utc_elapsed_s": 65605.391,
+    "old_receipt_and_journal_match": true,
+    "workload": {
+      "seconds": 8700.0,
+      "sets": 870,
+      "tcp_echoes": 870,
+      "started_at_utc": "2026-12-02T18:50:28.400852+00:00",
+      "finished_at_utc": "2026-12-03T13:03:53.792134+00:00",
+      "observed_epoch_steps": 2,
+      "transit_policy_cycles": 10,
+      "peak_neighbors": 2,
+      "peak_scheduler_bytes": 0,
+      "sampled_knp_overhead_bytes": 498512,
+      "sampled_knp_path_maintenance_bytes": 92858,
+      "udp_median_ms": 1.163,
+      "udp_timeouts": 78,
+      "https_bytes": 60882165,
+      "induced_loss_periods": 48,
+      "peak_worker_rss_kib": 12248,
+      "worker_cpu_ms": 4080
+    },
+    "underlay_capture_packets": 163458,
+    "plain_outer_service_packets": 0,
+    "capture_drops": "absent in historical schema"
+  },
+  "worker_source": "47c90f1ce0afbde873b1baff32d53931a5772439",
+  "stage_six": {
+    "epochs": {
+      "status": "completed",
+      "planned_seconds": 9000,
+      "binary_sha256": "87e84fa9fc82cb2e0d980eb87f567f3b81c7318735f6bd4ee7bdabd95bd42929",
+      "fixture_manifest_sha256": "b9f94d8b32bcacaf4c29bd075fe9a323d0b18f6a87a33faa4c90d0d214b388cc",
+      "started_at_utc": "2026-12-02T19:41:23.895342+00:00",
+      "finished_at_utc": "2026-12-03T13:59:58.750312+00:00",
+      "last_heartbeat_utc": "2026-12-03T13:59:58.242278+00:00",
+      "exit_code": 0,
+      "fixture_exit_code": 0,
+      "controller_elapsed_seconds": 9010.268,
+      "verified_workload": {
+        "seconds": 9000.0,
+        "sets": 900,
+        "idle_intervals": 899,
+        "tcp_echoes": 900,
+        "udp_ipv4_echoes": 900,
+        "udp_ipv6_echoes": 900,
+        "udp_ipv4_timeouts": 0,
+        "udp_ipv6_timeouts": 72,
+        "observed_epoch_steps": 2,
+        "transit_policy_cycles": 10,
+        "peak_neighbors": 2,
+        "peak_worker_rss_kib": 12804,
+        "peak_worker_fds": 15,
+        "peak_worker_threads": 17,
+        "peak_worker_sockets": 8,
+        "peak_scheduler_bytes": 0,
+        "worker_samples": 8848,
+        "worker_cpu_ms": 4330,
+        "sampled_knp_overhead_bytes": 460127,
+        "sampled_knp_path_maintenance_bytes": 98882,
+        "https_bytes": 62981550,
+        "relay_failovers": 1,
+        "worker_restarts": 1,
+        "induced_loss_periods": 50,
+        "recovered_loss_periods": 50,
+        "last_underlay_recovery_ms": 1480.622,
+        "max_underlay_recovery_ms": 7985.806,
+        "host_suspended_seconds": 56903.413,
+        "plain_outer_service_packets": 0,
+        "underlay_capture_packets": 172594,
+        "capture_dropped_packets": 0
+      },
+      "service_observations": {
+        "tcp": 3,
+        "udp": 1874,
+        "dns": 1810,
+        "doh": 2,
+        "https": 871,
+        "https-bulk": 32
+      },
+      "controller_utc_elapsed_s": 65914.855,
+      "complete_transaction_rows": 900,
+      "last_verified_transaction_start_s": 8990.0,
+      "application_utc_elapsed_s": 65905.536
+    },
+    "day": {
+      "status": "failed",
+      "planned_seconds": 86400,
+      "binary_sha256": "87e84fa9fc82cb2e0d980eb87f567f3b81c7318735f6bd4ee7bdabd95bd42929",
+      "fixture_manifest_sha256": "b9f94d8b32bcacaf4c29bd075fe9a323d0b18f6a87a33faa4c90d0d214b388cc",
+      "started_at_utc": "2026-12-03T13:59:58.873412+00:00",
+      "finished_at_utc": "2026-12-03T14:31:33.826070+00:00",
+      "last_heartbeat_utc": "2026-12-03T14:31:30.816624+00:00",
+      "exit_code": 1,
+      "fixture_exit_code": 1,
+      "controller_elapsed_seconds": 1894.953,
+      "last_workload_sample": {
+        "elapsed_seconds": 1882,
+        "observed_epoch_steps": 0,
+        "outer_loss_periods": 11,
+        "recovered_loss_periods": 10,
+        "transit_policy_cycles": 2,
+        "relay_failovers": 1,
+        "worker_restarts": 1,
+        "peak_rss_kib": 12096,
+        "peak_worker_fds": 15,
+        "peak_worker_sockets": 8,
+        "worker_cpu_ms": 870,
+        "host_suspended_seconds": 0,
+        "at_utc": "2026-12-03T14:31:32.508037+00:00"
+      },
+      "controller_utc_elapsed_s": 1894.953,
+      "complete_transaction_rows": 188,
+      "last_verified_transaction_start_s": 1870.0,
+      "failure": {
+        "curl_exit_code": 6,
+        "transaction": 189,
+        "profile": "shortened test DNS budget",
+        "blackout_start_active_s": 1879.936,
+        "blackout_end_active_s": 1881.938
+      }
+    }
+  },
+  "simultaneous_dns_controls": [
+    {
+      "dns_diagnosis": {
+        "short": {
+          "exit": 6,
+          "verified": false,
+          "elapsed_ms": 2008.349
+        },
+        "normal": {
+          "exit": 0,
+          "verified": true,
+          "elapsed_ms": 3119.004
+        },
+        "short_after_recovery": {
+          "exit": 0,
+          "verified": true,
+          "elapsed_ms": 11.452
+        },
+        "blackout_ms": 2001.978
+      },
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0
+    },
+    {
+      "dns_diagnosis": {
+        "short": {
+          "exit": 6,
+          "verified": false,
+          "elapsed_ms": 2009.077
+        },
+        "normal": {
+          "exit": 0,
+          "verified": true,
+          "elapsed_ms": 3127.643
+        },
+        "short_after_recovery": {
+          "exit": 0,
+          "verified": true,
+          "elapsed_ms": 12.976
+        },
+        "blackout_ms": 2001.701
+      },
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0
+    },
+    {
+      "dns_diagnosis": {
+        "short": {
+          "exit": 6,
+          "verified": false,
+          "elapsed_ms": 2007.874
+        },
+        "normal": {
+          "exit": 0,
+          "verified": true,
+          "elapsed_ms": 3153.061
+        },
+        "short_after_recovery": {
+          "exit": 0,
+          "verified": true,
+          "elapsed_ms": 12.099
+        },
+        "blackout_ms": 2001.865
+      },
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0
+    },
+    {
+      "dns_diagnosis": {
+        "short": {
+          "exit": 6,
+          "verified": false,
+          "elapsed_ms": 2007.941
+        },
+        "normal": {
+          "exit": 0,
+          "verified": true,
+          "elapsed_ms": 3156.354
+        },
+        "short_after_recovery": {
+          "exit": 0,
+          "verified": true,
+          "elapsed_ms": 14.901
+        },
+        "blackout_ms": 2002.335
+      },
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0
+    }
+  ],
+  "day_retry_fixture": "f3480f9a9e4430bb5ae096ba8996758223bb1d40"
+}
