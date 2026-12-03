@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Owner-local rehearsal. All links and firewall changes follow a new netns."""
+import argparse
 import contextlib
 import hashlib
 import json
@@ -80,13 +81,13 @@ def finish(proc):
     return json.loads(output)
 
 
-def check_remote(ns, source, count):
+def check_remote(ns, expected):
     with inside(ns):
         connections = subprocess.check_output(
             ["ss", "-Htn", "state", "established", "sport = :42601"], text=True
         )
-    rows = connections.splitlines()
-    need(len(rows) == count and all(source in row for row in rows))
+    peers = [row.split()[-1].rsplit(":", 1)[0] for row in connections.splitlines()]
+    need(sorted(peers) == sorted(expected))
 
 
 def trial(net, peer, state, ids, case, addr, relay=False, wrong=False):
@@ -104,7 +105,9 @@ def trial(net, peer, state, ids, case, addr, relay=False, wrong=False):
         refused = packets("rejected")
         offered = packets("offered")
         via = ["--via", ids["r"]] if relay else []
+        ipv6 = addr.startswith("[")
         if relay:
+            relay_sources = ["[fd07:1::2]", "[fd07:2::2]"] if ipv6 else ["10.7.3.1"] * 2
             router = forwarder()
         target = start("b", "echo", ids["a"], addr, *via)
         attempts = 4 if wrong else 30
@@ -123,20 +126,20 @@ def trial(net, peer, state, ids, case, addr, relay=False, wrong=False):
             if item["verified"] and first is None:
                 first = item["index"]
                 if relay:
-                    check_remote(net["r"], "10.7.3.1:", 2)
+                    check_remote(net["r"], relay_sources)
                     stopped = time.monotonic()
                     router.terminate()
                     router.wait(3)
                 else:
-                    source = "[fd07:1::2]:" if addr.startswith("[") else "10.7.2.1:"
-                    check_remote(net["b"], source, 1)
+                    source = "[fd07:1::2]" if ipv6 else "10.7.2.1"
+                    check_remote(net["b"], [source])
             elif stopped is not None and restarted is None:
                 need(not item["verified"])
                 restarted = time.monotonic()
                 router = forwarder()
             elif restarted is not None and restored is None and item["verified"]:
                 restored = time.monotonic()
-                check_remote(net["r"], "10.7.3.1:", 2)
+                check_remote(net["r"], relay_sources)
 
         rc = client.wait(5)
         denied = packets("rejected") - refused
@@ -180,7 +183,7 @@ def trial(net, peer, state, ids, case, addr, relay=False, wrong=False):
         print(json.dumps(result, sort_keys=True), flush=True)
 
 
-def main(build):
+def main(build, relay_ipv6_only):
     keygen = build / "keystone-node"
     peer = build / "examples/wan_peer"
     print(json.dumps({exe.name: digest(exe) for exe in (keygen, peer)}))
@@ -192,15 +195,24 @@ def main(build):
             raw = subprocess.check_output([keygen, "keygen", "--state-dir", path])
             ids[host] = json.loads(raw)["node_id"]
         setup = (net, peer, state, ids)
-        trial(*setup, "translated_v4", "10.7.2.2:42601")
-        trial(*setup, "routed_v6", "[fd07:2::2]:42601")
-        trial(*setup, "wrong_pin", "10.7.2.2:42601", wrong=True)
+        if not relay_ipv6_only:
+            trial(*setup, "translated_v4", "10.7.2.2:42601")
+            trial(*setup, "routed_v6", "[fd07:2::2]:42601")
+            trial(*setup, "wrong_pin", "10.7.2.2:42601", wrong=True)
         # Block direct A-B traffic, including previously established flows.
         for src, dst in (("ksa", "ksb"), ("ksb", "ksa")):
             run("nft", "insert", "rule", "inet", "filter", "forward",
                 "iifname", src, "oifname", dst, "drop")
-        trial(*setup, "translated_relay_restart", "10.7.3.2:42601", relay=True)
+        if relay_ipv6_only:
+            trial(*setup, "routed_ipv6_relay_restart", "[fd07:3::2]:42601", relay=True)
+        else:
+            trial(*setup, "translated_relay_restart", "10.7.3.2:42601", relay=True)
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("build", type=Path)
+    parser.add_argument("--relay-ipv6-only", action="store_true",
+                        help="run only the routed IPv6 relay/restart case with a fresh ledger")
+    args = parser.parse_args()
+    main(args.build.resolve(), args.relay_ipv6_only)

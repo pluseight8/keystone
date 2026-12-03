@@ -80,13 +80,14 @@ Linux needs Python 3.12 or later, unprivileged user/network namespaces, iproute2
 ```sh
 cargo test --offline --locked --manifest-path net/Cargo.toml -p keystone-node --example wan_peer
 unshare -Urn python3 -B net/sim/wan_trial.py "$build"
+unshare -Urn python3 -B net/sim/wan_trial.py "$build" --relay-ipv6-only
 ```
 
 The fixture checks kernel TCP peers, IPv4 masquerading, untranslated IPv6, first-port TCP rejection, attempted contact on the live port, wrong-pin refusal, interruption, two final verified replies and role counters. The deliberately incorrect pin prints `Error: final echo missing` to stderr. The fixture itself must exit zero. Relay termination is abrupt in this rehearsal. Stop and relaunch times use one controller's monotonic clock, measured until it reads a verified sample. A relay crash can leave the persistent ledger behind in-memory totals.
 
 ### Local findings
 
-The [release rehearsal](evidence/wan-stage-seven.jsonl) retains all unsuccessful indices and role totals. The build used [c11fea7891057939c886256df94aa5f2f3f726b6](https://github.com/pluseight8/keystone/commit/c11fea7891057939c886256df94aa5f2f3f726b6) plus the two trial files, Rust 1.99.1 and Python 3.14.10. The first record identifies the binaries. SHA-256 of the [example](../../net/crates/keystone-node/examples/wan_peer.rs) is `666e3c28ce7541687ff0c29dc47160951d7a7fd5d790cd942230a23fcaa08490`, and of the [controller](../../net/sim/wan_trial.py) is `0ce8abe38ac181256c7e886416733d960a03a03bbbd4e39cc16c8035a8a3a65e`. Rebuilds and timings can vary.
+The [release rehearsal](evidence/wan-stage-seven.jsonl) retains all unsuccessful indices and role totals. The build used [c11fea7891057939c886256df94aa5f2f3f726b6](https://github.com/pluseight8/keystone/commit/c11fea7891057939c886256df94aa5f2f3f726b6) plus the two trial files, Rust 1.99.1 and Python 3.14.10. The first record identifies the binaries. SHA-256 of the [example](../../net/crates/keystone-node/examples/wan_peer.rs) is `666e3c28ce7541687ff0c29dc47160951d7a7fd5d790cd942230a23fcaa08490`, and of the [original controller](https://github.com/pluseight8/keystone/blob/e86b4ead6ff3a5910d88e09d55e280f75b878706/net/sim/wan_trial.py) is `0ce8abe38ac181256c7e886416733d960a03a03bbbd4e39cc16c8035a8a3a65e`. Rebuilds and timings can vary.
 
 | TLS/TCP case | Verified / attempts | First echo (ms) | p50 / p95 (µs) | A service RX + TX (bytes) |
 |---|---:|---:|---:|---:|
@@ -95,6 +96,18 @@ The [release rehearsal](evidence/wan-stage-seven.jsonl) retains all unsuccessful
 | Wrong direct pin | 0 / 4 | — | — | 0 |
 | IPv4 with source NAT and R restart | 27 / 30 | 1,905 | 488 / 812 | 4,898 |
 
-All three positive cases missed the first preparation. The relay case also missed one send and one preparation around the interruption. A verified B again 3,891 ms after stopping R and 2,905 ms after relaunch. Both endpoints reported zero transit and every role reported zero service-budget denials. R reported 11,552 transit bytes received and 9,632 sent. The router blocked direct A–B traffic in both directions. This single run cannot rank transports or address families. Relayed IPv6 and independent networks remain open.
+All three positive cases missed the first preparation. The relay case also missed one send and one preparation around the interruption. A verified B again 3,891 ms after stopping R and 2,905 ms after relaunch. Both endpoints reported zero transit and every role reported zero service-budget denials. R reported 11,552 transit bytes received and 9,632 sent. The router blocked direct A–B traffic in both directions. This single run cannot rank transports or address families. Independent networks remain open.
 
 An additional release control called `prepare_peer` before **every** relayed echo. Only 5 of 12 attempts succeeded. Attempts 8–11 failed in preparation and B counted 10 service-budget denials. A accounted for 13,897 service bytes. That control used the same roles and crash/relaunch sequence. The controller had not yet added explicit A–B firewall drops, though neither endpoint had a direct contact. To reproduce the extra workload in a disposable copy, replace `if !last` in the example with `if index < attempts`, rebuild, and use 12 attempts on A with fresh state. Report denials and failed indices even if A exits nonzero. The ordinary trial prepares on first contact and after failures, without increasing anyone's budget. Exact denial counts depend on timing.
+
+### IPv6 relay restart
+
+Rebuilding [e86b4ead6ff3a5910d88e09d55e280f75b878706](https://github.com/pluseight8/keystone/commit/e86b4ead6ff3a5910d88e09d55e280f75b878706) produced the same two Linux release binaries. The [extended controller](../../net/sim/wan_trial.py) checked R's two distinct untranslated IPv6 peers before and after interruption with direct A–B traffic blocked. Each invocation used a fresh topology and ledger. The [follow-up results](evidence/wan-ipv6-stage-seven.jsonl) include both controller hashes and a replay of all four original cases. Their verified counts were unchanged.
+
+| IPv6 relay run | Verified / attempts | First echo (ms) | p50 / p95 (µs) | Stop / relaunch to verified (ms) | A service RX + TX (bytes) |
+|---|---:|---:|---:|---:|---:|
+| Immediate start | 25 / 30 | 3,963 | 588 / 2,002 | 3,881 / 2,907 | 4,702 |
+| Immediate start, repeat | 25 / 30 | 3,909 | 614 / 938 | 3,901 / 2,906 | 4,904 |
+| Five seconds idle before startup | 27 / 30 | 1,905 | 607 / 815 | 3,901 / 2,905 | 4,702 |
+
+Both immediate starts missed three preparations before the first reply. The idle control missed one. To reproduce it in a disposable copy, insert `time.sleep(5)` immediately after `net = topology(stack)` at the same indentation and rerun the IPv6-only command. The delay precedes the first-echo timer. This observation suggests startup timing matters, but does not isolate a cause. Each restart cost one send and one preparation. Both endpoints retained their initial IDs and reported zero transit. No role reported a service-budget denial in these runs.
