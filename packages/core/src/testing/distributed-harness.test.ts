@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canonicalJson, SodiumCryptoProvider } from '../crypto.js';
 import { ContentCache, ContentFetcher, contentUri, createContentManifest, type ContentManifest, type ContentProvider } from '../social/content.js';
 import { StreamingPlaybackSource } from '../social/music.js';
@@ -232,8 +232,12 @@ describe('distributed harness: production protocol services over a controlled tr
     const imported = await alice.videos.import({ bytes, mimeType: 'video/webm', name: 'one.webm', chunkSize: 16 * 1024, title: 'One Video', description: 'P2P video', durationMs: 60_000, dimensions: { width: 1280, height: 720 }, videoStream: { codec: 'vp9', container: 'webm' }, audioStream: { codec: 'opus', channels: 2 }, publishedAt: new Date().toISOString(), shortForm: { caption: 'P2P short', aspectRatio: '9:16' } }, alice.videoContent);
     const duplicate = await alice.videos.import({ bytes, mimeType: 'video/webm', name: 'one.webm', chunkSize: 16 * 1024, title: 'One Video', description: 'P2P video', durationMs: 60_000, dimensions: { width: 1280, height: 720 }, videoStream: { codec: 'vp9', container: 'webm' }, audioStream: { codec: 'opus', channels: 2 }, publishedAt: imported.video.payload.publishedAt, shortForm: { caption: 'P2P short', aspectRatio: '9:16' } }, alice.videoContent); expect(duplicate.video.id).toBe(imported.video.id);
     const direct = await alice.messages.sendVideo(bob.keys.nodeId, imported.video.id, imported.video.payload.title); const community = await alice.communities.createCommunity({ name: 'Video' }); const channel = await alice.communities.createChannel(community.id, { name: 'video', kind: 'media' }); const post = await alice.communities.postMessage(community.id, channel.payload.channelId, 'Watch', [], [imported.video.id]);
-    await alice.videoReplication.publish(bob.keys.nodeId, imported.video); await alice.communityReplication.publish(bob.keys.nodeId, community); await alice.communityReplication.publish(bob.keys.nodeId, channel); await alice.communityReplication.publish(bob.keys.nodeId, post); await settle(); const received = (await bob.videos.videos())[0]!; const conversation = await alice.messages.createConversation(bob.keys.nodeId);
-    expect(received.id).toBe(imported.video.id); expect(received.payload.shortForm?.aspectRatio).toBe('9:16'); expect(buildShortFeed([received]).map(item => item.id)).toEqual([imported.video.id]); expect((await bob.messages.history(conversation.id))[0]?.references[0]?.id).toBe(imported.video.id); expect(post.payload.videoIds).toEqual([imported.video.id]);
+    await alice.videoReplication.publish(bob.keys.nodeId, imported.video); await alice.communityReplication.publish(bob.keys.nodeId, community); await alice.communityReplication.publish(bob.keys.nodeId, channel); await alice.communityReplication.publish(bob.keys.nodeId, post);
+    const conversation = await alice.messages.createConversation(bob.keys.nodeId);
+    // Delivery starts the handlers before the recipient finishes persisting each object.
+    const received = await vi.waitUntil(async () => (await bob.videos.videos())[0], { timeout: 2_000 });
+    const message = await vi.waitUntil(async () => (await bob.messages.history(conversation.id))[0], { timeout: 2_000 });
+    expect(received.id).toBe(imported.video.id); expect(received.payload.shortForm?.aspectRatio).toBe('9:16'); expect(buildShortFeed([received]).map(item => item.id)).toEqual([imported.video.id]); expect(message.references[0]?.id).toBe(imported.video.id); expect(post.payload.videoIds).toEqual([imported.video.id]);
     const corrupt: ContentProvider = { id: 'corrupt', async getChunk() { return new Uint8Array(16 * 1024); } }; const cache = new ContentCache(bytes.length * 2); const source = new VideoPlaybackSource(cache, { async manifest(id) { return id === imported.manifest.contentId ? imported.manifest : undefined; }, async providers() { return [corrupt, alice.videoContent]; } }); const first = await source.open(received); expect(first.chunkIndex).toBe(0); expect(cache.missing(imported.manifest)).toEqual([1, 2, 3, 4]); const seek = await source.open(received, 36_000); expect(seek.chunkIndex).toBe(3); const restarted = await network.restart('alice'); expect((await restarted.videos.videos())[0]?.id).toBe(imported.video.id); await network.close();
   });
 
