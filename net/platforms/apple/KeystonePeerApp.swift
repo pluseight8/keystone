@@ -29,7 +29,9 @@ private struct PeerSettings: View {
             Section("Pair this device") {
                 Text(identity).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                 TextField("Remote peer ID", text: $pin)
-                TextField("Remote IPv4 address and TCP port", text: $endpoint)
+                TextField("Peer TCP endpoint", text: $endpoint)
+                Text("Use a numeric address, such as 192.0.2.9:4400 or [2001:db8::9]:4400.")
+                    .font(.caption).foregroundStyle(.secondary)
                 TextField("This device's tunnel IPv4 address", text: $local)
                 TextField("Peer's tunnel IPv4 address", text: $remote)
                 TextField("This device's tunnel IPv6 address (optional)", text: $localIPv6)

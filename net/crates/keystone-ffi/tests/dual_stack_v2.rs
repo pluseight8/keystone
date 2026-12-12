@@ -52,6 +52,15 @@ fn udp4(local: u8, remote: u8) -> Vec<u8> {
 
 #[test]
 fn assigned_v4_and_v6_share_one_pinned_session_and_reject_other_hosts() {
+    exchange("127.0.0.1:0");
+}
+
+#[test]
+fn both_inner_families_use_one_pinned_ipv6_endpoint() {
+    exchange("[::1]:0");
+}
+
+fn exchange(listen: &str) {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -73,10 +82,12 @@ fn assigned_v4_and_v6_share_one_pinned_session_and_reject_other_hosts() {
     ];
     let (link, mut queue) = IpLink::new(client.node_id(), pairs).unwrap();
     let mut cfg = NodeConfig::test_participant("peer");
+    cfg.bind_tls_tcp = listen.parse().unwrap();
     cfg.ip_link = Some(link);
     let peer = rt
         .block_on(KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg))
         .unwrap();
+    assert_eq!(peer.tls_tcp_addr().is_ipv6(), listen.starts_with('['));
     let mut config = serde_json::json!({"peer_id": peer.node_id().to_hex(), "peer_tcp":peer.tls_tcp_addr(),
         "local_ip":"192.0.2.1","remote_ip":"192.0.2.2","local_ipv6":local6});
     let connect = |config: &serde_json::Value| {
@@ -89,6 +100,9 @@ fn assigned_v4_and_v6_share_one_pinned_session_and_reject_other_hosts() {
     config["remote_ipv6"] = "ff02::1".into();
     assert_eq!(connect(&config), 0);
     config["remote_ipv6"] = remote6.into();
+    let mut wrong_peer = config.clone();
+    wrong_peer["peer_id"] = NodeIdentity::generate().unwrap().node_id().to_hex().into();
+    assert_eq!(connect(&wrong_peer), 0);
     let h = connect(&config);
     assert_ne!(h, 0);
     let denied = udp6(local6, "fd71::3");

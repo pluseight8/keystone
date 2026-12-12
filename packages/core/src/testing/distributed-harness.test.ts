@@ -414,19 +414,50 @@ describe('distributed harness: production protocol services over a controlled tr
     // The invite is decrypted asynchronously; a fixed 50 ms settle failed in CI run 42104195630.
     await eventuallyNearby(async () => (await bob.privateCommunities.state(community.id))?.epoch, epoch => epoch === 2);
     expect((await bob.privateCommunities.state(community.id))?.epoch).toBe(2);
-    const first = await alice.privateCommunities.postMessage(community.id, channel.payload.channelId, 'encrypted before Charlie'); await alice.privateCommunityReplication.broadcastEvent(first); await settle();
+    const first = await alice.privateCommunities.postMessage(community.id, channel.payload.channelId, 'encrypted before Charlie');
+    await alice.privateCommunityReplication.broadcastEvent(first);
+    await eventually(async () => (await bob.communities.messages(community.id, channel.payload.channelId)).some(value => value.id === first.id));
     expect((await bob.communities.messages(community.id, channel.payload.channelId)).map(value => value.payload.text)).toContain('encrypted before Charlie');
-    const charlieInvite = await alice.privateCommunityReplication.invite(charlie.keys.nodeId, community.id); await settle(); expect(charlieInvite.recipient).toBe(charlie.keys.nodeId); expect((await charlie.privateCommunities.state(community.id))?.epoch).toBe(3);
+    const charlieInvite = await alice.privateCommunityReplication.invite(charlie.keys.nodeId, community.id);
+    expect(charlieInvite.recipient).toBe(charlie.keys.nodeId);
+    await eventually(async () => (await charlie.privateCommunities.state(community.id))?.epoch === 3
+      && (await bob.privateCommunities.state(community.id))?.epoch === 3);
     const bobEpochBeforeRemoval = (await bob.privateCommunities.state(community.id))!.epoch;
-    await alice.privateCommunityReplication.rotateAndBroadcast(community.id, bob.keys.nodeId, 'ban', 'revoked device'); await settle();
-    const after = await alice.privateCommunities.postMessage(community.id, channel.payload.channelId, 'only current members'); await alice.privateCommunityReplication.broadcastEvent(after); await settle();
+    await alice.privateCommunityReplication.rotateAndBroadcast(community.id, bob.keys.nodeId, 'ban', 'revoked device');
+    await eventually(async () => (await charlie.privateCommunities.state(community.id))?.epoch === 4
+      && (await bob.privateCommunities.state(community.id))?.revokedDevices.includes(bob.keys.nodeId) === true);
+    // Applying a private message and committing its delivery receipt are separate writes.
+    // Reproduce slow persistence before replaying the exact accepted envelope.
+    const markSeen = charlie.privateCommunities.markSeenEnvelope.bind(charlie.privateCommunities);
+    const after = await alice.privateCommunities.postMessage(community.id, channel.payload.channelId, 'only current members');
+    let committedNonce: string | undefined;
+    const delayedReceipt = vi.spyOn(charlie.privateCommunities, 'markSeenEnvelope').mockImplementation(async nonce => {
+      const delivery = network.network.history().find(value => value.envelope.nonce === nonce);
+      if (delivery?.envelope.type !== 'social.private_community_event') return markSeen(nonce);
+      await new Promise(resolve => setTimeout(resolve, 140));
+      await markSeen(nonce);
+      committedNonce = nonce;
+    });
+    await alice.privateCommunityReplication.broadcastEvent(after);
+    const privateWire = network.network.history().find(value => value.envelope.type === 'social.private_community_event' && value.to === charlie.keys.nodeId);
+    if (!privateWire) throw new Error('Missing private delivery to Charlie');
+    await eventually(async () => committedNonce === privateWire.envelope.nonce);
+    delayedReceipt.mockRestore();
+    expect(await charlie.privateCommunities.hasSeenEnvelope(privateWire.envelope.nonce)).toBe(true);
     expect((await bob.privateCommunities.state(community.id))?.epoch).toBe(bobEpochBeforeRemoval);
     expect((await bob.communities.messages(community.id, channel.payload.channelId)).map(value => value.payload.text)).not.toContain('only current members');
     expect((await charlie.communities.messages(community.id, channel.payload.channelId)).map(value => value.payload.text)).toContain('only current members');
-    const privateWire = network.network.history().find(value => value.envelope.type === 'social.private_community_event' && value.to === charlie.keys.nodeId); expect(privateWire).toBeDefined(); if (privateWire) { network.network.inject(charlie.keys.nodeId, privateWire.envelope); network.network.inject(charlie.keys.nodeId, privateWire.envelope); await settle(); }
-    expect(charlie.privateCommunityReplication.stats().duplicate).toBeGreaterThan(0);
-    const spoof = { ...(privateWire?.envelope ?? {}), nonce: crypto.randomUUID(), sender: mallory.keys.nodeId, signature: 'invalid' } as any; network.network.inject(charlie.keys.nodeId, spoof); await settle(); expect(charlie.privateCommunityReplication.stats().rejected).toBeGreaterThan(0);
-    const restartedCharlie = await network.restart('charlie'); expect((await restartedCharlie.privateCommunities.state(community.id))?.epoch).toBeGreaterThanOrEqual(3);
+    const before = charlie.privateCommunityReplication.stats();
+    network.network.inject(charlie.keys.nodeId, privateWire.envelope);
+    network.network.inject(charlie.keys.nodeId, privateWire.envelope);
+    await eventually(async () => charlie.privateCommunityReplication.stats().duplicate === before.duplicate + 2);
+    const spoof = { ...privateWire.envelope, nonce: crypto.randomUUID(), sender: mallory.keys.nodeId, signature: 'invalid' };
+    network.network.inject(charlie.keys.nodeId, spoof);
+    await eventually(async () => charlie.privateCommunityReplication.stats().rejected === before.rejected + 1);
+    expect(charlie.privateCommunityReplication.stats().accepted).toBe(before.accepted);
+    const restartedCharlie = await network.restart('charlie');
+    expect((await restartedCharlie.privateCommunities.state(community.id))?.epoch).toBe(4);
+    expect(await restartedCharlie.privateCommunities.hasSeenEnvelope(privateWire.envelope.nonce)).toBe(true);
     expect((await mallory.discovery.search({ query: 'Private operators', scope: 'public' })).items).toEqual([]);
     await network.close();
   });

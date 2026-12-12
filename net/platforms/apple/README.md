@@ -1,6 +1,6 @@
 # Apple participant host
 
-The iOS 16+ and macOS 13+ app-extension targets each contain a SwiftUI app and an embedded packet tunnel. Both use a device-only Keychain seed. The user supplies a pinned peer ID, a numeric IPv4 TCP endpoint and a pair of IPv4 addresses and an optional pair of IPv6 host addresses. After peer authentication the extension requests a /32 to the IPv4 peer and, when configured, a /128 to the IPv6 peer. These hosts implement the participant role. The app reports the system tunnel status and can stop the saved profile. The macOS target uses Apple's app-extension packaging for Mac App Store distribution. A separately signed Developer ID system extension and a transit daemon remain future work. [Apple deployment table](https://developer.apple.com/documentation/technotes/tn3134-network-extension-provider-deployment)
+The iOS 16+ and macOS 13+ app-extension targets each contain a SwiftUI app and an embedded packet tunnel. Both use a device-only Keychain seed. The user supplies a pinned peer ID and a numeric IPv4 or IPv6 TCP endpoint. Inside the tunnel, each peer needs an IPv4 address and may also have an IPv6 address. After peer authentication the extension requests a /32 to the IPv4 peer and, when configured, a /128 to the IPv6 peer. These hosts implement the participant role. The app reports the system tunnel status and can stop the saved profile. The macOS target uses Apple's app-extension packaging for Mac App Store distribution. A separately signed Developer ID system extension and a transit daemon remain future work. [Apple deployment table](https://developer.apple.com/documentation/technotes/tn3134-network-extension-provider-deployment)
 
 ## Build on Apple silicon
 
@@ -28,16 +28,20 @@ On iOS the packet tunnel provider is an entitled app extension, with managed-dev
 
 ## Dual-stack peer acceptance
 
-On a provisioned iOS or macOS test device, save the two inner IPv4 addresses. To add IPv6, enter both local and remote addresses, for example `fd71::1` and `fd71::2`. Configure the Linux peer with the reverse assignments using two `keystone-node peer --pair LOCAL_IP,REMOTE_IP` arguments. The physical TCP endpoint remains numeric IPv4. Verify the app pin independently before connecting.
+Enter the peer's TCP endpoint as `192.0.2.9:4400` or `[2001:db8::9]:4400`, substituting your peer's actual address and port. The saved `peer_tcp` and the JSON sent to Rust retain the full endpoint. The provider passes only `192.0.2.9` or `2001:db8::9` to `tunnelRemoteAddress`. Either transport family supports an IPv4-only or dual-stack tunnel. Existing IPv4 profiles keep the same fields.
 
-1. With the profile connected, inspect the assigned addresses and routing through the test device or its authorized development tools. Expect the peer /32 and optional /128 on the tunnel and ordinary destinations on the original network.
+The app validates addresses before saving. The provider checks them again on load. The port must be a decimal number from 1 to 65535. The endpoint must differ from every assigned tunnel address, even when two spellings represent the same IPv6 address. Hostnames, zone identifiers, IPv6 link-local addresses, IPv4-mapped IPv6 addresses, multicast, unspecified addresses and IPv4 limited broadcast are rejected. Loopback endpoints remain available for isolated tests.
+
+On a provisioned iOS or macOS test device, save the two inner IPv4 addresses. To add IPv6, enter both local and remote addresses, for example `fd71::1` and `fd71::2`. Configure the Linux peer with the reverse assignments using two `keystone-node peer --pair LOCAL_IP,REMOTE_IP` arguments. Verify the app pin independently before connecting. Repeat these checks with both TCP endpoint families.
+
+1. With the profile connected, inspect the assigned addresses and routing through the test device or its authorized development tools. Expect the peer /32 and optional /128 on the tunnel. The TCP endpoint and ordinary destinations should stay on the original network.
 2. Run an ordinary client against controlled TCP and UDP echo services bound to each peer address. Compare byte markers at the peer and on return at the app. Inbound writes to Apple packetFlow carry the actual address family derived from the validated IP header. An outbound family/header mismatch is dropped.
 3. Disconnect during traffic and repeat with the optional pair removed and the IPv4-only profile reloaded. Confirm that the remote IPv6 host route is gone, the IPv4 peer still works, and DNS and default routes retain their system configuration. Test disconnect during initial connection, a second stop, sleep/wake and cold restart independently.
 4. Save an incomplete pair or wrong peer pin. Check that the profile or authentication is rejected before OS routes activate. Preserve only anonymized counts, route scope and application observations.
 
 A Linux loopback test sent and received IPv4 and IPv6 packets through one C ABI v2 handle and refused an extra host. It checks the Rust packet channel. Signed Apple packet delivery and route removal need the device procedure. [Apple IPv6 settings](https://developer.apple.com/documentation/networkextension/neipv6settings) · [Apple packet flow](https://developer.apple.com/documentation/networkextension/nepackettunnelflow)
 
-The macOS runner can instantiate the provider's actual NetworkExtension settings before signing. The executable checks the exact remote /32 and optional /128, MTU 1280, system DNS scope, serialization into the native peer configuration and rejection of an incomplete address pair or a full-network flag. Signed activation, packet delivery on a physical interface, sleep recovery and uninstall still require the provisioned-device procedure above.
+The macOS runner can instantiate the provider's actual NetworkExtension settings before signing. For each transport and tunnel combination the executable checks the remote address without brackets or port, the exact remote /32 and optional /128, no excluded routes, MTU 1280, unchanged DNS and serialization into the native peer configuration. It rejects malformed endpoints, address collisions, incomplete pairs and a full-network flag. Signed activation, packet delivery on a physical interface, sleep recovery and uninstall still require the provisioned-device procedure above.
 
 ```sh
 xcrun swiftc -parse-as-library net/platforms/ios/KeystonePacketSession.swift \
@@ -50,12 +54,13 @@ xcrun swiftc -parse-as-library net/platforms/ios/KeystonePacketSession.swift \
 
 Both extensions retire a failed channel on the provider's serial queue. The first failed read, write or send interrupts native I/O. The provider waits for both workers to return, closes the handle and [reports the tunnel error](https://developer.apple.com/documentation/networkextension/nepackettunnelprovider/canceltunnelwitherror(_:)). A concurrent stop waits for the same close. Callbacks for the old channel cannot stop a replacement. Recovery requires a new authenticated start. The provider never retries a failed packet.
 
-The macOS check above also exercises lifecycle ordering with a simulated drain. On Linux, run just that portion with Swift.
+The macOS check above also exercises lifecycle ordering with a simulated drain. On Linux, Swift runs the shared profile parser, serialization, packet batch and lifecycle checks. NetworkExtension settings require the macOS check.
 
 ```sh
 swiftc -parse-as-library net/platforms/ios/KeystonePacketSession.swift \
-    net/platforms/apple/peer_profile_check.swift -o /tmp/keystone-session-check
-/tmp/keystone-session-check
+    net/platforms/ios/KeystonePeerProfile.swift net/platforms/apple/peer_profile_check.swift \
+    -o /tmp/keystone-profile-check
+/tmp/keystone-profile-check
 ```
 
 On each provisioned device, interrupt the pinned peer during bidirectional traffic, observe a failed send and check that the provider disconnects. Repeat while stopping from the app. Restore the peer, reconnect with the same pin and verify fresh IPv4 and IPv6 markers. Include a sleep/wake cycle and check extension memory and open handles across restarts. A simulated drain only checks callback ordering.

@@ -1,5 +1,5 @@
 use std::ffi::CString;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::raw::c_char;
 use std::ptr;
 use std::slice;
@@ -19,11 +19,39 @@ use super::{runtime, KeystoneHandle};
 #[serde(deny_unknown_fields)]
 struct Config {
     peer_id: String,
-    peer_tcp: SocketAddrV4,
+    peer_tcp: String,
     local_ip: Ipv4Addr,
     remote_ip: Ipv4Addr,
     local_ipv6: Option<Ipv6Addr>,
     remote_ipv6: Option<Ipv6Addr>,
+}
+
+impl Config {
+    fn endpoint(&self) -> Option<SocketAddr> {
+        // Never resolve names or interpret an interface zone on the caller's device.
+        if self.peer_tcp.contains('%') {
+            return None;
+        }
+        let addr = self.peer_tcp.parse::<SocketAddr>().ok()?;
+        if addr.port() == 0 || addr.ip().is_unspecified() || addr.ip().is_multicast() {
+            return None;
+        }
+        // Keep the bootstrap transport outside both assigned host pairs.
+        let allowed = match addr {
+            SocketAddr::V4(v4) => {
+                let ip = *v4.ip();
+                !ip.is_broadcast() && ip != self.local_ip && ip != self.remote_ip
+            }
+            SocketAddr::V6(v6) => {
+                let ip = *v6.ip();
+                !ip.is_unicast_link_local()
+                    && ip.to_ipv4_mapped().is_none()
+                    && Some(ip) != self.local_ipv6
+                    && Some(ip) != self.remote_ipv6
+            }
+        };
+        allowed.then_some(addr)
+    }
 }
 
 pub(crate) struct Packets {
@@ -59,15 +87,8 @@ pub(super) fn connect(seed: &[u8], config: &[u8]) -> Option<KeystoneHandle> {
     let identity = identity(seed)?;
     let config: Config = serde_json::from_slice(config).ok()?;
     let peer = NodeId::from_hex(&config.peer_id).ok()?;
-    let endpoint = *config.peer_tcp.ip();
-    if peer == identity.node_id()
-        || endpoint.is_unspecified()
-        || endpoint.is_multicast()
-        || endpoint.is_broadcast()
-        || config.peer_tcp.port() == 0
-        || endpoint == config.remote_ip
-        || endpoint == config.local_ip
-    {
+    let endpoint = config.endpoint()?;
+    if peer == identity.node_id() {
         return None;
     }
     let mut pairs = vec![IpPair {
@@ -91,12 +112,7 @@ pub(super) fn connect(seed: &[u8], config: &[u8]) -> Option<KeystoneHandle> {
     let ready = rt.block_on(async {
         tokio::time::timeout(Duration::from_secs(8), async {
             let (_, kind) = node
-                .connect_neighbor(
-                    Some(peer),
-                    None,
-                    Some(config.peer_tcp.into()),
-                    SocketClass::Own,
-                )
+                .connect_neighbor(Some(peer), None, Some(endpoint), SocketClass::Own)
                 .await
                 .ok()?;
             let path = PathCandidate::direct(peer, kind);
@@ -252,6 +268,44 @@ mod tests {
     use super::*;
     use crate::{ks_node_stop, ks_string_free};
     use std::ffi::CStr;
+
+    #[test]
+    fn only_numeric_endpoints_outside_the_assigned_tunnel_are_accepted() {
+        let endpoint = |address: &str| {
+            let config: Config = serde_json::from_value(serde_json::json!({
+                "peer_id": "ff".repeat(32), "peer_tcp": address,
+                "local_ip": "192.0.2.1", "remote_ip": "192.0.2.2",
+                "local_ipv6": "fd71::1", "remote_ipv6": "fd71::2",
+            }))
+            .unwrap();
+            config.endpoint()
+        };
+        for value in ["192.0.2.10:7443", "[2001:db8::1]:7443", "[fd71::3]:65535"] {
+            assert_eq!(endpoint(value), Some(value.parse().unwrap()));
+        }
+        for value in [
+            "peer.test:7443",
+            "192.0.2.1:80",
+            "192.0.2.2:80",
+            "0.0.0.0:80",
+            "192.0.2.3:0",
+            "224.0.0.1:80",
+            "255.255.255.255:80",
+            "[fd71::1]:443",
+            "[fd71:0::2]:443",
+            "[::]:80",
+            "[ff02::1]:80",
+            "[fe80::a]:80",
+            "[::ffff:192.0.2.1]:80",
+            "[2001:db8::1%0]:80",
+            "[2001:db8::1%2]:80",
+            "2001:db8::1:80",
+            "[2001:db8::1]:65536",
+            "[2001:db8::1]:0",
+        ] {
+            assert_eq!(endpoint(value), None, "{value}");
+        }
+    }
 
     fn udp(from: [u8; 4], to: [u8; 4], value: u8) -> Vec<u8> {
         let mut bytes = vec![0; 29];

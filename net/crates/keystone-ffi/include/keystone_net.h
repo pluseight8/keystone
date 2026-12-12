@@ -56,8 +56,9 @@ KeystoneHandle* ks_node_start(const char* name_utf8);
  * The returned public ID is released with ks_string_free. */
 char* ks_ip_id(const uint8_t* seed, size_t seed_len);
 
-/* config is UTF-8 JSON with peer_id (64 hex), peer_tcp (numeric IPv4:port),
- * local_ip and remote_ip (inner IPv4 hosts). Supply both local_ipv6 and
+/* config is UTF-8 JSON with peer_id (64 hex), peer_tcp (numeric IPv4:port or
+ * [IPv6]:port), local_ip and remote_ip (inner IPv4 hosts). The transport
+ * address must be outside the assigned pairs. Supply both local_ipv6 and
  * remote_ipv6 to enable an additional assigned IPv6 pair. NULL on rejection, timeout
  * or unnegotiated RAW_IP_TUN. Call on a worker thread before installing routes. */
 KeystoneHandle* ks_ip_connect(const uint8_t* seed, size_t seed_len,

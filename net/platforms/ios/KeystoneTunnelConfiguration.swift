@@ -2,10 +2,20 @@ import Foundation
 import NetworkExtension
 
 // Called by the containing app after the user chooses the peer and host route.
-// The underlay profile uses a numeric IPv4 endpoint. Obtain the device's pairing pin with
+// The underlay profile uses a numeric TCP endpoint. Obtain the device's pairing pin with
 // KeystoneDeviceIdentity.publicNodeID(), then authorize it on the target peer.
 enum KeystoneTunnelConfiguration {
-    enum Failure: Error { case duplicateProfiles, incompleteIPv6Pair }
+    enum Failure: LocalizedError {
+        case duplicateProfiles, incompleteIPv6Pair, invalidAddresses
+
+        var errorDescription: String? {
+            switch self {
+            case .duplicateProfiles: return "Multiple profiles for this extension."
+            case .incompleteIPv6Pair: return "Enter both IPv6 tunnel addresses or leave both empty."
+            case .invalidAddresses: return "Check the numeric TCP endpoint and port. Use distinct tunnel addresses that differ from the endpoint."
+            }
+        }
+    }
 
     static func save(
         providerBundleID: String, peerID: String, peerTCP: String, localIP: String, remoteIP: String,
@@ -22,6 +32,10 @@ enum KeystoneTunnelConfiguration {
         if !localIPv6.isEmpty {
             settings["local_ipv6"] = localIPv6
             settings["remote_ipv6"] = remoteIPv6
+        }
+        guard (try? PeerProfile(settings: settings)) != nil else {
+            completion(.failure(Failure.invalidAddresses))
+            return
         }
         NETunnelProviderManager.loadAllFromPreferences { managers, error in
             if let error = error { completion(.failure(error)); return }

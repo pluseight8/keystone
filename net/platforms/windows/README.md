@@ -38,6 +38,8 @@ Prepare a disposable Windows VM with a trusted Wintun runtime in System32 and an
 {"peer_id":"PEER_NODE_ID","peer_tcp":"192.0.2.10:7443","local_ip":"10.88.0.1","remote_ip":"10.88.0.2"}
 ```
 
+The TLS endpoint can also be a bracketed numeric IPv6 address such as `[2001:db8::10]:7443`. Replace this documentation address with the peer's reachable address. The participant accepts either transport family independently of the optional inner IPv6 host pair. It rejects a zero port, names, scoped or link-local IPv6, IPv4-mapped IPv6, multicast, unspecified addresses, IPv4 limited broadcast and either assigned address in each pair. The tunnel routes stay limited to the configured peers. Check both directions over an IPv6-capable lab link with `Find-NetRoute` confirming the outer address still uses the original interface.
+
 The pipe admits one local client under the operator SID and rejects remote pipe access. Its message boundary is one packet with a maximum length of 1280 bytes. The participant refuses to run elevated. Wintun code loads only in the broker from the protected System32 library directory. Helpers exchange no routing commands or executable code. [Windows named-pipe access control](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)
 
 ## Verification scope
