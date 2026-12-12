@@ -24,3 +24,22 @@ git archive --format=tar --prefix=keystone-audit/ "$review" \
 gzip -dc "$out/keystone-audit.tar.gz" | git get-tar-commit-id
 sha256sum "$out/keystone-audit.tar.gz"
 ```
+
+## Idle retirement over real sockets
+
+The [idle reconnect example](../../net/crates/keystone-node/examples/idle_reconnect.rs) uses two ephemeral participants per transport with an IP link and a pinned peer. After authenticated probes in both directions it disconnects both neighbors. It checks both endpoint lookups immediately, after 890 seconds and again 12 seconds later. Each pair then reconnects to the same identities, establishes a session and repeats both probes. TLS and QUIC run concurrently. No clock advancement, live tunnel, persistent key or internet exit is involved.
+
+On [Bazzite](evidence/idle-reconnect-stage-eight.json) both pairs still exposed the session at 890.003 seconds. Neither exposed it at 902.007 seconds. Reconnecting and verifying the probes took 7.078 ms over TLS and 7.432 ms over QUIC on loopback. This brackets the [15-minute idle deadline](session-stage-seven.md). Lookup refusal alone cannot show when the allocation was freed or whether secret memory was erased. It also cannot establish behavior across physical suspend or a safe schedule for automatic replacement.
+
+Run as an ordinary Linux user in a checkout with the locked dependencies already cached. Allow just over 15 minutes after the build.
+
+```sh
+cargo +1.99.1 build --offline --locked --release --manifest-path net/Cargo.toml \
+  -p keystone-node --example idle_reconnect
+timeout --kill-after=5s 960s unshare --user --map-root-user --net --pid --fork \
+  --mount-proc --kill-child bash -euc '
+    ip link set lo up
+    test -z "$(ip route show default)"
+    test -z "$(ip -6 route show default)"
+    exec net/target/release/examples/idle_reconnect'
+```

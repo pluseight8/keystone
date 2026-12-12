@@ -30,27 +30,48 @@ def enroll(binary, work):
             GLib.MainContext.default().iteration(False)
             time.sleep(0.01)
 
-    Adw.init()
-    if Path(GLib.get_user_state_dir()) != work / "state":
-        raise RuntimeError("expected an isolated XDG state folder")
-    parent, target = Adw.Window(), Gtk.Entry()
-    form = DirectProfile(parent, target, binary)
-    device = work / "state/keystone/device"
-    try:
-        form.present()
-        assert not os.path.lexists(device) and not form.fields["device"].get_text()
+    def button_for(widget, label):
+        if isinstance(widget, Gtk.Button) and widget.get_label() == label:
+            return widget
+        child = widget.get_first_child()
+        while child is not None:
+            found = button_for(child, label)
+            if found is not None:
+                return found
+            child = child.get_next_sibling()
+        return None
+
+    def answer(response):
         form.create_key.emit("clicked")
         dialog = form.get_visible_dialog()
         assert dialog.get_default_response() == dialog.get_close_response() == "cancel"
         assert tr("reinstall", "переустановки") in dialog.get_body()
-        dialog.force_close()
-        wait_for(lambda: form.get_visible_dialog() is None)
+        # libadwaita 1.5 can leave an unmapped, forcibly closed dialog on the stack.
+        # Exercise the actual button once allocated and check the emitted response.
+        replies = []
+        dialog.connect("response", lambda _dialog, reply: replies.append(reply))
+        button = button_for(dialog, dialog.get_response_label(response))
+        assert button is not None
+        wait_for(lambda: button.get_mapped() and button.get_width() > 0)
+        button.emit("clicked")
+        wait_for(lambda: form.get_visible_dialog() is None and form.get_sensitive())
+        assert replies == [response]
+
+    Adw.init()
+    if Path(GLib.get_user_state_dir()) != work / "state":
+        raise RuntimeError("expected an isolated XDG state folder")
+    parent, target = Adw.Window(), Gtk.Entry()
+    expected_display = {"x11": "GdkX11Display", "wayland": "GdkWaylandDisplay"}[os.environ["GDK_BACKEND"]]
+    assert parent.get_display().__gtype__.name == expected_display
+    form = DirectProfile(parent, target, binary)
+    device = work / "state/keystone/device"
+    try:
+        form.present()
+        wait_for(lambda: form.get_mapped() and form.get_width() > 0)
+        assert not os.path.lexists(device) and not form.fields["device"].get_text()
+        answer("cancel")
         assert not os.path.lexists(device)
-        form.create_key.emit("clicked")
-        dialog = form.get_visible_dialog()
-        dialog.emit("response", "create")
-        dialog.force_close()
-        wait_for(lambda: form.get_sensitive())
+        answer("create")
         assert app_profile.has_device_key(device) and form.fields["device"].get_text() == str(device)
         node_id = form.node_id.get_text()
         assert app_profile.PIN.fullmatch(node_id) and form.public.get_visible()
@@ -239,6 +260,7 @@ def main():
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--installed", type=Path, help="test modules from an installed scope directory")
     parser.add_argument("--xvfb", type=Path, default=shutil.which("Xvfb"))
+    parser.add_argument("--wayland", action="store_true", help="use Cage with the headless wlroots backend")
     parser.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--drive", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--probe", type=Path, help=argparse.SUPPRESS)
@@ -269,7 +291,7 @@ def main():
             import client_gui
             assert Path(client_gui.__file__).parent == args.installed.resolve()
         # Keep even direct invocation of this internal entry point away from
-        # the caller's network. Xvfb remains reachable on its private file socket.
+        # the caller's network. The display has its own private file socket.
         os.unshare(os.CLONE_NEWNET | os.CLONE_NEWNS)
         subprocess.run(["mount", "--make-rprivate", "/"], check=True)
         subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
@@ -277,7 +299,9 @@ def main():
         with network(args.binary, args.drive, node_id) as (endpoint, worker):
             drive(args.binary, args.drive, device, endpoint, worker, args.paced)
         return
-    if not args.xvfb:
+    if args.wayland and not shutil.which("cage"):
+        parser.error("put cage on PATH for --wayland")
+    if not args.wayland and not args.xvfb:
         parser.error("supply Xvfb or put it on PATH")
     if not args.isolated:
         os.execvp("unshare", ["unshare", "-Urn", sys.executable, __file__, "--isolated", *sys.argv[1:]])
@@ -294,16 +318,27 @@ def main():
                "HOME": directory, "XDG_STATE_HOME": str(work / "state"), "XDG_DATA_HOME": str(work / "data"),
                "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={work}/no-system-bus",
                "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
-        env.pop("WAYLAND_DISPLAY", None)
+        for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS"):
+            env.pop(key, None)
+        # A portal can leave a disconnected GVfs mount while the session bus
+        # shuts down. Keep session mounts out of the parent doing cleanup.
+        bus = ["unshare", "--mount", "--propagation", "private", "dbus-run-session", "--"]
+        command = [sys.executable, __file__, "--binary", args.binary.resolve(), "--drive", work,
+                   *(["--paced"] if args.paced else []),
+                   *(["--installed", args.installed.resolve()] if args.installed else [])]
+        if args.wayland:
+            env.update(GDK_BACKEND="wayland", WLR_BACKENDS="headless", WLR_RENDERER="pixman",
+                       WLR_HEADLESS_OUTPUTS="1")
+            subprocess.run([*bus, "cage", "--", *command],
+                           check=True, env=env, timeout=90)
+            return
         with subprocess.Popen([args.xvfb, "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "800x600x24"],
                               stdout=subprocess.PIPE, text=True, env=env) as display:
             try:
                 number = display.stdout.readline().strip()
                 assert number.isdecimal(), "Xvfb could not start"
                 env["DISPLAY"] = f":{number}"
-                subprocess.run(["dbus-run-session", "--", sys.executable, __file__, "--binary",
-                                args.binary.resolve(), "--drive", work, *(["--paced"] if args.paced else []),
-                                *(["--installed", args.installed.resolve()] if args.installed else [])],
+                subprocess.run([*bus, *command],
                                check=True, env=env, timeout=90)
             finally:
                 display.send_signal(signal.SIGTERM)

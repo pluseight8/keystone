@@ -74,12 +74,13 @@ python3 net/platforms/linux/fedora/portable.py remove
 
 ## Испытания на хосте
 
-Для GTK нужен Xvfb, для теста лимита нужен tc из iproute-tc. На этой машине недостающие инструменты извлечены из проверенных Fedora RPM в частный каталог разработчика. Запускайте команды с доступными в PATH инструментами. При изменении хоста сначала проверьте изолированное приложение.
+Для GTK по X11 нужен Xvfb. Вариант `--wayland` открывает отдельный виртуальный экран Cage с программным рендерингом и проверяет, что GTK выбрал именно Wayland. Для теста лимита нужен tc из iproute-tc. На этой машине недостающие инструменты извлечены из проверенных Fedora RPM в частный каталог разработчика. Запускайте команды с доступными в PATH инструментами. При изменении хоста сначала проверьте изолированное приложение.
 
 ```sh
 python3 net/platforms/linux/fedora/test_modes.py
 python3 net/platforms/linux/network_status_lab.py
 python3 net/platforms/linux/client_gui_lab.py --binary "$bin" --paced
+python3 net/platforms/linux/client_gui_lab.py --binary "$bin" --paced --wayland
 python3 net/platforms/linux/full_ip_lab.py --binary "$bin" --saved-profile
 for outer in tls quic; do
     python3 net/platforms/linux/ipv6_pmtu_lab.py --binary "$bin" --outer "$outer"

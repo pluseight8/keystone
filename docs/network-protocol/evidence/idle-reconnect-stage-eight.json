@@ -1,0 +1,25 @@
+{
+  "os": "Bazzite 45.20261207 x86_64",
+  "rust": "1.99.1",
+  "core_commit": "967680076ab9ee499d6670d16d666117f374ac80",
+  "example_source_sha256": "3124e3f4bf14c119e68fa16ac763682ae1b1167503eb58e2bfa26e5e52ad9390",
+  "example_executable_sha256": "eeac466997df60d7c9ccdff72f5b417289520c90486c0da6dc87994617d30ab9",
+  "stdout_sha256": "c39716a990e2144a256973f965b84158014c949a952a843ae2fc242cb1c71efc",
+  "isolation": "loopback only in private network namespace",
+  "clock": "monotonic elapsed since authenticated probes before detaching",
+  "status": "completed",
+  "observations": [
+    {
+      "both_sessions_absent_ms": 902007,
+      "both_sessions_present_ms": 890003,
+      "reconnect_and_bidirectional_probes_us": 7078,
+      "transport": "TlsTcp"
+    },
+    {
+      "both_sessions_absent_ms": 902007,
+      "both_sessions_present_ms": 890003,
+      "reconnect_and_bidirectional_probes_us": 7432,
+      "transport": "QuicDatagram"
+    }
+  ]
+}
