@@ -1,0 +1,49 @@
+{
+  "date": "2026-12-12",
+  "core_source": "cfcbaef56f3b9b93d68fe712f4ceb15b17a9cd12",
+  "android_files": {
+    "AndroidManifest.xml": "cb50af8eda3bddddf8f786f9a268b078787f7e3203a9f0bec7615f62e2a8b7ac",
+    "build.sh": "96a35de33b673b5042cad3551e6f48bc67a351098b05a31e1655e6287b0eb680",
+    "MainActivity.kt": "d900cbcb7a4a7a38c49586f07315287d386ac6a17d07eaa19f4ad6fe5b630935",
+    "KeystoneVpnService.kt": "f22b6dfdef343248a8c2cbb1e31e30be60ab7dec19892931b4e0e7559ce5b27f",
+    "native/Cargo.lock": "6e7cb3377e849015cae56416e696a2ce9130cacf912945193130c366675c331f",
+    "native/src/lib.rs": "304318da165511356a9eeeae8f0a200fb00fc46a97edb795d3ab36377a771223"
+  },
+  "worker_sha256": "13c91477b46950f1d7e56f56c8890af9f6f2ccdc0c51951d0743a4fb338117fa",
+  "apk_sha256": "091edc85132ea8a584c3f1054c8725bd434d76f598d0b6b1b62a807021e1d699",
+  "baseline_sha256": "a558b5600239953b0ca5e85b59618465c14c7a5d7d633ceb39e25ec3bee3c2be",
+  "version": "0.1.10-alpha-test (11)",
+  "apk_checks": [
+    "zipalign 16 KiB",
+    "apksigner verified one certificate matching the exact code 10 APK",
+    "arm64-v8a and x86_64 JNI ELF",
+    "Android API 29 minimum and 35 target"
+  ],
+  "device": "Isolated AOSP API 35 x86_64 AE3A.240806.019, emulator 37.3.10, KVM, GPU off, 2 virtual cores, 1536 MiB",
+  "first_peer": [
+    "public device NodeId copied and pasted",
+    "DocumentsUI signed local peer invitation",
+    "different full NodeId rejected",
+    "cancel leaves blank peer fields",
+    "review matched peer NodeId and signed TLS socket",
+    "no tunnel routes or logged dial before Connect",
+    "explicit Android VPN consent",
+    "diagnostics preview matched exported JSON with zero transit",
+    "same identity after process restart and guest reboot",
+    "stopped after reboot until manual Connect"
+  ],
+  "first_install_fresh_dual_stack_tcp_udp_echoes": 12,
+  "upgrade": [
+    "exact code 10 baseline",
+    "different signer rejected",
+    "same signer code 11 retained device identity",
+    "separate active peer test preserved device identity, peer pin and TLS address",
+    "manual reconnect after upgrade successful"
+  ],
+  "manual_pairing_echoes_before_and_after_update": 8,
+  "limits": [
+    "test-only signer unrelated to Stage Seven",
+    "no physical arm64 handset, carrier, public services or battery trial",
+    "no claim for long-running streams or natural Doze on code 11"
+  ]
+}

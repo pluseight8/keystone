@@ -31,10 +31,29 @@ except (ValueError, ImportError):
 
 HERE = Path(__file__).resolve().parent
 RU = (locale.getlocale()[0] or "").startswith("ru")
+GNOME_WEB = "dbus-run-session -- /usr/bin/epiphany --private-instance"
 
 
 def tr(en, ru):
     return ru if RU else en
+
+
+def create_device_key(binary, folder):
+    """Provision a new private folder, returning only the worker's public NodeId."""
+    if not folder.is_absolute() or not Path(binary).is_file() or not os.access(binary, os.X_OK):
+        raise ValueError("invalid device folder or worker")
+    # keygen can reopen existing keys. Reserve a fresh directory exclusively,
+    # even if a different process created an empty one during confirmation.
+    folder.mkdir(mode=0o700, parents=True, exist_ok=False)
+    result = subprocess.run([binary, "keygen", "--state-dir", folder], check=True,
+                            timeout=10, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL)
+    payload = json.loads(result.stdout)
+    node_id = payload.get("node_id") if isinstance(payload, dict) else None
+    if not (isinstance(node_id, str) and app_profile.PIN.fullmatch(node_id)
+            and app_profile.has_device_key(folder)):
+        raise ValueError("could not verify new device")
+    return node_id
 
 
 def save_direct_profile(folder, values):
@@ -84,10 +103,12 @@ def save_direct_profile(folder, values):
 
 
 class DirectProfile(Adw.Window):
-    def __init__(self, parent, target):
+    def __init__(self, parent, target, binary):
         super().__init__(transient_for=parent, modal=True, destroy_with_parent=True,
                          title=tr("New profile", "Новый профиль"), default_width=490, default_height=650)
         self.target = target
+        self.binary = binary
+        self.device_folder = Path(GLib.get_user_state_dir()) / "keystone" / "device"
         layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         header = Adw.HeaderBar(show_start_title_buttons=False, show_end_title_buttons=False)
         cancel = Gtk.Button(label=tr("Cancel", "Отмена"))
@@ -109,16 +130,35 @@ class DirectProfile(Adw.Window):
                 self.fields[key] = row
                 group.add(row)
             page.add(group)
+            return group
 
-        section(tr("This device", "Это устройство"),
-                tr("Use the existing key folder. Saving does not connect to the exit.",
-                   "Укажите каталог существующего ключа. Сохранение не запускает подключение."),
-                [("name", tr("Profile name", "Имя профиля")), ("device", tr("Key folder", "Каталог ключа"))])
+        device = section(tr("This device", "Это устройство"),
+                         tr("Already have a key? Choose its private folder. Saving does not connect.",
+                            "Если ключ уже есть, выберите его закрытый каталог. Сохранение не подключает к сети."),
+                         [("name", tr("Profile name", "Имя профиля")),
+                          ("device", tr("Key folder", "Каталог ключа"))])
         browse = Gtk.Button(icon_name="folder-open-symbolic", valign=Gtk.Align.CENTER,
                             tooltip_text=tr("Choose a folder", "Выбрать каталог"))
         browse.add_css_class("flat")
         browse.connect("clicked", self.browse)
         self.fields["device"].add_suffix(browse)
+        self.create_key = Gtk.Button(label=tr("Create a new device key…", "Создать новый ключ устройства…"))
+        self.create_key.connect("clicked", self.confirm_key)
+        device.add(self.create_key)
+        self.public = Adw.PreferencesGroup(visible=False, description=tr(
+            "Give the exit operator only this public ID. Keep a private backup of the key folder.",
+            "Передайте оператору выхода только публичный ID. Сохраните закрытую резервную копию каталога ключа."))
+        self.node_id = Adw.EntryRow(title=tr("Public device ID", "Публичный ID устройства"), editable=False)
+        self.copy_id = Gtk.Button(icon_name="edit-copy-symbolic", valign=Gtk.Align.CENTER,
+                                  tooltip_text=tr("Copy public ID", "Скопировать публичный ID"))
+        self.copy_id.add_css_class("flat")
+        self.copy_id.connect("clicked", self.copy_public_id)
+        self.node_id.add_suffix(self.copy_id)
+        self.public.add(self.node_id)
+        page.add(self.public)
+        self.fields["device"].connect("changed", self.device_changed)
+        if app_profile.has_device_key(self.device_folder):
+            self.fields["device"].set_text(str(self.device_folder))
         section(tr("Direct exit", "Прямой выход"),
                 tr("Confirm the full exit ID with the operator through a separate trusted channel.",
                    "Сверьте полный ID выхода с оператором по отдельному доверенному каналу."),
@@ -132,7 +172,68 @@ class DirectProfile(Adw.Window):
                                accessible_role=Gtk.AccessibleRole.ALERT)
         self.error.add_css_class("error")
         layout.append(self.error)
-        self.set_content(layout)
+        self.toasts = Adw.ToastOverlay(child=layout)
+        self.set_content(self.toasts)
+
+    def copy_public_id(self, button):
+        button.get_clipboard().set(self.node_id.get_text())
+        self.toasts.add_toast(Adw.Toast(title=tr("Public ID copied", "Публичный ID скопирован")))
+
+    def device_changed(self, row):
+        self.create_key.set_visible(not row.get_text().strip())
+        self.public.set_visible(bool(self.node_id.get_text()) and row.get_text() == str(self.device_folder))
+
+    def confirm_key(self, _button):
+        if self.fields["device"].get_text().strip():
+            return
+        dialog = Adw.AlertDialog(heading=tr("Create a new device identity?", "Создать новый ID устройства?"),
+                                 body=tr(
+            "If you reinstalled your OS, cancel and restore your original key folder. "
+            "A new identity needs separate approval from the exit operator.\n\nNew private folder",
+            "После переустановки ОС нажмите «Отмена» и восстановите исходный каталог ключа. "
+            "Новый ID нужно отдельно согласовать с оператором выхода.\n\nНовый закрытый каталог")
+            + "\n" + str(self.device_folder))
+        dialog.add_response("cancel", tr("Cancel", "Отмена"))
+        dialog.add_response("create", tr("Create key", "Создать ключ"))
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        dialog.connect("response", self.key_response)
+        dialog.present(self)
+
+    def key_response(self, _dialog, response):
+        if response != "create" or self.fields["device"].get_text().strip():
+            return
+        self.error.set_visible(False)
+        self.set_sensitive(False)
+        self.set_deletable(False)
+
+        def generate():
+            try:
+                node_id = create_device_key(self.binary, self.device_folder)
+            except FileExistsError:
+                message = tr("That path already exists. Choose your original private key folder.",
+                             "Путь уже существует. Выберите исходный закрытый каталог ключа.")
+            except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
+                message = tr("Could not confirm key creation. Check the folder before trying again.",
+                             "Не удалось подтвердить создание ключа. Перед повтором проверьте каталог.")
+            else:
+                GLib.idle_add(self.key_ready, node_id, None)
+                return
+            GLib.idle_add(self.key_ready, None, message)
+
+        threading.Thread(target=generate, daemon=True).start()
+
+    def key_ready(self, node_id, message):
+        self.set_sensitive(True)
+        self.set_deletable(True)
+        if node_id:
+            self.node_id.set_text(node_id)
+            self.fields["device"].set_text(str(self.device_folder))
+            self.copy_id.grab_focus()
+        else:
+            self.error.set_label(message)
+            self.error.set_visible(True)
+        return False
 
     def browse(self, _button):
         chooser = Gtk.FileChooserNative.new(tr("Key folder", "Каталог ключа"), self,
@@ -315,7 +416,7 @@ class Client(Adw.Application):
         layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         header = Adw.HeaderBar()
         self.new_profile = Gtk.Button(label=tr("New profile", "Новый профиль"))
-        self.new_profile.connect("clicked", lambda *_: DirectProfile(self.window, self.profile).present())
+        self.new_profile.connect("clicked", lambda *_: DirectProfile(self.window, self.profile, self.binary).present())
         header.pack_start(self.new_profile)
         layout.append(header)
         scroll = Gtk.ScrolledWindow(vexpand=True)
@@ -327,8 +428,16 @@ class Client(Adw.Application):
         title.add_css_class("title-1")
         body.append(title)
         self.profile = Gtk.Entry(text=self.initial_profile, hexpand=True)
-        self.command = Gtk.Entry(text=self.initial_command)
+        self.command = Gtk.Entry(text=self.initial_command, hexpand=True)
         self.command.set_placeholder_text("firefox --no-remote -P keystone")
+        command_row = Gtk.Box(spacing=8)
+        command_row.append(self.command)
+        self.web_button = Gtk.Button(label="GNOME Web", tooltip_text=tr(
+            "Fill in the command for a separate GNOME Web session",
+            "Подставить команду для отдельного сеанса GNOME Web"))
+        self.web_button.set_visible(bool(shutil.which("/usr/bin/epiphany") and shutil.which("dbus-run-session")))
+        self.web_button.connect("clicked", lambda *_: self.command.set_text(GNOME_WEB))
+        command_row.append(self.web_button)
         chooser = Gtk.Button(label=tr("Choose…", "Выбрать…"))
         chooser.connect("clicked", self.choose)
         self.choose_button = chooser
@@ -336,7 +445,7 @@ class Client(Adw.Application):
         row.append(self.profile)
         row.append(chooser)
         for label, item, group in [(tr("_Connection profile", "_Профиль подключения"), self.profile, row),
-                                   (tr("_Application command", "_Команда приложения"), self.command, self.command)]:
+                                   (tr("_Application command", "_Команда приложения"), self.command, command_row)]:
             field = Gtk.Label(label=label, use_underline=True, xalign=0)
             field.set_mnemonic_widget(item)
             body.append(field)
@@ -445,7 +554,7 @@ class Client(Adw.Application):
             return
         finally:
             os.close(wr)
-        for widget in (self.profile, self.command, self.choose_button, self.new_profile, self.rate):
+        for widget in (self.profile, self.command, self.web_button, self.choose_button, self.new_profile, self.rate):
             widget.set_sensitive(False)
         self.action.set_label(tr("Stop connection", "Остановить подключение"))
         self.label.set_label(tr("Starting application scope…", "Запуск защиты приложения…"))
@@ -463,7 +572,7 @@ class Client(Adw.Application):
             self.stopping = False
             self.action.set_label(tr("Launch protected application", "Запустить с защитой"))
             self.action.set_sensitive(True)
-            for widget in (self.profile, self.command, self.choose_button, self.new_profile, self.rate):
+            for widget in (self.profile, self.command, self.web_button, self.choose_button, self.new_profile, self.rate):
                 widget.set_sensitive(True)
             if self.closing:
                 self.window.destroy()

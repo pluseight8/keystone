@@ -2,6 +2,8 @@ package org.keystone.net
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
@@ -23,6 +25,7 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import org.json.JSONObject
 import java.security.KeyStore
 import java.security.SecureRandom
@@ -199,6 +202,36 @@ class MainActivity : Activity() {
             }.show()
     }
 
+    // A personal invitation supplies the first contact. Backup invitations
+    // still require an independently selected destination.
+    private fun chooseInvitation(target: String? = null) {
+        val pin = EditText(this).apply {
+            hint = words("Full NodeId from the operator", "Полный NodeId от владельца")
+            setSingleLine()
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(words("Verify the contact identity", "Проверка идентификатора контакта"))
+        if (target == null) {
+            dialog.setMessage(words(
+                "Ask the peer operator for their full NodeId separately from the signed file. Enter it here, then choose the file on this device.",
+                "Получите у владельца узла полный NodeId отдельно от подписанного файла. Введите его здесь и выберите файл на устройстве."))
+        }
+        dialog.setView(pin).setPositiveButton(words("Choose file", "Выбрать файл")) { _, _ ->
+            val expected = pin.text.toString().trim().lowercase(java.util.Locale.ROOT)
+            if (!expected.matches(Regex("[0-9a-f]{64}"))) {
+                message(words("A full 64-digit NodeId is required.", "Нужны все 64 цифры NodeId."))
+            } else {
+                importTarget = target.orEmpty()
+                importPin = expected
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    if (target == null) putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                }, if (target == null) 34 else 32)
+            }
+        }.setNegativeButton(android.R.string.cancel, null).show()
+    }
+
     private fun manageContacts(target: String) {
         val prefs = getSharedPreferences("peer", MODE_PRIVATE)
         val rows = runCatching { VpnProfile.contacts(prefs, target) }.getOrElse {
@@ -217,25 +250,12 @@ class MainActivity : Activity() {
                                 message(words("Could not save contacts", "Не удалось сохранить контакты"))
                         }.setNegativeButton(android.R.string.cancel, null).show()
                 } else {
-                    val pin = EditText(this).apply { hint = words("Full NodeId from the operator", "Полный NodeId от владельца"); setSingleLine() }
-                    AlertDialog.Builder(this).setTitle(words("Verify the contact identity", "Проверка идентификатора контакта"))
-                        .setView(pin).setPositiveButton(words("Choose file", "Выбрать файл")) { _, _ ->
-                            val expected = pin.text.toString().trim().lowercase(java.util.Locale.ROOT)
-                            if (!expected.matches(Regex("[0-9a-f]{64}"))) {
-                                message(words("A full 64-digit NodeId is required.", "Нужны все 64 цифры NodeId."))
-                            } else {
-                                importTarget = target
-                                importPin = expected
-                                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                                    addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"
-                                }, 32)
-                            }
-                        }.setNegativeButton(android.R.string.cancel, null).show()
+                    chooseInvitation(target)
                 }
             }.setNegativeButton(android.R.string.cancel, null).show()
     }
 
-    private fun importContact(uri: android.net.Uri, target: String, pin: String) {
+    private fun importContact(uri: android.net.Uri, target: String?, pin: String) {
         Thread {
             val endpoint = runCatching {
                 val bytes = ByteArray(32769)
@@ -257,6 +277,20 @@ class MainActivity : Activity() {
                 if (endpoint == null) {
                     message(words("Check the invitation signature, expiry, NodeId and TLS address.",
                         "Проверьте подпись, срок действия, NodeId и TLS-адрес приглашения."))
+                } else if (target == null) {
+                    AlertDialog.Builder(this).setTitle(words("Use this personal peer?", "Выбрать этот личный узел?"))
+                        .setMessage("$pin\n$endpoint\n\n" + words(
+                            "This fills the peer and contact fields. Tap Connect to request the personal route. Internet and DNS keep using Android's routes.",
+                            "Будут заполнены поля узла и адреса. Для связи с узлом нажмите «Подключиться». Интернет и DNS сохранят маршруты Android."))
+                        .setPositiveButton(words("Use peer", "Выбрать узел")) { _, _ ->
+                            if (connect.isEnabled && !internetMode.isChecked) {
+                                selectedTarget.setText(pin)
+                                primaryEndpoint.setText(endpoint)
+                            } else {
+                                message(words("Disconnect and select personal peer mode first.",
+                                    "Сначала отключитесь и выберите режим личного узла."))
+                            }
+                        }.setNegativeButton(android.R.string.cancel, null).show()
                 } else {
                     AlertDialog.Builder(this).setTitle(words("Allow this neighbor?", "Разрешить этого соседа?"))
                         .setMessage("$pin\n$endpoint\n\n" + words("Destination", "Назначение") + "\n$target")
@@ -329,13 +363,39 @@ class MainActivity : Activity() {
         label(words("This device's NodeId", "NodeId этого устройства"))
         val own = runCatching { val seed = DeviceKey.load(this); try { Bridge.identity(seed) } finally { seed.fill(0) } }.getOrNull()
         hasKey = own != null
-        label(own ?: "Device key unavailable").setTextIsSelectable(true)
+        label(own ?: words("Device key unavailable", "Ключ устройства недоступен")).setTextIsSelectable(true)
+        if (own != null) {
+            column.addView(Button(this).apply {
+                text = words("Copy public NodeId", "Скопировать публичный NodeId")
+                setOnClickListener {
+                    getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("Keystone NodeId", own))
+                    if (Build.VERSION.SDK_INT < 33) {
+                        Toast.makeText(this@MainActivity, words("Public NodeId copied", "Публичный NodeId скопирован"),
+                            Toast.LENGTH_SHORT).show()
+                    }
+                }
+            })
+        }
         val mode = CheckBox(this).apply {
             text = words("Internet through a chosen exit", "Интернет через выбранный выход")
             isChecked = prefs.getBoolean("internet", false)
         }
         column.addView(mode)
         editable.add(mode)
+        val pairing = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        column.addView(pairing)
+        if (own != null) {
+            label(words(
+                "No account needed. Share your public NodeId privately with the peer operator so they can allow this device.",
+                "Аккаунт не нужен. Передайте публичный NodeId владельцу узла по личному каналу, чтобы он разрешил подключение."), pairing)
+            val invitation = Button(this).apply {
+                text = words("Import peer invitation", "Импорт приглашения узла")
+                setOnClickListener { chooseInvitation() }
+            }
+            pairing.addView(invitation)
+            editable.add(invitation)
+        }
         val peer = input(words("Peer or exit NodeId", "NodeId участника или выхода"), "64 hexadecimal digits", "id")
         val endpoint = input(words("Contact TLS endpoint", "TLS-адрес контакта"), "Numeric IP and port", "endpoint")
         val settings = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -413,6 +473,7 @@ class MainActivity : Activity() {
         editable.add(profiles)
         fun updateMode() {
             settings.visibility = if (mode.isChecked) View.VISIBLE else View.GONE
+            pairing.visibility = if (mode.isChecked) View.GONE else View.VISIBLE
             scope.text = if (mode.isChecked) {
                 words("Profile scope when connected: IPv4, IPv6 and system DNS through the selected exit.", "Область профиля при подключении: IPv4, IPv6 и системный DNS через выбранный выход.")
             } else {
@@ -517,8 +578,16 @@ class MainActivity : Activity() {
             else message(words("VPN permission was declined. Tap Connect to request it again.",
                                "Разрешение VPN отклонено. Нажмите «Подключиться», чтобы запросить его снова."))
         }
-        if (requestCode == 32 && resultCode == RESULT_OK && importTarget.isNotBlank() && importPin.isNotBlank())
-            data?.data?.let { importContact(it, importTarget, importPin) }
+        if (requestCode == 32 || requestCode == 34) {
+            val pin = importPin
+            val target = importTarget
+            importPin = ""
+            importTarget = ""
+            if (resultCode != RESULT_OK || pin.isBlank()) return
+            val uri = data?.data ?: return
+            if (requestCode == 34 && target.isEmpty()) importContact(uri, null, pin)
+            if (requestCode == 32 && target.isNotBlank()) importContact(uri, target, pin)
+        }
     }
     override fun onSaveInstanceState(out: Bundle) {
         out.putString("pending_export", pendingExport)

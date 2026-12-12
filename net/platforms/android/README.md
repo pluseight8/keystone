@@ -22,6 +22,20 @@ rustup target add aarch64-linux-android x86_64-linux-android
 
 The build pins the Rust dependencies, compiles Kotlin against the SDK, adds DEX and two JNI libraries to an aligned APK, generates a temporary development key and checks the APK signature. That key is unique to the build. Signed APK hashes therefore vary. Use a fresh test Android profile when running independently signed builds. Release signing, store distribution, hardware-backed key attestation and mobile energy validation are pending.
 
+## Pair a first device · 0.1.10-alpha-test (11)
+
+No Keystone account is required. You need a reachable peer operator who can authorize this device. A personal invitation sets up a route to that peer only.
+
+1. Select **Copy public NodeId**. Send this device's public identifier to the peer operator through a private channel. Never send a seed or a signing key.
+2. Obtain the operator's complete NodeId independently of the signed invitation. Save the invitation on the device. The [operator's invite command](../../crates/keystone-node/src/cli_invite.rs) issues a five-minute file with a numeric TLS address.
+3. Leave **Internet through a chosen exit** off. Tap **Import peer invitation**, enter the operator's NodeId and choose the local file. Check both the full identity and the contact address in the review. A mismatch or cancellation leaves the form unchanged.
+4. **Use peer** fills the two fields. You can still enter them manually. Tap **Connect** and review Android's VPN prompt. The invitation alone never starts a connection, requests VPN permission, saves a profile or enables an internet exit.
+5. Wait for **Authenticated peer route**. Ordinary internet traffic and DNS keep using Android's routes. For an internet exit, obtain separate assignments and review the exit consent described above.
+
+Add `--check-first-invitation` to the [peer smoke test](#reproduce-the-emulator-test) on a fresh isolated emulator. This uses a synthetic peer, Android's document picker and the public ID copied from the device as a deliberately different pin. It checks rejection and cancellation, verifies the reviewed fields and requires no VPN routes or recorded dial before Connect. The existing peer checks then exercise Android consent and fresh TCP and UDP traffic on both IP families. Use a separate run without the flag to check manual entry.
+
+For code 10 → 11, use the [upgrade fixture](emulator_upgrade.py) with the actual prior APK, a different-signer control and the higher code signed by the same test key as the prior APK. To check a populated profile, run the peer smoke test on another fresh guest with `--upgrade-from "$PRIOR_APK" --apk "$NEW_APK"`. It enters the peer manually on the prior version, disconnects, updates in place, checks the device identity and both saved fields, then reconnects. Keep the signer and test handoff outside the checkout. The Stage Eight test certificate cannot update the Stage Seven installation.
+
 ## Stage eight · 0.1.9-alpha-test (10)
 
 **Keep the installed app and its private data if the old signer is unavailable.** A new signing key cannot upgrade the [stage-seven APK](../../../docs/network-protocol/phone-stage-seven.ru.md). The app's device identity and the APK signing key serve different purposes. A newly signed test build is only suitable for a separate, clean test device with no existing Keystone installation.

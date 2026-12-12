@@ -1,0 +1,50 @@
+{
+  "fixture_sha256": {
+    "udp_recovery_lab.py": "85d9ed13931cde6a07405f46d11fcf952635165db2ca87a3ac5fcbbfe2160192",
+    "udp_pair_lab.py": "dc123244c519127addd774480ea2c35c0ce626c094253b5e7b28832653d23cda",
+    "full_ip_lab.py": "38b940d9b7e1f5fa511f53ae436d5c1c7cdfd4ddf25ce4141ce1bd981a87c939",
+    "internet_fixture.py": "5e9178950a09b96455cd2ff6e1fe12571f41fb64bd67fa16a71ba6005ca6b0e2"
+  },
+  "runs": [
+    {
+      "worker_sha256": "52a524232707d0f56170ae9cd10f718d6af3cdc7f97bfc71d1cbf3c6402c1790",
+      "underlay_capture_packets": 9273,
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0,
+      "udp_diagnosis": [
+        {"family": "ipv6", "offset_ms": 0, "start_ms": 28.114, "restored_ms": 0, "timeouts": 0, "service_ms": [28.655], "verified_ms": 28.95, "tcp_retransmissions": [[], []]},
+        {"family": "ipv4", "offset_ms": 0, "start_ms": 61.348, "restored_ms": 0, "timeouts": 0, "service_ms": [61.92], "verified_ms": 62.304, "tcp_retransmissions": [[], []]},
+        {"family": "ipv6", "offset_ms": 100, "start_ms": 100.085, "restored_ms": 2002.78, "timeouts": 4, "service_ms": [3466.394, 3466.679, 3466.844, 3466.877, 3466.918], "verified_ms": 3467.106, "tcp_retransmissions": [[], [[302.234, 317.884, 1], [517.082, 532.008, 1], [923.289, 938.435, 1], [1799.004, 1814.204, 1], [3462.343, 3477.739, 1]]]},
+        {"family": "ipv4", "offset_ms": 550, "start_ms": 550.095, "restored_ms": 2003.673, "timeouts": 2, "service_ms": [2224.193, 2224.558, 2224.655], "verified_ms": 2224.99, "tcp_retransmissions": [[], [[748.985, 764.813, 1], [966.074, 981.608, 1], [1370.259, 1385.794, 1], [2219.385, 2234.488, 1]]]},
+        {"family": "ipv4", "offset_ms": 100, "start_ms": 100.113, "restored_ms": 2001.393, "timeouts": 4, "service_ms": [3442.088, 3442.455, 3442.613, 3442.676, 3442.755], "verified_ms": 3442.944, "tcp_retransmissions": [[], [[291.485, 307.178, 1], [505.751, 520.224, 1], [921.416, 936.609, 1], [1767.206, 1782.27, 1], [3436.141, 3451.462, 1]]]},
+        {"family": "ipv6", "offset_ms": 550, "start_ms": 550.141, "restored_ms": 2001.259, "timeouts": 2, "service_ms": [2226.825, 2227.221, 2227.324], "verified_ms": 2227.621, "tcp_retransmissions": [[], [[746.708, 761.835, 1], [948.835, 963.652, 1], [1364.8, 1380.206, 1], [2215.716, 2230.943, 1]]]},
+        {"family": "ipv6", "offset_ms": 550, "start_ms": 550.105, "restored_ms": 2001.354, "timeouts": 2, "service_ms": [2232.214, 2232.558, 2232.599], "verified_ms": 2232.831, "tcp_retransmissions": [[], [[753.644, 768.438, 1], [954.475, 969.685, 1], [1372.077, 1387.015, 1], [2226.921, 2242.388, 1]]]},
+        {"family": "ipv4", "offset_ms": 100, "start_ms": 100.084, "restored_ms": 2001.244, "timeouts": 4, "service_ms": [3442.541, 3443.105, 3443.406, 3443.471, 3443.488], "verified_ms": 3443.839, "tcp_retransmissions": [[], [[300.638, 315.433, 1], [501.475, 516.756, 1], [914.618, 929.462, 1], [1770.108, 1785.034, 1], [3429.311, 3444.392, 1]]]},
+        {"family": "ipv4", "offset_ms": 550, "start_ms": 550.106, "restored_ms": 2001.679, "timeouts": 2, "service_ms": [2221.743, 2221.997, 2222.258], "verified_ms": 2222.525, "tcp_retransmissions": [[], [[755.444, 771.156, 1], [955.847, 970.139, 1], [1359.343, 1374.474, 1], [2217.882, 2233.168, 1]]]},
+        {"family": "ipv6", "offset_ms": 100, "start_ms": 100.091, "restored_ms": 2004.531, "timeouts": 4, "service_ms": [3440.743, 3441.108, 3441.238, 3441.495, 3441.525], "verified_ms": 3441.882, "tcp_retransmissions": [[], [[293.543, 308.921, 1], [508.916, 524.437, 1], [911.951, 927.123, 1], [1772.508, 1787.398, 1], [3432.814, 3448.164, 1]]]},
+        {"family": "ipv4", "offset_ms": 0, "start_ms": 66.413, "restored_ms": 0, "timeouts": 0, "service_ms": [66.991], "verified_ms": 67.485, "tcp_retransmissions": [[], []]},
+        {"family": "ipv6", "offset_ms": 0, "start_ms": 61.328, "restored_ms": 0, "timeouts": 0, "service_ms": [62.084], "verified_ms": 62.774, "tcp_retransmissions": [[], []]}
+      ]
+    },
+    {
+      "worker_sha256": "52a524232707d0f56170ae9cd10f718d6af3cdc7f97bfc71d1cbf3c6402c1790",
+      "underlay_capture_packets": 8953,
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0,
+      "udp_diagnosis": [
+        {"family": "ipv6", "offset_ms": 0, "start_ms": 36.217, "restored_ms": 0, "timeouts": 0, "service_ms": [36.713], "verified_ms": 37.001, "tcp_retransmissions": [[], []]},
+        {"family": "ipv4", "offset_ms": 0, "start_ms": 68.924, "restored_ms": 0, "timeouts": 0, "service_ms": [69.413], "verified_ms": 69.756, "tcp_retransmissions": [[], []]},
+        {"family": "ipv6", "offset_ms": 100, "start_ms": 100.104, "restored_ms": 2002.283, "timeouts": 4, "service_ms": [3451.074, 3451.569, 3451.672, 3451.713, 3451.732], "verified_ms": 3452.116, "tcp_retransmissions": [[], [[300.839, 315.785, 1], [501.309, 516.025, 1], [926.534, 941.546, 1], [1771.911, 1787.969, 1], [3436.37, 3452.428, 1]]]},
+        {"family": "ipv4", "offset_ms": 550, "start_ms": 550.116, "restored_ms": 2001.455, "timeouts": 2, "service_ms": [2221.168, 2221.735, 2221.776], "verified_ms": 2222.024, "tcp_retransmissions": [[], [[747.021, 763.934, 1], [954.139, 969.735, 1], [1369.645, 1384.53, 1], [2208.884, 2223.561, 1]]]},
+        {"family": "ipv4", "offset_ms": 100, "start_ms": 100.154, "restored_ms": 2001.207, "timeouts": 4, "service_ms": [3438.583, 3439.192, 3439.245, 3439.291, 3439.326], "verified_ms": 3439.673, "tcp_retransmissions": [[], [[305.041, 322.854, 1], [514.037, 530.042, 1], [911.332, 926.401, 1], [1765.464, 1780.811, 1], [3422.648, 3438.363, 1]]]},
+        {"family": "ipv6", "offset_ms": 550, "start_ms": 550.123, "restored_ms": 2002.044, "timeouts": 2, "service_ms": [2222.925, 2223.521, 2223.628], "verified_ms": 2223.96, "tcp_retransmissions": [[], [[750.88, 765.662, 1], [957.778, 973.279, 1], [1368.907, 1383.418, 1], [2214.006, 2228.749, 1]]]},
+        {"family": "ipv6", "offset_ms": 550, "start_ms": 550.088, "restored_ms": 2001.15, "timeouts": 2, "service_ms": [2230.34, 2230.769, 2230.939], "verified_ms": 2231.217, "tcp_retransmissions": [[], [[750.487, 765.086, 1], [964.066, 979.941, 1], [1360.883, 1376.345, 1], [2227.614, 2242.732, 1]]]},
+        {"family": "ipv4", "offset_ms": 100, "start_ms": 100.155, "restored_ms": 2001.379, "timeouts": 4, "service_ms": [3439.88, 3440.413, 3440.545, 3440.593, 3440.654], "verified_ms": 3440.981, "tcp_retransmissions": [[], [[292.106, 308.291, 1], [479.235, 519.315, 1], [913.405, 928.327, 1], [1771.647, 1787.097, 1], [3433.108, 3449.154, 1]]]},
+        {"family": "ipv4", "offset_ms": 550, "start_ms": 550.081, "restored_ms": 2001.228, "timeouts": 2, "service_ms": [2226.292, 2226.728, 2226.837], "verified_ms": 2227.049, "tcp_retransmissions": [[], [[754.598, 769.952, 1], [956.862, 972.173, 1], [1364.039, 1379.547, 1], [2219.313, 2234.224, 1]]]},
+        {"family": "ipv6", "offset_ms": 100, "start_ms": 100.123, "restored_ms": 2001.465, "timeouts": 4, "service_ms": [3444.397, 3444.707, 3444.754, 3444.991, 3445.065], "verified_ms": 3445.352, "tcp_retransmissions": [[], [[303.899, 318.878, 1], [505.319, 520.814, 1], [913.026, 928.858, 1], [1766.935, 1784.566, 1], [3430.629, 3445.861, 1]]]},
+        {"family": "ipv4", "offset_ms": 0, "start_ms": 59.326, "restored_ms": 0, "timeouts": 0, "service_ms": [60.15], "verified_ms": 60.61, "tcp_retransmissions": [[], []]},
+        {"family": "ipv6", "offset_ms": 0, "start_ms": 65.347, "restored_ms": 0, "timeouts": 0, "service_ms": [66.08], "verified_ms": 66.69, "tcp_retransmissions": [[], []]}
+      ]
+    }
+  ]
+}

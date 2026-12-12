@@ -1,0 +1,27 @@
+{
+  "worker_sha256": "52a524232707d0f56170ae9cd10f718d6af3cdc7f97bfc71d1cbf3c6402c1790",
+  "script_sha256": {
+    "client_gui.py": "8ffabd7874a75ee093a4fab3e418d8d79972b062ac72d254c21d1a1d081e53fa",
+    "client_gui_lab.py": "a1122d52ef5572d40ccce04501e5b1795f78beaa99e0b68e93b50580215f6399",
+    "fedora/test_modes.py": "738c9ae50ac6cd19f081c2b8f67e903d4328eefc5ca95191a8b29d1896c0b47d"
+  },
+  "bazzite_disposable_xvfb": [
+    "ru_RU.UTF-8",
+    "en_US.UTF-8"
+  ],
+  "unit_cases_passed": 5,
+  "flow": [
+    "cancel before creation",
+    "new key in exclusive private XDG folder",
+    "copy public ID to private clipboard",
+    "assign at private test exit",
+    "reuse folder on reopen",
+    "GNOME Web command without launching the browser",
+    "saved profile with no connection",
+    "refuse missing device key",
+    "paced UDP over private IPv4 and IPv6",
+    "mode changes and fallback",
+    "exit loss and Stop"
+  ],
+  "limits": "No outside network, persistent enrollment, real user profile or browser launch."
+}

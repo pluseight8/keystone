@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import selectors
 import subprocess
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 
@@ -22,6 +23,11 @@ def main():
     parser.add_argument("--expect-cost-generation-stable", action="store_true")
     parser.add_argument("--cost-settle-seconds", type=int, default=0)
     parser.add_argument("--check-diagnostics", action="store_true")
+    setup = parser.add_mutually_exclusive_group()
+    setup.add_argument("--check-first-invitation", action="store_true",
+                       help="pair via DocumentsUI, testing a different pin and a cancelled review first")
+    setup.add_argument("--upgrade-from", type=Path,
+                       help="pair manually with the earlier APK, then update in place before reconnecting")
     parser.add_argument("--check-reboot", action="store_true")
     parser.add_argument("--check-sleep", action="store_true")
     parser.add_argument("--check-emulated-cellular", action="store_true")
@@ -169,7 +175,7 @@ def main():
         parser.error("requires a disposable emulator")
     if subprocess.run(adb+["shell","pm","path",app], capture_output=True).stdout.strip():
         parser.error("requires a fresh emulator without this app")
-    run("install", str(args.apk))
+    run("install", str(args.upgrade_from or args.apk))
     shell("wm", "dismiss-keyguard")
     shell("am", "start", "-W", "-n", app+"/.MainActivity")
     tree = nodes()
@@ -186,6 +192,10 @@ def main():
         with args.layout_shot.open("wb") as target:
             subprocess.run(adb + ["exec-out", "screencap", "-p"], check=True, stdout=target, timeout=8)
     device_id = next(n.get("text") for n in tree if re.fullmatch("[a-f0-9]{64}", n.get("text","")))
+    if args.check_first_invitation:
+        for label in ("Copy public NodeId", "Import peer invitation"):
+            if not any(n.get("text", "").casefold() == label.casefold() for n in tree):
+                raise RuntimeError(f"initial pairing action missing: {label}")
 
     tap(text_node(tree, mode_label))
     wait_text(exit_scope)
@@ -224,20 +234,99 @@ def main():
     tap(text_node(dialog, "OK"))
     hide_keyboard()
     print("Both profile disclosures and empty-pin validation through Connect passed", flush=True)
+    def first_invitation(cfg):
+        name = "keystone-peer.json"
+        location = "/sdcard/Download/" + name
+        if shell("sh", "-c", "'test -e " + location + " && echo exists || echo free'").strip() != "free":
+            raise RuntimeError("requires an unused fixture path on a disposable emulator")
+
+        def action(label):
+            tap(find_visible(lambda n: n.get("text", "").casefold() == label.casefold(), False, label))
+
+        def still_stopped():
+            wait_text("Stopped")
+            tree = nodes()
+            action_row(tree, connected=False)
+            if text_node(tree, mode_label).get("checked") != "false":
+                raise RuntimeError("personal invitation selected internet exit mode")
+            if any("dev tun" in shell("ip", family, "route", "show", "table", "all")
+                   for family in ("-4", "-6")) or "stage=dial" in run("logcat", "-d", "-s", "KeystonePath:I"):
+                raise RuntimeError("unexpected tunnel or dial before explicit Connect")
+
+        def choose(paste=False):
+            action("Import peer invitation")
+            entry = next(n for n in nodes() if n.get("class") == "android.widget.EditText")
+            tap(entry)
+            if paste:
+                shell("input", "keyevent", "KEYCODE_PASTE")
+                if not any(n.get("class") == "android.widget.EditText" and n.get("text") == device_id
+                           for n in nodes()):
+                    raise RuntimeError("copied text differs from the public device NodeId")
+            else:
+                shell("input", "text", cfg["node_id"])
+            hide_keyboard()
+            tap(text_node(nodes(), "Choose file"))
+            picker = nodes()
+            if not any(n.get("package", "").endswith(".documentsui") for n in picker):
+                raise RuntimeError("expected Android system document picker")
+            if not any(n.get("text") == name for n in picker):
+                tap(next(n for n in picker if n.get("content-desc") in ("Show roots", "Open navigation drawer")))
+                tap(text_node(nodes(), "Downloads"))
+            tap(text_node(nodes(), name))
+
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work, name)
+            path.write_text(cfg["invitation"])
+            run("push", str(path), location)
+        try:
+            action("Copy public NodeId")
+            choose(paste=True)
+            text_node(nodes(), "Check the invitation signature, expiry, NodeId and TLS address.")
+            tap(text_node(nodes(), "OK"))
+            still_stopped()
+            field(pin_hint)
+            field(contact_hint)
+            print("Public NodeId copy verified, wrong peer pin rejected without changes", flush=True)
+            endpoint = "10.0.2.2:" + cfg["tls"].rsplit(":", 1)[1]
+            for label in ("Cancel", "Use peer"):
+                choose()
+                tree = nodes()
+                message = next(n.get("text") for n in tree if n.get("resource-id") == "android:id/message")
+                if not all(value in message.splitlines() for value in (cfg["node_id"], endpoint)):
+                    raise RuntimeError("review omitted the signed peer identity or contact")
+                tap(text_node(tree, label))
+                still_stopped()
+                if label == "Cancel":
+                    field(pin_hint)
+                    field(contact_hint)
+                else:
+                    for expected in (cfg["node_id"], endpoint):
+                        find_visible(lambda n: n.get("class") == "android.widget.EditText" and
+                                     n.get("text") == expected, True, "confirmed contact field")
+            print("Cancellation left a blank profile. Verified peer filled both fields without a dial", flush=True)
+        finally:
+            shell("rm", "-f", location)
+
     helper = Path(__file__).with_name("emulator_peer.py")
-    peer = subprocess.Popen([str(helper), "--binary", str(args.binary.resolve()), "--device-id", device_id],
+    argv = [str(helper), "--binary", str(args.binary.resolve()), "--device-id", device_id]
+    if args.check_first_invitation:
+        argv.append("--signed-invitation")
+    peer = subprocess.Popen(argv,
                             stdout=subprocess.PIPE, start_new_session=True, text=True)
     try:
         with selectors.DefaultSelector() as sel:
             sel.register(peer.stdout, selectors.EVENT_READ)
             if not sel.select(8): raise TimeoutError("peer did not start")
         cfg = json.loads(peer.stdout.readline())
-        tap(field(pin_hint))
-        shell("input", "text", cfg["node_id"])
-        hide_keyboard()
-        tap(field(contact_hint))
-        shell("input", "text", "10.0.2.2:" + cfg["tls"].split(":")[-1])
-        hide_keyboard()
+        if args.check_first_invitation:
+            first_invitation(cfg)
+        else:
+            tap(field(pin_hint))
+            shell("input", "text", cfg["node_id"])
+            hide_keyboard()
+            tap(field(contact_hint))
+            shell("input", "text", "10.0.2.2:" + cfg["tls"].split(":")[-1])
+            hide_keyboard()
         tap(text_node(nodes(), "Connect"))
         consent = nodes()
         if not any(n.get("package") == "com.android.vpndialogs" for n in consent):
@@ -354,11 +443,25 @@ def main():
             print("Restored emulator Wi-Fi: new requests succeeded without manual Connect", flush=True)
         disconnect()
         shell("am", "force-stop", app)
+        if args.upgrade_from:
+            def version():
+                return int(re.search(r"\bversionCode=(\d+)\b", shell("dumpsys", "package", app))[1])
+
+            previous = version()
+            run("install", "-r", str(args.apk))
+            if version() <= previous:
+                raise RuntimeError("expected an in-place version increase")
         shell("am", "start", "-W", "-n", app+"/.MainActivity")
         tree = nodes()
         if not any(n.get("text") == device_id for n in tree):
             raise RuntimeError("device identity changed across restart")
-        tap(text_node(tree, "Connect"))
+        if args.upgrade_from:
+            wait_text("Stopped")
+            for value in (cfg["node_id"], "10.0.2.2:" + cfg["tls"].rsplit(":", 1)[1]):
+                find_visible(lambda n: n.get("class") == "android.widget.EditText" and
+                             n.get("text") == value, True, "saved peer field")
+            print("In-place upgrade retained the device NodeId, peer pin and TLS contact", flush=True)
+        tap(text_node(nodes(), "Connect"))
         wait_text("Authenticated peer route")
         check_data()
         print("Same NodeId after process restart and second connection", flush=True)

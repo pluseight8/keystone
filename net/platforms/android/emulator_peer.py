@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import fcntl
+import json
 import os
 from pathlib import Path
 import selectors
@@ -55,7 +56,7 @@ def serve(sock_fd, host_ns):
                             key.fileobj.sendto(b"UDP peer: " + data, address)
 
 
-def run_peer(binary, node_id):
+def run_peer(binary, node_id, signed_invitation=False):
     first, second = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     with first, second, tempfile.TemporaryDirectory() as state:
         child = subprocess.Popen(["unshare", "--user", "--map-root-user", "--net", sys.executable,
@@ -68,10 +69,21 @@ def run_peer(binary, node_id):
             fd = get[1][0]
             try:
                 peer = subprocess.Popen([binary, "peer", "--peer-id", node_id, "--state-dir", state,
-                    "--pair", "192.0.2.2,192.0.2.1", "--pair", "2001:db8:1::2,2001:db8:1::1"], stdin=fd)
+                    "--pair", "192.0.2.2,192.0.2.1", "--pair", "2001:db8:1::2,2001:db8:1::1"],
+                    stdin=fd, stdout=subprocess.PIPE if signed_invitation else None, text=True)
             finally:
                 os.close(fd)
             try:
+                if signed_invitation:
+                    cfg = json.loads(peer.stdout.readline())
+                    invite = Path(state, "peer.json")
+                    contact = "10.0.2.2:" + cfg["tls"].rsplit(":", 1)[1]
+                    pin = subprocess.check_output([binary, "invite", "--state-dir", state,
+                        "--tls-endpoint", contact, "--output", invite], text=True).strip()
+                    if pin != cfg["node_id"]:
+                        raise RuntimeError("fixture invitation and live peer identities differ")
+                    cfg["invitation"] = invite.read_text()
+                    print(json.dumps(cfg), flush=True)
                 peer.wait()
             finally:
                 if peer.poll() is None:
@@ -88,6 +100,8 @@ if __name__ == "__main__":
     parser.add_argument("--host-ns", help=argparse.SUPPRESS)
     parser.add_argument("--binary", type=Path)
     parser.add_argument("--device-id")
+    parser.add_argument("--signed-invitation", action="store_true",
+                        help="include the test peer's signed invitation for the emulator host alias")
     args = parser.parse_args()
     if args.serve is not None:
         try:
@@ -98,6 +112,6 @@ if __name__ == "__main__":
         if not (args.binary and args.device_id):
             parser.error("--binary and --device-id required")
         try:
-            run_peer(args.binary, args.device_id)
+            run_peer(args.binary, args.device_id, args.signed_invitation)
         except KeyboardInterrupt:
             pass

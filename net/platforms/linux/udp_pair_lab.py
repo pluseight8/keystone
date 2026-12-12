@@ -101,33 +101,44 @@ def supervise(work, _gateway):
     return rows
 
 
-def main():
+def run_diagnostic(script, app, supervisor, description=__doc__, configure_transport=None):
     if not __debug__:
         raise RuntimeError("the private fixture requires Python assertions")
     # As in udp_clock_recovery, substitute only this process's diagnostic
     # callbacks. Keep the qualification workload and its CLI unchanged.
-    lab.SCRIPT = Path(__file__).resolve()
-    diagnostic.application, diagnostic.supervise = application, supervise
+    lab.SCRIPT = Path(script).resolve()
+    diagnostic.application, diagnostic.supervise = app, supervisor
     if "--app" in sys.argv:
         return lab.main()
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--binary", type=Path, required=True)
+    if configure_transport:
+        parser.add_argument("--transport", choices=("tls", "quic"), default="tls",
+                            help="offer only this transport on both hops (default: tls)")
     parser.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not args.isolated:
         os.execvp("unshare", ["unshare", "-Urnpf", "--kill-child", "--mount-proc",
-                              sys.executable, __file__, "--isolated", *sys.argv[1:]])
+                              sys.executable, script, "--isolated", *sys.argv[1:]])
     worker = args.binary.resolve(strict=True)
     digest = hashlib.sha256(worker.read_bytes()).hexdigest()
-    sys.argv = [__file__, "--isolated", "--binary", str(worker), "--udp-diagnose"]
+    options = {}
+    if configure_transport:
+        configure_transport(args.transport)
+        options["contact_transport"] = args.transport
+    sys.argv = [script, "--isolated", "--binary", str(worker), "--udp-diagnose"]
     with contextlib.redirect_stdout(io.StringIO()) as output:
         lab.main()
     summary = json.loads(output.getvalue())
     if hashlib.sha256(worker.read_bytes()).hexdigest() != digest:
         raise RuntimeError("worker changed during trial")
-    print(json.dumps({"worker_sha256": digest, **{key: summary[key] for key in (
+    print(json.dumps({"worker_sha256": digest, **options, **{key: summary[key] for key in (
         "underlay_capture_packets", "capture_dropped_packets", "plain_outer_service_packets", "udp_diagnosis"
     )}}, indent=2))
+
+
+def main():
+    run_diagnostic(__file__, application, supervise)
 
 
 if __name__ == "__main__":

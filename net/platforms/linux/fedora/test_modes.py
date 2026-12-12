@@ -14,6 +14,48 @@ import client_gui as gui
 
 
 class Modes(unittest.TestCase):
+    @patch.object(gui.subprocess, "run")
+    def test_device_creation_refuses_every_existing_destination(self, run):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "empty").mkdir()
+            (root / "invalid").mkdir()
+            (root / "invalid/identity.seed").write_bytes(b"invalid")
+            (root / "existing").mkdir(mode=0o700)
+            (root / "existing/identity.seed").write_bytes(b"x" * 32)
+            (root / "existing/identity.seed").chmod(0o600)
+            (root / "file").write_bytes(b"keep")
+            (root / "link").symlink_to(root / "empty")
+            (root / "dangling").symlink_to(root / "missing")
+            for name in ("empty", "invalid", "existing", "file", "link", "dangling"):
+                with self.subTest(name=name), self.assertRaises(FileExistsError):
+                    gui.create_device_key(sys.executable, root / name)
+            run.assert_not_called()
+            self.assertFalse((root / "missing").exists())
+            self.assertEqual((root / "invalid/identity.seed").read_bytes(), b"invalid")
+            self.assertEqual((root / "file").read_bytes(), b"keep")
+
+    @patch.object(gui.subprocess, "run")
+    def test_device_creation_requires_a_public_id_and_private_key_file(self, run):
+        with tempfile.TemporaryDirectory() as work:
+            for name, result in (("bad-id", "invalid"), ("missing-key", "ab" * 32)):
+                device = Path(work) / name
+
+                def keygen(command, **kwargs):
+                    self.assertEqual(command, [sys.executable, "keygen", "--state-dir", device])
+                    self.assertEqual(device.stat().st_mode & 0o777, 0o700)
+                    self.assertEqual(list(device.iterdir()), [])
+                    if name == "bad-id":
+                        (device / "identity.seed").write_bytes(b"x" * 32)
+                        (device / "identity.seed").chmod(0o600)
+                    return Mock(stdout=json.dumps({"node_id": result}).encode())
+
+                run.side_effect = keygen
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    gui.create_device_key(sys.executable, device)
+                self.assertTrue(device.is_dir())
+            self.assertEqual(run.call_count, 2)
+
     def test_direct_profile_is_private_and_never_replaces_a_profile_or_key(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)

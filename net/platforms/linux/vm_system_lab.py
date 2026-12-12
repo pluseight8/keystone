@@ -48,6 +48,19 @@ def sysout(*args):
     return subprocess.check_output(args, text=True)
 
 
+def blocked_dhcp4():
+    rows = json.loads(sysout("nft", "-j", "list", "chain", "netdev", "keystone_system", "physical"))
+    counters = [
+        expr["counter"]["packets"]
+        for row in rows["nftables"]
+        if row.get("rule", {}).get("comment") == "dhcp4"
+        for expr in row["rule"]["expr"]
+        if "counter" in expr
+    ]
+    assert len(counters) == 1
+    return counters[0]
+
+
 class Capture:
     def __init__(self):
         self.socket = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
@@ -595,6 +608,24 @@ def exercise(work, distribution):
             observations["fixed_underlay_reconnected"] = True
             if fixed_only:
                 observations["fixed_profile_checked"] = ["reapplied", "disconnected", "reconnected"]
+                # In addition to device disconnect, allow NetworkManager to
+                # try a different profile as in the failed Fedora controls.
+                capture.set_phase("manager_fallback")
+                earlier = blocked_dhcp4()
+                run("nmcli", "connection", "down", manager.PROFILE)
+                wait_for(lambda: blocked_dhcp4() > earlier, 12)
+                check_fixed_profile(False)
+                alternative = sysout("nmcli", "-g", "GENERAL.CONNECTION", "device", "show", "under0")
+                assert alternative.strip() not in ("", "--", manager.PROFILE)
+                assert not can_exchange(SERVICE4) and not can_exchange(SERVICE6)
+                transport_checks(established)
+                observations["fallback_dhcp4_dropped"] = blocked_dhcp4() - earlier
+                capture.set_phase("manager_fallback_restored")
+                run("nmcli", "--wait", "25", "connection", "up", manager.PROFILE)
+                check_fixed_profile(True)
+                wait_for(lambda: can_exchange(SERVICE4) and can_exchange(SERVICE6), 30)
+                transport_checks(established)
+                observations["reconnected_after_automatic_fallback"] = True
         run(
             "runuser",
             "-u",
@@ -700,6 +731,8 @@ def exercise(work, distribution):
         for key in ("ipv4_rules", "ipv6_rules", "ipv4_default_routes", "ipv6_default_routes", "resolver"):
             assert restored_os[key] == before_os[key], key
         assert sysout("nft", "list", "table", "inet", "knp_fixture_existing") == original_filter
+        tables = json.loads(sysout("nft", "-j", "list", "tables"))["nftables"]
+        assert not any(row.get("table", {}).get("name") == "keystone_system" for row in tables)
         transport_checks(expected=True)
         phases, captured, dropped = capture.close()
         assert all(

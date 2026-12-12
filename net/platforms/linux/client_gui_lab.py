@@ -17,8 +17,59 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
+def enroll(binary, work):
+    """Create a disposable client through the real first-run form before provisioning the lab exit."""
+    import app_profile
+    from client_gui import Adw, DirectProfile, GLib, Gtk, tr
+
+    def wait_for(ready):
+        deadline = time.monotonic() + 15
+        while not ready():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("device setup form timed out")
+            GLib.MainContext.default().iteration(False)
+            time.sleep(0.01)
+
+    Adw.init()
+    if Path(GLib.get_user_state_dir()) != work / "state":
+        raise RuntimeError("expected an isolated XDG state folder")
+    parent, target = Adw.Window(), Gtk.Entry()
+    form = DirectProfile(parent, target, binary)
+    device = work / "state/keystone/device"
+    try:
+        form.present()
+        assert not os.path.lexists(device) and not form.fields["device"].get_text()
+        form.create_key.emit("clicked")
+        dialog = form.get_visible_dialog()
+        assert dialog.get_default_response() == dialog.get_close_response() == "cancel"
+        assert tr("reinstall", "переустановки") in dialog.get_body()
+        dialog.force_close()
+        wait_for(lambda: form.get_visible_dialog() is None)
+        assert not os.path.lexists(device)
+        form.create_key.emit("clicked")
+        dialog = form.get_visible_dialog()
+        dialog.emit("response", "create")
+        dialog.force_close()
+        wait_for(lambda: form.get_sensitive())
+        assert app_profile.has_device_key(device) and form.fields["device"].get_text() == str(device)
+        node_id = form.node_id.get_text()
+        assert app_profile.PIN.fullmatch(node_id) and form.public.get_visible()
+        assert not form.create_key.get_visible() and not target.get_text()
+        copied = []
+        form.copy_id.emit("clicked")
+        form.get_clipboard().read_text_async(None, lambda cb, result: copied.append(cb.read_text_finish(result) == node_id))
+        wait_for(lambda: copied)
+        assert copied == [True]
+        form.fields["device"].set_text("")
+        assert not form.public.get_visible()
+        return device, node_id
+    finally:
+        form.close()
+        parent.destroy()
+
+
 @contextlib.contextmanager
-def network(binary, work):
+def network(binary, work, pin):
     from full_ip_lab import ASSIGNED, UNDERLAY, certificate, links, ready, read_connection
     from internet_fixture import ECHO_PORT
     from ip_gateway import configure_gateway, worker_command
@@ -36,7 +87,6 @@ def network(binary, work):
         stack.callback(responder.wait)
         stack.callback(responder.terminate)
         ready(responder, "SERVICE READY")
-        pin = json.loads(subprocess.check_output([binary, "keygen", "--state-dir", work / "device"]))["node_id"]
         policy = work / "policy.json"
         policy.write_text(json.dumps({
             "allow_tcp": True, "allow_udp": True, "allow_dns": True,
@@ -60,7 +110,7 @@ def network(binary, work):
         yield details, worker
 
 
-def drive(binary, work, endpoint, worker, paced):
+def drive(binary, work, device, endpoint, worker, paced):
     from gi.repository import GLib
     import app_profile
     from client_gui import Client, DirectProfile, Gtk, tr
@@ -69,7 +119,7 @@ def drive(binary, work, endpoint, worker, paced):
     pin = endpoint["node_id"]
     profile = work / "scope.json"
     subprocess.run([sys.executable, HERE / "ip_client.py", "--save-profile", profile,
-                    "--state-dir", work / "device", "--exit-id", pin, "--contact", pin + "@-," + endpoint["tls_tcp_addr"],
+                    "--state-dir", device, "--exit-id", pin, "--contact", pin + "@-," + endpoint["tls_tcp_addr"],
                     "--assigned", ASSIGNED[0], "--assigned", ASSIGNED[1], "--dns", SERVICE4],
                    check=True)
     marker = work / "verified"
@@ -97,10 +147,19 @@ def drive(binary, work, endpoint, worker, paced):
         if not seen or seen[-1] != state:
             seen.append(state)
         if not phases:
+            if shutil.which("/usr/bin/epiphany") and shutil.which("dbus-run-session"):
+                assert client.web_button.get_visible()
+                client.web_button.emit("clicked")
+                assert client.command.get_text() == "dbus-run-session -- /usr/bin/epiphany --private-instance"
+                assert client.proc is None
+                client.command.set_text(client.initial_command)
+            else:
+                assert not client.web_button.get_visible()
             client.new_profile.emit("clicked")
             form = next(w for w in Gtk.Window.get_toplevels() if isinstance(w, DirectProfile))
+            assert form.fields["device"].get_text() == str(device) and not form.create_key.get_visible()
             host, port = endpoint["tls_tcp_addr"].rsplit(":", 1)
-            for key, value in dict(name="Fixture", device=str(work / "device"), pin=pin, host=host,
+            for key, value in dict(name="Fixture", pin=pin, host=host,
                                    port=port, v4=ASSIGNED[0], v6=ASSIGNED[1], dns=SERVICE4).items():
                 form.fields[key].set_text(value)
             form.save.emit("clicked")
@@ -111,7 +170,7 @@ def drive(binary, work, endpoint, worker, paced):
                 return False
             # A restored profile can outlive its device directory. It must not
             # start the application or provision a replacement behind the UI.
-            device, backup = work / "device", work / "backup"
+            backup = work / "backup"
             device.rename(backup)
             try:
                 client.action.emit("clicked")
@@ -171,7 +230,7 @@ def drive(binary, work, endpoint, worker, paced):
     client.run([sys.argv[0]])
     assert phases == ["launched", "verified_dual_stack_payload_and_path", "authenticated_blocked_status", "stopped"], (phases, seen)
     assert checked_modes == [0, 1, 2, 0]
-    print("GTK: private profile, dual-stack UDP, Economy/Normal/Low Latency/cost fallback, RTT, exit loss and Stop verified")
+    print("GTK verified enrollment, public ID copy, private profile, dual-stack UDP, modes, RTT, exit loss and Stop")
 
 
 def main():
@@ -214,8 +273,9 @@ def main():
         os.unshare(os.CLONE_NEWNET | os.CLONE_NEWNS)
         subprocess.run(["mount", "--make-rprivate", "/"], check=True)
         subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
-        with network(args.binary, args.drive) as (endpoint, worker):
-            drive(args.binary, args.drive, endpoint, worker, args.paced)
+        device, node_id = enroll(args.binary, args.drive)
+        with network(args.binary, args.drive, node_id) as (endpoint, worker):
+            drive(args.binary, args.drive, device, endpoint, worker, args.paced)
         return
     if not args.xvfb:
         parser.error("supply Xvfb or put it on PATH")
@@ -231,6 +291,8 @@ def main():
         if Path("/tmp/.X11-unix").is_dir():
             subprocess.run(["mount", "--bind", sockets, "/tmp/.X11-unix"], check=True)
         env = {**os.environ, "GDK_BACKEND": "x11", "GSK_RENDERER": "cairo", "GTK_A11Y": "none",
+               "HOME": directory, "XDG_STATE_HOME": str(work / "state"), "XDG_DATA_HOME": str(work / "data"),
+               "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={work}/no-system-bus",
                "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
         env.pop("WAYLAND_DISPLAY", None)
         with subprocess.Popen([args.xvfb, "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "800x600x24"],

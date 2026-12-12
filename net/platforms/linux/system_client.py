@@ -9,6 +9,7 @@ import json
 import os
 import pwd
 import re
+import secrets
 import shutil
 import stat
 import struct
@@ -118,27 +119,45 @@ class Profile:
                     raise ValueError("invalid, local or recursive underlay endpoint")
                 yield protocol, ip, int(port)
 
-    def filter(self):
+    def filter(self, owner):
+        if not re.fullmatch(r"[a-f0-9]{32}", owner):
+            raise ValueError("invalid guard ownership marker")
         exceptions = [
             f'  oifname "{self.interface}" meta skuid {self.worker_uid} '
             f"{'ip' if ip.version == 4 else 'ip6'} daddr {ip} {proto} dport {port} counter accept"
             for proto, ip, port in self.endpoints()
         ]
+        neighbor = (
+            f'  oifname "{self.interface}" ip6 hoplimit 255 icmpv6 type '
+            "{ nd-neighbor-solicit, nd-neighbor-advert } limit rate 30/minute burst 8 packets accept"
+        )
+        # Pin egress on this VM's dedicated Ethernet interface too. Stop a
+        # newly selected NetworkManager profile from sending DHCP while the
+        # worker is recovering. Install both tables in one nft transaction.
         return "\n".join(
             [
-                f"table inet {GUARD} {{",
+                f"create table inet {GUARD} {{",
+                f' comment "{owner}"',
                 " chain output { type filter hook output priority -5; policy drop;",
                 '  oifname "lo" accept',
                 f'  oifname "{TUN}" counter accept',
                 *exceptions,
-                (
-                    f'  oifname "{self.interface}" ip6 hoplimit 255 icmpv6 type '
-                    "{ nd-neighbor-solicit, nd-neighbor-advert } limit rate 30/minute burst 8 packets accept"
-                ),
+                neighbor,
                 "  counter drop",
                 " }",
                 " chain forward { type filter hook forward priority -5; policy drop; }",
                 "}",
+                f"create table netdev {GUARD} {{",
+                f' comment "{owner}"',
+                f' chain physical {{ type filter hook egress device "{self.interface}" priority 0; policy drop;',
+                "  ether type arp accept",
+                *exceptions,
+                neighbor,
+                '  ip protocol udp udp sport 68 udp dport 67 counter drop comment "dhcp4"',
+                "  counter drop",
+                " }",
+                "}",
+                "",
             ]
         )
 
@@ -160,12 +179,12 @@ def owned_root():
     command("systemd-detect-virt", "--vm", "--quiet")
 
 
-def table_exists(name=GUARD):
+def table_exists(name=GUARD, *, domain="inet"):
     tables = json.loads(
         command("nft", "-j", "list", "tables", capture_output=True).stdout
     )["nftables"]
     return any(
-        item.get("table", {}).get("family") == "inet"
+        item.get("table", {}).get("family") == domain
         and item["table"].get("name") == name
         for item in tables
     )
@@ -254,10 +273,17 @@ def write_state(state):
     draft.replace(STATE)
 
 
-def filter_fingerprint():
-    rules = command("nft", "--stateless", "-j", "list", "table", "inet", GUARD,
+def owned_filter(domain, owner):
+    rules = command("nft", "--stateless", "-j", "list", "table", domain, GUARD,
                     capture_output=True).stdout
-    return hashlib.sha256(rules).hexdigest()
+    labels = [r["table"].get("comment") for r in json.loads(rules)["nftables"] if "table" in r]
+    if not owner or labels != [owner]:
+        raise RuntimeError(f"unrecognized {domain} guard table, keeping lockdown")
+    return rules
+
+
+def filter_fingerprint(owner):
+    return hashlib.sha256(owned_filter("inet", owner) + owned_filter("netdev", owner)).hexdigest()
 
 
 def matches_running_profile(profile):
@@ -265,7 +291,8 @@ def matches_running_profile(profile):
         return False
     state = json.loads(STATE.read_text())
     if (not state.get("ready") or state.get("profile") != profile.fingerprint()
-            or state.get("filter") != filter_fingerprint()):
+            or not state.get("owner") or not table_exists(domain="netdev")
+            or state.get("filter") != filter_fingerprint(state["owner"])):
         return False
     for address in profile.assigned:
         if not owned_routing(family(address), profile.worker_uid, address):
@@ -296,7 +323,7 @@ def up(profile):
     command("ip", "link", "show", "dev", profile.interface, stdout=subprocess.DEVNULL)
     if Path(f"/sys/class/net/{TUN}").exists():
         raise FileExistsError(f"refusing to alter existing {TUN}")
-    if table_exists():
+    if table_exists() or table_exists(domain="netdev"):
         raise FileExistsError("existing Keystone system firewall table")
     for address in profile.assigned:
         if priorities(family(address)) & {UNDERLAY_RULE, PROTECTED_RULE}:
@@ -319,7 +346,8 @@ def up(profile):
     if any(cache.is_dir() for cache in caches):
         CACHE.mkdir()
         binds += [[str(CACHE), str(cache)] for cache in caches if cache.is_dir()]
-    state = {"binds": binds, "uid": profile.worker_uid, "assigned": list(map(str, profile.assigned)),
+    state = {"binds": binds, "uid": profile.worker_uid, "owner": secrets.token_hex(16),
+             "assigned": list(map(str, profile.assigned)),
              "profile": profile.fingerprint(), "ready": False}
     write_state(state)
     RESOLVER.write_text("".join(f"nameserver {addr}\n" for addr in profile.resolvers))
@@ -334,7 +362,7 @@ def up(profile):
     label_resolver_copy(NSS, Path("/etc/nsswitch.conf"))
     if CACHE.is_dir():
         CACHE.chmod(0o755)
-    command("nft", "-f", "-", input=profile.filter(), text=True)
+    command("nft", "-f", "-", input=profile.filter(state["owner"]), text=True)
     command(
         "ip", "tuntap", "add", "dev", TUN, "mode", "tun", "user", profile.worker_uid
     )
@@ -383,7 +411,7 @@ def up(profile):
     if not all(owned_routing(family(address), profile.worker_uid, address) for address in profile.assigned):
         raise RuntimeError("installed routing state differs; lockdown is retained")
     state["ready"] = True
-    state["filter"] = filter_fingerprint()
+    state["filter"] = filter_fingerprint(state["owner"])
     write_state(state)
     release_lockdown()
     print("Keystone system IP guard active", flush=True)
@@ -404,6 +432,13 @@ def restore():
         return
     arm()
     state = json.loads(STATE.read_text())
+    # Older VM versions owned an inet table only. Leave unrelated netdev
+    # tables alone when restoring an older installation.
+    domains = ("inet", "netdev") if "owner" in state else ("inet",)
+    present_tables = [d for d in domains if table_exists(domain=d)]
+    if "owner" in state:
+        for domain in present_tables:
+            owned_filter(domain, state["owner"])
     addresses = {family(ip): ip for ip in map(ipaddress.ip_address, state.get("assigned", []))}
     for flag in ("-4", "-6"):
         if not owned_routing(flag, state["uid"], addresses.get(flag), partial=True):
@@ -438,9 +473,10 @@ def restore():
             )
     if Path(f"/sys/class/net/{TUN}").exists():
         command("ip", "link", "del", "dev", TUN)
-    if table_exists():
-        command("nft", "delete", "table", "inet", GUARD)
-    if table_exists():
+    if present_tables:
+        batch = "".join(f"delete table {d} {GUARD}\n" for d in present_tables)
+        command("nft", "-f", "-", text=True, input=batch)
+    if any(table_exists(domain=d) for d in domains):
         raise RuntimeError("protection filter is still present")
     shutil.rmtree(RUN)
     release_lockdown()

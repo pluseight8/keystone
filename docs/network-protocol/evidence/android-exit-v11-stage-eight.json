@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-12",
+  "version_code": 11,
+  "apk_sha256": "091edc85132ea8a584c3f1054c8725bd434d76f598d0b6b1b62a807021e1d699",
+  "worker_sha256": "13c91477b46950f1d7e56f56c8890af9f6f2ccdc0c51951d0743a4fb338117fa",
+  "case": "Isolated AOSP API 35 x86_64, no uplink. Saved internet exit selected manually, unreachable primary and signed backup to same exit. Android consent required.",
+  "fresh_dual_stack_suites": [
+    "after backup selection",
+    "after private gateway restart"
+  ],
+  "checks": [
+    "system DNS",
+    "UDP",
+    "TCP held 5 seconds",
+    "2 MiB HTTPS SHA-256 per family",
+    "DoH through IPv6",
+    "test certificate names restricted"
+  ],
+  "webview_https": true,
+  "service_observations": {
+    "dns_v4": 26,
+    "dns_v6": 6,
+    "doh_v6": 2,
+    "https-bulk_v4": 2,
+    "https-bulk_v6": 2,
+    "https_v4": 1,
+    "tcp_v4": 4,
+    "tcp_v6": 2,
+    "udp_v4": 2,
+    "udp_v6": 2
+  },
+  "all_service_sources_match_gateway": true,
+  "readiness_failures": 3,
+  "direct_tcp_positive_controls": 2,
+  "direct_tcp_negative_controls": 2,
+  "direct_tcp_protected_connections": 0,
+  "direct_tcp_protected_bytes": 0,
+  "manual_disconnect_removed_both_vpn_routes": true
+}

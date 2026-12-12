@@ -2,6 +2,7 @@
 """Check the dedicated-VM policy routing comparisons without changing host routes."""
 
 import copy
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -101,6 +102,31 @@ class GuardRouting(unittest.TestCase):
         ):
             guard.label_resolver_copy(guard.NSS, Path("/etc/nsswitch.conf"))
             command.assert_not_called()
+
+    def test_device_guard_uses_the_same_approved_traffic(self):
+        profile = guard.Profile("under0", "b" * 64, (), (),
+                                ("a" * 64 + "@192.0.2.2:3001,[2001:db8::2]:3002",), self.uid)
+        batch = profile.filter("c" * 32)
+        self.assertIn('hook egress device "under0"', batch)
+        self.assertEqual(batch.count("policy drop;"), 3)
+        for endpoint in ("ip daddr 192.0.2.2 udp dport 3001", "ip6 daddr 2001:db8::2 tcp dport 3002"):
+            rule = f'oifname "under0" meta skuid {self.uid} {endpoint} counter accept'
+            self.assertEqual(batch.count(rule), 2)
+        self.assertIn('udp sport 68 udp dport 67 counter drop', batch)
+        with self.assertRaises(ValueError):
+            profile.filter("")
+
+    def test_both_firewall_tables_must_be_owned(self):
+        with patch.object(guard, "command") as command:
+            owner = "a" * 32
+            for entry in ({}, {"comment": "unrelated"}):
+                command.return_value.stdout = json.dumps({"nftables": [{"table": entry}]}).encode()
+                with self.assertRaises(RuntimeError):
+                    guard.owned_filter("netdev", owner)
+            command.return_value.stdout = json.dumps({"nftables": [{"table": {"comment": owner}}]}).encode()
+            command.reset_mock()
+            guard.filter_fingerprint(owner)
+            self.assertEqual([call.args[-2] for call in command.call_args_list], ["inet", "netdev"])
 
     def test_existing_owned_lockdown_is_reinstalled_as_one_transaction(self):
         with TemporaryDirectory() as tmp:

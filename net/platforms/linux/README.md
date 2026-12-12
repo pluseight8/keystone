@@ -99,6 +99,8 @@ Requirements are Linux, Python 3.12+, iproute2, nftables, util-linux, curl, Open
 
 The deny-first unit blocks outbound and forwarded IP before the guard reads its profile. The guard owns TUN creation, the dedicated nftables and IPv4/IPv6 policy tables, and temporary DNS/NSS bindings. Only after setup is complete does it remove the deny-first table and use the fully configured filter. The worker attaches to the TUN as its own UID with no capabilities. Physical worker sends must match a configured numeric endpoint and port on the nominated interface. The configured guard permits loopback and limited adjacent IPv6 neighbor discovery. The scope covers local IP applications in the guarded VM. The fixed-underlay profile needs administrator-provisioned static connectivity. DHCP renewal, interface roaming, privileged packet generators and unrelated namespaces are outside the profile.
 
+The installed guard also requires nftables netdev egress support on the dedicated Ethernet interface. The device filter and IP filter install together. The former permits ARP, limited IPv6 neighbor discovery and worker traffic to the configured peers. Automatic DHCP on an alternate profile will not obtain a lease. Restore the authorized static profile to reconnect. The early boot lockdown has its own IP policy and precedes this per-device setup. Before upgrading an older guest guard, use its explicit restoration procedure to release its existing state.
+
 Install the following only in an explicitly designated, console-accessible VM. Keep a second console open for intentional restoration. Use a reserved worker UID created by the commands. Choose a root-owned reviewed configuration readable by that UID.
 
 ```sh
@@ -139,7 +141,7 @@ For boot protection on the dedicated fixed-underlay VM, enable `keystone-system-
 
 ## QEMU VM acceptance
 
-For Fedora Cloud 45 use `--fedora-cloud` in place of `--offline-debs DIR`. The [disconnected Fedora procedure](../../../docs/network-protocol/linux-vm-stage-eight.md#fedora-cloud-45) covers the service lifecycle, `--check-fixed-network-manager` and the separate reboot test. Require SELinux Enforcing. Use a fresh output filename. Automatic NetworkManager fallback to a different profile did not pass the strict capture requirement. The Debian options below retain their offline package inputs.
+For Fedora Cloud 45 use `--fedora-cloud` in place of `--offline-debs DIR`. The [disconnected Fedora procedure](../../../docs/network-protocol/linux-vm-stage-eight.md#fedora-cloud-45) covers the service lifecycle, `--check-fixed-network-manager` and the separate reboot test. Require SELinux Enforcing. Use a fresh output filename. The fixed profile test requires both device disconnect and an automatic profile fallback attempt followed by recovery. The Debian options below retain their offline package inputs.
 
 The NoCloud seed generator requires Python with pycdlib 1.14.0, a compatible x86_64 Debian 13 genericcloud image, and locally downloaded amd64 nftables packages with their Debian runtime dependencies. The tested guest used nftables 1.1.3. On a matching Debian release, use `apt download nftables libnftables1 libnftnl11 libmnl0 libxtables12 libjansson4` from the directory passed below and use the Debian project's published image checksum. The QEMU invocation uses snapshot mode and gives the VM no QEMU NIC. The guest fixture builds the controlled underlay with veth links inside the disposable VM.
 
