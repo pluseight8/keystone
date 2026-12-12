@@ -70,6 +70,32 @@ struct Run {
     port: u16,
     seconds: u32,
     start: Instant,
+    schedule: Option<Schedule>,
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Schedule {
+    Aligned,
+    Staggered,
+    Paced,
+}
+
+fn dispatch_at(
+    due: Instant,
+    flow: u8,
+    schedule: Option<Schedule>,
+    half_period: Duration,
+    previous: Option<Instant>,
+) -> Instant {
+    if flow == 0 || matches!(schedule, None | Some(Schedule::Aligned)) {
+        return due;
+    }
+    let target = if flow == 2 { due + half_period } else { due };
+    match (schedule, previous) {
+        (Some(Schedule::Paced), Some(last)) => target.max(last + half_period),
+        _ => target,
+    }
 }
 
 async fn load(node: &KeystoneNode, run: Run, flow: u8, rate: u32) -> Result<Value> {
@@ -80,14 +106,31 @@ async fn load(node: &KeystoneNode, run: Run, flow: u8, rate: u32) -> Result<Valu
     let mut replies = Vec::new();
     let mut attempted = 0;
     let mut late = 0;
+    let mut previous = None;
+    let mut short_gaps = 0;
+    let mut after_end = 0;
+    let half_period = Duration::from_nanos(500_000_000 / u64::from(rate.max(1)));
     for i in 0..count {
         let due = run.start + Duration::from_nanos(u64::from(i) * 1_000_000_000 / u64::from(rate));
-        sleep_until(due).await;
+        // Only change when synthetic clients launch. Their original due time
+        // remains the basis for both latency and the 150 ms observation.
+        sleep_until(dispatch_at(due, flow, run.schedule, half_period, previous)).await;
         while let Some(result) = pending.try_join_next() {
             replies.push(result?);
         }
-        if Instant::now() >= end || pending.len() >= 96 {
+        let now = Instant::now();
+        if now >= end {
+            after_end += 1;
             continue;
+        }
+        if pending.len() >= 96 {
+            continue;
+        }
+        if flow != 0 && run.schedule.is_some() {
+            if previous.is_some_and(|last| now - last < half_period) {
+                short_gaps += 1;
+            }
+            previous = Some(now);
         }
         late = late.max(due.elapsed().as_micros());
         attempted += 1;
@@ -130,15 +173,32 @@ async fn load(node: &KeystoneNode, run: Run, flow: u8, rate: u32) -> Result<Valu
     ensure!(count == 0 || !times.is_empty(), "flow received no replies");
     times.sort_unstable();
     let q = |pc: usize| times.get((times.len() * pc).div_ceil(100).saturating_sub(1));
-    Ok(
-        json!({"offered":count, "attempted":attempted, "verified":times.len(),
+    let mut result = json!({"offered":count, "attempted":attempted, "verified":times.len(),
         "by_due_plus_150ms":by_deadline,
         "returned_bytes_in_window":bytes, "max_schedule_lag_us":late, "payload_bytes": len,
-        "rtt_us":{"p50":q(50),"p95":q(95),"p99":q(99),"max":times.last()}}),
-    )
+        "rtt_us":{"p50":q(50),"p95":q(95),"p99":q(99),"max":times.last()}});
+    if flow != 0 && run.schedule.is_some() {
+        result["launch_gaps_below_half_period"] = json!(short_gaps);
+        result["skipped_after_end"] = json!(after_end);
+        result["skipped_at_capacity"] = json!(count - attempted - after_end);
+    }
+    Ok(result)
 }
 
 async fn probe(quic: bool, args: &[String]) -> Result<()> {
+    let (args, schedule) = match args {
+        [rest @ .., flag, choice] if flag == "--transit-schedule" => {
+            let mode = match choice.as_str() {
+                "aligned" => Schedule::Aligned,
+                "staggered" => Schedule::Staggered,
+                "paced" => Schedule::Paced,
+                _ => anyhow::bail!("unknown transit schedule"),
+            };
+            (rest, Some(mode))
+        }
+        _ => (args, None),
+    };
+    ensure!(matches!(args.len(), 3 | 4), "run via relay_load_lab.py");
     let seconds = args[0].parse::<u32>()?;
     let transit_rate = args[1].parse::<u32>()?;
     let hops = args[2].parse::<usize>()?;
@@ -233,6 +293,7 @@ async fn probe(quic: bool, args: &[String]) -> Result<()> {
         port,
         seconds,
         start: Instant::now() + Duration::from_millis(50),
+        schedule,
     };
     let mut peak_queue = 0;
     let mut timer = tokio::time::interval(Duration::from_millis(50));
@@ -263,18 +324,19 @@ async fn probe(quic: bool, args: &[String]) -> Result<()> {
     let own_bytes = last.daily_own_app.total() - first.daily_own_app.total();
     let transit_bytes = last.daily_transit.total() - first.daily_transit.total();
     ensure!(own_bytes > 0 && (transit_rate == 0 || transit_bytes > 0));
-    println!(
-        "{}",
-        json!({
-            "transit_cap_Bps":cap, "transit_effective_Bps":effective,
-            "own":own, "transit":[a,b], "forwarded":forwarded,
-            "policy_blocked":after.relay_packets_blocked_policy-before.relay_packets_blocked_policy,
-            "scheduler_transit_dropped":after.scheduler.transit_dropped-before.scheduler.transit_dropped,
-            "sampled_transit_queue_max_bytes":peak_queue,
-            "knp_own_bytes":own_bytes, "knp_transit_bytes":transit_bytes,
-            "knp_overhead_bytes":last.daily_overhead.total()-first.daily_overhead.total(),
-        })
-    );
+    let mut result = json!({
+        "transit_cap_Bps":cap, "transit_effective_Bps":effective,
+        "own":own, "transit":[a,b], "forwarded":forwarded,
+        "policy_blocked":after.relay_packets_blocked_policy-before.relay_packets_blocked_policy,
+        "scheduler_transit_dropped":after.scheduler.transit_dropped-before.scheduler.transit_dropped,
+        "sampled_transit_queue_max_bytes":peak_queue,
+        "knp_own_bytes":own_bytes, "knp_transit_bytes":transit_bytes,
+        "knp_overhead_bytes":last.daily_overhead.total()-first.daily_overhead.total(),
+    });
+    if let Some(schedule) = schedule {
+        result["transit_schedule"] = json!(schedule);
+    }
+    println!("{result}");
     Ok(())
 }
 
@@ -285,7 +347,37 @@ async fn main() -> Result<()> {
     let quic = args[1] == "quic";
     match (args[0].as_str(), args.len()) {
         ("serve", 2) => serve(quic).await,
-        ("probe", 5 | 6) => probe(quic, &args[2..]).await,
+        ("probe", 5..=8) => probe(quic, &args[2..]).await,
         _ => anyhow::bail!("run via relay_load_lab.py"),
     }
+}
+
+#[test]
+fn transit_timing_preserves_own_and_bounds_only_paced_catchup() {
+    let due = Instant::now();
+    let half = Duration::from_millis(4);
+    let previous = Some(due + half * 3);
+    for mode in [
+        None,
+        Some(Schedule::Aligned),
+        Some(Schedule::Staggered),
+        Some(Schedule::Paced),
+    ] {
+        assert_eq!(dispatch_at(due, 0, mode, half, previous), due);
+    }
+    for mode in [None, Some(Schedule::Aligned)] {
+        assert_eq!(dispatch_at(due, 2, mode, half, previous), due);
+    }
+    for mode in [Some(Schedule::Staggered), Some(Schedule::Paced)] {
+        assert_eq!(dispatch_at(due, 1, mode, half, None), due);
+        assert_eq!(dispatch_at(due, 2, mode, half, None), due + half);
+    }
+    assert_eq!(
+        dispatch_at(due, 2, Some(Schedule::Staggered), half, previous),
+        due + half
+    );
+    assert_eq!(
+        dispatch_at(due, 2, Some(Schedule::Paced), half, previous),
+        due + half * 4
+    );
 }

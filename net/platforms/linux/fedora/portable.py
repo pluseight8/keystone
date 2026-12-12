@@ -106,6 +106,18 @@ def prepare(stage, current, archive, expected):
     smoke(stage)
 
 
+def managed_launcher(desktop, data):
+    if not desktop.is_symlink():
+        return False
+    target = desktop.readlink()
+    # On Atomic desktops the same home can appear as /home or /var/home.
+    # Only the data directory may have an alias. Keep the selector literal,
+    # even when another symlink happens to resolve to today's release.
+    return (target.is_absolute() and ".." not in target.parts
+            and target.parts[-3:] == ("keystone-scope", "current", DESKTOP)
+            and target.parents[2].resolve() == data.resolve())
+
+
 def manage(data, operation, archive=None, expected=None):
     root = data / "keystone-scope"
     desktop = data / "applications" / DESKTOP
@@ -120,8 +132,7 @@ def manage(data, operation, archive=None, expected=None):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if os.path.lexists(desktop):
-            check(desktop.is_symlink() and desktop.readlink() == current / DESKTOP,
-                  "another desktop entry already exists")
+            check(managed_launcher(desktop, data), "another desktop entry already exists")
         if os.path.lexists(current):
             check(current.is_symlink() and HEX.fullmatch(str(current.readlink())),
                   "unrecognized current release")

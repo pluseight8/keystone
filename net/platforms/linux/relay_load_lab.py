@@ -38,11 +38,13 @@ def participant(cmd):
             child.wait(timeout=3)
 
 
-def trial(binary, mode, profile, seed, seconds, rate, hops, transit_cap=None):
+def trial(binary, mode, profile, seed, seconds, rate, hops, transit_cap=None, schedule=None):
     with network_pair(profile, seed) as peer, contextlib.ExitStack() as stack:
         command = [binary, "probe", mode, str(seconds), str(rate), str(hops)]
         if transit_cap is not None:
             command.append(str(transit_cap))
+        if schedule is not None:
+            command.extend(["--transit-schedule", schedule])
         probe = stack.enter_context(participant(command))
         pins = read_marker(probe, "PINS")
         with inside(peer):
@@ -60,6 +62,17 @@ def trial(binary, mode, profile, seed, seconds, rate, hops, transit_cap=None):
             raise ValueError("missing or mismatched transit cap")
         if reported_cap is not None and not 0 < data.get("transit_effective_Bps", 0) <= reported_cap:
             raise ValueError("invalid effective transit budget")
+        if data.get("transit_schedule") != schedule:
+            raise ValueError("missing or mismatched transit schedule")
+        if schedule is not None:
+            for client in data["transit"]:
+                gaps = client.get("launch_gaps_below_half_period", -1)
+                skipped = client.get("skipped_at_capacity", -1), client.get("skipped_after_end", -1)
+                if (client["offered"] != rate * seconds or min(skipped) < 0
+                        or client["attempted"] + sum(skipped) != client["offered"]
+                        or not 0 <= gaps <= max(0, client["attempted"] - 1)
+                        or (schedule == "paced" and gaps)):
+                    raise ValueError("invalid synthetic transit launch counts")
         for flow in [data["own"], *data["transit"]]:
             if not 0 <= flow["verified"] <= flow["attempted"] <= flow["offered"]:
                 raise ValueError("invalid delivery counts")
@@ -82,6 +95,8 @@ def main():
     p.add_argument("--rates", nargs="+", type=int, default=[0, 120, 300])
     p.add_argument("--transit-bytes-per-sec", type=int,
                    help="shared relay ceiling before the own-load reduction (default: policy setting)")
+    p.add_argument("--transit-schedule", choices=("aligned", "staggered", "paced"),
+                   help="observe aligned clients, offset the second, or also limit catch-up bursts")
     p.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args()
     if not (1 <= args.seconds <= 90 and 0 <= args.seed < 2**32 - 1
@@ -106,7 +121,7 @@ def main():
                            "seed": args.seed, "seconds": args.seconds, "rate_per_transit_client": rate}
                     try:
                         row.update(trial(binary, mode, profile, args.seed, args.seconds, rate, args.hops,
-                                         args.transit_bytes_per_sec))
+                                         args.transit_bytes_per_sec, args.transit_schedule))
                     except (RuntimeError, TimeoutError, subprocess.SubprocessError, ValueError) as error:
                         # A subprocess exception can include a temporary participant pin.
                         row["error"] = type(error).__name__

@@ -1,0 +1,79 @@
+[
+  {
+    "exit_allowed": false,
+    "foreign_echo_bytes": 128,
+    "forwarded_frames": 6,
+    "own_echo_bytes": 128,
+    "pause": null,
+    "phase": "approve_a",
+    "policy_denials": 0,
+    "profile": "Normal",
+    "transit_tx_debited": 1271
+  },
+  {
+    "exit_allowed": false,
+    "foreign_echo_bytes": null,
+    "forwarded_frames": 0,
+    "own_echo_bytes": 128,
+    "pause": "InterfaceNotPermitted",
+    "phase": "switch_to_b",
+    "policy_denials": 1,
+    "profile": "Normal",
+    "transit_tx_debited": 0
+  },
+  {
+    "exit_allowed": false,
+    "foreign_echo_bytes": 128,
+    "forwarded_frames": 4,
+    "own_echo_bytes": 128,
+    "pause": null,
+    "phase": "approve_b",
+    "policy_denials": 0,
+    "profile": "Normal",
+    "transit_tx_debited": 639
+  },
+  {
+    "exit_allowed": false,
+    "foreign_echo_bytes": null,
+    "forwarded_frames": 0,
+    "own_echo_bytes": 128,
+    "pause": "InterfaceNotPermitted",
+    "phase": "revoke_b",
+    "policy_denials": 1,
+    "profile": "Normal",
+    "transit_tx_debited": 0
+  },
+  {
+    "exit_allowed": false,
+    "foreign_echo_bytes": 128,
+    "forwarded_frames": 4,
+    "own_echo_bytes": 128,
+    "pause": null,
+    "phase": "reapprove_b",
+    "policy_denials": 0,
+    "profile": "Normal",
+    "transit_tx_debited": 639
+  },
+  {
+    "exit_allowed": false,
+    "foreign_echo_bytes": null,
+    "forwarded_frames": 0,
+    "own_echo_bytes": 128,
+    "pause": "InterfaceNotPermitted",
+    "phase": "rejoin_b",
+    "policy_denials": 1,
+    "profile": "Normal",
+    "transit_tx_debited": 0
+  },
+  {
+    "exit_allowed": false,
+    "foreign_echo_bytes": 128,
+    "forwarded_frames": 4,
+    "own_echo_bytes": 128,
+    "pause": null,
+    "phase": "approve_rejoined_b",
+    "policy_denials": 0,
+    "profile": "Normal",
+    "transit_tx_debited": 639
+  }
+]

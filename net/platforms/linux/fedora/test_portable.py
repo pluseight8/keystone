@@ -166,7 +166,39 @@ def test(first, second, *, gtk):
     print("PASS portable lifecycle")
 
 
+def test_alias(first, second):
+    with tempfile.TemporaryDirectory() as tmp:
+        physical = Path(tmp) / "var/home"
+        alias = Path(tmp) / "home"
+        physical.mkdir(parents=True)
+        alias.symlink_to("var/home")
+        data = physical / "tester/.local/share"
+        other = alias / "tester/.local/share"
+        menu = data / "applications" / portable.DESKTOP
+        current = data / "keystone-scope/current"
+        install(other, first)
+        old = current.resolve(strict=True)
+        portable.manage(data, "check")
+        install(data, second)
+        assert current.resolve() != old
+        assert menu.samefile(current / portable.DESKTOP)
+        original = menu.readlink()
+        for path in (current.resolve(), old, Path(tmp) / "unrelated/keystone-scope/current",
+                     Path("../keystone-scope/current")):
+            menu.unlink()
+            menu.symlink_to(path / portable.DESKTOP)
+            reject(other, "check")
+            reject(other, "remove")
+            assert menu.readlink() == path / portable.DESKTOP
+        menu.unlink()
+        menu.symlink_to(original)
+        portable.manage(data, "remove")
+        assert not menu.is_symlink()
+    print("PASS portable home aliases and unrelated launcher refusal")
+
+
 if __name__ == "__main__":
     first, second = map(Path, sys.argv[1:3])
     test(first, second, gtk="--gtk" in sys.argv[3:])
+    test_alias(first, second)
     test_recovery(first, second)
