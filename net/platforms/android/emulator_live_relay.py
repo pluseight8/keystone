@@ -94,7 +94,7 @@ class Relay:
 
 def pair(guest, fixture, primary, backup):
     guest.start_app()
-    guest.click("Internet through a chosen exit")
+    guest.choose_exit()
     for label, value in (
         ("64 hexadecimal digits", fixture.pin),
         ("Numeric IP and port", primary.endpoint),
@@ -354,8 +354,7 @@ def main():
     WAIT(lambda: 'Wifi is connected to "AndroidWifi"' in guest.shell("cmd", "wifi", "status"), 20)
     guest.run("install", str(args.apk.resolve()))
     guest.start_app()
-    node = next(n.get("text") for n in guest.nodes() if n.get("class") == "android.widget.TextView"
-                and re.fullmatch("[a-f0-9]{64}", n.get("text", "")))
+    node = guest.device_id()
     result = run(args, guest, node)
     (args.evidence / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
     print("Both intervals, direct controls and manual disconnect verified.", flush=True)

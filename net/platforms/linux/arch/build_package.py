@@ -107,7 +107,7 @@ def build(args):
     package_commit = args.package_commit or output("git", "rev-parse", "HEAD")
     if not re.fullmatch(r"[a-f0-9]{40}", package_commit):
         raise ValueError("supply the complete packaging commit")
-    modules = ("client_gui", "app_profile", "ip_client", "ip_gateway", "netns_lab")
+    modules = ("client_gui", "app_profile", "connection_code", "participant", "ip_client", "ip_gateway", "netns_lab")
     # A separate packaging revision identifies the actual launcher and recipe.
     inputs = [
         HERE / name

@@ -38,8 +38,15 @@ def main():
             for _ in range(5):
                 command("shell", "uiautomator", "dump", xml)
                 tree = ET.fromstring(command("shell", "cat", xml).stdout)
+                settings = next((node for node in tree.iter("node") if node.get("package") == PACKAGE
+                                 and node.get("text") == "Settings"), None)
+                if settings is not None:
+                    x1, y1, x2, y2 = map(int, re.findall(r"\d+", settings.get("bounds")))
+                    command("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+                    continue
                 pins = [node.get("text") for node in tree.iter("node")
-                        if node.get("package") == PACKAGE and re.fullmatch("[0-9a-f]{64}", node.get("text", ""))]
+                        if node.get("package") == PACKAGE and node.get("class") == "android.widget.TextView"
+                        and re.fullmatch("[0-9a-f]{64}", node.get("text", ""))]
                 if len(pins) == 1:
                     return pins[0]
                 time.sleep(0.5)

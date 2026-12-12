@@ -53,6 +53,9 @@ use crate::route_discovery::{
 #[path = "session_lifecycle.rs"]
 mod session_lifecycle;
 
+#[path = "nearby.rs"]
+pub mod nearby;
+
 /// Known contact / bootstrap entry (supports manual peer addition + multiple independent sources).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StaticContact {
@@ -269,6 +272,7 @@ impl TransitBudget {
 }
 
 struct NodeInner {
+    nearby: std::sync::OnceLock<nearby::Admission>,
     persistent_usage: bool,
     ip_link: Option<IpLink>,
     name: String,
@@ -551,6 +555,7 @@ impl KeystoneNode {
                 .chain(cfg.ip_link.iter().map(|link| link.peer)),
         );
         let inner = Arc::new(NodeInner {
+            nearby: std::sync::OnceLock::new(),
             persistent_usage: cfg.ledger_path.is_some(),
             ip_link: cfg.ip_link,
             name: cfg.name,
@@ -1076,6 +1081,11 @@ impl KeystoneNode {
                     .await
                     .allowed_own_device_peers
                     .is_empty();
+            let nearby = self
+                .inner
+                .nearby
+                .get()
+                .is_some_and(|set| set.permits(remote, None));
             let known_address = self.inner.static_contacts.lock().await.iter().any(|entry| {
                 [entry.quic_addr, entry.tls_tcp_addr]
                     .into_iter()
@@ -1086,6 +1096,7 @@ impl KeystoneNode {
                 && !effective.exit_allowed
                 && !has_private_peers
                 && !known_address
+                && !nearby
             {
                 self.record_service(ServiceEvent::PassiveRefused).await;
                 return false;
@@ -1331,8 +1342,14 @@ impl KeystoneNode {
         let local_roles = self.inner.policy.lock().await.roles;
         let eff = self.effective_policy().await;
         let is_own_peer = self.passive_peer_is_own(peer_id).await;
+        let nearby = self
+            .inner
+            .nearby
+            .get()
+            .is_some_and(|set| set.permits(link.remote_addr(), Some(peer_id)));
         if eff.active_profile == ResourceProfile::Economy
             && !is_own_peer
+            && !nearby
             && !eff.transit.allowed
             && !eff.exit_allowed
         {
@@ -1394,7 +1411,12 @@ impl KeystoneNode {
                 && effective.active_profile == ResourceProfile::Economy
                 && !effective.transit.allowed
                 && !effective.exit_allowed
-                && !self.passive_peer_is_own(peer_id).await)
+                && !self.passive_peer_is_own(peer_id).await
+                && !self
+                    .inner
+                    .nearby
+                    .get()
+                    .is_some_and(|set| set.permits(link.remote_addr(), Some(peer_id))))
         {
             link.close("admission_disabled");
             bail!("neighbor admission disabled");

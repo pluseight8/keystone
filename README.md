@@ -6,7 +6,11 @@ Keystone (KNP) is an open protocol for a shared, distributed network. A device k
 
 ## Connect
 
-Start with a trusted contact. Check the full public device ID through an independent channel. The reference clients have no default public gateway. A path to a participant, a verified internet exit and a reply from an external service are distinct observations. Becoming a relay or providing an exit requires separate permission.
+Open Keystone and press **Connect**. On a fresh Linux or Android installation every device is a host. It advertises its presence on the local network, accepts connections and can initiate them. A counter shows how many neighbors have authenticated. The first person on an empty network sees a search in progress.
+
+[Nearby participation](docs/network-protocol/nearby-stage-eight.md) requires multicast and a shared private IPv4 subnet. Other devices on that network can see the public device ID. This mode leaves application routing and DNS unchanged. Connecting across separate networks still requires a reachable contact. Relaying traffic and offering an internet exit require separate permission.
+
+For internet access through an operator, import a [device-specific setup code](docs/network-protocol/nearby-stage-eight.md#optional-direct-internet-exit) in **Settings**. Verify the complete exit ID independently and approve the profile. Subsequent launches use the saved selection.
 
 | Client | Current scope |
 | --- | --- |

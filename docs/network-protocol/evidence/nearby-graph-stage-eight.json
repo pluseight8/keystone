@@ -1,0 +1,403 @@
+{
+  "version": 1,
+  "worker_sha256": "90ebb5ebb335f4e9a06d73cd7b8b44147ec114f8f5f4c40f466333405fb0f1d5",
+  "script_sha256": "82293389499bad0b6288a6326a45f9be3a26e72a7feee40edc19a72efb1026dc",
+  "module_sha256": {
+    "participant.py": "2abda08f1be9a17187894e549cff3fbb7e464a27754ed881fb49c38a54dec98c",
+    "participant_lab.py": "d292f94ffbb72ff9937bcc3dbdbd35424a1ac094a7c06599f847feeca93f1308",
+    "netns_lab.py": "97e4bb8403daae61766d332bd15e442967922b39d1b71739b9bcf3dd38832556"
+  },
+  "tokio_threads": 2,
+  "hold_required_s": 10,
+  "timeout_per_phase_s": 125,
+  "sampling_interval_ms": 100,
+  "worker_heartbeat_ms": 2000,
+  "events": "Milliseconds from start or stop request. -1 precedes the first status.",
+  "graph_check": "Every established TCP link on the isolated hosts must match the expected neighbors in NodeId order, in both directions.",
+  "phases": [
+    {
+      "event": "cold",
+      "hosts": 8,
+      "expected_degree": 5,
+      "changes_ms_degrees": [
+        [
+          4,
+          [
+            -1,
+            -1,
+            -1,
+            -1,
+            -1,
+            -1,
+            -1,
+            -1
+          ]
+        ],
+        [
+          104,
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        [
+          2107,
+          [
+            1,
+            1,
+            1,
+            3,
+            3,
+            1,
+            2,
+            0
+          ]
+        ],
+        [
+          4110,
+          [
+            1,
+            2,
+            3,
+            3,
+            3,
+            2,
+            2,
+            0
+          ]
+        ],
+        [
+          6113,
+          [
+            4,
+            2,
+            4,
+            3,
+            3,
+            4,
+            3,
+            2
+          ]
+        ],
+        [
+          8015,
+          [
+            4,
+            2,
+            4,
+            3,
+            4,
+            4,
+            3,
+            2
+          ]
+        ],
+        [
+          12019,
+          [
+            4,
+            3,
+            4,
+            4,
+            4,
+            4,
+            5,
+            2
+          ]
+        ],
+        [
+          16024,
+          [
+            5,
+            3,
+            4,
+            4,
+            5,
+            4,
+            5,
+            2
+          ]
+        ],
+        [
+          20028,
+          [
+            5,
+            3,
+            5,
+            4,
+            5,
+            4,
+            5,
+            3
+          ]
+        ],
+        [
+          24033,
+          [
+            5,
+            4,
+            5,
+            4,
+            5,
+            5,
+            5,
+            3
+          ]
+        ],
+        [
+          26035,
+          [
+            5,
+            4,
+            5,
+            5,
+            5,
+            5,
+            5,
+            4
+          ]
+        ],
+        [
+          34045,
+          [
+            5,
+            5,
+            5,
+            5,
+            5,
+            5,
+            5,
+            5
+          ]
+        ]
+      ],
+      "first_all_expected_ms": 34045,
+      "converged_ms": 34055,
+      "stable_ms": 10071,
+      "graph_checks": 11,
+      "graph_mismatches": 0,
+      "passed": true,
+      "edges": 20,
+      "elapsed_ms": 44126,
+      "peak_degree": 5
+    },
+    {
+      "event": "leave",
+      "hosts": 7,
+      "expected_degree": 6,
+      "changes_ms_degrees": [
+        [
+          92,
+          [
+            5,
+            5,
+            5,
+            5,
+            5,
+            5,
+            5
+          ]
+        ],
+        [
+          1894,
+          [
+            5,
+            4,
+            4,
+            4,
+            4,
+            4,
+            5
+          ]
+        ],
+        [
+          41949,
+          [
+            6,
+            5,
+            6,
+            6,
+            5,
+            6,
+            6
+          ]
+        ],
+        [
+          47956,
+          [
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6
+          ]
+        ]
+      ],
+      "first_all_expected_ms": 47956,
+      "converged_ms": 47960,
+      "stable_ms": 10054,
+      "graph_checks": 11,
+      "graph_mismatches": 0,
+      "passed": true,
+      "edges": 21,
+      "elapsed_ms": 58014,
+      "peak_degree": 6
+    },
+    {
+      "event": "return",
+      "hosts": 8,
+      "expected_degree": 5,
+      "changes_ms_degrees": [
+        [
+          0,
+          [
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            -1
+          ]
+        ],
+        [
+          100,
+          [
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            0
+          ]
+        ],
+        [
+          1903,
+          [
+            5,
+            4,
+            4,
+            4,
+            4,
+            4,
+            5,
+            0
+          ]
+        ],
+        [
+          7912,
+          [
+            5,
+            5,
+            4,
+            5,
+            4,
+            4,
+            5,
+            0
+          ]
+        ],
+        [
+          8012,
+          [
+            5,
+            5,
+            4,
+            5,
+            4,
+            4,
+            5,
+            2
+          ]
+        ],
+        [
+          10015,
+          [
+            5,
+            5,
+            4,
+            5,
+            4,
+            4,
+            5,
+            3
+          ]
+        ],
+        [
+          11917,
+          [
+            5,
+            5,
+            5,
+            5,
+            4,
+            5,
+            5,
+            3
+          ]
+        ],
+        [
+          12018,
+          [
+            5,
+            5,
+            5,
+            5,
+            4,
+            5,
+            5,
+            4
+          ]
+        ],
+        [
+          25935,
+          [
+            5,
+            5,
+            5,
+            5,
+            5,
+            5,
+            5,
+            4
+          ]
+        ],
+        [
+          26035,
+          [
+            5,
+            5,
+            5,
+            5,
+            5,
+            5,
+            5,
+            5
+          ]
+        ]
+      ],
+      "first_all_expected_ms": 26035,
+      "converged_ms": 26039,
+      "stable_ms": 10050,
+      "graph_checks": 11,
+      "graph_mismatches": 0,
+      "passed": true,
+      "edges": 20,
+      "elapsed_ms": 36089,
+      "peak_degree": 6
+    }
+  ],
+  "passed": true,
+  "same_enrollment_on_return": true
+}

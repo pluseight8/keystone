@@ -2,6 +2,16 @@
 
 The iOS 16+ and macOS 13+ app-extension targets each contain a SwiftUI app and an embedded packet tunnel. Both use a device-only Keychain seed. The user supplies a pinned peer ID and a numeric IPv4 or IPv6 TCP endpoint. Inside the tunnel, each peer needs an IPv4 address and may also have an IPv6 address. After peer authentication the extension requests a /32 to the IPv4 peer and, when configured, a /128 to the IPv6 peer. These hosts implement the participant role. The app reports the system tunnel status and can stop the saved profile. The macOS target uses Apple's app-extension packaging for Mac App Store distribution. A separately signed Developer ID system extension and a transit daemon remain future work. [Apple deployment table](https://developer.apple.com/documentation/technotes/tn3134-network-extension-provider-deployment)
 
+## Connect to a paired device
+
+Open Keystone and choose **Connect** for a saved peer. The app reloads the enabled, manual VPN profile and starts it directly if the provider, endpoint, full peer ID, tunnel addresses and peer-only scope still match. This leaves the profile and device key in place. **Disconnect** also works while a tunnel is starting or recovering. Opening the app alone never starts a tunnel.
+
+On first use, **Peer settings** opens for pairing. Exchange the displayed public device ID with the peer owner over a trusted channel. Enter their full 64-digit hexadecimal ID, numeric TCP endpoint and agreed tunnel addresses. Choose **Connect**, check the complete remote ID, endpoint and destination addresses in the review, then choose **Save and connect**. Grant the system VPN permission when prompted. Expand **Peer settings** while disconnected to make changes. Cancelling the review leaves the stored profile untouched. If another window changes the stored profile before a quick start, the app stops and asks you to review the latest settings.
+
+The status comes from the system VPN connection. The provider completes startup after authenticating the pinned peer and applying the host routes. A connected VPN status gives no continuous reachability check. This mode connects to one configured device, performs no nearby discovery, and leaves system DNS and ordinary internet traffic on the existing network.
+
+On a provisioned test device, disconnect, close and reopen the app. Check that the settings are collapsed and one tap starts the same profile without saving it again. Disconnect during startup and after connection. Change one address while disconnected, cancel the review, and reopen to check that the original profile and public ID remain. Confirm an edited profile separately. Verify that a malformed ID, the device’s own ID or an incomplete IPv6 pair cannot be saved. A well-formed pin for a different peer should fail during authentication.
+
 ## Build on Apple silicon
 
 Install Xcode with the iPhoneOS SDK, Ruby with the xcodeproj gem, and the Rust targets for the platforms being built. From the repository root run the following for unsigned compiler and linker checks.

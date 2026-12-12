@@ -1,0 +1,25 @@
+{
+  "android_api": 35,
+  "tap_backend": "netsim",
+  "vpn_routes_observed": false,
+  "vpn_dial_observed": false,
+  "linux_before": 0,
+  "trials": [
+    {
+      "stop": "disconnect",
+      "linux_connected": 1,
+      "android_connected": 1,
+      "linux_after": 0,
+      "android_stopped": true
+    },
+    {
+      "stop": "home",
+      "linux_connected": 1,
+      "android_connected": 1,
+      "linux_after": 0,
+      "android_stopped": true
+    }
+  ],
+  "apk_sha256": "a9731047437b9aef751f2c86e620412fdcef8d282d959859f6927c96483f867b",
+  "worker_sha256": "90ebb5ebb335f4e9a06d73cd7b8b44147ec114f8f5f4c40f466333405fb0f1d5"
+}

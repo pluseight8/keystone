@@ -1,0 +1,242 @@
+"""Unprivileged KNP participant for the GTK client. No TUN or system routing."""
+
+import ipaddress
+import json
+import os
+import re
+import selectors
+import signal
+import stat
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+
+class IdentityError(Exception):
+    """The saved device or the previously approved contact needs attention."""
+
+
+class WorkerError(Exception):
+    """The participant stopped or failed to report its current neighbors."""
+
+
+_PIN = re.compile("[0-9a-f]{64}")
+_HEARTBEAT_TIMEOUT = 12
+
+
+def parse_contact(text):
+    """Return a full NodeId, an unbracketed numeric address and a TLS port."""
+    if not isinstance(text, str) or len(text) > 129 or not text.isascii():
+        raise ValueError("invalid contact")
+    text = text.removesuffix("\n")
+    fields = text.split("|")
+    if len(text) > 128 or len(fields) != 4 or fields[0] != "KNPPEER1":
+        raise ValueError("invalid contact")
+    _, peer, host, port = fields
+    if not _PIN.fullmatch(peer) or not re.fullmatch("[1-9][0-9]{0,4}", port) or int(port) > 65535:
+        raise ValueError("invalid peer or port")
+    if "%" in host:
+        raise ValueError("scoped address")
+    address = ipaddress.ip_address(host)
+    if (address.is_unspecified or address.is_loopback or address.is_multicast or
+            address.is_link_local or (address.version == 6 and address.ipv4_mapped)):
+        raise ValueError("invalid peer address")
+    return peer, str(address), int(port)
+
+
+def _record_path(state):
+    # Keep this outside the device directory so moving the device aside cannot
+    # turn a subsequent Connect into permission to generate a replacement.
+    return state.with_name(state.name + ".enrollment")
+
+
+def _private(meta):
+    return meta.st_uid == os.geteuid() and not meta.st_mode & 0o077
+
+
+def _load(state):
+    if not state.is_absolute() or not state.name:
+        raise IdentityError()
+    path = _record_path(state)
+    try:
+        meta = state.lstat()
+    except FileNotFoundError:
+        if os.path.lexists(path):
+            raise IdentityError()
+        return None
+    if not stat.S_ISDIR(meta.st_mode) or not _private(meta):
+        raise IdentityError()
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        meta = os.fstat(fd)
+        if not stat.S_ISREG(meta.st_mode) or not _private(meta) or meta.st_size > 8192:
+            raise IdentityError()
+        record = json.loads(stream.read(8193))
+    if (not isinstance(record, dict) or set(record) != {"node", "peer", "device"}
+            or not _PIN.fullmatch(record["node"])
+            or (record["peer"] is not None and not _PIN.fullmatch(record["peer"]))
+            or not Path(record["device"]).is_absolute()):
+        raise IdentityError()
+    return record
+
+
+def _registered(state_dir):
+    try:
+        return _load(Path(state_dir))
+    except (OSError, ValueError, TypeError, RecursionError):
+        raise IdentityError() from None
+
+
+def registered_peer(state_dir):
+    """Last approved contact, or None for a new or local-only participant."""
+    record = _registered(state_dir)
+    return record["peer"] if record else None
+
+
+def registered_device(state_dir):
+    """Directory from the private registration. The CLI rechecks the ID on use."""
+    record = _registered(state_dir)
+    return Path(record["device"]) if record else None
+
+
+def _save(state, record, first):
+    path = _record_path(state)
+    data = json.dumps(record).encode()
+    if len(data) > 8192:
+        raise IdentityError()
+    with tempfile.NamedTemporaryFile(dir=state.parent, delete=False) as tmp:
+        try:
+            tmp.write(data)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            if first:
+                os.link(tmp.name, path)
+            else:
+                os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+    parent = os.open(state.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+
+
+def _device(binary, command, folder):
+    result = subprocess.run([binary, command, "--state-dir", folder], timeout=8,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, check=True)
+    node = json.loads(result.stdout)["node_id"]
+    if not _PIN.fullmatch(node):
+        raise IdentityError()
+    return node
+
+
+def _enroll(binary, state, peer, replace_peer, existing_device):
+    old = _load(state)
+    approved = old["peer"] if old else None
+    if peer and approved and peer != approved and replace_peer != approved:
+        raise IdentityError()
+    if replace_peer is not None and replace_peer != approved:
+        raise IdentityError()
+    source = Path(existing_device) if existing_device is not None else (
+        Path(old["device"]) if old else state)
+    if not source.is_absolute():
+        raise IdentityError()
+    # An explicitly selected device is always read-only. Only a brand new,
+    # dedicated directory authorizes keygen, exactly once.
+    if not old and existing_device is None:
+        state.mkdir(mode=0o700, parents=True)
+        expected = _device(binary, "keygen", state)
+    else:
+        expected = old["node"] if old else None
+    node = _device(binary, "device-id", source)
+    if (expected is not None and node != expected) or node == peer:
+        raise IdentityError()
+    if not old and existing_device is not None:
+        state.mkdir(mode=0o700, parents=True)
+    record = {"node": node, "peer": peer or approved, "device": str(source)}
+    if record != old:
+        _save(state, record, old is None)
+    return source
+
+
+def _status(line):
+    try:
+        record = json.loads(line)
+        state, count = record["state"], record["neighbors"]
+        if (set(record) == {"state", "neighbors"} and type(count) is int and
+                ((state == "connected" and count > 0) or
+                 (state in ("connecting", "reconnecting") and count == 0))):
+            return state, count
+    except (ValueError, KeyError, TypeError, RecursionError):
+        pass
+    raise WorkerError("invalid participant status")
+
+
+def _observe(proc, stop, deliver):
+    previous = None
+    buffer = b""
+    deadline = time.monotonic() + _HEARTBEAT_TIMEOUT
+    with selectors.DefaultSelector() as selector:
+        selector.register(proc.stdout, selectors.EVENT_READ)
+        while not stop.is_set():
+            if proc.poll() is not None or time.monotonic() >= deadline:
+                raise WorkerError("participant unavailable")
+            if not selector.select(0.2):
+                continue
+            chunk = os.read(proc.stdout.fileno(), 1024)
+            if not chunk:
+                raise WorkerError("participant disconnected")
+            buffer += chunk
+            while b"\n" in buffer:
+                line, buffer = buffer.split(b"\n", 1)
+                status = _status(line)
+                deadline = time.monotonic() + _HEARTBEAT_TIMEOUT
+                if status != previous and not stop.is_set():
+                    deliver(*status)
+                    previous = status
+            if len(buffer) > 1024:
+                raise WorkerError("oversized participant status")
+
+
+def run(binary, state_dir, contact, stop, deliver, *, replace_peer=None, existing_device=None):
+    """Run on a background thread until stop.set(). Deliver (state, count) changes.
+
+    Pass the old peer as replace_peer only after confirming a new pin. Local
+    discovery (None or "") preserves the last pin. An external device directory
+    must be explicitly selected at enrollment and is never provisioned here.
+    """
+    binary = Path(binary)
+    state = Path(state_dir)
+    if not binary.is_absolute() or not binary.is_file() or not os.access(binary, os.X_OK):
+        raise WorkerError("missing participant worker")
+    peer, args = None, []
+    if contact is not None and contact != "":
+        peer, host, port = parse_contact(contact)
+        endpoint = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+        args = ["--contact", f"{peer}@-,{endpoint}"]
+    if stop.is_set():
+        return
+    try:
+        source = _enroll(binary, state, peer, replace_peer, existing_device)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RecursionError):
+        raise IdentityError() from None
+    if stop.is_set():
+        return
+    try:
+        with subprocess.Popen([binary, "join", "--state-dir", source, *args], start_new_session=True,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as proc:
+            try:
+                _observe(proc, stop, deliver)
+            finally:
+                if proc.poll() is None:
+                    proc.send_signal(signal.SIGINT)
+                    try:
+                        proc.wait(3)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+    except OSError:
+        raise WorkerError("participant unavailable") from None

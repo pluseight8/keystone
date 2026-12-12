@@ -43,6 +43,67 @@ struct Client {
 // Lifecycle entry points run on the service worker. No Java-visible native pointer.
 static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 
+// Foreground LAN participation and the VPN are mutually exclusive. In
+// particular, an Android Always-on start takes precedence over local discovery.
+struct Local {
+    runtime: Runtime,
+    host: keystone_node::node::nearby::Nearby,
+}
+
+static LOCAL: Mutex<Option<Local>> = Mutex::new(None);
+
+fn leave(slot: &mut Option<Local>) {
+    if let Some(local) = slot.take() {
+        local.runtime.block_on(local.host.shutdown());
+        local.runtime.shutdown_timeout(Duration::from_secs(1));
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_keystone_net_Bridge_joinLocal(
+    mut env: JNIEnv,
+    _: JObject,
+    seed: JByteArray,
+    network: JString,
+) -> jint {
+    let result = (|| -> Result<()> {
+        let address: String = env.get_string(&network)?.into();
+        let id = identity(&env, seed)?;
+        let mut slot = LOCAL.lock().unwrap();
+        ensure!(
+            slot.is_none() && CLIENT.lock().unwrap().is_none(),
+            "already started"
+        );
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?;
+        let host = runtime.block_on(keystone_node::node::nearby::Nearby::start(id, &address))?;
+        *slot = Some(Local { runtime, host });
+        Ok(())
+    })();
+    if result.is_ok() {
+        0
+    } else {
+        -1
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_keystone_net_Bridge_localNeighbors(_: JNIEnv, _: JObject) -> jint {
+    LOCAL
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|local| local.runtime.block_on(local.host.neighbors()).ok())
+        .map_or(-1, |count| count as jint)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_keystone_net_Bridge_leaveLocal(_: JNIEnv, _: JObject) {
+    leave(&mut LOCAL.lock().unwrap());
+}
+
 fn identity(env: &JNIEnv, bytes: JByteArray) -> Result<NodeIdentity> {
     ensure!(env.get_array_length(&bytes)? == 32, "invalid seed");
     let seed = Zeroizing::new(env.convert_byte_array(bytes)?);
@@ -583,6 +644,8 @@ pub extern "system" fn Java_org_keystone_net_Bridge_start(
             vm: env.get_java_vm()?,
             service: env.new_global_ref(service)?,
         };
+        let mut local = LOCAL.lock().unwrap();
+        leave(&mut local);
         ensure!(CLIENT.lock().unwrap().is_none(), "already started");
         let client = start(tun, identity(&env, seed)?, profile, ledger, transport)?;
         let mut slot = CLIENT.lock().unwrap();

@@ -37,6 +37,9 @@ object Bridge {
     external fun underlay(json: String, generation: Long)
     external fun details(): String
     external fun status(): String
+    external fun joinLocal(seed: ByteArray, network: String): Int
+    external fun localNeighbors(): Int
+    external fun leaveLocal()
 }
 
 data class VpnProfile(
@@ -84,6 +87,31 @@ data class VpnProfile(
             }
             return VpnProfile(true, pin, if (firstHop.isBlank()) pin else id(firstHop), contact, listOf(v4, v6), resolvers)
         }
+        private fun setup(code: String, device: String, peer: Boolean): VpnProfile {
+            require(code.length <= 320 && code.all { it.code in 33..126 })
+            val parts = code.split('|')
+            val pin = Regex("[0-9a-f]{64}")
+            require(pin.matches(device))
+            if (peer) require(parts.size == 4 && parts[0] == "KNPPEER1")
+            else require(parts.size == 8 && parts[0] == "KNP1" && parts[1] == device)
+            val fields = parts.drop(if (peer) 1 else 2)
+            require(pin.matches(fields[0]) && fields[0] != device)
+            require(fields[2].matches(Regex("[1-9][0-9]{0,4}")) && fields[2].toInt() <= 65535)
+            for (value in listOf(fields[1]) + fields.drop(3)) {
+                require(value.matches(Regex("[0-9A-Fa-f:.]+")))
+                val addr = address(value)
+                // Android turns an IPv4-mapped IPv6 literal into an Inet4Address.
+                require((':' in value) == (addr is Inet6Address))
+            }
+            val host = if (':' in fields[1]) "[${fields[1]}]" else fields[1]
+            val contact = "$host:${fields[2]}"
+            return if (peer) parse(false, fields[0], "", contact, "", "", "")
+                else parse(true, fields[0], "", contact, fields[3], fields[4], fields[5])
+        }
+        // A setup code describes a direct exit. Its source and public pin
+        // still need independent approval before it can become a profile.
+        fun setupCode(raw: String, device: String) = setup(raw.trim(), device, false)
+        fun packagedPeer(raw: String, device: String) = setup(raw.removeSuffix("\n"), device, true)
         fun contacts(prefs: SharedPreferences, target: String): List<Pair<String, String>> {
             val data = JSONArray(prefs.getString("contacts-" + id(target), "[]"))
             require(data.length() <= 3) { "Too many backup contacts" }

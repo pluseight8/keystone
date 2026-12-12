@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+"""Check mutual Android/Linux KNP participation on a disposable, disconnected TAP."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+
+
+APP = "org.keystone.net"
+AVD = "KNPStageEight"
+TAP = "knptap"
+GROUP = "239.255.75.78"
+HOST = "192.168.77.1"
+IMAGE = "system-images/android-35/default/x86_64/"
+
+
+def require(condition, reason):
+    if not condition:
+        raise RuntimeError(reason)
+
+
+def command(*args, timeout=15):
+    return subprocess.check_output(args, text=True, timeout=timeout).strip()
+
+
+def wait(probe, reason, seconds=45):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if probe():
+            return
+        time.sleep(.5)
+    raise TimeoutError(reason)
+
+
+def launch(args):
+    args.evidence.mkdir(mode=0o700, parents=True, exist_ok=False)
+    with tempfile.TemporaryDirectory(prefix="knp-lan-", dir="/var/tmp") as tmp:
+        # Do not reuse the caller's AVD, daemon state, Android keys or emulator sockets.
+        env = dict(PATH=os.environ["PATH"], LANG="C.UTF-8", HOME=tmp, TMPDIR=tmp, XDG_RUNTIME_DIR=tmp,
+                   ANDROID_HOME=str(args.sdk), ANDROID_SDK_ROOT=str(args.sdk),
+                   ANDROID_USER_HOME=f"{tmp}/.android", ANDROID_EMULATOR_HOME=f"{tmp}/.android",
+                   ANDROID_AVD_HOME=f"{tmp}/.android/avd", ANDROID_ADB_SERVER_PORT="5201",
+                   ADB_LOCAL_TRANSPORT_MAX_PORT="5597", ADB_MDNS_AUTO_CONNECT="0",
+                   KNP_OUTER_NETNS=os.readlink("/proc/self/ns/net"))
+        subprocess.run(["unshare", "--user", "--map-root-user", "--net", "--pid", "--fork",
+                        "--mount-proc", "--kill-child", "--", sys.executable, "-IB", Path(__file__).resolve(),
+                        "--inside", "--sdk", args.sdk, "--apk", args.apk, "--binary", args.binary,
+                        "--tap-backend", args.tap_backend, "--evidence", args.evidence],
+                       env=env, check=True, timeout=520)
+
+
+def private_lan():
+    require(os.getpid() == 1 and os.geteuid() == 0 and
+            os.readlink("/proc/self/ns/net") != os.environ["KNP_OUTER_NETNS"],
+            "expected a private PID and network namespace")
+    require([i["ifname"] for i in json.loads(command("ip", "-j", "link"))] == ["lo"],
+            "expected a new network namespace with loopback only")
+    command("ip", "link", "set", "lo", "up")
+    command("ip", "tuntap", "add", "dev", TAP, "mode", "tap")
+    command("ip", "addr", "add", HOST + "/24", "dev", TAP)
+    command("ip", "-6", "addr", "add", "fd73:1::1/128", "dev", TAP, "nodad")
+    command("ip", "link", "set", TAP, "up")
+    command("ip", "route", "add", GROUP + "/32", "dev", TAP, "src", HOST)
+    check_isolation()
+
+
+def check_isolation():
+    require({i["ifname"] for i in json.loads(command("ip", "-j", "link"))} == {"lo", TAP},
+            "unexpected interface in test namespace")
+    for family in ("-4", "-6"):
+        require(not command("ip", family, "route", "show", "default"), "unexpected default route")
+
+
+def make_avd():
+    avds = Path(os.environ["ANDROID_AVD_HOME"])
+    folder = avds / (AVD + ".avd")
+    folder.mkdir(parents=True)
+    (avds / (AVD + ".ini")).write_text(f"avd.ini.encoding=UTF-8\npath={folder}\ntarget=android-35\n")
+    (folder / "config.ini").write_text(f"""AvdId={AVD}
+avd.ini.displayname={AVD}
+abi.type=x86_64
+hw.cpu.arch=x86_64
+hw.cpu.ncore=2
+hw.ramSize=1536
+hw.lcd.width=720
+hw.lcd.height=1280
+hw.lcd.density=320
+hw.keyboard=no
+hw.gpu.enabled=no
+hw.wifi=yes
+hw.camera.back=none
+hw.camera.front=none
+disk.dataPartition.size=2048M
+image.sysdir.1={IMAGE}
+tag.id=default
+tag.display=Default
+""")
+
+
+class Fixture:
+    def __init__(self, args):
+        self.args = args
+        self.adb = [args.sdk / "platform-tools/adb", "-P", "5201"]
+        self.children = []
+
+    def spawn(self, log, *argv):
+        with (self.args.evidence / log).open("x") as stream:
+            self.children.append(subprocess.Popen(argv, stdout=stream, stderr=subprocess.STDOUT))
+
+    def alive(self):
+        require(all(p.poll() is None for p in self.children), "lab process exited, see private logs")
+
+    def guest(self, *args, timeout=15):
+        self.alive()
+        return command(*self.adb, "-s", "emulator-5596", *args, timeout=timeout)
+
+    def shell(self, *args):
+        return self.guest("shell", *args)
+
+    def start(self):
+        self.spawn("dhcp.log", "dnsmasq", "--no-daemon", "--conf-file=/dev/null", "--port=0",
+                   "--bind-interfaces", "--interface=" + TAP, "--except-interface=lo",
+                   "--dhcp-range=192.168.77.16,192.168.77.30,255.255.255.0,1h",
+                   "--dhcp-option=3," + HOST, "--dhcp-option=6," + HOST,
+                   "--dhcp-leasefile=" + str(Path.home() / "leases"))
+        command(*self.adb, "--one-device", "emulator-5596", "start-server")
+        flags = (["-netsim-args", "--wifi-tap " + TAP] if self.args.tap_backend == "netsim"
+                 else ["-feature", "-WiFiPacketStream", "-wifi-tap", TAP])
+        self.spawn("boot.log", "nice", "-n", "10", self.args.sdk / "emulator/emulator",
+                   "-avd", AVD, "-port", "5596", "-no-window", "-no-audio", "-no-snapshot",
+                   "-no-boot-anim", "-no-metrics", "-gpu", "off", "-feature", "-Vulkan",
+                   "-no-skin", "-cores", "2", "-memory", "1536", "-accel", "on", *flags)
+        self.guest("wait-for-device", timeout=100)
+        wait(lambda: self.shell("getprop", "sys.boot_completed") == "1", "boot incomplete", 140)
+        require(self.shell("getprop", "ro.kernel.qemu") == "1" and
+                self.shell("getprop", "ro.build.version.sdk") == "35" and
+                self.shell("getprop", "ro.product.cpu.abi") == "x86_64", "expected API 35 x86_64 AVD")
+        self.shell("wm", "dismiss-keyguard")
+        self.shell("svc", "data", "disable")
+        self.shell("svc", "wifi", "enable")
+        if 'Wifi is connected to "AndroidWifi"' not in self.shell("cmd", "wifi", "status").splitlines():
+            self.shell("cmd", "wifi", "connect-network", "AndroidWifi", "open")
+        wait(lambda: re.search(r"\binet 192\.168\.77\.(1[6-9]|2\d|30)/24\b",
+                               self.shell("ip", "-4", "addr", "show", "dev", "wlan0")),
+             "no Wi-Fi TAP lease, check boot.log and dhcp.log")
+        require("dev " + TAP in command("ip", "route", "get", GROUP), "multicast off TAP")
+        check_isolation()
+        self.guest("install", self.args.apk, timeout=45)
+        self.open_app()
+        state = Path.home() / "participant"
+        subprocess.run([self.args.binary, "keygen", "--state-dir", state], check=True,
+                       stdout=subprocess.DEVNULL, timeout=10)
+        self.spawn("linux.log", self.args.binary, "join", "--state-dir", state)
+
+    def open_app(self):
+        self.shell("am", "start", "-W", "-n", APP + "/.MainActivity")
+
+    def ui(self):
+        path = "/data/local/tmp/nearby.xml"
+        self.shell("uiautomator", "dump", path)
+        return {node.get("text"): node for node in ET.fromstring(self.shell("cat", path)).iter("node")
+                if node.get("package") == APP and node.get("text")}
+
+    def click(self, label):
+        node = self.ui()[label]
+        require(node.get("enabled") == "true", "disabled action")
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+        self.shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+
+    def no_vpn(self):
+        for family in ("-4", "-6"):
+            require(not re.search(r"\bdev tun\d+\b", self.shell("ip", family, "route", "show", "table", "all")),
+                    "unexpected VPN route")
+        require("stage=dial" not in self.guest("logcat", "-d", "-s", "KeystonePath:I"), "unexpected VPN dial")
+
+    def counts(self):
+        self.alive()
+        raw = (self.args.evidence / "linux.log").read_text()
+        rows = [json.loads(line) for line in raw.split("\n")[:-1] if line.startswith("{")]
+        require(all(r["neighbors"] in (0, 1) and (r["state"] == "connected") == (r["neighbors"] == 1)
+                    for r in rows), "unexpected Linux participant count or connection state")
+        return [r["neighbors"] for r in rows]
+
+    def linux(self, count):
+        # Two fresh two-second Linux reports, excluding all earlier samples.
+        offset = len(self.counts())
+        wait(lambda: self.counts()[offset:][-2:] == [count, count],
+             f"Linux did not report {count} neighbor(s) twice")
+
+    def trial(self, leave):
+        self.click("Connect")
+        self.linux(1)
+        wait(lambda: "Connected nearby · 1" in self.ui(), "Android did not confirm one participant", 15)
+        require(self.counts()[-1] == 1, "Linux neighbor vanished during Android confirmation")
+        self.no_vpn()
+        if leave == "home":
+            self.shell("input", "keyevent", "KEYCODE_HOME")
+        else:
+            self.click("Disconnect")
+        self.linux(0)
+        if leave == "home":
+            self.open_app()
+        wait(lambda: "Stopped" in self.ui(), "Android did not stop local participation", 15)
+        self.no_vpn()
+        print(f"Both participants confirmed one neighbor. Linux returned to zero after {leave}.", flush=True)
+        return dict(stop=leave, linux_connected=1, android_connected=1, linux_after=0, android_stopped=True)
+
+    def close(self):
+        for child in reversed(self.children):
+            if child.poll() is None:
+                child.send_signal(signal.SIGINT if child == self.children[-1] else signal.SIGTERM)
+                try:
+                    child.wait(5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+        subprocess.run([*self.adb, "kill-server"], capture_output=True, timeout=8)
+
+
+def run(args):
+    private_lan()
+    make_avd()
+    lab = Fixture(args)
+    try:
+        lab.start()
+        lab.linux(0)
+        screen = lab.ui()
+        require("Stopped" in screen and "Connect" in screen and any("public ID" in s for s in screen),
+                "expected an unconfigured, stopped nearby participant")
+        lab.no_vpn()
+        trials = [lab.trial(stop) for stop in ("disconnect", "home")]
+        check_isolation()
+        result = dict(android_api=35, tap_backend=args.tap_backend, vpn_routes_observed=False,
+                      vpn_dial_observed=False, linux_before=0, trials=trials,
+                      apk_sha256=hashlib.sha256(args.apk.read_bytes()).hexdigest(),
+                      worker_sha256=hashlib.sha256(args.binary.read_bytes()).hexdigest())
+    finally:
+        lab.close()
+    (args.evidence / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apk", type=Path, required=True)
+    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--evidence", type=Path, required=True, help="new directory for private logs and summary")
+    parser.add_argument("--sdk", type=Path, default=os.environ.get("ANDROID_HOME"), help="defaults to ANDROID_HOME")
+    parser.add_argument("--tap-backend", choices=("netsim", "virtio"), default="netsim")
+    parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if not args.sdk or not (args.sdk / IMAGE / "system.img").is_file():
+        parser.error("set ANDROID_HOME or --sdk to an SDK with the API 35 default x86_64 image")
+    for name in ("sdk", "apk", "binary", "evidence"):
+        setattr(args, name, getattr(args, name).resolve())
+    if not args.apk.is_file() or not args.binary.is_file():
+        parser.error("supply a local APK and Linux worker")
+    if args.inside:
+        run(args)
+    else:
+        launch(args)

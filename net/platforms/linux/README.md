@@ -1,6 +1,6 @@
-# Linux internet-exit application scope
+# Keystone for Linux
 
-Start with [Bazzite GNOME installation, Fedora RPM and removal](../../../docs/network-protocol/bazzite-stage-eight.md). The [Arch package](../../../docs/network-protocol/linux-stage-seven.md) remains available. All three launch a single application. Install the separate system guard only in a dedicated VM.
+Start with [Bazzite GNOME installation, Fedora RPM and removal](../../../docs/network-protocol/bazzite-stage-eight.md). The [Arch package](../../../docs/network-protocol/linux-stage-seven.md) remains available. All three support [local participation](#participants-nearby) and the option to launch one application through a selected exit. Install the separate system guard only in a dedicated VM.
 
 `ip_client.py` starts the supplied command as the current user in a separate network and mount namespace. That scope has only a loopback interface and the `ks0` tunnel, with IPv4 and IPv6 default routes and explicit DNS addresses. The launcher writes the resolver settings to private mount bindings and uses DNS plus the hosts file for libc name lookups. The unprivileged Keystone worker receives a TUN descriptor and opens its encrypted neighbor transport in the caller's network namespace. A second kernel output filter on the application side accepts only loopback and `ks0`. Neither the user's main network namespace nor its resolver file is rewritten.
 
@@ -41,17 +41,34 @@ The example requires an existing separate Firefox profile named `keystone`. Use 
 
 ## Graphical application launcher
 
-Open the GTK 4/libadwaita client as the ordinary user, choose a saved profile, and enter the application's executable and arguments. Launch and Stop manage the scoped application and its worker. The window shows the authenticated worker's path state, observed external reply, measured median RTT when available, and today's application bytes. The local bearer stays on a dedicated pipe and in process memory. System style and the English/Russian desktop locale control the appearance and language.
+Open **Keystone** from GNOME as your regular user. The [English and Russian client](client_gui.py) needs Python with PyGObject, GTK 4 and libadwaita. It starts disconnected. Choose **Connect** to start the selected mode and **Disconnect** to stop it. Closing the window also stops the session. Switch under **Settings → Connection type** while disconnected.
 
-```sh
-python3 net/platforms/linux/client_gui.py --binary "$KNP_NODE_BINARY" --profile "$KNP_PRIVATE_DIR/home.json"
-```
+### Participants nearby
 
-The desktop runtime needs Python with PyGObject, GTK 4 and libadwaita 1. CLI-only use has no GTK dependency. The protected scope covers processes launched through this connection. For desktop applications that forward requests to another instance, choose their new-instance option and a separate application profile. [GTK client](client_gui.py)
+The initial mode uses a local Wi-Fi or Ethernet segment with a private IPv4 address and multicast. **Other participants on the network can see your public device ID.** Connect only on a network where you want to participate. Keystone advertises and accepts local connections, counts authenticated neighbors, and reports when it is searching or reconnecting. System routes, internet access and DNS stay unchanged. Transit and internet exit service remain disabled.
 
-**New profile** configures a single direct TLS exit. Choose the private key folder and select **Show public device ID** to confirm the restored identity. The Linux worker command `keystone-node device-id --state-dir /path/to/private/client` returns just the public NodeId in JSON. It opens an existing key and fails if the key is missing or inaccessible. Changing the folder clears the displayed ID. For first enrollment only, leave the folder empty, choose **Create a new device key…** and confirm. Only the public ID needs to reach the exit operator.
+On a new device, **Connect** creates a dedicated identity in `$XDG_STATE_HOME/keystone/participant` and a private sibling enrollment record. After reinstalling the OS, first restore your original state and record or select the original private key folder in **Settings** before enrolling. If earlier profiles or a device folder remain, Keystone asks before creating a separate identity. Keep both the device folder and enrollment record when backing up. [Participant lifecycle](participant.py)
 
-Enter the numeric exit address, TCP port, independently confirmed 64-digit hexadecimal exit ID, assigned IPv4 and IPv6 addresses and one DNS address. Saving writes an owner-only file under `$XDG_CONFIG_HOME/keystone/profiles` and selects it without dialing. Existing names are never replaced. Use the CLI for multiple contacts, relays, QUIC or invitations. Application counters cover only the current worker and UTC day, and reset on a worker restart.
+### Application via exit
+
+1. Choose **Application via exit** and select a saved private profile, **Enter connection code…** or **Configure manually…**. You can also start the window with an explicit profile.
+
+   ```sh
+   python3 net/platforms/linux/client_gui.py --binary "$KNP_NODE_BINARY" --profile "$KNP_PRIVATE_DIR/home.json"
+   ```
+
+2. For a new connection, choose your private key folder and **Show public device ID**. Only share the public ID with your trusted operator. If you have never provisioned a device, explicitly create a key and confirm. Paste the code issued to this exact public ID. Saving creates a new private profile under `$XDG_CONFIG_HOME/keystone/profiles` without dialing or replacing an existing profile.
+
+   ```text
+   KNP1|client_id|exit_id|host|port|ipv4|ipv6|dns
+   ```
+
+   The code carries a direct TLS endpoint, both assigned addresses and a resolver. Use lowercase 64-digit hexadecimal IDs and unbracketed numeric addresses. The code does not establish trust. The CLI also supports multiple contacts, relays, QUIC or invitations.
+
+3. When installed, native GNOME Web opens a private instance on a separate D-Bus session. Otherwise choose a local executable that starts a fresh process. A window handed to an already running application can use that application's ordinary connection. The scope covers only the newly launched application. **Disconnect** closes it.
+4. Choose **Connect**. Verify the full exit ID through a separate trusted channel, check the address and DNS, and approve or cancel. Keystone asks again if the profile changes. The next launch can use **Connect** directly. A private mode-0600 file at `$XDG_CONFIG_HOME/keystone/launcher/last.json` remembers the approved profile path and digest, application selection and mode. Manual commands and their arguments are never saved. Switching to nearby mode preserves the selected exit.
+
+**Connected** in this mode requires a verified exit and an observed external reply. Expand **Connection details** for path state, RTT and counters for the current worker and UTC day. The control credential stays on a dedicated pipe and in process memory.
 
 The supervisor keeps the private resolver bindings linked through application exit. This allows sandboxed GNOME Web subprocesses to bind them again. A normal stop removes the temporary directory. If the supervisor is killed before cleanup, its private temporary files may survive until the OS removes them.
 

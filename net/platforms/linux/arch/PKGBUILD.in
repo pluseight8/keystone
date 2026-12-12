@@ -1,7 +1,7 @@
 pkgname=keystone-scope
 pkgver=@VERSION@
 pkgrel=@RELEASE@
-pkgdesc='Keystone Alpha application-scoped network client'
+pkgdesc='Keystone Alpha network participant and protected application launcher'
 arch=('x86_64')
 url='https://github.com/pluseight8/keystone'
 license=('Apache-2.0 OR MIT')

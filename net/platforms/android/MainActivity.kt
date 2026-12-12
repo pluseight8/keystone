@@ -6,14 +6,25 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.InputType
+import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
+import android.view.inputmethod.InputMethodManager
 import android.widget.ScrollView
 import android.widget.ArrayAdapter
 import android.widget.Spinner
@@ -32,48 +43,84 @@ class MainActivity : Activity() {
     private lateinit var export: Button
     private var pendingExport: String? = null
     private var diagnostics: JSONObject? = null
-    private lateinit var connect: Button
-    private lateinit var disconnect: Button
+    private lateinit var action: Button
+    private lateinit var scope: TextView
+    private lateinit var mark: View
+    private lateinit var draftFields: List<EditText>
+    private lateinit var nearby: CheckBox
+    private lateinit var resourceMode: Spinner
+    private val local by lazy { LocalParticipant(this) { render() } }
+    private lateinit var showSettings: (Boolean) -> Unit
+    private var expanded = false
+    private var showConnect = true
+    private val dark by lazy { resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES }
+    private val accent by lazy { Color.parseColor(if (dark) "#73E1CA" else "#006854") }
+    private val subdued by lazy { Color.parseColor(if (dark) "#B8C9C4" else "#465B55") }
     private lateinit var systemPolicy: TextView
     private val editable = mutableListOf<View>()
     private var hasKey = false
     private val handler = Handler(Looper.getMainLooper())
+    private fun currentStatus() = KeystoneVpnService.serviceStatus ?: Bridge.status()
     private val refresh = object : Runnable {
         override fun run() {
-            val raw = KeystoneVpnService.serviceStatus ?: Bridge.status()
-            val stopped = raw == "Stopped"
-            val displayed = when (raw) {
-                "Stopped" -> words("Stopped", "VPN остановлен")
-                "Authenticated internet exit" -> words(raw, "Выбранный интернет-выход подтверждён")
-                "Authenticated peer route" -> words(raw, "Защищённый путь к устройству подтверждён")
-                "Recovering" -> words(raw, "Восстановление связи")
-                "Recovering · internet traffic blocked" -> words(raw, "Восстановление связи · интернет-трафик остановлен")
-                "Tunnel unavailable · internet traffic blocked" -> words(raw, "Туннель недоступен · интернет-трафик остановлен")
-                else -> raw
-            }
-            if (status.text != displayed) status.text = displayed
-            connect.isEnabled = hasKey && stopped
-            disconnect.isEnabled = !stopped && !KeystoneVpnService.alwaysOn
-            editable.forEach { it.isEnabled = stopped }
-            systemPolicy.text = KeystoneVpnService.systemPolicy
-            val result = Bridge.details().takeIf { it.isNotEmpty() }?.let { JSONObject(it) }
-            val metrics = result?.getJSONObject("metrics")
-            diagnostics = metrics
-            export.isEnabled = metrics != null
-            val warning = when (metrics?.optString("clock_status")) {
-                "local_time_rollback" -> words("Clock stopped or moved back. Check automatic time.",
-                                               "Часы остановились или переведены назад. Проверьте синхронизацию.")
-                "peer_time_mismatch" -> words("Contact time differs. Check the clocks on both devices.",
-                                              "Время контакта отличается. Проверьте часы обоих устройств.")
-                "announcement_expired" -> words("Route authorization expired. Check connectivity and time.",
-                                                "Срок разрешения маршрута истёк. Проверьте сеть и время.")
-                else -> ""
-            }
-            if (clockWarning.text != warning) clockWarning.text = warning
-            clockWarning.visibility = if (warning.isEmpty()) View.GONE else View.VISIBLE
-            details.text = if (metrics == null) "" else describe(result, metrics)
+            if (local.active && currentStatus() != "Stopped") local.stop(true)
+            local.poll()
+            render()
             handler.postDelayed(this, 1500)
         }
+    }
+
+    private fun render() {
+        val raw = currentStatus()
+        val stopped = raw == "Stopped"
+        val result = Bridge.details().takeIf { it.isNotEmpty() }?.let { JSONObject(it) }
+        val metrics = result?.getJSONObject("metrics")
+        val verifiedExit = raw == "Authenticated internet exit" && metrics?.optBoolean("exit_verified") == true
+        val verifiedPeer = raw == "Authenticated peer route"
+        val displayed = when (raw) {
+            "Stopped" -> words("Stopped", "Не подключено")
+            "Authenticated internet exit" -> if (verifiedExit) words(raw, "Выход подтверждён")
+                else words("Verifying exit…", "Проверка выхода…")
+            "Authenticated peer route" -> words(raw, "Связь с устройством подтверждена")
+            "Interface stopped" -> words(raw, "Туннель остановлен")
+            "Recovering" -> words(raw, "Восстановление связи")
+            "Recovering · internet traffic blocked" -> words(raw, "Восстановление связи · интернет-трафик остановлен")
+            "Tunnel unavailable · internet traffic blocked" -> words(raw, "Туннель недоступен · интернет-трафик остановлен")
+            else -> raw
+        }
+        val title = when {
+            !hasKey && stopped -> words("Device key unavailable", "Ключ недоступен")
+            local.active && local.count < 0 -> words("Starting…", "Подключение…")
+            local.active && local.count > 0 -> words("Connected nearby · ${local.count}", "Участников рядом · ${local.count}")
+            local.active -> words("Looking for participants…", "Поиск участников…")
+            stopped && nearby.isChecked && local.interrupted -> words("Local connection stopped", "Связь с участниками прервана")
+            else -> displayed
+        }
+        if (status.text != title) status.text = title
+        val verified = verifiedPeer || verifiedExit || (local.active && local.count > 0)
+        if (mark.isActivated != verified) { mark.isActivated = verified; mark.invalidate() }
+        showConnect = stopped && !local.active
+        val button = if (showConnect) words("Connect", "Подключиться") else words("Disconnect", "Отключиться")
+        if (action.text != button) action.text = button
+        action.isEnabled = if (showConnect) hasKey else local.active || !KeystoneVpnService.alwaysOn
+        action.alpha = if (action.isEnabled) 1f else .5f
+        editable.forEach { it.isEnabled = showConnect }
+        systemPolicy.text = KeystoneVpnService.systemPolicy
+        updateScope(stopped, metrics, verifiedExit)
+        diagnostics = metrics
+        export.isEnabled = metrics != null
+        val warning = when (metrics?.optString("clock_status")) {
+            "local_time_rollback" -> words("Clock stopped or moved back. Check automatic time.",
+                                           "Часы остановились или переведены назад. Проверьте синхронизацию.")
+            "peer_time_mismatch" -> words("Contact time differs. Check the clocks on both devices.",
+                                          "Время контакта отличается. Проверьте часы обоих устройств.")
+            "announcement_expired" -> words("Route authorization expired. Check connectivity and time.",
+                                            "Срок разрешения маршрута истёк. Проверьте сеть и время.")
+            else -> ""
+        }
+        if (clockWarning.text != warning) clockWarning.text = warning
+        clockWarning.visibility = if (warning.isEmpty()) View.GONE else View.VISIBLE
+        details.text = if (metrics == null) "" else describe(result, metrics)
     }
     private lateinit var primaryEndpoint: EditText
     private lateinit var primaryRelay: EditText
@@ -83,6 +130,40 @@ class MainActivity : Activity() {
     private var importPin = ""
     private fun words(en: String, ru: String): String =
         if (resources.configuration.locales[0].language == "ru") ru else en
+
+    private fun updateScope(stopped: Boolean, metrics: JSONObject?, verifiedExit: Boolean) {
+        val internet = if (stopped) internetMode.isChecked else metrics?.optBoolean("internet_profile")
+            ?: getSharedPreferences("peer", MODE_PRIVATE).getBoolean("internet", false)
+        val summary = when {
+            !hasKey && stopped -> words("Keep app data and restore the original device key.",
+                "Сохраните данные приложения и восстановите исходный ключ устройства.")
+            stopped && nearby.isChecked -> words(
+                "People on this network can see your public ID. Internet routing stays unchanged.",
+                "Участники этой сети увидят ваш публичный ID. Подключение к интернету не изменится.") +
+                if (local.active) words("\nKeep Keystone on screen to stay connected.",
+                    "\nПри сворачивании приложения связь прервётся.") else ""
+            stopped && !expanded && draftFields.all { it.text.isBlank() } ->
+                words("Tap Connect to enter a setup code from a trusted operator.",
+                    "Нажмите «Подключиться» и введите код от доверенного оператора.")
+            stopped && expanded && internet -> words(
+                "Profile scope when connected: IPv4, IPv6 and system DNS through the selected exit.",
+                "При подключении IPv4, IPv6 и системный DNS пойдут через выбранный выход.")
+            stopped && expanded -> words(
+                "Profile scope when connected: TCP and UDP to the paired device at 192.0.2.2 and 2001:db8:1::2. DNS uses system routes.",
+                "TCP и UDP к устройству по адресам 192.0.2.2 и 2001:db8:1::2. DNS использует маршруты Android.")
+            internet -> words("Internet and system DNS via the selected exit", "Интернет и системный DNS через выбранный выход")
+            else -> words("Paired device only. Other traffic and DNS follow Android routes.",
+                "Только выбранное устройство. Остальной трафик и DNS идут по маршрутам Android.") +
+                if (stopped && primaryEndpoint.text.isNotBlank()) "\n${primaryEndpoint.text.toString().trim()}" else ""
+        }
+        val reachability = if (!verifiedExit) "" else if (metrics?.optBoolean("external_reply") == true)
+            words("\nExternal reply observed", "\nПолучен ответ из внешней сети")
+        else words("\nExternal availability unconfirmed", "\nДоступ в интернет пока не подтверждён")
+        val policy = if (!stopped && KeystoneVpnService.alwaysOn)
+            words("\nManaged by Android Always-on", "\nПодключением управляет Android Always-on") else ""
+        val text = summary + reachability + policy
+        if (scope.text != text) scope.text = text
+    }
 
     private fun message(text: String) {
         AlertDialog.Builder(this).setMessage(text).setPositiveButton(android.R.string.ok, null).show()
@@ -236,7 +317,7 @@ class MainActivity : Activity() {
                             "This fills the peer and contact fields. Tap Connect to request the personal route. Internet and DNS keep using Android's routes.",
                             "Будут заполнены поля узла и адреса. Для связи с узлом нажмите «Подключиться». Интернет и DNS сохранят маршруты Android."))
                         .setPositiveButton(words("Use peer", "Выбрать узел")) { _, _ ->
-                            if (connect.isEnabled && !internetMode.isChecked) {
+                            if (hasKey && !local.active && currentStatus() == "Stopped" && !internetMode.isChecked) {
                                 selectedTarget.setText(pin)
                                 primaryEndpoint.setText(endpoint)
                             } else {
@@ -270,16 +351,39 @@ class MainActivity : Activity() {
         importTarget = savedInstanceState?.getString("import_target").orEmpty()
         importPin = savedInstanceState?.getString("import_pin").orEmpty()
         val prefs = getSharedPreferences("peer", MODE_PRIVATE)
-        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
+        val pad = dp(16)
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor(if (dark) "#101917" else "#F7FAF9"))
+        }
+        val header = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(pad, dp(8), pad, 0)
+        }
+        header.addView(TextView(this).apply {
+            text = "Keystone"
+            textSize = 23f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            isAccessibilityHeading = true
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        val toggle = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+            isAllCaps = false
+            minimumHeight = dp(48)
+            setTextColor(accent)
+            setOnClickListener { showSettings(!expanded) }
+        }
+        header.addView(toggle)
+        page.addView(header)
         val scroll = ScrollView(this).apply { isFillViewport = true }
         page.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-        val pad = (16 * resources.displayMetrics.density + 0.5f).toInt()
-        val column = LinearLayout(this).apply {
+        val overview = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
             isFocusableInTouchMode = true
         }
-        scroll.addView(column)
+        scroll.addView(overview)
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
             page.setOnApplyWindowInsetsListener { view, insets ->
@@ -303,16 +407,43 @@ class MainActivity : Activity() {
                 editable.add(it)
             }
         }
-        label("Keystone").textSize = 24f
-        status = label(words("Reading VPN status…", "Определение состояния VPN…")).apply {
-            textSize = 19f
+        mark = object : View(this) {
+            private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+            override fun onDraw(canvas: Canvas) {
+                val radius = minOf(width, height) * .5f
+                canvas.translate(width * .5f, height * .5f)
+                ink.color = if (isActivated) accent else subdued
+                ink.alpha = 24
+                canvas.drawCircle(0f, 0f, radius, ink)
+                ink.alpha = 255
+                ink.strokeWidth = radius * .09f
+                val x = radius * .41f
+                if (isActivated) canvas.drawLine(-x, 0f, x, 0f, ink)
+                else {
+                    canvas.drawLine(-x, 0f, -x * .45f, 0f, ink)
+                    canvas.drawLine(x, 0f, x * .45f, 0f, ink)
+                }
+                canvas.drawCircle(-x, 0f, radius * .15f, ink)
+                canvas.drawCircle(x, 0f, radius * .15f, ink)
+            }
+        }
+        overview.addView(mark, LinearLayout.LayoutParams(dp(96), dp(96)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(24)
+        })
+        status = label(words("Reading VPN status…", "Определение состояния VPN…"), overview).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        clockWarning = label("").apply {
+        scope = label("", overview).apply {
+            setTextColor(subdued)
+            setLineSpacing(dp(2).toFloat(), 1f)
+        }
+        clockWarning = label("", overview).apply {
             visibility = View.GONE
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        val scope = label("")
+        overview.addView(column)
         label(words("This device's NodeId", "NodeId этого устройства"))
         val own = runCatching { val seed = DeviceKey.loadOrCreate(this); try { Bridge.identity(seed) } finally { seed.fill(0) } }.getOrNull()
         hasKey = own != null
@@ -320,27 +451,34 @@ class MainActivity : Activity() {
             "Device key unavailable. Keep app data and restore the original identity before connecting.",
             "Ключ устройства недоступен. Сохраните данные приложения и восстановите исходный ключ перед подключением."
         )).setTextIsSelectable(true)
+        fun copyIdentity() {
+            if (own == null) return
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Keystone NodeId", own))
+            if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, words("Public NodeId copied", "Публичный NodeId скопирован"),
+                Toast.LENGTH_SHORT).show()
+        }
+        val enterCode = Button(this).apply { text = words("Enter setup code", "Ввести код подключения") }
         if (own != null) {
             column.addView(Button(this).apply {
                 text = words("Copy public NodeId", "Скопировать публичный NodeId")
-                setOnClickListener {
-                    getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText("Keystone NodeId", own))
-                    if (Build.VERSION.SDK_INT < 33) {
-                        Toast.makeText(this@MainActivity, words("Public NodeId copied", "Публичный NodeId скопирован"),
-                            Toast.LENGTH_SHORT).show()
-                    }
-                }
+                setOnClickListener { copyIdentity() }
             })
+            column.addView(enterCode)
+            editable.add(enterCode)
         }
+        nearby = CheckBox(this).apply { text = words("Nearby participants", "Участники рядом") }
+        column.addView(nearby)
+        editable.add(nearby)
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        column.addView(form)
         val mode = CheckBox(this).apply {
             text = words("Internet through a chosen exit", "Интернет через выбранный выход")
             isChecked = prefs.getBoolean("internet", false)
         }
-        column.addView(mode)
+        form.addView(mode)
         editable.add(mode)
         val pairing = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        column.addView(pairing)
+        form.addView(pairing)
         if (own != null) {
             label(words(
                 "No account needed. Share your public NodeId privately with the peer operator so they can allow this device.",
@@ -352,10 +490,10 @@ class MainActivity : Activity() {
             pairing.addView(invitation)
             editable.add(invitation)
         }
-        val peer = input(words("Peer or exit NodeId", "NodeId участника или выхода"), "64 hexadecimal digits", "id")
-        val endpoint = input(words("Contact TLS endpoint", "TLS-адрес контакта"), "Numeric IP and port", "endpoint")
+        val peer = input(words("Peer or exit NodeId", "NodeId участника или выхода"), "64 hexadecimal digits", "id", form)
+        val endpoint = input(words("Contact TLS endpoint", "TLS-адрес контакта"), "Numeric IP and port", "endpoint", form)
         val settings = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        column.addView(settings)
+        form.addView(settings)
         val firstHop = input(words("Relay NodeId (optional)", "NodeId ретранслятора (необязательно)"), "Leave empty for direct exit", "first_hop", settings)
         selectedTarget = peer
         primaryEndpoint = endpoint
@@ -365,23 +503,46 @@ class MainActivity : Activity() {
         val local6 = input(words("Assigned tunnel IPv6", "Назначенный IPv6"), "IPv6 from exit operator", "local6", settings)
         val dns = input(words("Tunnel DNS addresses", "DNS-адреса туннеля"), "One or two numeric IPs, comma-separated", "dns", settings)
         val modes = listOf("Normal", "Economy", "Low Latency")
-        val modeLabel = label(words("Resource mode", "Режим расхода ресурсов"))
-        val resourceMode = Spinner(this).apply {
+        val modeLabel = label(words("Resource mode", "Режим расхода ресурсов"), form)
+        resourceMode = Spinner(this).apply {
             id = View.generateViewId()
             modeLabel.labelFor = id
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, modes)
             setSelection(modes.indexOf(prefs.getString("resource_mode", "Normal")).coerceAtLeast(0))
         }
-        column.addView(resourceMode)
+        form.addView(resourceMode)
         editable.add(resourceMode)
         val manage = Button(this).apply {
             text = words("Manage backup contacts", "Резервные контакты")
             setOnClickListener { manageContacts(peer.text.toString().trim()) }
         }
-        column.addView(manage)
+        form.addView(manage)
         editable.add(manage)
         val named = getSharedPreferences("named-profiles", MODE_PRIVATE)
         val fields = listOf(peer, endpoint, firstHop, local4, local6, dns)
+        draftFields = fields
+        val draft = savedInstanceState?.getStringArray("draft")
+        if (draft != null && draft.size == fields.size && currentStatus() == "Stopped") {
+            fields.zip(draft).forEach { (field, value) -> field.setText(value) }
+            mode.isChecked = savedInstanceState.getBoolean("draft_internet")
+            nearby.isChecked = savedInstanceState.getBoolean("draft_nearby")
+            resourceMode.setSelection(savedInstanceState.getInt("draft_mode").coerceIn(modes.indices))
+        } else if (own != null && !prefs.contains("id") && !prefs.contains("endpoint") &&
+                !mode.isChecked && fields.all { it.text.isEmpty() } && named.all.isEmpty()) {
+            // Populate this new draft once. A later blank, edited or invalid
+            // field must never fall back to a contact from the APK.
+            if (assets.list("")?.contains("keystone-peer.txt") == true) {
+                val packaged = runCatching {
+                    val data = assets.open("keystone-peer.txt").use { it.readBytes() }
+                    VpnProfile.packagedPeer(String(data, Charsets.US_ASCII), own)
+                }.getOrNull()
+                if (packaged != null) {
+                    peer.setText(packaged.target)
+                    endpoint.setText(packaged.endpoint)
+                } else message(words("Invalid peer in this APK. Check with the operator.",
+                    "В APK неверно указан узел. Свяжитесь с оператором."))
+            } else nearby.isChecked = true
+        }
         val profiles = Button(this).apply {
             text = words("Saved profiles", "Сохранённые профили")
             setOnClickListener {
@@ -416,6 +577,7 @@ class MainActivity : Activity() {
                                         VpnProfile.parse(r.getBoolean("internet"), strings[0], strings[2], strings[1], strings[3], strings[4], strings[5])
                                         fields.zip(strings).forEach { (field, value) -> field.setText(value) }
                                         mode.isChecked = r.getBoolean("internet")
+                                        nearby.isChecked = false
                                         resourceMode.setSelection(modes.indexOf(r.getString("mode")).coerceAtLeast(0))
                                     }
                                     if (result.isFailure) message(words("Profile unavailable.", "Профиль недоступен."))
@@ -428,57 +590,130 @@ class MainActivity : Activity() {
         column.addView(profiles)
         editable.add(profiles)
         fun updateMode() {
+            form.visibility = if (nearby.isChecked) View.GONE else View.VISIBLE
             settings.visibility = if (mode.isChecked) View.VISIBLE else View.GONE
             pairing.visibility = if (mode.isChecked) View.GONE else View.VISIBLE
-            scope.text = if (mode.isChecked) {
-                words("Profile scope when connected: IPv4, IPv6 and system DNS through the selected exit.", "Область профиля при подключении: IPv4, IPv6 и системный DNS через выбранный выход.")
-            } else {
-                words("Profile scope when connected: TCP and UDP to the paired device at 192.0.2.2 and 2001:db8:1::2. DNS uses system routes.", "Область профиля при подключении: TCP и UDP к связанному устройству по адресам 192.0.2.2 и 2001:db8:1::2. DNS использует системные маршруты.")
-            }
+            if (currentStatus() == "Stopped") updateScope(true, null, false)
         }
         mode.setOnCheckedChangeListener { _, _ -> updateMode() }
+        nearby.setOnCheckedChangeListener { _, _ -> updateMode() }
         updateMode()
-        fun consent() {
-            val intent = VpnService.prepare(this)
-            if (intent != null) startActivityForResult(intent, 31) else startTunnel()
+
+        showSettings = { open ->
+            expanded = open
+            toggle.text = if (open) words("Done", "Готово") else words("Settings", "Настройки")
+            column.visibility = if (open) View.VISIBLE else View.GONE
+            mark.visibility = if (open) View.GONE else View.VISIBLE
+            overview.gravity = if (open) Gravity.TOP else Gravity.CENTER
+            status.gravity = if (open) Gravity.START else Gravity.CENTER
+            status.textSize = if (open) 19f else 27f
+            scope.gravity = status.gravity
+            scope.textSize = if (open) 14f else 16f
+            scope.setPadding(0, dp(8), 0, dp(16))
+            if (!open) getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(page.windowToken, 0)
+            overview.requestFocus()
+            scroll.scrollTo(0, 0)
+            if (currentStatus() == "Stopped") updateScope(true, null, false)
         }
-        connect = Button(this).apply {
-            text = words("Connect", "Подключиться")
-            isEnabled = own != null
+        showSettings(savedInstanceState?.getBoolean("expanded") == true)
+
+        fun submit(selected: VpnProfile, fromCode: Boolean) {
+            val approval = selected.wire() + org.json.JSONArray(selected.resolvers.map { it.hostAddress }).toString()
+            fun save() {
+                if (currentStatus() != "Stopped" || local.active || !hasKey) return
+                if (fromCode) {
+                    peer.setText(selected.target)
+                    endpoint.setText(selected.endpoint)
+                    firstHop.setText("")
+                    local4.setText(selected.assigned[0].hostAddress)
+                    local6.setText(selected.assigned[1].hostAddress)
+                    dns.setText(selected.resolvers.single().hostAddress)
+                    mode.isChecked = true
+                    nearby.isChecked = false
+                }
+                if (!prefs.edit().putString("id", selected.target).putString("endpoint", endpoint.text.toString().trim())
+                        .putString("first_hop", firstHop.text.toString().trim())
+                        .putString("local4", local4.text.toString().trim()).putString("local6", local6.text.toString().trim())
+                        .putString("dns", dns.text.toString().trim()).putBoolean("internet", selected.internet)
+                        .putString("resource_mode", modes[resourceMode.selectedItemPosition])
+                        .putString("approved_profile", approval).putBoolean("resume", false).commit()) {
+                    message(words("Could not save this profile", "Не удалось сохранить профиль"))
+                    return
+                }
+                val intent = VpnService.prepare(this)
+                if (intent != null) startActivityForResult(intent, 31) else startTunnel()
+            }
+            if (selected.internet && (fromCode || prefs.getString("approved_profile", "") != approval)) {
+                val review = words("Check the exit NodeId independently with its operator.",
+                    "Сверьте NodeId выхода с оператором по другому каналу.") +
+                    "\n" + selected.target + "\n\nTLS  " + selected.endpoint +
+                    "\nDNS  " + selected.resolvers.joinToString(", ") { it.hostAddress.orEmpty() } +
+                    "\n\n" + words("All internet traffic and system DNS go through this exit. Its operator can read unencrypted traffic.",
+                        "Интернет и системный DNS пойдут через этот выход. Оператор сможет читать незашифрованный трафик.")
+                AlertDialog.Builder(this).setTitle(words("Use the selected exit?", "Использовать выбранный выход?"))
+                    .setMessage(review)
+                    .setPositiveButton(words("Use internet exit", "Разрешить интернет-выход")) { _, _ -> save() }
+                    .setNegativeButton(android.R.string.cancel, null).show()
+            } else save()
+        }
+        fun promptCode() {
+            if (own == null || local.active || currentStatus() != "Stopped") return
+            val code = EditText(this).apply {
+                hint = words("Setup code", "Код подключения")
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                isSaveEnabled = false
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+                setSingleLine()
+            }
+            AlertDialog.Builder(this).setTitle(words("Set up connection", "Настройка подключения"))
+                .setMessage(words("Send your public NodeId to a trusted operator. Paste the setup code they issue for this device.",
+                    "Передайте публичный NodeId доверенному оператору. Вставьте полученный от него код для этого устройства."))
+                .setView(code)
+                .setNeutralButton(words("Copy ID", "Копировать ID")) { _, _ -> copyIdentity() }
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(words("Review", "Проверить")) { _, _ ->
+                    val selected = runCatching { VpnProfile.setupCode(code.text.toString(), own) }.getOrNull()
+                    if (selected == null) message(words("Invalid setup code or wrong device. Check with the operator.",
+                        "Код неверный или выдан другому устройству. Свяжитесь с оператором."))
+                    else submit(selected, true)
+                }.show()
+        }
+        enterCode.setOnClickListener { promptCode() }
+        action = Button(this).apply {
+            isAllCaps = false
+            isEnabled = false
+            textSize = 18f
+            minimumHeight = dp(58)
+            setTextColor(Color.parseColor(if (dark) "#00382D" else "#FFFFFF"))
+            val shape = GradientDrawable().apply { setColor(accent); cornerRadius = dp(18).toFloat() }
+            background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), shape, null)
             setOnClickListener {
-                val pin = peer.text.toString().trim()
-                val contact = endpoint.text.toString().trim()
-                val relay = firstHop.text.toString().trim()
-                val ipv4 = local4.text.toString().trim()
-                val ipv6 = local6.text.toString().trim()
-                val resolvers = dns.text.toString().trim()
-                val selected = runCatching {
-                    VpnProfile.parse(mode.isChecked, pin, relay, contact, ipv4, ipv6, resolvers)
-                }.getOrElse {
-                    status.text = it.message ?: "Check the tunnel profile"
-                    AlertDialog.Builder(this@MainActivity).setMessage(status.text)
-                        .setPositiveButton("OK", null).show()
-                    return@setOnClickListener
+                if (showConnect != (currentStatus() == "Stopped" && !local.active)) return@setOnClickListener
+                if (local.active) {
+                    local.stop()
+                } else if (!showConnect) {
+                    if (!KeystoneVpnService.alwaysOn) {
+                        isEnabled = false
+                        startService(Intent(this@MainActivity, KeystoneVpnService::class.java).setAction(KeystoneVpnService.DISCONNECT))
+                    }
+                } else if (nearby.isChecked) {
+                    if (local.start()) showSettings(false)
+                    else message(words("Connect to a private Wi-Fi or Ethernet network without a VPN. Then try again.",
+                        "Подключитесь к частной сети Wi-Fi или Ethernet без VPN и повторите попытку."))
+                } else if (!expanded && fields.all { it.text.isBlank() }) {
+                    promptCode()
+                } else {
+                    val values = fields.map { it.text.toString().trim() }
+                    val selected = runCatching {
+                        VpnProfile.parse(mode.isChecked, values[0], values[2], values[1], values[3], values[4], values[5])
+                    }.getOrElse {
+                        message(words(it.message ?: "Check the tunnel profile", "Проверьте данные подключения в настройках."))
+                        return@setOnClickListener
+                    }
+                    submit(selected, false)
                 }
-                val approval = selected.wire() + org.json.JSONArray(selected.resolvers.map { it.hostAddress }).toString()
-                fun save() {
-                    if (prefs.edit().putString("id", pin).putString("endpoint", contact)
-                            .putString("first_hop", relay).putString("local4", ipv4).putString("local6", ipv6)
-                            .putString("dns", resolvers).putBoolean("internet", selected.internet)
-                            .putString("resource_mode", modes[resourceMode.selectedItemPosition])
-                            .putString("approved_profile", approval).putBoolean("resume", false).commit()) consent()
-                    else message(words("Could not save this profile", "Не удалось сохранить профиль"))
-                }
-                if (selected.internet && prefs.getString("approved_profile", "") != approval) {
-                    AlertDialog.Builder(this@MainActivity).setTitle(words("Use the selected exit?", "Использовать выбранный выход?"))
-                        .setMessage("$pin\n\n" + words("The exit handles your device's internet traffic and DNS. It can read traffic that apps leave unencrypted. App TLS certificate verification still applies.", "Выход обрабатывает интернет-трафик и DNS устройства. Открытый трафик виден оператору выхода. Приложения по-прежнему проверяют сертификаты TLS."))
-                        .setPositiveButton(words("Use internet exit", "Разрешить интернет-выход")) { _, _ -> save() }.setNegativeButton("Cancel", null).show()
-                } else save()
             }
         }
-        disconnect = Button(this).apply { text = words("Disconnect", "Отключиться"); setOnClickListener {
-            startService(Intent(this@MainActivity, KeystoneVpnService::class.java).setAction(KeystoneVpnService.DISCONNECT))
-        } }
         systemPolicy = label("")
         column.addView(Button(this).apply { text = words("Android VPN settings", "Настройки VPN Android"); setOnClickListener {
             startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
@@ -491,20 +726,15 @@ class MainActivity : Activity() {
         }
         pendingExport = savedInstanceState?.getString("pending_export")
         column.addView(export)
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(pad, pad / 4, pad, pad / 4)
-        }
-        for (button in listOf(connect, disconnect)) {
-            button.isAllCaps = false
-            button.minimumHeight = (48 * resources.displayMetrics.density + 0.5f).toInt()
-            actions.addView(button, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        }
-        page.addView(actions)
+        page.addView(action, LinearLayout.LayoutParams(-1, -2).apply {
+            setMargins(pad, dp(8), pad, pad)
+        })
         setContentView(page)
         page.requestApplyInsets()
     }
     private fun startTunnel() {
+        action.isEnabled = false
+        showSettings(false)
         getSharedPreferences("peer", MODE_PRIVATE).edit().putBoolean("resume", true).commit()
         startForegroundService(Intent(this, KeystoneVpnService::class.java).setAction(KeystoneVpnService.CONNECT))
     }
@@ -546,6 +776,11 @@ class MainActivity : Activity() {
         }
     }
     override fun onSaveInstanceState(out: Bundle) {
+        out.putBoolean("expanded", expanded)
+        out.putStringArray("draft", draftFields.map { it.text.toString() }.toTypedArray())
+        out.putBoolean("draft_internet", internetMode.isChecked)
+        out.putBoolean("draft_nearby", nearby.isChecked)
+        out.putInt("draft_mode", resourceMode.selectedItemPosition)
         out.putString("pending_export", pendingExport)
         out.putString("import_target", importTarget)
         out.putString("import_pin", importPin)
@@ -553,4 +788,5 @@ class MainActivity : Activity() {
     }
     override fun onResume() { super.onResume(); refresh.run() }
     override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
+    override fun onStop() { local.stop(); super.onStop() }
 }

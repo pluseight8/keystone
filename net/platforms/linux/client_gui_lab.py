@@ -11,10 +11,47 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+
+
+def wait_for(ready, timeout=15):
+    from gi.repository import GLib
+    deadline = time.monotonic() + timeout
+    while not ready():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("GTK action timed out")
+        GLib.MainContext.default().iteration(False)
+        time.sleep(0.01)
+
+
+def button_for(widget, label):
+    from gi.repository import Gtk
+    if isinstance(widget, Gtk.Button) and widget.get_label() == label:
+        return widget
+    child = widget.get_first_child()
+    while child is not None:
+        found = button_for(child, label)
+        if found is not None:
+            return found
+        child = child.get_next_sibling()
+    return None
+
+
+def answer_dialog(form, dialog, response):
+    # libadwaita 1.5 can leave an unmapped, forcibly closed dialog on the stack.
+    # Exercise the actual button once allocated and check the emitted response.
+    replies = []
+    dialog.connect("response", lambda _dialog, reply: replies.append(reply))
+    button = button_for(dialog, dialog.get_response_label(response))
+    assert button is not None
+    wait_for(lambda: button.get_mapped() and button.get_width() > 0)
+    button.emit("clicked")
+    wait_for(lambda: form.get_visible_dialog() is None and form.get_sensitive())
+    assert replies == [response]
 
 
 def enroll(binary, work):
@@ -22,40 +59,12 @@ def enroll(binary, work):
     import app_profile
     from client_gui import Adw, DirectProfile, GLib, Gtk, tr
 
-    def wait_for(ready):
-        deadline = time.monotonic() + 15
-        while not ready():
-            if time.monotonic() >= deadline:
-                raise TimeoutError("device setup form timed out")
-            GLib.MainContext.default().iteration(False)
-            time.sleep(0.01)
-
-    def button_for(widget, label):
-        if isinstance(widget, Gtk.Button) and widget.get_label() == label:
-            return widget
-        child = widget.get_first_child()
-        while child is not None:
-            found = button_for(child, label)
-            if found is not None:
-                return found
-            child = child.get_next_sibling()
-        return None
-
     def answer(response):
         form.create_key.emit("clicked")
         dialog = form.get_visible_dialog()
         assert dialog.get_default_response() == dialog.get_close_response() == "cancel"
         assert tr("reinstall", "переустановки") in dialog.get_body()
-        # libadwaita 1.5 can leave an unmapped, forcibly closed dialog on the stack.
-        # Exercise the actual button once allocated and check the emitted response.
-        replies = []
-        dialog.connect("response", lambda _dialog, reply: replies.append(reply))
-        button = button_for(dialog, dialog.get_response_label(response))
-        assert button is not None
-        wait_for(lambda: button.get_mapped() and button.get_width() > 0)
-        button.emit("clicked")
-        wait_for(lambda: form.get_visible_dialog() is None and form.get_sensitive())
-        assert replies == [response]
+        answer_dialog(form, dialog, response)
 
     Adw.init()
     if Path(GLib.get_user_state_dir()) != work / "state":
@@ -178,7 +187,11 @@ def review_saved_profile(client, work, saved):
         assert card.measure(Gtk.Orientation.HORIZONTAL, -1)[0] <= 320
         row = card.get_first_child().get_first_child()
         assert row.get_first_child().get_text() == tr("Exit ID", "ID выхода")
-        for value in (expected["exit_id"], "\n".join(expected["assigned"]), "\n".join(expected["dns"])):
+        values = [expected["exit_id"]]
+        if expected is original:
+            values.append(expected["contact"][0].split("@-,")[1])
+        values.extend(["\n".join(expected["assigned"]), "\n".join(expected["dns"])])
+        for value in values:
             text = row.get_last_child()
             assert row.get_first_child().get_mnemonic_widget() is text
             assert text.get_selectable() and text.get_wrap() and text.get_text() == value
@@ -207,7 +220,78 @@ def review_saved_profile(client, work, saved):
     expand(original)
 
 
-def drive(binary, work, device, endpoint, worker, paced):
+def check_resolver_failure(binary, work, profile):
+    """Prevent the private resolver bind and require that the application never runs."""
+    tools = work / "fail-resolver"
+    tools.mkdir(mode=0o700)
+    mount = tools / "mount"
+    attempted = work / "mount-attempted"
+    launched = work / "unexpected-launch"
+    mount.write_text('#!/bin/sh\ncase "$2" in */bindings/resolv.conf) touch "$KNP_CHECK" ;; esac\nexit 1\n')
+    mount.chmod(0o700)
+    env = dict(os.environ, KNP_CHECK=str(attempted), PATH=str(tools) + ":" + os.environ["PATH"])
+    result = subprocess.run([sys.executable, HERE / "ip_client.py", "--binary", binary, "--profile", profile,
+                             "--", "touch", launched], timeout=20, stderr=subprocess.DEVNULL, env=env)
+    assert result.returncode and attempted.exists() and not launched.exists()
+
+
+def nearby_session(client, binary, work, device):
+    """Keep both participants on an isolated private Ethernet segment without an uplink."""
+    from concurrent.futures import ThreadPoolExecutor
+    import participant
+    import participant_lab
+    from client_gui import nearby_state, tr
+
+    state = nearby_state()
+    assert client.nearby() and not state.exists() and client.nearby_stop is None
+    assert tr("public device ID", "публичный ID") in client.scope.get_text()
+    client.action.emit("clicked")
+    answer_dialog(client.window, client.window.get_visible_dialog(), "cancel")
+    assert client.nearby_stop is None and not state.exists()
+
+    def peer(stop):
+        with participant_lab.inside(hosts[1]):
+            participant.run(binary, work / "other", None, stop, lambda *_: None)
+
+    moved = work / "prior-device"
+    with participant_lab.network(2) as hosts, ThreadPoolExecutor(max_workers=1) as pool:
+        device.rename(moved)
+        stop = threading.Event()
+        try:
+            with participant_lab.inside(hosts[0]):
+                client.action.emit("clicked")
+            wait_for(lambda: state.with_name(state.name + ".enrollment").is_file())
+            assert participant.registered_device(state) == state
+            assert client.proc is None and not client.connection_mode.get_sensitive()
+            assert client.headline.get_text() == tr("Searching nearby…", "Поиск участников…")
+            for attempt in range(2):
+                stop = threading.Event()
+                task = pool.submit(peer, stop)
+                wait_for(lambda: client.summary.get_text() ==
+                         tr("Verified neighbors · 1", "Подтверждённые соседи · 1"), timeout=30)
+                assert client.headline.get_text() == tr("Connected", "Подключено")
+                if attempt == 0:
+                    stop.set()
+                    task.result(timeout=12)
+                    wait_for(lambda: client.headline.get_text() ==
+                             tr("Reconnecting…", "Восстановление связи…"), timeout=30)
+                    assert client.summary.get_text() == tr("Participants nearby", "Участники рядом")
+            stop.set()
+            task.result(timeout=12)
+            client.action.emit("clicked")
+            wait_for(lambda: client.nearby_stop is None)
+            assert client.headline.get_text() == tr("Disconnected", "Не подключено")
+            assert not client.choice_path.exists() and not client.notice.get_visible()
+        finally:
+            stop.set()
+            if client.nearby_stop:
+                client.nearby_stop.set()
+                wait_for(lambda: client.nearby_stop is None)
+            moved.rename(device)
+    print("GTK verified nearby enrollment, authenticated peer, loss, recovery and stop", flush=True)
+
+
+def drive(binary, work, device, node_id, endpoint, worker, paced):
     from gi.repository import GLib
     import app_profile
     from client_gui import Client, DirectProfile, Gtk, tr
@@ -223,17 +307,33 @@ def drive(binary, work, device, endpoint, worker, paced):
     program = [sys.executable, __file__, "--binary", binary, "--probe", marker]
     if paced:
         program.append("--paced")
+    check_resolver_failure(binary, work, profile)
+    application = work / "Test application"
+    application.write_text("#!/bin/sh\nexec " + shlex.join(list(map(str, program))) + "\n")
+    application.chmod(0o700)
     class TestClient(Client):
         # Host D-Bus may be visible inside user namespaces. Never use its cost
         # signal for the private fixture. Drive the real worker via its GUI.
         def monitor_cost(self):
             pass
 
-    client = TestClient(binary, None, shlex.join(list(map(str, program))))
+    client = TestClient(binary)
     started = time.monotonic()
     phases = []
     seen = []
     checked_modes = []
+    failures = []
+
+    def approval(response):
+        client.action.emit("clicked")
+        dialog = client.window.get_visible_dialog()
+        assert client.proc is None and not client.choice_path.exists()
+        assert dialog.get_default_response() == dialog.get_close_response() == "cancel"
+        row = dialog.get_extra_child().get_first_child().get_first_child()
+        for expected in [pin, endpoint["tls_tcp_addr"], SERVICE4]:
+            assert row.get_last_child().get_text() == expected
+            row = row.get_next_sibling()
+        answer_dialog(client.window, dialog, response)
 
     def step():
         if not client.get_active_window():
@@ -244,6 +344,13 @@ def drive(binary, work, device, endpoint, worker, paced):
         if not seen or seen[-1] != state:
             seen.append(state)
         if not phases:
+            assert not client.proc and not client.profile.get_text() and not client.settings.get_expanded()
+            assert client.headline.get_text() == tr("Disconnected", "Не подключено")
+            assert client.action.get_label() == tr("Connect", "Подключиться")
+            nearby_session(client, binary, work, device)
+            client.settings.set_expanded(True)
+            client.connection_mode.set_selected(1)
+            assert not client.nearby() and client.exit_options.get_visible()
             if shutil.which("/usr/bin/epiphany") and shutil.which("dbus-run-session"):
                 assert client.web_button.get_visible()
                 client.web_button.emit("clicked")
@@ -252,10 +359,25 @@ def drive(binary, work, device, endpoint, worker, paced):
                 client.command.set_text(client.initial_command)
             else:
                 assert not client.web_button.get_visible()
+            client.code_button.emit("clicked")
+            form = next(w for w in Gtk.Window.get_toplevels() if isinstance(w, DirectProfile))
+            assert form.use_code and not form.fields["code"].get_text()
+            form.fields["device"].set_text(str(device))
+            host, port = endpoint["tls_tcp_addr"].rsplit(":", 1)
+            code = "|".join(["KNP1", node_id, pin, host, port, *ASSIGNED, SERVICE4])
+            form.fields["code"].set_text(code.replace(node_id, "ab" * 32))
+            form.save.emit("clicked")
+            wait_for(form.get_sensitive)
+            assert form.error.get_visible() and not client.profile.get_text() and client.proc is None
+            form.fields["code"].set_text(code)
+            form.save.emit("clicked")
+            wait_for(lambda: bool(client.profile.get_text()))
+            imported = Path(client.profile.get_text())
+            assert app_profile.load(imported) == app_profile.load(profile) and client.proc is None
+            client.settings.set_expanded(True)
             client.new_profile.emit("clicked")
             form = next(w for w in Gtk.Window.get_toplevels() if isinstance(w, DirectProfile))
             assert form.fields["device"].get_text() == str(device) and not form.create_key.get_visible()
-            host, port = endpoint["tls_tcp_addr"].rsplit(":", 1)
             for key, value in dict(name="Fixture", pin=pin, host=host,
                                    port=port, v4=ASSIGNED[0], v6=ASSIGNED[1], dns=SERVICE4).items():
                 form.fields[key].set_text(value)
@@ -273,16 +395,61 @@ def drive(binary, work, device, endpoint, worker, paced):
                 review_saved_profile(client, work, saved)
                 client.action.emit("clicked")
                 if (client.proc is not None or device.exists()
-                        or tr("Restore", "Восстановите") not in client.label.get_label()):
+                        or tr("Restore", "Восстановите") not in client.notice.get_label()):
                     client.window.close()
                     return False
             finally:
                 backup.rename(device)
             if paced:
                 client.rate.set_value(2600)
-            client.action.emit("clicked")
+            client.profile.set_text(str(imported))
+            client.select_application(str(application))
+            approval("cancel")
+            assert client.proc is None and not client.choice_path.exists()
+            approval("connect")
+            assert client.proc and client.action.get_label() == tr("Disconnect", "Отключиться")
+            assert client.choice_path.stat().st_mode & 0o777 == 0o600
+            assert "--probe" not in client.choice_path.read_text()
+            reopened = TestClient(binary)
+            assert reopened.initial_profile == str(imported) and reopened.proc is None
+            assert shlex.split(reopened.initial_command) == [str(application)]
             assert not client.review.get_sensitive() and client.review.get_child() is None
-            phases.append("launched")
+            phases.append("approved")
+        elif phases == ["approved"] and marker.exists() and client.headline.get_text() == tr("Connected", "Подключено"):
+            client.action.emit("clicked")
+            phases.append("disconnect")
+        elif phases == ["approved", "disconnect"] and client.proc is None:
+            import participant_lab
+            marker.unlink()
+            saved = client.profile.get_text()
+            client.connection_mode.set_selected(0)
+            assert not client.exit_options.get_visible()
+            with participant_lab.network(1) as hosts:
+                with participant_lab.inside(hosts[0]):
+                    client.action.emit("clicked")
+                wait_for(lambda: client.prefer_nearby)
+                reopened = TestClient(binary)
+                assert reopened.prefer_nearby and reopened.initial_profile == saved
+                assert client.proc is None and not marker.exists()
+                client.action.emit("clicked")
+                wait_for(lambda: client.nearby_stop is None)
+            client.connection_mode.set_selected(1)
+            assert client.profile.get_text() == saved
+            # Replacing a profile in place cannot reuse consent for the old DNS.
+            previous = Path(saved).read_bytes()
+            stored = client.choice_path.read_bytes()
+            try:
+                Path(saved).write_text(json.dumps(dict(app_profile.load(profile), dns=["192.0.2.53"])))
+                client.action.emit("clicked")
+                assert client.proc is None
+                answer_dialog(client.window, client.window.get_visible_dialog(), "cancel")
+                assert client.choice_path.read_bytes() == stored and not marker.exists()
+            finally:
+                Path(saved).write_bytes(previous)
+            client.action.emit("clicked")
+            assert client.proc is not None and client.window.get_visible_dialog() is None
+            assert not TestClient(binary).prefer_nearby
+            phases[:] = ["launched"]
         elif (phases == ["launched"] and marker.exists() and client.current_state == "Connected"
               and tr("External reply observed", "Получен ответ внешнего узла") in client.label.get_label()
               and tr("Median path RTT", "Медиана RTT пути") in client.label.get_label()):
@@ -305,6 +472,7 @@ def drive(binary, work, device, endpoint, worker, paced):
                 worker.terminate()
         elif len(phases) == 2 and client.current_state == "ProtectedTrafficStopped":
             blocked = client.label.get_label()
+            assert client.headline.get_text() == tr("Protected traffic stopped", "Защищённый трафик остановлен")
             if not all(text in blocked for text in (
                 tr("Today · current worker only", "Сегодня · с запуска сетевого процесса"),
                 tr("Own traffic", "Свой трафик"),
@@ -318,6 +486,15 @@ def drive(binary, work, device, endpoint, worker, paced):
             phases.append("authenticated_blocked_status")
         elif len(phases) == 3 and client.proc is None:
             assert client.review.get_sensitive() and not client.review.get_expanded()
+            # Even a successful manual launch must not store arbitrary arguments.
+            client.command.set_text("/usr/bin/true private-fixture-argument")
+            client.action.emit("clicked")
+            answer_dialog(client.window, client.window.get_visible_dialog(), "connect")
+            wait_for(lambda: client.proc is None)
+            assert not client.notice.get_visible()
+            assert json.loads(client.choice_path.read_bytes())["application"] == ""
+            assert "private-fixture-argument" not in client.choice_path.read_text()
+            assert not TestClient(binary).initial_command
             phases.append("stopped")
             client.window.close()
             return False
@@ -326,11 +503,22 @@ def drive(binary, work, device, endpoint, worker, paced):
             return False
         return True
 
-    GLib.timeout_add(100, step)
+    def checked_step():
+        try:
+            return step()
+        except Exception as error:
+            failures.append(error)
+            client.window.close()
+            return False
+
+    GLib.timeout_add(100, checked_step)
     client.run([sys.argv[0]])
+    if failures:
+        raise failures[0]
     assert phases == ["launched", "verified_dual_stack_payload_and_path", "authenticated_blocked_status", "stopped"], (phases, seen)
     assert checked_modes == [0, 1, 2, 0]
-    print("GTK verified enrollment, public ID copy, profile review, dual-stack UDP, modes, RTT, exit loss and Stop")
+    print("GTK verified enrollment, public ID, code binding, consent, profile review, reconnect, "
+          "DNS bind failure, dual-stack UDP, modes, RTT, exit loss and disconnect")
 
 
 def main():
@@ -348,6 +536,7 @@ def main():
         from full_ip_lab import protected_status, udp_roundtrip
         from internet_fixture import SERVICE4, SERVICE6
         protected_status()
+        assert Path("/etc/resolv.conf").read_text() == f"nameserver {SERVICE4}\n"
         if args.paced:
             queues = json.loads(subprocess.check_output(["tc", "-j", "qdisc", "show", "dev", "ks0"]))
             assert {"tbf", "fq_codel"} <= {row["kind"] for row in queues}
@@ -376,7 +565,7 @@ def main():
         subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
         device, node_id = enroll(args.binary, args.drive)
         with network(args.binary, args.drive, node_id) as (endpoint, worker):
-            drive(args.binary, args.drive, device, endpoint, worker, args.paced)
+            drive(args.binary, args.drive, device, node_id, endpoint, worker, args.paced)
         return
     if args.wayland and not shutil.which("cage"):
         parser.error("put cage on PATH for --wayland")

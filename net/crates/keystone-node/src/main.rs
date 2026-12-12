@@ -3,6 +3,8 @@
 mod cli_invite;
 #[cfg(target_os = "linux")]
 mod cli_ip;
+#[cfg(target_os = "linux")]
+mod cli_join;
 mod cli_state;
 #[cfg(target_os = "linux")]
 mod cli_update;
@@ -34,6 +36,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Participate as a host on the local network or join a supplied pinned contact.
+    #[cfg(target_os = "linux")]
+    Join {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long, value_parser = contact)]
+        contact: Option<StaticContact>,
+    },
     /// Manage one owner-provisioned portable Linux release channel.
     #[cfg(target_os = "linux")]
     Update {
@@ -161,6 +171,8 @@ enum Cmd {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        #[cfg(target_os = "linux")]
+        Cmd::Join { state_dir, contact } => cli_join::run(&state_dir, contact).await?,
         #[cfg(target_os = "linux")]
         Cmd::Update { command } => cli_update::run(command)?,
         Cmd::Keygen { state_dir } => {

@@ -17,6 +17,29 @@ mkdir -p "$(dirname -- "$out")"
 out=$(realpath -m "$out")
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
+if [[ -v KEYSTONE_ANDROID_BOOTSTRAP_FILE ]]; then
+    mkdir "$work/assets"
+    python3 - "$KEYSTONE_ANDROID_BOOTSTRAP_FILE" "$work/assets/keystone-peer.txt" <<'PY'
+import ipaddress
+from pathlib import Path
+import re
+import sys
+
+with Path(sys.argv[1]).open("rb") as src:
+    data = src.read(321)
+entry = re.fullmatch(rb"KNPPEER1\|[0-9a-f]{64}\|([0-9A-Fa-f:.]+)\|([1-9][0-9]{0,4})\n?", data)
+if not entry or len(data) > 320 or int(entry[2]) > 65535:
+    sys.exit("Invalid KNPPEER1 file")
+try:
+    addr = ipaddress.ip_address(entry[1].decode("ascii"))
+except ValueError:
+    sys.exit("Expected a numeric KNPPEER1 address")
+if (addr.is_loopback or addr.is_unspecified or addr.is_multicast or addr.is_link_local
+        or getattr(addr, "ipv4_mapped", None)):
+    sys.exit("Expected a usable KNPPEER1 address")
+Path(sys.argv[2]).write_bytes(data)
+PY
+fi
 tools="$ANDROID_HOME/build-tools/35.0.0"
 android="$ANDROID_HOME/platforms/android-35/android.jar"
 stdlib="$KOTLIN_LIB/kotlin-stdlib-2.0.21.jar"
@@ -33,10 +56,13 @@ for abi in arm64-v8a x86_64; do
 done
 java -cp "$KOTLIN_LIB/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
     -no-jdk -no-stdlib -no-reflect -jvm-target 1.8 -classpath "$android:$stdlib" \
-    -d "$work/classes.jar" "$src"/DeviceKey.kt "$src"/KeystoneVpnService.kt "$src"/MainActivity.kt
+    -d "$work/classes.jar" "$src"/DeviceKey.kt "$src"/KeystoneVpnService.kt "$src"/LocalParticipant.kt "$src"/MainActivity.kt
 "$tools/d8" --min-api 29 --lib "$android" --output "$work" "$work/classes.jar" "$stdlib"
 "$tools/aapt2" link -I "$android" --manifest "$src/AndroidManifest.xml" -o "$work/unsigned.apk"
 (cd "$work" && zip -q -0 -r unsigned.apk classes.dex lib)
+if [[ -d "$work/assets" ]]; then
+    (cd "$work" && zip -q -0 unsigned.apk assets/keystone-peer.txt)
+fi
 "$tools/zipalign" -P 16 -f 4 "$work/unsigned.apk" "$work/aligned.apk"
 if [[ -n ${KEYSTONE_ANDROID_KEYSTORE:-} ]]; then
     : "${KEYSTONE_ANDROID_KEY_ALIAS:?Choose the owner-controlled signing alias}"

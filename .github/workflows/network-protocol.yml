@@ -95,6 +95,8 @@ jobs:
         run: |
           python3 net/platforms/linux/test_udp_observation.py
           python3 net/platforms/linux/test_transport_lab.py
+          python3 net/platforms/linux/test_connection_code.py
+          python3 net/platforms/linux/test_participant.py
           python3 net/platforms/linux/test_system_routing.py
           python3 net/platforms/android/idle_counters.py --check docs/network-protocol/evidence/android-idle-stage-eight.json
           python3 net/platforms/android/idle_counters.py --check docs/network-protocol/evidence/android-idle-v14-stage-eight.json
@@ -215,6 +217,8 @@ jobs:
           timeout --kill-after=10s 120s /usr/bin/python3 net/platforms/linux/cli_lab.py
           timeout --kill-after=10s 180s /usr/bin/python3 net/platforms/linux/netns_lab.py --v6-underlay
           timeout 30s /usr/bin/python3 net/platforms/linux/network_status_lab.py
+          timeout --kill-after=5s 160s unshare --user --map-root-user --net \
+            /usr/bin/python3 -B net/platforms/linux/participant_lab.py --binary "$PWD/net/target/debug/keystone-node"
           /usr/bin/python3 net/platforms/linux/fedora/test_modes.py
           timeout --kill-after=10s 120s /usr/bin/python3 net/platforms/linux/client_gui_lab.py \
             --binary "$PWD/net/target/debug/keystone-node" --paced

@@ -31,6 +31,8 @@ def main():
                        help="pair manually with the earlier APK, then update in place before reconnecting")
     parser.add_argument("--check-reboot", action="store_true")
     parser.add_argument("--check-sleep", action="store_true")
+    parser.add_argument("--check-nearby", action="store_true",
+                        help="exercise foreground-only local participation before pairing on a fresh code 15+ APK")
     parser.add_argument("--compare-idle", type=Path, metavar="OUTPUT.json",
                         help="after smoke checks, measure each mode for 135 s asleep in an isolated namespace")
     parser.add_argument("--check-emulated-cellular", action="store_true")
@@ -38,6 +40,9 @@ def main():
     args = parser.parse_args()
     if not 0 <= args.cost_settle_seconds <= 120:
         parser.error("--cost-settle-seconds must be between 0 and 120")
+    if args.check_nearby and any(subprocess.check_output(["ip", family, "route", "show", "default"])
+                                 for family in ("-4", "-6")):
+        parser.error("--check-nearby requires an isolated emulator host namespace without default routes")
     if args.compare_idle:
         import idle_counters
         idle_counters.require_isolation()
@@ -99,11 +104,43 @@ def main():
         find_visible(lambda n: n.get("text") == label, False, repr(label))
 
     def wait_profile(fragment):
+        settings(True)
         find_visible(lambda n: fragment in n.get("text", ""), True, fragment, attempts=12)
+
+    def version():
+        return int(re.search(r"\bversionCode=(\d+)\b", shell("dumpsys", "package", app))[1])
+
+    def settings(opened):
+        if not compact:
+            return
+        tree = nodes()
+        target = "Done" if opened else "Settings"
+        if not any(n.get("text") == target for n in tree):
+            tap(text_node(tree, "Settings" if opened else "Done"))
+            text_node(nodes(), target)
+
+    def home(tree, connected=False):
+        text_node(tree, "Settings")
+        if any(n.get("class") in ("android.widget.EditText", "android.widget.CheckBox", "android.widget.Spinner")
+               or re.fullmatch("[0-9a-f]{64}", n.get("text", "")) for n in tree if n.get("package") == app):
+            raise RuntimeError("configuration or NodeId visible on the main screen")
+        action_row(tree, connected)
 
     def action_row(tree, connected):
         scroller = viewport(tree)
         content_bounds = bounds(scroller)
+        if compact:
+            visible = [n for n in tree if n.get("text") in ("Connect", "Disconnect")]
+            if len(visible) != 1 or visible[0].get("text") != ("Disconnect" if connected else "Connect"):
+                raise RuntimeError("expected one context-dependent connection action")
+            button = visible[0]
+            rect = bounds(button)
+            if (button in scroller.iter() or button.get("class") != "android.widget.Button"
+                    or button.get("clickable") != "true" or button.get("enabled") != "true"
+                    or not (content_bounds[0] <= rect[0] < rect[2] <= content_bounds[2]
+                            and content_bounds[3] <= rect[1])):
+                raise RuntimeError("main action is disabled or not in the fixed footer")
+            return (rect,)
         buttons = [text_node(tree, label) for label in ("Connect", "Disconnect")]
         for button, enabled in zip(buttons, (not connected, connected)):
             if (button in scroller.iter() or button.get("class") != "android.widget.Button"
@@ -190,6 +227,7 @@ def main():
 
     def compare_idle(port):
         def ui_counters(mode):
+            settings(True)
             text = find_visible(lambda n: "Peer RTT" in n.get("text", ""), True, "peer counters").get("text")
             # Low Latency uses the Normal profile. Verify the spinner separately.
             profile = "Economy" if mode == "Economy" else "Normal"
@@ -218,6 +256,7 @@ def main():
             return "Asleep"
 
         def measure_mode(position, mode):
+            settings(True)
             spinner = find_visible(lambda n: n.get("text") in idle_counters.MODES, True, "resource mode")
             if spinner.get("text") != mode:
                 tap(spinner)
@@ -287,6 +326,9 @@ def main():
     if subprocess.run(adb+["shell","pm","path",app], capture_output=True).stdout.strip():
         parser.error("requires a fresh emulator without this app")
     run("install", str(args.upgrade_from or args.apk))
+    compact = version() >= 15
+    if args.check_nearby and not compact:
+        parser.error("--check-nearby requires a code 15+ starting APK")
     shell("wm", "dismiss-keyguard")
     shell("am", "start", "-W", "-n", app+"/.MainActivity")
     tree = nodes()
@@ -294,31 +336,69 @@ def main():
                   "192.0.2.2 and 2001:db8:1::2. DNS uses system routes.")
     exit_scope = "Profile scope when connected: IPv4, IPv6 and system DNS through the selected exit."
     mode_label = "Internet through a chosen exit"
-    heading = bounds(text_node(tree, "Keystone"))
-    scope = bounds(text_node(tree, peer_scope))
-    initial_row = action_row(tree, connected=False)
-    if not (bounds(viewport(tree))[1] <= heading[1] < heading[3] <= scope[1] < scope[3] <= initial_row[0][1]):
-        raise RuntimeError("pre-connect heading or split-route disclosure is obscured")
     if args.layout_shot:
         with args.layout_shot.open("wb") as target:
             subprocess.run(adb + ["exec-out", "screencap", "-p"], check=True, stdout=target, timeout=8)
+    if compact:
+        home(tree)
+        text_node(tree, "People on this network can see your public ID. Internet routing stays unchanged.")
+        if args.check_nearby:
+            def no_vpn():
+                if any("dev tun" in shell("ip", family, "route", "show", "table", "all")
+                       for family in ("-4", "-6")) or "stage=dial" in run("logcat", "-d", "-s", "KeystonePath:I"):
+                    raise RuntimeError("unexpected tunnel or VPN dial in nearby mode")
+
+            def join():
+                no_vpn()
+                tap(text_node(nodes(), "Connect"))
+                time.sleep(2)
+                active = nodes()
+                home(active, connected=True)
+                if not any(n.get("text", "").startswith(("Looking for participants", "Connected nearby"))
+                           for n in active):
+                    raise RuntimeError("missing nearby status")
+                no_vpn()
+
+            join()
+            tap(text_node(nodes(), "Disconnect"))
+            wait_text("Stopped")
+            join()
+            shell("input", "keyevent", "KEYCODE_HOME")
+            time.sleep(2)
+            shell("am", "start", "-W", "-n", app+"/.MainActivity")
+            wait_text("Stopped")
+            home(nodes())
+            no_vpn()
+            print("Nearby mode stopped on Disconnect and HOME, with no VPN routes or VPN dial", flush=True)
+        settings(True)
+        local = find_visible(lambda n: n.get("text") == "Nearby participants", True, "local mode")
+        if local.get("checked") != "true":
+            raise RuntimeError("clean APK did not default to nearby mode")
+        tap(local)
+        wait_text(peer_scope)
+        tree = nodes()
+    heading = bounds(text_node(tree, "Keystone"))
+    scope = bounds(text_node(tree, peer_scope))
+    initial_row = action_row(tree, connected=False)
+    if not (heading[1] < heading[3] <= scope[1] < scope[3] <= initial_row[0][1]):
+        raise RuntimeError("pre-connect heading or split-route disclosure is obscured")
     device_id = next(n.get("text") for n in tree if re.fullmatch("[a-f0-9]{64}", n.get("text","")))
     if args.check_first_invitation:
         for label in ("Copy public NodeId", "Import peer invitation"):
-            if not any(n.get("text", "").casefold() == label.casefold() for n in tree):
-                raise RuntimeError(f"initial pairing action missing: {label}")
+            find_visible(lambda n: n.get("text", "").casefold() == label.casefold(), True, label)
 
-    tap(text_node(tree, mode_label))
+    tap(find_visible(lambda n: n.get("text") == mode_label, not args.check_first_invitation, mode_label))
     wait_text(exit_scope)
     tree = nodes()
     if viewport(tree).get("scrollable") == "true":
         swipe(tree, down=True)
         tree = nodes()
-        if any(n.get("text") == "Keystone" and bounds(n) == heading for n in tree):
+        if any(n.get("text") == exit_scope or (not compact and n.get("text") == "Keystone"
+               and bounds(n) == heading) for n in tree):
             raise RuntimeError("swipe left the form at its starting position")
         if action_row(tree, connected=False) != initial_row:
             raise RuntimeError("connection controls moved with the form")
-        print("Exit form scrolled while Connect and Disconnect kept their screen positions", flush=True)
+        print("Exit form scrolled while the connection control stayed fixed", flush=True)
     else:
         print("Exit form fits the display; scrolling was not exercised", flush=True)
     find_visible(lambda n: n.get("text", "").casefold() == "android vpn settings", True, "VPN settings")
@@ -358,7 +438,7 @@ def main():
             wait_text("Stopped")
             tree = nodes()
             action_row(tree, connected=False)
-            if text_node(tree, mode_label).get("checked") != "false":
+            if find_visible(lambda n: n.get("text") == mode_label, True, mode_label).get("checked") != "false":
                 raise RuntimeError("personal invitation selected internet exit mode")
             if any("dev tun" in shell("ip", family, "route", "show", "table", "all")
                    for family in ("-4", "-6")) or "stage=dial" in run("logcat", "-d", "-s", "KeystonePath:I"):
@@ -445,9 +525,12 @@ def main():
         tap(text_node(consent, "OK"))
         wait_text("Authenticated peer route")
         action_row(nodes(), connected=True)
+        if compact:
+            home(nodes(), connected=True)
         print("System consent, pinned TLS connection and authenticated E2E probe succeeded", flush=True)
         check_data()
         if args.check_diagnostics:
+            settings(True)
             location = "/sdcard/Download/keystone-diagnostics.json"
             if shell("sh", "-c", "'test -e " + location + " && echo exists || echo free'").strip() != "free":
                 raise RuntimeError("diagnostics check requires a fresh disposable download directory")
@@ -553,14 +636,15 @@ def main():
         disconnect()
         shell("am", "force-stop", app)
         if args.upgrade_from:
-            def version():
-                return int(re.search(r"\bversionCode=(\d+)\b", shell("dumpsys", "package", app))[1])
-
             previous = version()
             run("install", "-r", str(args.apk))
             if version() <= previous:
                 raise RuntimeError("expected an in-place version increase")
+            compact = version() >= 15
         shell("am", "start", "-W", "-n", app+"/.MainActivity")
+        if compact:
+            home(nodes())
+            settings(True)
         tree = nodes()
         if not any(n.get("text") == device_id for n in tree):
             raise RuntimeError("device identity changed across restart")
@@ -570,6 +654,9 @@ def main():
                 find_visible(lambda n: n.get("class") == "android.widget.EditText" and
                              n.get("text") == value, True, "saved peer field")
             print("In-place upgrade retained the device NodeId, peer pin and TLS contact", flush=True)
+        settings(False)
+        if compact:
+            home(nodes())
         tap(text_node(nodes(), "Connect"))
         wait_text("Authenticated peer route")
         check_data()
@@ -592,8 +679,10 @@ def main():
             if "dev tun0" in shell("ip", "route", "show", "table", "all"):
                 raise RuntimeError("unexpected automatically installed peer route")
             wait_text("Stopped")
+            settings(True)
             for value in (device_id, cfg["node_id"]):
                 find_visible(lambda n: n.get("text") == value, True, "saved identity")
+            settings(False)
             tap(text_node(nodes(), "Connect"))
             wait_text("Authenticated peer route")
             check_data()

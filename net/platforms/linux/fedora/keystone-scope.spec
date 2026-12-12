@@ -10,7 +10,7 @@
 Name: keystone-scope
 Version: %{knp_version}
 Release: %{knp_release}%{?dist}
-Summary: Application-scoped Keystone Alpha network client
+Summary: Keystone Alpha network participant and protected application launcher
 License: Apache-2.0 OR MIT
 URL: https://github.com/pluseight8/keystone
 Source0: payload.tar
@@ -21,7 +21,8 @@ Requires: iproute, iproute-tc, nftables, util-linux, util-linux-core
 Recommends: NetworkManager-libnm
 
 %description
-Launch a new application in a private dual-stack network namespace.
+Join local Keystone participants or launch a new application in a private
+dual-stack network namespace.
 Includes the user interface and worker. No system service or host policy.
 
 %install

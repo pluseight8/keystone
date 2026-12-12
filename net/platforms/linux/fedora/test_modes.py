@@ -14,6 +14,42 @@ import client_gui as gui
 
 
 class Modes(unittest.TestCase):
+    def test_operator_code_binds_device_and_only_supplies_numeric_network_fields(self):
+        device, pin = "ab" * 32, "cd" * 32
+        fields = ["KNP1", device, pin, "2001:db8::1", "443", "10.0.0.2", "fd42::2", "192.0.2.53"]
+        code = "|".join(fields)
+        expected = dict(pin=pin, host=fields[3], port="443", v4=fields[5], v6=fields[6], dns=fields[7])
+        self.assertEqual(gui.parse_connection_code("  " + code + "\n", device), expected)
+        for index, value in [(0, "KNP2"), (1, "aa" * 32), (1, device.upper()), (2, device),
+                             (2, pin.upper()), (3, "example.test"), (3, "[2001:db8::1]"), (3, "fe80::1"),
+                             (3, "::ffff:192.0.2.1"), (3, "127.0.0.1"), (3, "2001:db8::1%1"),
+                             (4, "0"), (4, "001"), (4, "65536"), (4, "۴۴۳"), (5, "::2"),
+                             (5, "169.254.0.1"), (5, "0.0.0.0"), (6, "ff02::1"), (6, "fe80::2"),
+                             (7, fields[5]), (7, "fd42:0:0:0::2"), (7, "169.254.0.53"), (7, "::1"),
+                             (7, "0.0.0.0"), (7, "x" * 320), (7, fields[7] + "|command")]:
+            invalid = fields.copy()
+            invalid[index] = value
+            with self.subTest(index=index, value=value), self.assertRaises(ValueError):
+                gui.parse_connection_code("|".join(invalid), device)
+
+    def test_private_selection_keeps_profile_when_switching_to_nearby(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "launcher" / "last.json"
+            original = dict(profile="/test/profile.json", digest="ab" * 32, application="gnome-web")
+            self.assertEqual(gui.read_choice(path), {})
+            gui.remember_choice(path, original)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            gui.remember_choice(path, dict(original, nearby=True))
+            self.assertEqual(gui.read_choice(path), dict(original, nearby=True))
+            for change in (dict(command="invalid"), dict(application="other command"), dict(nearby="true")):
+                with self.assertRaises(ValueError):
+                    gui.remember_choice(path, {**original, **change})
+            previous = path.read_bytes()
+            path.chmod(0o644)
+            with self.assertRaises(ValueError):
+                gui.remember_choice(path, original)
+            self.assertEqual(path.read_bytes(), previous)
+
     @patch.object(gui.subprocess, "run")
     def test_reading_a_public_id_never_requests_creation(self, run):
         with tempfile.TemporaryDirectory() as work:

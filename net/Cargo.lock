@@ -604,6 +604,7 @@ dependencies = [
  "rustls-pki-types",
  "serde",
  "serde_json",
+ "socket2",
  "subtle",
  "tempfile",
  "thiserror",

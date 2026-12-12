@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Launch one ordinary application in a saved Keystone scope and read its worker status."""
+"""Join nearby Keystone participants or launch one application through a selected exit."""
 import argparse
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -14,6 +15,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -22,6 +24,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 import app_profile
+import connection_code
+import participant
 
 try:
     gi.require_version("NM", "1.0")
@@ -36,6 +40,65 @@ GNOME_WEB = "dbus-run-session -- /usr/bin/epiphany --private-instance"
 
 def tr(en, ru):
     return ru if RU else en
+
+
+def parse_connection_code(code, device_id):
+    try:
+        return connection_code.parse(code, device_id)
+    except connection_code.WrongDevice:
+        raise ValueError(tr("This code is for another device. Check your public ID with the operator.",
+                            "Код выдан для другого устройства. Сверьте свой публичный ID с оператором.")) from None
+    except ValueError:
+        raise ValueError(tr("Check the complete KNP1 code with the exit operator.",
+                            "Проверьте весь код KNP1 у оператора выхода.")) from None
+
+
+def has_web():
+    return bool(shutil.which("/usr/bin/epiphany") and shutil.which("dbus-run-session"))
+
+
+def nearby_state():
+    return Path(GLib.get_user_state_dir()) / "keystone" / "participant"
+
+
+def read_choice(path):
+    """Read only our last explicit selection. Never execute a saved command line."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return {}
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > app_profile.LIMIT):
+            raise ValueError("invalid private preferences")
+        choice = json.loads(stream.read(app_profile.LIMIT + 1), object_pairs_hook=app_profile.json_object)
+    if (not isinstance(choice, dict) or set(choice) - {"nearby"} != {"profile", "digest", "application"}
+            or type(choice.get("nearby", False)) is not bool
+            or not all(isinstance(s, str) and not any(ord(c) < 32 for c in s)
+                       for k, s in choice.items() if k != "nearby")
+            or not Path(choice["profile"]).is_absolute() or not app_profile.PIN.fullmatch(choice["digest"])
+            or (choice["application"] not in ("", "gnome-web") and not Path(choice["application"]).is_absolute())):
+        raise ValueError("invalid connection choice")
+    return choice
+
+
+def remember_choice(path, choice):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.parent.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError("preferences folder must be private")
+    read_choice(path)  # Leave unrelated, unreadable or damaged files alone.
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        candidate = Path(tmp) / "selection"
+        app_profile.save(candidate, choice)
+        read_choice(candidate)
+        os.replace(candidate, path)
+        fd = os.open(path.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 def create_device_key(binary, folder):
@@ -114,11 +177,13 @@ def save_direct_profile(folder, values):
 
 
 class DirectProfile(Adw.Window):
-    def __init__(self, parent, target, binary):
+    def __init__(self, parent, target, binary, *, use_code=False):
         super().__init__(transient_for=parent, modal=True, destroy_with_parent=True,
-                         title=tr("New profile", "Новый профиль"), default_width=490, default_height=650)
+                         title=tr("Connection code", "Код подключения") if use_code else tr("New profile", "Новый профиль"),
+                         default_width=490, default_height=650)
         self.target = target
         self.binary = binary
+        self.use_code = use_code
         self.device_folder = Path(GLib.get_user_state_dir()) / "keystone" / "device"
         layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         header = Adw.HeaderBar(show_start_title_buttons=False, show_end_title_buttons=False)
@@ -143,11 +208,10 @@ class DirectProfile(Adw.Window):
             page.add(group)
             return group
 
-        device = section(tr("This device", "Это устройство"),
-                         tr("Already have a key? Choose its private folder. Saving does not connect.",
-                            "Если ключ уже есть, выберите его закрытый каталог. Сохранение не подключает к сети."),
-                         [("name", tr("Profile name", "Имя профиля")),
-                          ("device", tr("Key folder", "Каталог ключа"))])
+        device = section(tr("This device", "Это устройство"), tr(
+            "After a reinstall, choose the original key folder. Give only your public ID to your operator.",
+            "После переустановки выберите исходный каталог ключа. Передайте оператору только публичный ID."),
+            [("device", tr("Key folder", "Каталог ключа"))])
         browse = Gtk.Button(icon_name="folder-open-symbolic", valign=Gtk.Align.CENTER,
                             tooltip_text=tr("Choose a folder", "Выбрать каталог"))
         browse.add_css_class("flat")
@@ -172,17 +236,29 @@ class DirectProfile(Adw.Window):
         self.public.add(self.node_id)
         page.add(self.public)
         self.fields["device"].connect("changed", self.device_changed)
-        if app_profile.has_device_key(self.device_folder):
-            self.fields["device"].set_text(str(self.device_folder))
-        section(tr("Direct exit", "Прямой выход"),
-                tr("Confirm the full exit ID with the operator through a separate trusted channel.",
-                   "Сверьте полный ID выхода с оператором по отдельному доверенному каналу."),
-                [("pin", tr("Exit ID", "ID выхода")), ("host", tr("Exit IP address", "IP-адрес выхода")),
-                 ("port", tr("TLS port", "Порт TLS"))])
-        section(tr("Address assignment", "Назначенные адреса"),
-                tr("Enter the addresses assigned to this device by the exit operator.",
-                   "Укажите адреса, выделенные оператором выхода для этого устройства."),
-                [("v4", "IPv4"), ("v6", "IPv6"), ("dns", tr("DNS server IP", "IP DNS-сервера"))])
+        try:
+            local = participant.registered_device(nearby_state()) if use_code else None
+        except participant.IdentityError:
+            local = None
+        if local or app_profile.has_device_key(self.device_folder):
+            self.fields["device"].set_text(str(local or self.device_folder))
+        if use_code:
+            section(tr("Operator code", "Код от оператора"), tr(
+                "Paste the code from your trusted operator. Saving stays offline. Verify the exit separately before connecting.",
+                "Вставьте код доверенного оператора. Сохранение не подключает к сети. Перед подключением сверьте ID выхода отдельно."),
+                [("code", tr("KNP1 code", "Код KNP1")),
+                 ("name", tr("Profile name (optional)", "Имя профиля (необязательно)"))])
+        else:
+            section(tr("Direct exit", "Прямой выход"),
+                    tr("Confirm the full exit ID with the operator through a separate trusted channel.",
+                       "Сверьте полный ID выхода с оператором по отдельному доверенному каналу."),
+                    [("name", tr("Profile name", "Имя профиля")),
+                     ("pin", tr("Exit ID", "ID выхода")), ("host", tr("Exit IP address", "IP-адрес выхода")),
+                     ("port", tr("TLS port", "Порт TLS"))])
+            section(tr("Address assignment", "Назначенные адреса"),
+                    tr("Enter the addresses assigned to this device by the exit operator.",
+                       "Укажите адреса, выделенные оператором выхода для этого устройства."),
+                    [("v4", "IPv4"), ("v6", "IPv6"), ("dns", tr("DNS server IP", "IP DNS-сервера"))])
         self.error = Gtk.Label(wrap=True, visible=False, margin_start=20, margin_end=20, margin_bottom=12,
                                accessible_role=Gtk.AccessibleRole.ALERT)
         self.error.add_css_class("error")
@@ -229,7 +305,7 @@ class DirectProfile(Adw.Window):
             return
         self.run_key_action(self.device_folder, create=True)
 
-    def run_key_action(self, folder, *, create):
+    def run_key_action(self, folder, *, create, submit=False):
         self.error.set_visible(False)
         self.public.set_visible(False)
         self.node_id.set_text("")
@@ -251,13 +327,13 @@ class DirectProfile(Adw.Window):
                     message = tr("Could not read the public ID. Check the original folder and its permissions.",
                                  "Не удалось прочитать публичный ID. Проверьте исходный каталог и права доступа.")
             else:
-                GLib.idle_add(self.key_ready, folder, node_id, None)
+                GLib.idle_add(self.key_ready, folder, node_id, None, submit)
                 return
             GLib.idle_add(self.key_ready, folder, None, message)
 
         threading.Thread(target=run, daemon=True).start()
 
-    def key_ready(self, folder, node_id, message):
+    def key_ready(self, folder, node_id, message, submit=False):
         self.set_sensitive(True)
         self.set_deletable(True)
         if node_id:
@@ -266,6 +342,8 @@ class DirectProfile(Adw.Window):
             self.public.set_visible(True)
             self.show_id.set_visible(False)
             self.copy_id.grab_focus()
+            if submit:
+                self.save_profile(node_id)
         else:
             self.error.set_label(message)
             self.error.set_visible(True)
@@ -284,9 +362,23 @@ class DirectProfile(Adw.Window):
         chooser.show()
 
     def submit(self, _button):
+        if self.use_code:
+            try:
+                folder = Path(self.fields["device"].get_text().strip()).expanduser()
+            except RuntimeError:
+                folder = Path()
+            self.run_key_action(folder, create=False, submit=True)
+        else:
+            self.save_profile(None)
+
+    def save_profile(self, node_id):
         folder = Path(GLib.get_user_config_dir()) / "keystone" / "profiles"
         try:
-            path = save_direct_profile(folder, {k: row.get_text().strip() for k, row in self.fields.items()})
+            values = {k: row.get_text().strip() for k, row in self.fields.items()}
+            if self.use_code:
+                values.update(parse_connection_code(values.pop("code"), node_id))
+                values["name"] = values["name"] or "Keystone-" + values["pin"][:8]
+            path = save_direct_profile(folder, values)
         except FileExistsError:
             message = tr("This profile already exists. Choose another name.",
                          "Такой профиль уже есть. Укажите другое имя.")
@@ -409,14 +501,182 @@ class Client(Adw.Application):
     def __init__(self, binary, profile=None, command=""):
         super().__init__(application_id="org.keystone.Network.Scope", flags=Gio.ApplicationFlags.NON_UNIQUE)
         self.binary = str(binary)
-        self.initial_profile = str(profile or "")
-        self.initial_command = command
+        self.choice_path = Path(GLib.get_user_config_dir()) / "keystone/launcher/last.json"
+        try:
+            self.choice = read_choice(self.choice_path)
+        except (OSError, ValueError, RecursionError):
+            self.choice = {}
+        self.prefer_nearby = self.choice.pop("nearby", False) and not profile
+        self.initial_profile = str(profile or self.choice.get("profile", ""))
+        self.selected_app = self.choice.get("application", "gnome-web" if has_web() else "")
+        self.initial_command = command or self.selected_command()
         self.proc = None
         self.closing = False
         self.stopping = False
         self.current_state = None
         self.manager = None
         self.preference = (0, None)
+        self.snapshot = None
+        self.nearby_stop = None
+
+    def selected_command(self):
+        if self.selected_app == "gnome-web":
+            return GNOME_WEB if has_web() else ""
+        return shlex.quote(self.selected_app) if self.selected_app else ""
+
+    def select_application(self, path):
+        self.selected_app = "gnome-web" if path == "/usr/bin/epiphany" else path
+        self.command.set_text(self.selected_command())
+        self.summary_changed()
+
+    def summary_changed(self, *_):
+        if self.nearby():
+            self.summary.set_label(tr("Participants nearby", "Участники рядом"))
+            return
+        path = self.profile.get_text()
+        command = self.command.get_text()
+        if not path:
+            self.summary.set_label(tr("Enter your operator’s code or choose a saved profile in settings.",
+                                      "Введите код оператора или выберите сохранённый профиль в настройках."))
+            return
+        if command == GNOME_WEB:
+            app = "GNOME Web"
+        elif not command:
+            app = tr("Choose an application", "Выберите приложение")
+        elif command == self.selected_command():
+            app = Path(self.selected_app).name
+        else:
+            app = tr("Manual command", "Своя команда")
+        self.summary.set_label(f"{Path(path).stem}  ·  {app}")
+
+    def show_state(self, message, icon="network-offline-symbolic", verified=False):
+        self.headline.set_label(message)
+        self.symbol.set_from_icon_name(icon)
+        if verified:
+            self.symbol.add_css_class("success")
+        else:
+            self.symbol.remove_css_class("success")
+
+    def nearby(self):
+        return self.connection_mode.get_selected() == 0
+
+    def switch_scope(self, *_):
+        nearby = self.nearby()
+        self.local_options.set_visible(nearby)
+        self.exit_options.set_visible(not nearby)
+        self.notice.set_visible(False)
+        self.scope.set_label(tr(
+            "People using Keystone on this network can see your public device ID. Internet access stays unchanged.",
+            "Другие участники в этой сети увидят публичный ID устройства. Интернет останется без изменений.")
+            if nearby else tr(
+                "Only the new application uses Keystone. Other apps keep their usual connection.",
+                "Через Keystone работает только новое приложение. Остальные используют обычное подключение."))
+        self.summary_changed()
+
+    def choose_device(self, *_):
+        dialog = Gtk.FileChooserNative.new(tr("Original device key folder", "Каталог исходного ключа"),
+                                           self.window, Gtk.FileChooserAction.SELECT_FOLDER,
+                                           tr("Choose", "Выбрать"), tr("Cancel", "Отмена"))
+
+        def selected(d, result):
+            file = d.get_file()
+            if result == Gtk.ResponseType.ACCEPT and file and file.get_path():
+                self.local_folder.set_text(file.get_path())
+                self.notice.set_visible(False)
+            d.destroy()
+
+        dialog.connect("response", selected)
+        dialog.show()
+
+    def first_connection(self):
+        state = nearby_state()
+        folder = self.local_folder.get_text().strip()
+        try:
+            existing = participant.registered_device(state)
+        except participant.IdentityError:
+            self.show_error(tr("Restore your original device folder and enrollment record.",
+                               "Восстановите исходный каталог устройства и запись о регистрации."))
+            return
+        # A previous installation might have only a scoped profile or a key folder.
+        if not existing and not folder and (self.profile.get_text() or os.path.lexists(self.choice_path)
+                or os.path.lexists(self.choice_path.parent.parent / "profiles")
+                or os.path.lexists(state.parent / "device")):
+            dialog = Adw.AlertDialog(heading=tr("Earlier Keystone settings found", "Найдены настройки Keystone"),
+                                     body=tr("Choose your original private key folder to keep your ID. "
+                                             "A separate ID appears as a new participant.",
+                                             "Чтобы сохранить ID, выберите исходный каталог ключа. "
+                                             "С отдельным ID вы появитесь как новый участник."))
+            dialog.add_response("cancel", tr("Cancel", "Отмена"))
+            dialog.add_response("choose", tr("Choose key folder…", "Выбрать каталог ключа…"))
+            dialog.add_response("create", tr("Create separate ID and connect", "Создать отдельный ID и подключиться"))
+            dialog.set_default_response("cancel")
+            dialog.set_close_response("cancel")
+
+            def respond(_dialog, response):
+                if response == "choose":
+                    self.settings.set_expanded(True)
+                    self.choose_device()
+                elif response == "create":
+                    self.start_nearby(None)
+
+            dialog.connect("response", respond)
+            dialog.present(self.window)
+            return
+        self.start_nearby(Path(folder) if folder else None)
+
+    def start_nearby(self, device):
+        if self.nearby_stop or self.proc is not None or not self.nearby():
+            return
+        stop = self.nearby_stop = threading.Event()
+        state = nearby_state()
+        binary = Path(self.binary).absolute()
+        self.begin_connection()
+        self.show_state(tr("Searching nearby…", "Поиск участников…"), "network-transmit-receive-symbolic")
+
+        def deliver(status, count):
+            GLib.idle_add(self.nearby_status, stop, status, count)
+
+        def run():
+            error = None
+            try:
+                participant.run(binary, state, None, stop, deliver, existing_device=device)
+            except participant.IdentityError:
+                error = tr("Check your original key folder and its permissions.",
+                           "Проверьте исходный каталог ключа и права доступа к нему.")
+            except Exception:
+                error = tr("Nearby mode stopped. Check Keystone and your local network.",
+                           "Поиск остановлен. Проверьте установку Keystone и локальную сеть.")
+            finally:
+                GLib.idle_add(self.nearby_finished, stop, error)
+
+        threading.Thread(target=run, name="keystone-participant").start()
+
+    def nearby_status(self, stop, status, count):
+        if self.nearby_stop is not stop or stop.is_set():
+            return False
+        if self.choice and not self.prefer_nearby:
+            self.persist_selection(self.choice, nearby=True)
+        self.summary_changed()
+        if status == "connected" and count > 0:
+            self.show_state(tr("Connected", "Подключено"), "network-wired-symbolic", verified=True)
+            self.summary.set_label(tr("Verified neighbors · ", "Подтверждённые соседи · ") + str(count))
+        elif status == "reconnecting":
+            self.show_state(tr("Reconnecting…", "Восстановление связи…"), "network-transmit-receive-symbolic")
+        else:
+            self.show_state(tr("Searching nearby…", "Поиск участников…"), "network-transmit-receive-symbolic")
+        return False
+
+    def nearby_finished(self, stop, error):
+        if self.nearby_stop is not stop:
+            return False
+        self.nearby_stop = None
+        if error and not stop.is_set():
+            self.show_error(error)
+        self.end_connection()
+        return False
+
+    def open_code(self, *_):
+        DirectProfile(self.window, self.profile, self.binary, use_code=True).present()
 
     def monitor_cost(self):
         def ready(_source, result):
@@ -438,7 +698,8 @@ class Client(Adw.Application):
 
     def profile_changed(self, *_):
         self.review.set_expanded(False)
-        self.review.set_sensitive(bool(self.profile.get_text()) and self.proc is None)
+        self.review.set_sensitive(bool(self.profile.get_text()) and self.proc is None and not self.nearby_stop)
+        self.summary_changed()
 
     def review_profile(self, expander, _property):
         # This is a local snapshot. Launch always reads the selected file again.
@@ -459,6 +720,11 @@ class Client(Adw.Application):
             "Review is offline. Only the new application will use this exit. System routes stay unchanged.",
             "Просмотр без подключения. Выход будет использовать только новое приложение. "
             "Системные маршруты не изменятся.")))
+        details.append(self.profile_card(profile))
+        expander.set_child(details)
+
+    @staticmethod
+    def profile_card(profile, *, approval=False):
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         card.add_css_class("card")
         rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=12, margin_bottom=12,
@@ -466,11 +732,15 @@ class Client(Adw.Application):
         # A visual hyphen at a soft line break would look like part of an ID or address.
         attributes = Pango.AttrList()
         attributes.insert(Pango.attr_insert_hyphens_new(False))
-        for title, value in (
-            (tr("Exit ID", "ID выхода"), profile["exit_id"]),
-            (tr("Assigned addresses", "Назначенные адреса"), "\n".join(profile["assigned"])),
-            (tr("DNS servers", "DNS-серверы"), "\n".join(profile["dns"])),
-        ):
+        fields = [(tr("Exit ID", "ID выхода"), profile["exit_id"])]
+        if len(profile["contact"]) == 1:
+            pin, separator, endpoint = profile["contact"][0].partition("@-,")
+            if separator and pin.lower() == profile["exit_id"].lower():
+                fields.append((tr("TLS address", "Адрес TLS"), endpoint))
+        if not approval:
+            fields.append((tr("Assigned addresses", "Назначенные адреса"), "\n".join(profile["assigned"])))
+        fields.append((tr("DNS servers", "DNS-серверы"), "\n".join(profile["dns"])))
+        for title, value in fields:
             row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             name = Gtk.Label(label=title, xalign=0)
             name.add_css_class("caption")
@@ -482,12 +752,12 @@ class Client(Adw.Application):
             row.append(name)
             row.append(text)
             rows.append(row)
-        counts = tr("Pinned contacts · {}    Invitation files · {}", "Контакты · {}    Файлы приглашений · {}")
-        rows.append(Gtk.Label(label=counts.format(len(profile["contact"]), len(profile["invite"])),
-                              xalign=0, wrap=True, selectable=True))
+        if not approval:
+            counts = tr("Pinned contacts · {}    Invitation files · {}", "Контакты · {}    Файлы приглашений · {}")
+            rows.append(Gtk.Label(label=counts.format(len(profile["contact"]), len(profile["invite"])),
+                                  xalign=0, wrap=True, selectable=True))
         card.append(rows)
-        details.append(card)
-        expander.set_child(details)
+        return card
 
     def do_activate(self):
         if self.get_active_window():
@@ -495,37 +765,92 @@ class Client(Adw.Application):
             return
         self.window = Adw.ApplicationWindow(application=self)
         self.window.set_title("Keystone")
-        self.window.set_default_size(510, 540)
+        self.window.set_default_size(460, 458)
         self.window.connect("close-request", self.close_request)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        body.set_margin_start(24)
-        body.set_margin_end(24)
         body.set_margin_top(12)
         body.set_margin_bottom(20)
         layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         header = Adw.HeaderBar()
-        self.new_profile = Gtk.Button(label=tr("New profile", "Новый профиль"))
-        self.new_profile.connect("clicked", lambda *_: DirectProfile(self.window, self.profile, self.binary).present())
-        header.pack_start(self.new_profile)
         layout.append(header)
         scroll = Gtk.ScrolledWindow(vexpand=True)
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroll.set_child(body)
+        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=16, margin_bottom=22,
+                       margin_start=24, margin_end=24)
+        scroll.set_child(Adw.Clamp(child=main, maximum_size=500))
         layout.append(scroll)
         self.window.set_content(layout)
-        title = Gtk.Label(label=tr("Protected application", "Защищённое приложение"), xalign=0)
-        title.add_css_class("title-1")
-        body.append(title)
+        self.symbol = Gtk.Image(pixel_size=56, accessible_role=Gtk.AccessibleRole.PRESENTATION)
+        main.append(self.symbol)
+        self.headline = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER, accessible_role=Gtk.AccessibleRole.STATUS)
+        self.headline.add_css_class("title-1")
+        main.append(self.headline)
+        self.show_state(tr("Disconnected", "Не подключено"))
+        self.summary = Gtk.Label(wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, justify=Gtk.Justification.CENTER)
+        main.append(self.summary)
+        self.scope = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER)
+        self.scope.add_css_class("dim-label")
+        main.append(self.scope)
+        self.action = Gtk.Button(label=tr("Connect", "Подключиться"), margin_top=6)
+        self.action.add_css_class("pill")
+        self.action.add_css_class("suggested-action")
+        self.action.connect("clicked", self.toggle)
+        main.append(self.action)
+        self.notice = Gtk.Label(wrap=True, visible=False, accessible_role=Gtk.AccessibleRole.ALERT)
+        self.notice.add_css_class("error")
+        main.append(self.notice)
+        self.details = Gtk.Expander(label=tr("Connection details", "Сведения о подключении"), visible=False)
+        self.label = Gtk.Label(xalign=0, wrap=True, selectable=True, margin_top=8)
+        self.details.set_child(self.label)
+        main.append(self.details)
+        main.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL, margin_top=8))
+        self.settings = Gtk.Expander(label=tr("_Settings", "_Настройки"), use_underline=True)
+        options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=12)
+        self.settings.set_child(options)
+        main.append(self.settings)
+        self.connection_mode = Gtk.DropDown.new_from_strings([
+            tr("Participants nearby", "Участники рядом"),
+            tr("Application via exit", "Приложение через выход")])
+        self.connection_mode.set_selected(0 if self.prefer_nearby or not self.initial_profile else 1)
+        connection_label = Gtk.Label(label=tr("Connection _type", "_Тип подключения"),
+                                     use_underline=True, xalign=0)
+        connection_label.set_mnemonic_widget(self.connection_mode)
+        options.append(connection_label)
+        options.append(self.connection_mode)
+        self.local_options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.local_options.append(Gtk.Label(xalign=0, wrap=True, label=tr(
+            "Nearby mode creates a local ID on first use. To keep an earlier ID, choose its private folder before "
+            "connecting. No transit or internet exit is enabled.",
+            "При первом подключении Keystone создаст локальный ID. Чтобы сохранить прежний ID, заранее выберите "
+            "исходный каталог ключа. Транзит и интернет-выход выключены.")))
+        self.local_folder = Gtk.Entry(placeholder_text=tr("Original key folder (optional)",
+                                                         "Исходный каталог ключа (необязательно)"))
+        self.local_options.append(self.local_folder)
+        select_device = Gtk.Button(label=tr("Choose key folder…", "Выбрать каталог ключа…"))
+        select_device.connect("clicked", self.choose_device)
+        self.local_options.append(select_device)
+        options.append(self.local_options)
+        self.exit_options = body
+        options.append(self.exit_options)
+        self.code_button = Gtk.Button(label=tr("Enter connection code…", "Ввести код подключения…"))
+        self.code_button.connect("clicked", self.open_code)
+        body.append(self.code_button)
+        self.new_profile = Gtk.Button(label=tr("Configure manually…", "Настроить вручную…"))
+        self.new_profile.connect("clicked", lambda *_: DirectProfile(self.window, self.profile, self.binary).present())
+        body.append(self.new_profile)
         self.profile = Gtk.Entry(text=self.initial_profile, hexpand=True)
         self.command = Gtk.Entry(text=self.initial_command, hexpand=True)
+        self.command.connect("changed", self.summary_changed)
         self.command.set_placeholder_text("firefox --no-remote -P keystone")
         command_row = Gtk.Box(spacing=8)
-        command_row.append(self.command)
+        self.app_button = Gtk.Button(label=tr("Choose app…", "Выбрать приложение…"), hexpand=True)
+        self.app_button.connect("clicked", self.choose_application)
+        command_row.append(self.app_button)
         self.web_button = Gtk.Button(label="GNOME Web", tooltip_text=tr(
             "Fill in the command for a separate GNOME Web session",
             "Подставить команду для отдельного сеанса GNOME Web"))
-        self.web_button.set_visible(bool(shutil.which("/usr/bin/epiphany") and shutil.which("dbus-run-session")))
-        self.web_button.connect("clicked", lambda *_: self.command.set_text(GNOME_WEB))
+        self.web_button.set_visible(has_web())
+        self.web_button.connect("clicked", lambda *_: self.select_application("gnome-web"))
         command_row.append(self.web_button)
         chooser = Gtk.Button(label=tr("Choose…", "Выбрать…"))
         chooser.connect("clicked", self.choose)
@@ -537,14 +862,23 @@ class Client(Adw.Application):
         self.review.connect("notify::expanded", self.review_profile)
         self.profile.connect("changed", self.profile_changed)
         self.profile_changed()
-        for label, item, group in [(tr("_Connection profile", "_Профиль подключения"), self.profile, row),
-                                   (tr("_Application command", "_Команда приложения"), self.command, command_row)]:
-            field = Gtk.Label(label=label, use_underline=True, xalign=0)
-            field.set_mnemonic_widget(item)
-            body.append(field)
-            body.append(group)
-            if item is self.profile:
-                body.append(self.review)
+        field = Gtk.Label(label=tr("_Connection profile", "_Профиль подключения"), use_underline=True, xalign=0)
+        field.set_mnemonic_widget(self.profile)
+        body.append(field)
+        body.append(row)
+        body.append(self.review)
+        body.append(command_row)
+        field = Gtk.Label(label=tr("_Application command", "_Команда приложения"), use_underline=True, xalign=0)
+        field.set_mnemonic_widget(self.command)
+        body.append(field)
+        body.append(self.command)
+        note = Gtk.Label(xalign=0, wrap=True, label=tr(
+            "Choose a program that opens a new process. A window in an existing process stays outside Keystone. "
+            "Manual commands are not saved.",
+            "Выберите программу, которая откроется в новом процессе. Окно в старом процессе останется вне Keystone. "
+            "Своя команда не сохраняется."))
+        note.add_css_class("dim-label")
+        body.append(note)
         self.modes = [tr("Economy", "Экономия"), tr("Normal", "Обычный"),
                       tr("Low Latency", "Низкая задержка")]
         self.mode = Gtk.DropDown.new_from_strings(self.modes)
@@ -582,14 +916,27 @@ class Client(Adw.Application):
         panel.append(self.rate)
         pacing.set_child(panel)
         body.append(pacing)
-        self.action = Gtk.Button(label=tr("Launch protected application", "Запустить с защитой"))
-        self.action.add_css_class("suggested-action")
-        self.action.connect("clicked", self.toggle)
-        body.append(self.action)
-        self.label = Gtk.Label(xalign=0, wrap=True, selectable=True, accessible_role=Gtk.AccessibleRole.STATUS)
-        self.label.set_label(tr("Application stopped", "Приложение остановлено"))
-        body.append(self.label)
+        self.connection_mode.connect("notify::selected", self.switch_scope)
+        self.switch_scope()
         self.window.present()
+
+    def choose_application(self, _button):
+        dialog = Gtk.FileChooserNative.new(tr("Choose an executable", "Выберите исполняемый файл"), self.window,
+                                           Gtk.FileChooserAction.OPEN, tr("Choose", "Выбрать"), tr("Cancel", "Отмена"))
+        dialog.set_current_folder(Gio.File.new_for_path("/usr/bin"))
+
+        def selected(d, result):
+            file = d.get_file()
+            if result == Gtk.ResponseType.ACCEPT and file and file.get_path():
+                path = Path(file.get_path())
+                if path.is_file() and os.access(path, os.X_OK):
+                    self.select_application(str(path))
+                else:
+                    self.show_error(tr("Choose an executable file.", "Выберите исполняемый файл."))
+            d.destroy()
+
+        dialog.connect("response", selected)
+        dialog.show()
 
     def choose(self, _button):
         dialog = Gtk.FileChooserNative.new(tr("Connection profile", "Профиль подключения"), self.window,
@@ -604,77 +951,160 @@ class Client(Adw.Application):
         dialog.connect("response", selected)
         dialog.show()
 
-    def toggle(self, _button):
-        if self.proc is not None:
+    def show_error(self, message):
+        self.notice.set_label(message)
+        self.notice.set_visible(True)
+
+    def confirm_exit(self, choice, settings):
+        dialog = Adw.AlertDialog(heading=tr("Allow this exit?", "Разрешить этот выход?"), body=tr(
+            "Check the full ID with the operator through a separate channel. Remember this exit and DNS for the app?",
+            "Сверьте полный ID с оператором по отдельному каналу. Запомнить выход и DNS для приложения?"))
+        if hasattr(dialog, "set_prefer_wide_layout"):
+            dialog.set_prefer_wide_layout(True)
+        dialog.set_extra_child(self.profile_card(settings, approval=True))
+        dialog.add_response("cancel", tr("Cancel", "Отмена"))
+        dialog.add_response("connect", tr("Connect", "Подключиться"))
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+
+        def respond(_dialog, response):
+            if response == "connect" and self.proc is None:
+                self.toggle(None, choice)
+
+        dialog.connect("response", respond)
+        dialog.present(self.window)
+
+    def toggle(self, _button, approved=None):
+        if self.proc is not None or self.nearby_stop:
             self.stop()
             return
+        self.notice.set_visible(False)
+        if self.nearby():
+            self.first_connection()
+            return
+        if not self.profile.get_text():
+            self.open_code()
+            return
         if not Path(self.binary).is_file() or not os.access(self.binary, os.X_OK):
-            self.label.set_label(tr("Select an executable worker using --binary.",
-                                    "Укажите исполняемый сетевой процесс через --binary."))
+            self.show_error(tr("Check the Keystone installation.", "Проверьте установку Keystone."))
             return
         try:
-            path = Path(self.profile.get_text()).expanduser()
+            path = Path(self.profile.get_text()).expanduser().absolute()
             settings = app_profile.load(path)
         except (ValueError, OSError, RuntimeError):
-            self.label.set_label(tr("Choose a valid private connection profile.",
-                                    "Выберите корректный приватный профиль подключения."))
+            self.show_error(tr("Choose a valid private connection profile in settings.",
+                               "Выберите в настройках корректный приватный профиль."))
             return
         if not app_profile.has_device_key(Path(settings["state_dir"])):
-            self.label.set_label(tr(
+            self.show_error(tr(
                 "Restore the original device key and its private permissions before launching.",
                 "Восстановите исходный ключ устройства и доступ к нему только для владельца."))
             return
+        command = self.command.get_text()
         try:
-            cmd = shlex.split(self.command.get_text())
-            if not cmd or not shutil.which(cmd[0]):
+            cmd = shlex.split(command)
+            if not cmd or not shutil.which(cmd[0]) or (command == GNOME_WEB and not has_web()):
                 raise ValueError()
         except ValueError:
-            self.label.set_label(tr("Check the application command.", "Проверьте команду приложения."))
+            self.settings.set_expanded(True)
+            self.show_error(tr("Choose a locally installed application in settings.",
+                               "Выберите установленное приложение в настройках."))
             return
         self.rate.update()
         rate = self.rate.get_value_as_int()
         if 0 < rate < 128:
-            self.label.set_label(tr("Choose 0 or at least 128 kbit/s.",
-                                    "Выберите 0 или не менее 128 кбит/с."))
+            self.show_error(tr("Choose 0 or at least 128 kbit/s.", "Выберите 0 или не менее 128 кбит/с."))
+            return
+        app = self.selected_app if command == self.selected_command() else ""
+        digest = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+        choice = {"profile": str(path), "digest": digest, "application": app}
+        if choice != self.choice and choice != approved:
+            self.confirm_exit(choice, settings)
+            return
+        # Hand off only the settings that were reviewed, even if the original file changes.
+        try:
+            self.snapshot = tempfile.TemporaryDirectory(prefix="keystone-launch-")
+            frozen = Path(self.snapshot.name) / "profile.json"
+            app_profile.save(frozen, settings)
+        except (OSError, ValueError):
+            self.clear_snapshot()
+            self.show_error(tr("Could not prepare the private profile.", "Не удалось подготовить приватный профиль."))
             return
         rd, wr = os.pipe()
         try:
-            self.proc = subprocess.Popen([sys.executable, "-EsB", HERE / "ip_client.py", "--profile", path,
+            self.proc = subprocess.Popen([sys.executable, "-EsB", HERE / "ip_client.py", "--profile", frozen,
                                           "--binary", self.binary, "--control-port", "0", "--worker-status-fd",
                                           str(wr), "--inner-kbit", str(rate), "--", *cmd], pass_fds=(wr,), stdin=subprocess.DEVNULL,
                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
             os.close(rd)
-            self.label.set_label(tr("Launcher could not start", "Ошибка запуска"))
+            self.clear_snapshot()
+            self.show_error(tr("Launcher could not start", "Ошибка запуска"))
             return
         finally:
             os.close(wr)
-        for widget in (self.profile, self.command, self.web_button, self.choose_button, self.new_profile, self.rate):
-            widget.set_sensitive(False)
-        self.profile_changed()
-        self.action.set_label(tr("Stop connection", "Остановить подключение"))
+        if choice != self.choice or self.prefer_nearby:
+            self.persist_selection(choice, nearby=False)
+        self.begin_connection()
+        self.show_state(tr("Connecting…", "Подключение…"), "network-transmit-receive-symbolic")
+        self.details.set_visible(True)
         self.label.set_label(tr("Starting application scope…", "Запуск защиты приложения…"))
         threading.Thread(target=observe, args=(self.proc, rd, self.update, lambda: self.preference),
                          daemon=True).start()
+
+    def clear_snapshot(self):
+        if self.snapshot:
+            self.snapshot.cleanup()
+            self.snapshot = None
+
+    def persist_selection(self, choice, *, nearby):
+        try:
+            remember_choice(self.choice_path, dict(choice, nearby=nearby))
+            self.choice = choice
+            self.prefer_nearby = nearby
+        except (OSError, ValueError, RecursionError):
+            self.show_error(tr("Could not save your choice for next time.",
+                               "Не удалось запомнить выбор для следующего запуска."))
+
+    def begin_connection(self):
+        self.settings.set_expanded(False)
+        self.set_editable(False)
+        self.action.set_label(tr("Disconnect", "Отключиться"))
+        self.action.remove_css_class("suggested-action")
+        self.action.add_css_class("destructive-action")
+
+    def end_connection(self):
+        self.stopping = False
+        self.show_state(tr("Disconnected", "Не подключено"))
+        self.action.set_label(tr("Connect", "Подключиться"))
+        self.action.remove_css_class("destructive-action")
+        self.action.add_css_class("suggested-action")
+        self.action.set_sensitive(True)
+        self.set_editable(True)
+        if self.closing:
+            self.window.destroy()
+
+    def set_editable(self, editable):
+        for widget in (self.profile, self.command, self.web_button, self.app_button, self.code_button,
+                       self.choose_button, self.new_profile, self.rate, self.connection_mode, self.local_options):
+            widget.set_sensitive(editable)
+        self.profile_changed()
 
     def update(self, proc, status):
         if self.proc is not proc:
             return False
         if proc.poll() is not None:
+            self.clear_snapshot()
             self.current_state = None
-            self.label.set_label(tr("Application stopped", "Приложение остановлено") if self.stopping or not proc.returncode
-                                 else tr("Launcher exited with code ", "Код завершения процесса ") + str(proc.returncode))
+            self.details.set_visible(False)
+            self.details.set_expanded(False)
+            if not self.stopping and proc.returncode:
+                self.show_error(tr("Launcher exited with code ", "Код завершения процесса ") + str(proc.returncode))
             self.proc = None
-            self.stopping = False
-            self.action.set_label(tr("Launch protected application", "Запустить с защитой"))
-            self.action.set_sensitive(True)
-            for widget in (self.profile, self.command, self.web_button, self.choose_button, self.new_profile, self.rate):
-                widget.set_sensitive(True)
-            self.profile_changed()
-            if self.closing:
-                self.window.destroy()
+            self.end_connection()
         elif not self.stopping and not status:
             self.current_state = None
+            self.show_state(tr("Waiting for status…", "Ожидание статуса…"), "network-transmit-receive-symbolic")
             self.label.set_label(tr("Waiting for worker status…", "Ожидание данных сетевого процесса…"))
         elif not self.stopping:
             conn = status["connection_state"]
@@ -699,6 +1129,16 @@ class Client(Adw.Application):
             if clock:
                 fields.append(clock)
             exit_state = status["exit_connectivity"]
+            if self.current_state == "Connected" and exit_state["identity_verified"] and exit_state["network_reachable"]:
+                if exit_state["external"]["state"] == "observed":
+                    self.show_state(tr("Connected", "Подключено"), "network-vpn-symbolic", verified=True)
+                else:
+                    self.show_state(tr("Exit verified, waiting for a reply", "Выход подтверждён, ждём ответа"),
+                                    "network-transmit-receive-symbolic")
+            elif self.current_state == "Connected":
+                self.show_state(tr("Verifying exit…", "Проверка выхода…"), "network-transmit-receive-symbolic")
+            else:
+                self.show_state(fields[0])
             fields.append(tr("Scope · launched application", "Область защиты · запущенное приложение"))
             fields.append(tr("Network · neighbor reachable", "Сеть · сосед доступен") if exit_state["network_reachable"]
                           else tr("Network · no reachable neighbor", "Сеть · доступных соседей нет"))
@@ -727,12 +1167,15 @@ class Client(Adw.Application):
     def stop(self):
         self.stopping = True
         self.action.set_sensitive(False)
+        self.show_state(tr("Disconnecting…", "Отключение…"))
         self.label.set_label(tr("Stopping connection…", "Остановка подключения…"))
-        if self.proc.poll() is None:
+        if self.nearby_stop:
+            self.nearby_stop.set()
+        elif self.proc.poll() is None:
             self.proc.terminate()
 
     def close_request(self, _window):
-        if self.proc is None:
+        if self.proc is None and not self.nearby_stop:
             return False
         self.closing = True
         self.stop()

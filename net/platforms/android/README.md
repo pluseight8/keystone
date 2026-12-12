@@ -1,4 +1,52 @@
-# Android Keystone tunnel
+# Keystone for Android
+
+## One-button connection · 0.1.14-alpha-test (15)
+
+The main screen shows the current state, the scope of the selected connection and one **Connect** or **Disconnect** button. Opening the app does not start a connection. A saved profile is ready for one tap. Android may still require VPN approval. A changed exit requires a separate trust decision.
+
+Open **Settings** for this device's public ID, setup codes, manual profiles, network details and diagnostics. **Done** returns to the main screen. The Russian controls are **Подключиться**, **Отключиться**, **Настройки** and **Готово**.
+
+### Nearby participants
+
+With no saved profile or packaged peer, tap **Connect** on a private Wi-Fi or Ethernet network. Other participants on that network can see your public ID. Keystone uses the device's existing identity. The screen distinguishes startup, search and a positive neighbor count. Local participation leaves the internet route and DNS alone. It grants no application access, exit or transit permission and creates no VPN.
+
+Keep the app visible. **Disconnect**, leaving the screen for another app, a change of default network or losing the selected address stops participation. Rejoining requires a new tap. Keystone never moves this session to mobile data. To use it while keeping a saved VPN profile, disconnect first and select **Settings → Nearby participants → Done**. Clear **Nearby participants** to return to the manual VPN fields.
+
+The [foreground participant](LocalParticipant.kt) accepts one usable IPv4 address in a subnet wholly inside an RFC 1918 block, with a prefix no longer than /30. Android's default network must be Wi-Fi or Ethernet without cellular or VPN transport. The Wi-Fi multicast lock is held for this session only. Discovery also depends on the network permitting multicast and communication between local clients. The emulator checks below target API 35. Later local-network permission changes and physical Wi-Fi behavior need separate testing.
+
+### Verify mutual discovery with a Linux participant
+
+Run [the TAP fixture](emulator_nearby.py) from a regular Linux shell outside `unshare`. Use a clean code 15 APK without a packaged peer, a matching Linux worker, KVM, unprivileged user and network namespaces, `/dev/net/tun`, iproute2, dnsmasq and Python 3.12+. Set `ANDROID_HOME` to an SDK with platform tools, the emulator and the `system-images;android-35;default;x86_64` image. The test creates a fresh guest and starts its own ADB server. No existing AVD or physical device is needed.
+
+```bash
+cargo build --locked --release --manifest-path net/Cargo.toml -p keystone-node
+python3 net/platforms/android/emulator_nearby.py \
+  --apk "$APK" --binary net/target/release/keystone-node \
+  --evidence "$WORK/nearby-run-1"
+```
+
+The runner creates a private user, network and PID namespace with only loopback and one TAP. The Linux participant has `192.168.77.1/24`. A private DHCP server assigns the Android Wi-Fi address. The namespace has no default route, external bridge or DNS service. The test uses emulator port 5596 and ADB port 5201. A temporary home holds the guest, ADB state and a fresh Linux test identity. Only the test guest and Linux worker participate.
+
+Linux must first report zero neighbors. Each of two explicit connections must produce two fresh Linux reports of one neighbor and an Android screen showing **Connected nearby · 1**. The first cycle uses **Disconnect**. The second uses Home and checks that Linux has returned to zero before reopening the app. The runner checks for guest VPN routes at the boundaries and VPN dial events in the Android log. The result covers the local participant relationship. It does not measure continuous packet delivery, VPN access or interoperability on physical Wi-Fi.
+
+Use a new evidence directory for each attempt. Keep the emulator, DHCP and worker logs private. Only a successful run writes the aggregate `summary.json`. The default backend passes the TAP to netsim. If that emulator backend does not provide a lease, retain the failed attempt and repeat separately with `--tap-backend virtio` to use the emulator's direct Wi-Fi TAP option. The usual loopback peer test relies on the emulator's translated host alias and runs in a separate guest.
+
+### Set up internet access
+
+1. Select **Settings → Copy public NodeId**. Send this public identifier to a trusted exit operator. The operator must authorize this device and assign its tunnel addresses.
+2. Select **Enter setup code** and paste the operator's code. Keystone never reads the clipboard automatically. With nearby mode off and empty settings, **Connect** on the main screen opens the same form.
+3. Select **Review**. Compare the full exit ID with the operator through a separate trusted channel. Check the TLS contact and DNS address. The code alone cannot establish trust. Cancel if any value is unexpected.
+4. Confirm **Use internet exit** and then Android's VPN prompt. The exit operator can read unencrypted traffic. **Authenticated internet exit** confirms the selected exit. The separate external reply indicator reports whether traffic has received an outside response.
+
+The direct TLS exit code has eight ASCII fields and a 320-byte limit after trimming surrounding whitespace.
+
+```text
+KNP1|client_id|exit_id|host|port|ipv4|ipv6|dns
+```
+
+Both IDs are 64 lowercase hexadecimal digits. The first must match this device and the second must differ. Use numeric addresses without brackets or zone identifiers. The assigned IPv4 and IPv6 addresses belong to the client. Supply one DNS address distinct from both. The decimal port is 1–65535 with no leading zero. The [profile parser](KeystoneVpnService.kt) rejects loopback, unspecified, multicast, link-local and IPv4-mapped literals in setup codes. A rejected or cancelled review preserves the existing profile. Manual entry remains available for an independently pinned relay or a second DNS server.
+
+## VPN profiles
 
 Android offers two explicit profiles. **Personal peer** routes TCP and UDP to `192.0.2.2/32` and `2001:db8:1::2/128`; other destinations and system DNS use ordinary Android routing. **Internet through a chosen exit** installs both default routes and supplied numeric DNS resolvers. It requires the public NodeId of the selected exit, an optional independently pinned relay and TLS/TCP numeric contact, and one IPv4 and one IPv6 address assigned to this client by the exit. The exit operator must authorize the client's public NodeId and those exact addresses. The user confirms trust in the exit before Android's own VPN consent. The internet exit sees application traffic after KNP decryption. TCP and UDP, including DNS and application TLS or encrypted DNS, can traverse it. Unsupported IP protocols, IPv4 options and fragments outside the supported packet profile are dropped. The inner TUN MTU is 1280.
 
@@ -21,6 +69,28 @@ rustup target add aarch64-linux-android x86_64-linux-android
 ```
 
 The build pins the Rust dependencies, compiles Kotlin against the SDK, adds DEX and two JNI libraries to an aligned APK, generates a temporary development key and checks the APK signature. That key is unique to the build. Signed APK hashes therefore vary. Use a fresh test Android profile when running independently signed builds. Release signing, store distribution, hardware-backed key attestation and mobile energy validation are pending.
+
+### Optional packaged personal peer
+
+Only accept a preconfigured APK from a trusted distributor. Verify its signing certificate independently. The operator can supply one public contact before signing using Python 3 and the normal build script.
+
+```bash
+printf 'KNPPEER1|%s|%s|%s\n' "$PEER_ID" "$NUMERIC_HOST" "$PORT" > "$WORK/peer.txt"
+KEYSTONE_ANDROID_BOOTSTRAP_FILE="$WORK/peer.txt" \
+  ./net/platforms/android/build.sh "$WORK/peer-debug.apk"
+```
+
+The file contains one ASCII line with an optional final LF. Its ID, host and port use the setup code rules above. Both the builder and the installed app validate the public contact in `assets/keystone-peer.txt`. A new profile shows the address and personal scope before connection. **Settings** shows the pinned peer ID. The operator still needs to allow this device's public ID. **Connect** requests Android VPN consent and contacts only the configured peer. A packaged contact cannot start an internet exit, replace a saved profile or silently repair an edited field. An ordinary build omits the asset.
+
+To check a packaged peer on a separate fresh guest, use a persistent test peer with the declared identity and address. Verify its public pin and the TLS address on screen. Copy the guest's public ID to the operator for authorization. Choose **Done → Connect** and approve Android's prompt. Check the authenticated route and fresh TCP and UDP echoes to both assigned peer addresses using the same peer fixture as below. After disconnect and app restart, confirm that one tap connects with the saved profile. A same-signer upgrade over a different configured peer must retain that earlier contact.
+
+For an automated first connection, run the [packaged peer check](emulator_packaged_peer.py) inside the same isolated emulator lab. Build the disposable APK for the test peer's public ID, host `10.0.2.2` and that peer's port. Start with a fresh English API 35 guest. The fixture verifies the installed APK, reads the device ID to admit it on the test peer, taps Connect once, accepts the Android permission dialog and checks four echoes and disconnection.
+
+```sh
+python3 net/platforms/android/emulator_packaged_peer.py \
+  --adb-port "$ADB_PORT" --serial "$SERIAL" --apk "$WORK/peer-debug.apk" \
+  --binary "$NODE" --peer-dir "$PEER_STATE" --peer-port "$PORT"
+```
 
 ## Stage eight · 0.1.13-alpha-test (14)
 
@@ -50,7 +120,7 @@ To reproduce the radio and lockdown checks, use separate fresh AVDs in the [isol
 
 No Keystone account is required. You need a reachable peer operator who can authorize this device. A personal invitation sets up a route to that peer only.
 
-1. Select **Copy public NodeId**. Send this device's public identifier to the peer operator through a private channel. Never send a seed or a signing key.
+1. On code 15 open **Settings** and clear **Nearby participants**. Select **Copy public NodeId**. Send this device's public identifier to the peer operator through a private channel. Never send a seed or a signing key.
 2. Obtain the operator's complete NodeId independently of the signed invitation. Save the invitation on the device. The [operator's invite command](../../crates/keystone-node/src/cli_invite.rs) issues a five-minute file with a numeric TLS address.
 3. Leave **Internet through a chosen exit** off. Tap **Import peer invitation**, enter the operator's NodeId and choose the local file. Check both the full identity and the contact address in the review. A mismatch or cancellation leaves the form unchanged.
 4. **Use peer** fills the two fields. You can still enter them manually. Tap **Connect** and review Android's VPN prompt. The invitation alone never starts a connection, requests VPN permission, saves a profile or enables an internet exit.
@@ -72,6 +142,20 @@ Run `cargo test --locked --manifest-path net/platforms/android/native/Cargo.toml
 
 ## Reproduce the emulator test
 
+For code 15 run the two commands below in separate disposable English API 35 guests, each in the [isolated lab](#full-internet-acceptance) without host default routes. Use the ordinary APK without a packaged peer. Set `AVD`, `ADB_PORT`, `APK`, `WORKER` and a fresh `EVIDENCE` directory for the corresponding guest. For the first command, keep the guest on AndroidWifi with a private IPv4 address and no other default transport.
+
+```bash
+python3 net/platforms/android/emulator_smoke.py \
+  --serial "$AVD" --adb-port "$ADB_PORT" --apk "$APK" --binary "$WORKER" \
+  --check-nearby --check-first-invitation
+
+python3 net/platforms/android/emulator_internet.py \
+  --serial "$AVD" --adb-port "$ADB_PORT" --apk "$APK" --binary "$WORKER" \
+  --check-setup-code --evidence "$EVIDENCE"
+```
+
+The nearby check looks for an active search or positive count with no VPN routes or VPN dial. It stops the session via **Disconnect** and again via Home, then pairs a personal peer. It does not require a second nearby participant. The exit check rejects wrong-device and malformed codes, verifies the full ID, endpoint and DNS before approval, cancels once, then exercises the regular internet suite. Run `--check-backup` on a separate guest to exercise manual configuration with a signed alternative.
+
 Start a fresh English AOSP Android 15/API 35 x86_64 emulator on Linux that has `/dev/net/tun`, unprivileged user/network namespaces, Python 3.12+, `ip` and `adb`. Select the emulator's own ADB serial. The optional reboot check restarts only the specified emulator with its peer tunnel active. The optional sleep and cellular checks put the guest screen to sleep briefly and switch off its Wi-Fi, then restore it. They require a configured virtual cellular underlay connected to the same host. The optional metered check expects the AOSP default unmodified `AndroidWifi`. It temporarily disables guest cellular data for the Wi-Fi cost measurement and restores the original setting afterward. This keeps radio handover independent of the cost-only check. On a guest that has left the isolated SSID, the runner explicitly selects it again. Use `--cost-settle-seconds 35 --expect-cost-generation-stable` to check that the authenticated connection survives an in-place cost change after association settles. The test operates on that emulator's VPN consent UI, changes its Wi-Fi billing override temporarily, and leaves the APK installed.
 
 ```bash
@@ -82,9 +166,9 @@ python3 net/platforms/android/emulator_smoke.py \
     --layout-shot /tmp/keystone-before-connect.png
 ```
 
-Use a compact portrait emulator display (for example 720×1280) where the exit profile needs scrolling. The peer smoke test reads both profile scope disclosures, scrolls the exit form and verifies that the action buttons keep their positions. It checks empty-profile validation through Connect, button availability before and after authentication, and Disconnect through guest route removal. If a soft keyboard opens during entry, the test also checks that the buttons move above it. The optional layout screenshot records the split routes and controls visible before connecting. The helper creates a TUN and a TCP/UDP fixture in a new Linux network namespace. The unprivileged peer process receives the descriptor via a Unix socket and listens for pinned TLS/TCP on host loopback. The emulator accesses that listener through its built-in host alias `10.0.2.2`. Android's `nc` exercises both IP families. The test removes the guest routes through the Disconnect action, kills and restarts the app, checks the same NodeId and repeats the exchanges. The host's main route table is untouched.
+Use a compact portrait emulator display (for example 720×1280) where the exit profile needs scrolling. The peer smoke test reads both VPN profile scope disclosures, scrolls the exit form and verifies that the connection control stays fixed. It checks empty-profile validation through Connect, button availability before and after authentication, and Disconnect through guest route removal. If a soft keyboard opens during entry, the test also checks that the action moves above it. The optional layout screenshot records the main screen before connecting. The helper creates a TUN and a TCP/UDP fixture in a new Linux network namespace. The unprivileged peer process receives the descriptor via a Unix socket and listens for pinned TLS/TCP on host loopback. The emulator accesses that listener through its built-in host alias `10.0.2.2`. Android's `nc` exercises both IP families. The test removes the guest routes through the Disconnect action, kills and restarts the app, checks the same NodeId and repeats the exchanges. The host's main route table is untouched.
 
-To use the app interactively with this fixture, install the APK in an emulator, open it and copy its public NodeId to the helper. Enter the resulting Linux NodeId and the host alias with the printed TLS port in the app. A new helper invocation generates a new Linux identity. For a persistent host identity, use the `keystone-node peer` subcommand with a protected state directory and a preconfigured TUN descriptor.
+To use the app interactively with this fixture, install the APK in an emulator, open **Settings**, clear **Nearby participants** and copy the public NodeId to the helper. Enter the resulting Linux NodeId and the host alias with the printed TLS port in the app. A new helper invocation generates a new Linux identity. For a persistent host identity, use the `keystone-node peer` subcommand with a protected state directory and a preconfigured TUN descriptor.
 
 ```bash
 python3 net/platforms/android/emulator_peer.py \

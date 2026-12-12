@@ -94,6 +94,8 @@ Each TCP direction counts nonempty chunks starting at `seq=0`. Only the next exp
 
 ## Discovery and route selection
 
+In [local participant mode](nearby-stage-eight.md#optional-local-discovery-record-version-1), signed multicast announcements identify potential neighbors on a single private IPv4 subnet. This optional discovery record precedes KNP framing. It does not authorize personal channels, transit or exits. The authenticated neighbor count measures direct links. Application traffic still requires its own authorization and a usable path.
+
 A configured set of full-ID static contacts supplies initial neighbors and redial targets. The CLI can also import a short-lived signed announcement as JSON, at most 32 KiB, via `--invite FULL_NODE_ID@FILE`. The user independently pins the full ID. The importer checks pin, signature, lifetime and concrete numeric unicast endpoints with a nonzero port, at most one per transport. `--write-invite` exports the local announcement. The JSON is a transfer representation of the signed record. The signature covers its Postcard body. [Invite importer and exporter](../../net/crates/keystone-node/src/cli_invite.rs)
 
 Peers can exchange bounded contact lists. The reference node answers PEX but only accounts for received lists. It does not dial unverified PEX entries automatically. A signed announcement authenticates the publisher's claim about endpoints and roles. It does not establish a viable path. Losing a bootstrap contact leaves independent live links usable. No reachable contact or permitted route means that new protected traffic cannot start. [Node discovery](../../net/crates/keystone-node/src/node.rs)

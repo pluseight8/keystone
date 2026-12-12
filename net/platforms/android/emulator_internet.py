@@ -8,6 +8,7 @@ import json
 import os
 import re
 import selectors
+import shlex
 import socket
 import socketserver
 import subprocess
@@ -239,6 +240,64 @@ class Emulator:
         self.shell("uiautomator", "dump", path)
         return list(ET.fromstring(self.shell("cat", path)).iter("node"))
 
+    def open_form(self):
+        toggle = next((n for n in self.nodes() if n.get("package") == APP and n.get("text") == "Settings"), None)
+        if toggle is not None:
+            self.tap(toggle)
+
+    def device_id(self):
+        self.open_form()
+        return next(n.get("text") for n in self.nodes() if n.get("class") == "android.widget.TextView"
+                    and re.fullmatch("[a-f0-9]{64}", n.get("text", "")))
+
+    def choose_exit(self):
+        self.open_form()
+        nearby = next((n for n in self.nodes() if n.get("text") == "Nearby participants"), None)
+        if nearby is not None and nearby.get("checked") == "true":
+            self.tap(nearby)
+        self.click("Internet through a chosen exit", scroll=True)
+
+    def setup_code(self, fixture):
+        self.open_form()
+        host = "10.0.2.2"
+        port = str(fixture.protected_port)
+        fields = ["KNP1", fixture.node_id, fixture.pin, host, port, LOCAL4, LOCAL6, SERVICE4]
+
+        def still_stopped():
+            if any(self.tunnel_routes()) or "stage=dial" in self.run("logcat", "-d", "-s", "KeystonePath:I"):
+                raise RuntimeError("VPN or dial appeared before setup code approval")
+            tree = self.nodes()
+            if not any(n.get("text") == "Stopped" for n in tree) or not any(
+                n.get("text") == "Nearby participants" and n.get("checked") == "true" for n in tree
+            ):
+                raise RuntimeError("invalid or cancelled code changed the active profile")
+
+        def review(values):
+            self.click("Enter setup code", scroll=True)
+            self.enter("Setup code", shlex.quote("|".join(values)))
+            self.click("Review")
+            return self.nodes()
+
+        for index, value in [(1, fixture.pin), (2, fixture.node_id), (3, "::ffff:10.0.2.2"),
+                             (4, "0" + port), (6, LOCAL4), (7, "localhost")]:
+            invalid = fields.copy()
+            invalid[index] = value
+            if not any(n.get("text") == "Invalid setup code or wrong device. Check with the operator."
+                       for n in review(invalid)):
+                raise RuntimeError("invalid setup code accepted")
+            self.click("OK")
+            still_stopped()
+        for cancel in (True, False):
+            tree = review(fields)
+            review_text = next(n.get("text") for n in tree if n.get("resource-id") == "android:id/message")
+            if (fixture.pin not in review_text.splitlines() or f"{host}:{port}" not in review_text
+                    or "DNS  " + SERVICE4 not in review_text):
+                raise RuntimeError("exit review omitted the identity, TLS contact or DNS")
+            if cancel:
+                self.click("Cancel")
+                still_stopped()
+        print("Wrong-device and malformed setup codes rejected. Exit identity, DNS and cancellation verified.", flush=True)
+
     def tap(self, node):
         x1, y1, x2, y2 = map(
             int,
@@ -266,7 +325,12 @@ class Emulator:
         raise LookupError(f"button {label} not visible")
 
     def swipe(self):
-        self.shell("input", "swipe", "702", "1160", "702", "350", "450")
+        view = next(n for n in self.nodes() if n.get("class") == "android.widget.ScrollView"
+                    and n.get("package") == APP)
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", view.get("bounds")))
+        x = str((x1 + x2) // 2)
+        margin = (y2 - y1) // 6
+        self.shell("input", "swipe", x, str(y2 - margin), x, str(y1 + margin), "450")
 
     def enter(self, label, value):
         for _ in range(3):
@@ -275,7 +339,7 @@ class Emulator:
                 (
                     node
                     for node in tree
-                    if node.get("text") == label
+                    if label in (node.get("text"), node.get("hint"))
                     and node.get("class") == "android.widget.EditText"
                 ),
                 None,
@@ -576,7 +640,10 @@ def main():
     )
     parser.add_argument("--compare-bound", nargs="?", const="second", choices=("first", "second"),
                         help="also hold a separate application socket explicitly bound to the VPN")
-    parser.add_argument("--check-backup", action="store_true",
+    setup = parser.add_mutually_exclusive_group()
+    setup.add_argument("--check-setup-code", action="store_true",
+                        help="exercise direct TLS exit setup, wrong-device codes, cancellation and explicit approval")
+    setup.add_argument("--check-backup", action="store_true",
                         help="import a signed alternative using DocumentsUI and recover from an unreachable primary")
     parser.add_argument("--offline-boot", action="store_true", help="boot under lockdown with both virtual radios off, then restore fixture Wi-Fi")
     args = parser.parse_args()
@@ -606,11 +673,7 @@ def main():
             parser.error("requires a fresh emulator without the VPN and probe APKs")
     guest.run("install", str(args.apk.resolve()))
     guest.start_app()
-    node = next(
-        n.get("text")
-        for n in guest.nodes()
-        if re.fullmatch("[a-f0-9]{64}", n.get("text", ""))
-    )
+    node = guest.device_id()
     with (
         tempfile.TemporaryDirectory() as work,
         ExitFixture(
@@ -625,15 +688,18 @@ def main():
         guest.run("install", "-r", str(probe))
         guest.probe("socket", "PASS direct socket", fixture.direct_port)
         guest.start_app()
-        guest.click("Internet through a chosen exit")
-        for label, value in (
-            ("64 hexadecimal digits", fixture.pin),
-            ("Numeric IP and port", f"10.0.2.2:{1 if args.check_backup else fixture.protected_port}"),
-            ("IPv4 from exit operator", LOCAL4),
-            ("IPv6 from exit operator", LOCAL6),
-            ("One or two numeric IPs, comma-separated", SERVICE4 + "," + SERVICE6),
-        ):
-            guest.enter(label, value)
+        if args.check_setup_code:
+            guest.setup_code(fixture)
+        else:
+            guest.choose_exit()
+            for label, value in (
+                ("64 hexadecimal digits", fixture.pin),
+                ("Numeric IP and port", f"10.0.2.2:{1 if args.check_backup else fixture.protected_port}"),
+                ("IPv4 from exit operator", LOCAL4),
+                ("IPv6 from exit operator", LOCAL6),
+                ("One or two numeric IPs, comma-separated", SERVICE4 + "," + SERVICE6),
+            ):
+                guest.enter(label, value)
         if args.check_backup:
             guest.click("Saved profiles", scroll=True)
             guest.click("Save current settings…")
@@ -661,7 +727,8 @@ def main():
             guest.click("Allow contact")
         if args.check_handover:
             fixture.stop(fixture.node)
-        guest.click("Connect", scroll=True)
+        if not args.check_setup_code:
+            guest.click("Connect", scroll=True)
         guest.click("Use internet exit")
         guest.click("OK")
         guest.tunnel(True)
@@ -706,7 +773,18 @@ def main():
         if args.check_lockdown:
             guest.verify_lockdown(fixture, args.offline_boot)
         guest.start_app()
-        guest.click("Disconnect", scroll=True)
+        # Android can tear down the VPN when the user turns Always-on off.
+        # Exercise the actual manual stop action on a live dual-stack tunnel.
+        if args.check_lockdown and guest.tunnel_routes() == (False, False):
+            print("Android removed the VPN after Always-on was disabled. Reconnecting the saved exit.", flush=True)
+            guest.reconnect(fixture.pin)
+            guest.ready()
+            # The readiness probe runs in its own foreground Activity.
+            guest.start_app()
+        guest.tunnel(True)
+        ExitFixture.wait(lambda: any(n.get("package") == APP and n.get("text") == "Disconnect"
+                                     and n.get("enabled") == "true" for n in guest.nodes()), 15)
+        guest.click("Disconnect")
         guest.tunnel(False)
         guest.probe("socket", "PASS direct socket", fixture.direct_port)
         assert len(fixture.direct_bytes) == 2, (
