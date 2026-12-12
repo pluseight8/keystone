@@ -189,3 +189,9 @@ TMPDIR=/dev/shm unshare -Urn python3 -B net/platforms/linux/participant_idle_lab
   --binary "$worker" --sha256 "$(sha256sum "$worker" | cut -d' ' -f1)" \
   --seconds 60 --output "$out/idle.json"
 ```
+
+### Thirty minutes on three hosts
+
+After an interrupted terminal session, the [replacement run](evidence/nearby-idle-stage-eight.json) started from zero. It ran from 22:50:39 to 23:20:39 UTC on 12 December 2026 with no suspend. The release executable matched `05ed51cb3d3fd63d4395a17c40654b3e63d9c5e5891ea903223c62103c1b518a`. For the recorded harness, use the idle script in [e92319e](https://github.com/pluseight8/keystone/commit/e92319ec939e0fab1058487030cd5d7cf7834f8d) and the [earlier participant helper](https://github.com/pluseight8/keystone/blob/1a4338e700e228c2e183fcaa5e170e23bf3d4cd4/net/platforms/linux/participant.py) with `--seconds 1800`. The dialog and application routes were inactive.
+
+All 1,801 graph samples showed three edges. Each process reported two authenticated neighbors 900 times. The maximum heartbeat gap was 2.003 seconds. Each isolated interface sent 23,520 bytes over 156 packets. The workers used 300, 270 and 250 ms of CPU time. Peak RSS ranged from 10,032 to 10,368 KiB per worker, with 17 file descriptors, including nine sockets. The separate route observers each used up to five descriptors and at most 3,860 KiB RSS. They consumed less than a full recorded CPU tick at 100 Hz. Short-lived peaks can fall between samples.
