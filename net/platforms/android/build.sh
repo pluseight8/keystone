@@ -6,6 +6,13 @@ src=$(cd -- "$(dirname -- "$0")" && pwd)
 : "${ANDROID_NDK_HOME:?Android NDK r28c directory}"
 : "${KOTLIN_LIB:?Gradle 8.13 lib directory containing Kotlin 2.0.21 compiler and stdlib}"
 out=${1:?Usage: build.sh path/to/debug.apk}
+if [[ -v KEYSTONE_ANDROID_EXPECTED_SIGNER_SHA256 ]]; then
+    : "${KEYSTONE_ANDROID_KEYSTORE:?Expected a persistent test signer for the pinned certificate}"
+    if [[ ! $KEYSTONE_ANDROID_EXPECTED_SIGNER_SHA256 =~ ^[[:xdigit:]]{64}$ ]]; then
+        echo "Expected a SHA-256 certificate fingerprint (64 hex digits)" >&2
+        exit 1
+    fi
+fi
 mkdir -p "$(dirname -- "$out")"
 out=$(realpath -m "$out")
 work=$(mktemp -d)
@@ -41,6 +48,17 @@ else
         -alias lab -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Keystone Local Test" >/dev/null
     "$tools/apksigner" sign --ks "$work/test-signing.p12" --ks-pass pass:android --out "$work/signed.apk" "$work/aligned.apk"
 fi
-"$tools/apksigner" verify --verbose "$work/signed.apk"
+"$tools/zipalign" -c -P 16 4 "$work/signed.apk"
+report=$("$tools/apksigner" verify --verbose --print-certs "$work/signed.apk")
+signer=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' <<< "$report")
+if [[ ! $signer =~ ^[[:xdigit:]]{64}$ ]]; then
+    echo "Expected one verified APK certificate" >&2
+    exit 1
+fi
+if [[ -v KEYSTONE_ANDROID_EXPECTED_SIGNER_SHA256 && ${signer,,} != "${KEYSTONE_ANDROID_EXPECTED_SIGNER_SHA256,,}" ]]; then
+    echo "APK signer differs from the trusted fingerprint. Existing output left unchanged." >&2
+    exit 1
+fi
+printf 'Verified APK signer SHA-256 %s\n' "$signer"
 cp -- "$work/signed.apk" "$out"
 sha256sum "$out"

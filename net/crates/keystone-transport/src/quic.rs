@@ -304,9 +304,11 @@ impl QuicLink {
             return Ok(0);
         }
 
+        if !prefer_datagram {
+            return self.ordered_tx.encode_and_send(|| frame.encode()).await;
+        }
         let encoded = frame.encode()?;
-        let max_dg = self.conn.max_datagram_size().unwrap_or(0);
-        if prefer_datagram && encoded.len() <= max_dg {
+        if encoded.len() <= self.conn.max_datagram_size().unwrap_or(0) {
             let len = encoded.len();
             self.conn
                 .send_datagram(Bytes::from(encoded))
@@ -314,7 +316,7 @@ impl QuicLink {
             return Ok(len);
         }
 
-        self.ordered_tx.send(encoded).await
+        self.ordered_tx.send_fallback(frame, encoded).await
     }
 
     pub async fn recv_frame(&self) -> Result<(WireFrame, usize)> {

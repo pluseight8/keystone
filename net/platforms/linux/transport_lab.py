@@ -42,7 +42,7 @@ QUINN_COUNTERS = ("sent_packets", "lost_packets", "lost_bytes", "congestion_even
                   "udp_tx_bytes", "udp_rx_bytes", "cwnd_bytes", "estimated_rtt_us")
 
 
-def parse_report(text, echo=False):
+def parse_report(text, echo=False, max_build_lag_ms=0):
     report = {}
     counters = {}
     for line in text.splitlines():
@@ -54,12 +54,32 @@ def parse_report(text, echo=False):
         elif kind == "TOTAL":
             names = ("offered", "sent", "verified", "verified_bytes_in_window", "reordered", "longest_reply_gap_us")
             report.update(zip(names, map(int, args), strict=True))
+        elif kind == "PRODUCER":
+            if echo or "max_build_lag_ms" in report:
+                raise ValueError("unexpected producer report")
+            report["max_build_lag_ms"], report["expired_before_build"] = map(int, args)
         elif kind == "DISTR":
             report[args[0]] = dict(zip(("samples", "p50", "p95", "p99", "max"), map(int, args[1:]), strict=True))
         else:
             raise ValueError(f"unrecognized measurement {kind}")
     if not echo and ("verified" not in report or not 0 < report["verified"] <= report["sent"] <= report["offered"]):
         raise ValueError("invalid delivery totals")
+    if report.get("max_build_lag_ms", 0) != max_build_lag_ms or (
+            "small_from_due_us" in report and "max_build_lag_ms" not in report):
+        raise ValueError("missing or mismatched producer budget")
+    if "expired_before_build" in report:
+        expired = report["expired_before_build"]
+        unsent = report["offered"] - report["sent"]
+        if not 0 <= expired <= unsent or (expired and not max_build_lag_ms):
+            raise ValueError("invalid expired count")
+        # A send blocked at cutoff and offers still in the future are not expirations.
+        report["unsent_at_cutoff"] = unsent - expired
+        if (report.get("schedule_lag_us", {}).get("samples") != report["sent"]
+                or "small_from_due_us" not in report
+                or report["small_from_due_us"]["samples"] != report.get("small_rtt_us", {}).get("samples")):
+            raise ValueError("incomplete producer observations")
+        if max_build_lag_ms and report["schedule_lag_us"]["max"] > 1000 * max_build_lag_ms:
+            raise ValueError("construction after producer budget")
     if counters:
         before, after = counters["start"], counters["end"]
         report["quinn"] = {name: after[name] - before[name] for name in QUINN_COUNTERS[:-2]}
@@ -121,7 +141,7 @@ def sample_queues(peak, device, side, stages):
             q["tcp_rx_bytes"] = max(q["tcp_rx_bytes"], rx)
 
 
-def measure(binary, mode, profile, seed, seconds, trace, observe=False):
+def measure(binary, mode, profile, seed, seconds, trace, observe=False, max_build_lag_ms=0):
     with network_pair(profile, seed) as peer, contextlib.ExitStack() as stack, tempfile.TemporaryFile(mode="w+") as client_errors:
         _, _, _, _, rate, bulk, slow = PROFILES[profile]
         env = os.environ.copy()
@@ -149,8 +169,10 @@ def measure(binary, mode, profile, seed, seconds, trace, observe=False):
         if trace:
             env["LD_PRELOAD"] = "/usr/lib/libmemusage.so"
         with tempfile.TemporaryFile(mode="w+") as output:
-            child = subprocess.Popen([binary, "probe", mode, info[1], info[2], str(seconds), str(rate), str(bulk)],
-                                     stdout=output, stderr=client_errors, env=env, preexec_fn=bounded_memory)
+            command = [binary, "probe", mode, info[1], info[2], str(seconds), str(rate), str(bulk)]
+            if max_build_lag_ms:
+                command.append(str(max_build_lag_ms))
+            child = subprocess.Popen(command, stdout=output, stderr=client_errors, env=env, preexec_fn=bounded_memory)
             peak = {"sender": 0, "echo": 0}
             stages = {} if observe else None
             deadline = time.monotonic() + seconds + 18
@@ -175,7 +197,7 @@ def measure(binary, mode, profile, seed, seconds, trace, observe=False):
             if child.returncode:
                 raise RuntimeError(f"client exit {child.returncode}: {errors[-220:].strip()}")
             output.seek(0)
-            result = parse_report(output.read())
+            result = parse_report(output.read(), max_build_lag_ms=max_build_lag_ms)
         if mode != "datagram" and result["reordered"]:
             raise RuntimeError("out-of-order reliable delivery")
         if observe:
@@ -259,6 +281,8 @@ def main():
     p.add_argument("--modes", nargs="+", choices=MODES, default=MODES)
     p.add_argument("--seeds", nargs="+", type=int, default=[27, 71, 137])
     p.add_argument("--stages", action="store_true", help="observe FIFO ages, stream gaps and kernel queues")
+    p.add_argument("--max-build-lag-ms", type=int, default=0,
+                   help="skip stale synthetic offers before constructing a frame (0 disables expiry)")
     p.add_argument("--heap", action="store_true", help="separate glibc memusage trial for the client")
     p.add_argument("--iperf3", action="store_true", help="use a stock iperf3 binary as the shaped link reference")
     p.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
@@ -269,6 +293,8 @@ def main():
         p.error("stage measurements require a dedicated Keystone trial")
     if args.iperf3 and args.heap:
         p.error("allocation tracing applies to the Keystone client")
+    if not 0 <= args.max_build_lag_ms <= 60000 or (args.max_build_lag_ms and args.iperf3):
+        p.error("producer lag budget must be 0..60000 ms and applies only to Keystone")
     if not args.isolated:
         os.execvp("unshare", ["unshare", "-Urnpf", "--kill-child", "--mount-proc",
                               sys.executable, __file__, "--isolated", *sys.argv[1:]])
@@ -294,7 +320,8 @@ def main():
                             row["mode"] = "udp" if mode == "datagram" else "tcp"
                             row.update(reference(binary, mode, profile, seed, args.seconds))
                         else:
-                            row.update(measure(binary, mode, profile, seed, args.seconds, args.heap, args.stages))
+                            row.update(measure(binary, mode, profile, seed, args.seconds, args.heap, args.stages,
+                                               args.max_build_lag_ms))
                     except (RuntimeError, ValueError, TimeoutError, subprocess.SubprocessError) as error:
                         row["error"] = str(error)
                         failed = True

@@ -165,6 +165,20 @@ async fn changed_binding(receiver: &mut watch::Receiver<Binding>, active: Bindin
     }
 }
 
+// A billing change can leave the authenticated peer socket in place. Rebase
+// the deadline on the last completed probe, even across repeated changes.
+async fn wait_for_peer_probe(interval: &mut watch::Receiver<u64>) -> bool {
+    let start = tokio::time::Instant::now();
+    loop {
+        let seconds = *interval.borrow_and_update();
+        tokio::select! {
+            biased;
+            changed = interval.changed() => if changed.is_err() { return false; },
+            _ = tokio::time::sleep_until(start + Duration::from_secs(seconds)) => return true,
+        }
+    }
+}
+
 fn start(
     fd: File,
     id: NodeIdentity,
@@ -256,11 +270,20 @@ fn start(
     let observed = metrics.clone();
     let (binding, mut changes) = watch::channel(Binding::default());
     let (policy, mut policy_changes) = watch::channel(UnderlayState::unknown());
+    let (interval, mut probe_period) = watch::channel(
+        runtime
+            .block_on(node.effective_policy())
+            .probe_interval_secs,
+    );
     let policy_node = node.clone();
     let apply_policy = runtime.spawn(async move {
         while policy_changes.changed().await.is_ok() {
             let state = policy_changes.borrow_and_update().clone();
             policy_node.set_underlay_state(state).await;
+            let seconds = policy_node.effective_policy().await.probe_interval_secs;
+            if *interval.borrow() != seconds {
+                interval.send_replace(seconds);
+            }
         }
     });
     let worker = node.clone();
@@ -342,14 +365,11 @@ fn start(
                         "Authenticated peer route"
                     };
                     loop {
-                        let delay = if internet {
-                            3
-                        } else {
-                            worker.effective_policy().await.probe_interval_secs
-                        };
                         let health = async {
-                            tokio::time::sleep(Duration::from_secs(delay)).await;
                             if let Some(path) = path.as_ref() {
+                                if !wait_for_peer_probe(&mut probe_period).await {
+                                    return false;
+                                }
                                 match worker.probe_path(target, path).await {
                                     Ok(ms) => observed.lock().unwrap().record_rtt(ms, false, 0),
                                     Err(_) => {
@@ -357,10 +377,13 @@ fn start(
                                         return false;
                                     }
                                 }
-                            } else if !worker.has_neighbor(first_hop).await {
-                                return false;
-                            } else if !worker.ip_exit_active().await {
-                                let _ = worker.prepare_ip_exit().await;
+                            } else {
+                                tokio::time::sleep(Duration::from_secs(3)).await;
+                                if !worker.has_neighbor(first_hop).await {
+                                    return false;
+                                } else if !worker.ip_exit_active().await {
+                                    let _ = worker.prepare_ip_exit().await;
+                                }
                             }
                             true
                         };
@@ -609,6 +632,46 @@ pub extern "system" fn Java_org_keystone_net_Bridge_stop(_: JNIEnv, _: JObject) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::time::{timeout, Instant};
+
+    #[tokio::test(start_paused = true)]
+    async fn policy_stop_cancels_the_pending_probe() {
+        let (tx, mut rx) = watch::channel(10);
+        drop(tx);
+        assert!(!wait_for_peer_probe(&mut rx).await);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cost_change_defers_pending_probe_without_resetting_its_origin() {
+        let (tx, mut rx) = watch::channel(10);
+        let start = Instant::now();
+        let pending = wait_for_peer_probe(&mut rx);
+        tokio::pin!(pending);
+        assert!(timeout(Duration::from_secs(5), &mut pending).await.is_err());
+        tx.send_replace(120);
+        assert!(pending.await);
+        assert_eq!(start.elapsed(), Duration::from_secs(120));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unmetered_recovery_restores_normal_or_low_latency_without_catch_up_burst() {
+        for (seconds, elapsed) in [(20, 20), (10, 15)] {
+            let (tx, mut rx) = watch::channel(120);
+            let start = Instant::now();
+            {
+                let pending = wait_for_peer_probe(&mut rx);
+                tokio::pin!(pending);
+                assert!(timeout(Duration::from_secs(15), &mut pending)
+                    .await
+                    .is_err());
+                tx.send_replace(seconds);
+                assert!(pending.await);
+                assert_eq!(start.elapsed(), Duration::from_secs(elapsed));
+            }
+            assert!(wait_for_peer_probe(&mut rx).await);
+            assert_eq!(start.elapsed(), Duration::from_secs(elapsed + seconds));
+        }
+    }
 
     #[tokio::test]
     async fn handover_cancels_even_if_the_change_arrived_before_the_old_dial_polled() {

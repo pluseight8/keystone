@@ -6,6 +6,7 @@ use keystone_proto::wire::{TrafficClass, WireFrame};
 use keystone_transport::{
     FaultProfile, NeighborLink, QuicLink, QuicListener, TlsTcpLink, TlsTcpListener,
 };
+use std::cell::Cell;
 use std::error::Error;
 use std::io::{self, Write};
 use std::net::SocketAddr;
@@ -162,6 +163,34 @@ struct Plan {
     seconds: usize,
     rate: usize,
     bulk: usize,
+    max_build_lag_ms: u64,
+}
+
+impl Plan {
+    fn due(&self, start: Instant, seq: usize) -> Instant {
+        start + Duration::from_nanos(seq as u64 * 1_000_000_000 / self.rate as u64)
+    }
+
+    fn expired(&self, lag: Duration) -> bool {
+        self.max_build_lag_ms != 0 && lag > Duration::from_millis(self.max_build_lag_ms)
+    }
+}
+
+// Keep the original offered sequence for the fixed payload mix. A hole in it
+// is legal only for offers that never entered the transport. Every admitted
+// reliable frame must still echo in order, and any duplicate is an error.
+fn verify_submission(
+    slots: &[Cell<u32>],
+    seq: usize,
+    ordered: bool,
+    received: usize,
+) -> Result<()> {
+    let slot = slots.get(seq).ok_or("unknown offer")?;
+    let ordinal = slot.take();
+    if ordinal == 0 || (ordered && ordinal as usize != received + 1) {
+        return Err("unsubmitted, duplicate or out-of-order echo".into());
+    }
+    Ok(())
 }
 
 async fn probe(
@@ -173,6 +202,8 @@ async fn probe(
     observer: Option<observe::Observer>,
 ) -> Result<()> {
     let count = plan.seconds * plan.rate;
+    // At most 600 s * 4,000/s. Zero denotes unsubmitted or already verified.
+    let submitted = vec![Cell::new(0u32); count];
     let start = Instant::now();
     let stop = start + Duration::from_secs(plan.seconds as u64);
     let (done, mut completed) = tokio::sync::oneshot::channel();
@@ -180,12 +211,17 @@ async fn probe(
     let send = async {
         let mut queued = Vec::with_capacity(count);
         let mut lateness = Vec::with_capacity(count);
-        for seq in 0..count {
-            let due = start + Duration::from_nanos((seq as u64 * 1_000_000_000) / plan.rate as u64);
+        let mut expired = 0;
+        for (seq, slot) in submitted.iter().enumerate() {
+            let due = plan.due(start, seq);
             sleep_until(due).await;
             let now = Instant::now();
             if now >= stop {
                 break;
+            }
+            if plan.expired(now - due) {
+                expired += 1;
+                continue;
             }
             let payload = frame(
                 seq,
@@ -202,18 +238,19 @@ async fn probe(
                 Err(_) => break,
             }
             queued.push(before.elapsed().as_micros() as u64);
+            slot.set(queued.len() as u32);
             lateness.push((now - due).as_micros() as u64);
         }
         let sent = queued.len();
         let _ = done.send(sent);
-        Ok::<_, Box<dyn Error>>((sent, queued, lateness))
+        Ok::<_, Box<dyn Error>>((sent, queued, lateness, expired))
     };
     let receive = async {
         let mut remaining = None;
         let deadline = stop + Duration::from_secs(3);
-        let mut seen = vec![false; count];
         let mut latencies = Vec::with_capacity(count);
         let mut controls = Vec::new();
+        let mut scheduled_controls = Vec::new();
         let mut jitter = Vec::new();
         let mut previous = None::<u64>;
         let mut high_seq = 0;
@@ -236,21 +273,21 @@ async fn probe(
                         return Err("unexpected echo frame".into());
                     };
                     let seq = usize::try_from(u64::from_be_bytes(packet_id[..8].try_into()?))?;
-                    if seq >= count || seen[seq] || src != own || dst != peer ||
+                    verify_submission(&submitted, seq, mode != "datagram", latencies.len())?;
+                    if src != own || dst != peer ||
                        ciphertext.len() != payload_len(seq, plan.bulk) ||
                        ciphertext[8..].iter().any(|b| *b != seq as u8) {
-                        return Err("invalid or duplicate echo".into());
+                        return Err("invalid echo".into());
                     }
-                    if mode != "datagram" && seq != latencies.len() {
-                        return Err("non-contiguous reliable echo".into());
-                    }
-                    seen[seq] = true;
                     if seq < high_seq { reordered += 1; }
                     high_seq = high_seq.max(seq);
                     let stamp = u64::from_be_bytes(ciphertext[..8].try_into()?);
                     let rtt = ((now - start).as_nanos() as u64).checked_sub(stamp).ok_or("invalid timestamp")? / 1000;
                     latencies.push(rtt);
-                    if seq.is_multiple_of(20) { controls.push(rtt); }
+                    if seq.is_multiple_of(20) {
+                        controls.push(rtt);
+                        scheduled_controls.push((now - plan.due(start, seq)).as_micros() as u64);
+                    }
                     if let Some(prior) = previous { jitter.push(prior.abs_diff(rtt)); }
                     previous = Some(rtt);
                     max_gap_us = max_gap_us.max((now - last_arrival).as_micros() as u64);
@@ -262,6 +299,7 @@ async fn probe(
         Ok::<_, Box<dyn Error>>((
             latencies,
             controls,
+            scheduled_controls,
             jitter,
             bytes_in_window,
             reordered,
@@ -269,24 +307,28 @@ async fn probe(
         ))
     };
     let run = async { tokio::try_join!(send, receive) };
-    let ((sent, enqueue, late), (rtt, controls, jitter, bytes, reordered, gap)) =
-        if let Some(observer) = observer {
-            let result = tokio::select! {
-                result = run => result?,
-                _ = sample_scheduler(&link) => unreachable!(),
-            };
-            observer.report();
-            result
-        } else {
-            run.await?
+    let (
+        (sent, enqueue, late, expired),
+        (rtt, controls, scheduled_controls, jitter, bytes, reordered, gap),
+    ) = if let Some(observer) = observer {
+        let result = tokio::select! {
+            result = run => result?,
+            _ = sample_scheduler(&link) => unreachable!(),
         };
+        observer.report();
+        result
+    } else {
+        run.await?
+    };
     counters(&link, "end");
     println!(
         "TOTAL {count} {sent} {} {bytes} {reordered} {gap}",
         rtt.len()
     );
+    println!("PRODUCER {} {expired}", plan.max_build_lag_ms);
     distribution("rtt_us", rtt);
     distribution("small_rtt_us", controls);
+    distribution("small_from_due_us", scheduled_controls);
     distribution("abs_rtt_change_us", jitter);
     distribution("send_call_us", enqueue);
     distribution("schedule_lag_us", late);
@@ -299,7 +341,7 @@ async fn main() -> Result<()> {
     let a: Vec<_> = std::env::args().skip(1).collect();
     if a.len() < 4 || !matches!(a[1].as_str(), "tls" | "stream" | "datagram") {
         return Err(
-            "expected serve MODE ADDR PAUSE_US or probe MODE ADDR PIN SECONDS RATE BULK".into(),
+            "expected serve MODE ADDR PAUSE_US or probe MODE ADDR PIN SECONDS RATE BULK [MAX_BUILD_LAG_MS]".into(),
         );
     }
     // A peer may send STREAM frames alongside its final handshake flight.
@@ -308,17 +350,19 @@ async fn main() -> Result<()> {
     let addr: SocketAddr = a[2].parse()?;
     match (a[0].as_str(), a.len()) {
         ("serve", 4) => server(addr, mode, a[3].parse()?, observer).await,
-        ("probe", 7) => {
+        ("probe", 7 | 8) => {
             let peer = NodeId::from_hex(&a[3])?;
             let identity = NodeIdentity::generate()?;
             let plan = Plan {
                 seconds: a[4].parse()?,
                 rate: a[5].parse()?,
                 bulk: a[6].parse()?,
+                max_build_lag_ms: a.get(7).map(|v| v.parse()).transpose()?.unwrap_or(0),
             };
             if !(1..=600).contains(&plan.seconds)
                 || !(1..=4000).contains(&plan.rate)
                 || !(64..=16384).contains(&plan.bulk)
+                || plan.max_build_lag_ms > 60_000
             {
                 return Err("workload outside fixture bounds".into());
             }
@@ -348,5 +392,38 @@ async fn main() -> Result<()> {
             probe(link, identity.node_id(), peer, mode, plan, observer).await
         }
         _ => Err("invalid fixture arguments".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expiration_is_opt_in_and_checked_before_construction() {
+        let mut plan = Plan {
+            seconds: 1,
+            rate: 100,
+            bulk: 900,
+            max_build_lag_ms: 0,
+        };
+        let start = Instant::now();
+        let lag = plan.due(start, 3) - start;
+        assert!(!plan.expired(lag));
+        plan.max_build_lag_ms = 30;
+        assert!(!plan.expired(lag));
+        assert!(plan.expired(lag + Duration::from_nanos(1)));
+    }
+
+    #[test]
+    fn skipped_offers_never_mask_missing_or_duplicate_echoes() {
+        let slots = [Cell::new(1), Cell::new(0), Cell::new(2)];
+        assert!(verify_submission(&slots, 1, false, 0).is_err());
+        assert!(verify_submission(&slots, 3, true, 0).is_err());
+        assert!(verify_submission(&slots, 2, true, 0).is_err());
+        slots[2].set(2);
+        verify_submission(&slots, 0, true, 0).unwrap();
+        verify_submission(&slots, 2, true, 1).unwrap();
+        assert!(verify_submission(&slots, 2, false, 2).is_err());
     }
 }

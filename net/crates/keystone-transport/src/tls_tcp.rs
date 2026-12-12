@@ -335,7 +335,7 @@ impl TlsTcpLink {
         if self.faults.should_drop() {
             return Ok(0);
         }
-        self.tx.send(frame.encode()?).await
+        self.tx.encode_and_send(|| frame.encode()).await
     }
 
     pub async fn recv_frame(&self) -> Result<(WireFrame, usize)> {

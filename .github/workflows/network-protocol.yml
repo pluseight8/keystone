@@ -45,7 +45,10 @@ jobs:
             cargo fmt --manifest-path "$manifest" --all -- --check
           done
           cargo clippy --locked --manifest-path net/Cargo.toml --workspace --all-targets
-          cargo check --locked --manifest-path net/Cargo.toml -p keystone-transport --features benchmark-observer --example transport_observe
+          cargo test --locked --manifest-path net/Cargo.toml -p keystone-transport --features benchmark-observer --example transport_observe
+      - name: Check Android probe timing and handover
+        if: runner.os == 'Linux'
+        run: cargo test --locked --manifest-path net/platforms/android/native/Cargo.toml
       - name: Run workspace tests
         run: cargo test --locked --manifest-path net/Cargo.toml --workspace
       - name: Exercise the Windows broker classifier and dynamic BFE session
@@ -90,6 +93,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           python3 net/platforms/linux/test_udp_observation.py
+          python3 net/platforms/linux/test_transport_lab.py
           python3 net/platforms/linux/test_system_routing.py
       - name: Check frozen wire vectors with the reference codec
         run: node net/conformance/check.mjs
@@ -102,6 +106,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Populate the crates.io index for offline yanked-version checks
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          for manifest in net/Cargo.toml net/platforms/android/native/Cargo.toml net/fuzz/Cargo.toml; do
+            cargo fetch --locked --manifest-path "$manifest"
+          done
       - name: Audit the workspace, Android native and fuzz lockfiles
         shell: bash
         working-directory: ${{ runner.temp }}
