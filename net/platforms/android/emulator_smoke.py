@@ -431,8 +431,8 @@ def main():
         if shell("sh", "-c", "'test -e " + location + " && echo exists || echo free'").strip() != "free":
             raise RuntimeError("requires an unused fixture path on a disposable emulator")
 
-        def action(label):
-            tap(find_visible(lambda n: n.get("text", "").casefold() == label.casefold(), False, label))
+        def action(label, down=False):
+            tap(find_visible(lambda n: n.get("text", "").casefold() == label.casefold(), down, label))
 
         def still_stopped():
             wait_text("Stopped")
@@ -445,7 +445,8 @@ def main():
                 raise RuntimeError("unexpected tunnel or dial before explicit Connect")
 
         def choose(paste=False):
-            action("Import peer invitation")
+            # The first visit starts at Copy, subsequent visits at the contact fields.
+            action("Import peer invitation", down=paste)
             entry = next(n for n in nodes() if n.get("class") == "android.widget.EditText")
             tap(entry)
             if paste:
