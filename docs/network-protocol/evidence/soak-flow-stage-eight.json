@@ -1,0 +1,108 @@
+{
+  "status": "completed",
+  "planned_seconds": 9000,
+  "binary_sha256": "c2f226e88b9149a384f486b7e6526345e1a2155bf8d2649a5dd959b550b9f43f",
+  "fixture_manifest_sha256": "ce1d37547139eaf4cdf07e27d77a53518871b079efc7545ab60b2097197812d9",
+  "started_at_utc": "2026-12-12T16:07:09.399051+00:00",
+  "finished_at_utc": "2026-12-12T18:37:17.330722+00:00",
+  "last_heartbeat_utc": "2026-12-12T18:37:10.317688+00:00",
+  "exit_code": 0,
+  "fixture_exit_code": 0,
+  "controller_elapsed_seconds": 9007.932,
+  "verified_workload": {
+    "seconds": 9000.001,
+    "sets": 900,
+    "idle_intervals": 899,
+    "tcp_echoes": 900,
+    "udp_ipv4_echoes": 900,
+    "udp_ipv6_echoes": 900,
+    "udp_ipv4_timeouts": 0,
+    "udp_ipv6_timeouts": 84,
+    "observed_epoch_steps": 2,
+    "transit_policy_cycles": 10,
+    "peak_neighbors": 2,
+    "peak_worker_rss_kib": 12052,
+    "peak_worker_fds": 15,
+    "peak_worker_threads": 17,
+    "peak_worker_sockets": 8,
+    "peak_scheduler_bytes": 0,
+    "worker_samples": 8855,
+    "worker_cpu_ms": 4910,
+    "sampled_knp_overhead_bytes": 865200,
+    "sampled_knp_path_maintenance_bytes": 98580,
+    "https_bytes": 62981550,
+    "relay_failovers": 1,
+    "worker_restarts": 1,
+    "induced_loss_periods": 50,
+    "recovered_loss_periods": 50,
+    "last_underlay_recovery_ms": 1638.441,
+    "max_underlay_recovery_ms": 7983.265,
+    "host_suspended_seconds": 0,
+    "plain_outer_service_packets": 0,
+    "underlay_capture_packets": 179022,
+    "capture_dropped_packets": 0
+  },
+  "service_observations": {
+    "tcp": 3,
+    "udp": 1886,
+    "dns": 1810,
+    "doh": 2,
+    "https": 871,
+    "https-bulk": 32
+  },
+  "udp_including_retries": {
+    "ipv4": {
+      "retried_sets": 0,
+      "retried_sets_overlapping_loss": 0,
+      "max_attempt_failures": 0,
+      "median_ms": 0.862,
+      "p99_ms": 2.847
+    },
+    "ipv6": {
+      "retried_sets": 24,
+      "retried_sets_overlapping_loss": 24,
+      "max_attempt_failures": 4,
+      "median_ms": 1.528,
+      "p99_ms": 3296.728
+    }
+  },
+  "worker_windows": {
+    "samples": 1771,
+    "samples_per_window": 60,
+    "first_median": {
+      "rss_kib": 11836.0,
+      "fds": 15.0,
+      "threads": 17.0,
+      "sockets": 8.0
+    },
+    "last_median": {
+      "rss_kib": 9156.0,
+      "fds": 15.0,
+      "threads": 17.0,
+      "sockets": 8.0
+    },
+    "longest_sample_gap_ms": 9983.387,
+    "after_last_verified_restart": {
+      "samples": 1739,
+      "samples_per_window": 60,
+      "first_median": {
+        "rss_kib": 11756.0,
+        "fds": 15.0,
+        "threads": 17.0,
+        "sockets": 8.0
+      },
+      "last_median": {
+        "rss_kib": 9156.0,
+        "fds": 15.0,
+        "threads": 17.0,
+        "sockets": 8.0
+      }
+    }
+  },
+  "journal_sha256": {
+    "events": "090046a6d34fd4b288fb1483a5e7ee3d850de814612975927b3f801df14671b9",
+    "transactions": "5de3efe5f02769f19b0284c2befbb82fde2e4293aee9ef42569fd20e7d79836b",
+    "udp-errors": "ee630aa2e8cd44f04d53dcb3e3b3c2d5d325b198d7c8d8412f914918c7334f27",
+    "samples": "7d1859ab2bf7e1260812b2989c368480c12d80b5c933ffc40c28df9068d6925e"
+  }
+}
