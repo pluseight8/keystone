@@ -22,6 +22,12 @@ rustup target add aarch64-linux-android x86_64-linux-android
 
 The build pins the Rust dependencies, compiles Kotlin against the SDK, adds DEX and two JNI libraries to an aligned APK, generates a temporary development key and checks the APK signature. That key is unique to the build. Signed APK hashes therefore vary. Use a fresh test Android profile when running independently signed builds. Release signing, store distribution, hardware-backed key attestation and mobile energy validation are pending.
 
+## Stage eight · 0.1.13-alpha-test (14)
+
+The [code 13 to 14 upgrade](../../../docs/network-protocol/evidence/android-v14-stage-eight.json) retained the device ID, peer pin and contact through reboot. Four exit suites passed on Android 15 x86_64. The ordinary socket closed on return to Wi-Fi after 14 replies. A new one worked in 5.28 seconds. See also the [separate comparison with a VPN-bound socket](../../../docs/network-protocol/android-handover-stage-eight.md) on code 13.
+
+The [updated gateway](../../../docs/network-protocol/android-capacity-stage-eight.md) can retire an answered single-request DNS tuple under pressure. Repeat the early relay check with an updated gateway even when using a previous APK. The app alone cannot change a remote gateway's admission behavior. Use the [test phone guide](../../../docs/network-protocol/phone-stage-eight.ru.md) to check the APK and signing certificate before installation. Physical device and battery results remain outstanding.
+
 ## Stage eight · 0.1.12-alpha-test (13)
 
 Only the foreground Activity can enroll a clean installation. The VPN service opens an existing identity. If the file is absent but a Keystore alias, interrupted identity write, byte ledger or saved profile remains, the app stops enrollment. It also refuses an unreadable or damaged identity. Keep the application and its data. Restoration requires the original encrypted file and its matching key in Android Keystore. There is no recovery guarantee for a lost key. A fresh enrollment reads back its committed identity before displaying a NodeId.

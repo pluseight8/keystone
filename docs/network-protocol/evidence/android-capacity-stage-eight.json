@@ -1,0 +1,667 @@
+{
+  "date": "2026-12-12",
+  "client": {
+    "source": "c28b138a061680093f53c947b6d7f239d65193bc",
+    "version_code": 12,
+    "apk_sha256": "dcce84aee5b5c80b2d21999d41a50f1a3fb7d437f3c5064194d40957806767bc",
+    "android": 15,
+    "api": 35,
+    "abi": "x86_64",
+    "image": "AE3A.240806.019"
+  },
+  "relay": {
+    "source": "c6042edd02be118abd5110215c30317489f33115",
+    "worker_sha256": "13c91477b46950f1d7e56f56c8890af9f6f2ccdc0c51951d0743a4fb338117fa"
+  },
+  "gateway": {
+    "base": "c6042edd02be118abd5110215c30317489f33115",
+    "rustc": "1.99.1",
+    "target": "x86_64-unknown-linux-gnu",
+    "base_ip_link_sha256": "7f1c75e495f44811c0f9d7161fce309aabd3ecd2eea91db1f209f2bfc67746b2",
+    "limit": 32,
+    "udp_lifetime_s": 120,
+    "tcp_close_grace_s": 30
+  },
+  "fixture": {
+    "base": "c28b138a061680093f53c947b6d7f239d65193bc",
+    "early_runner_sha256": "2ed027f7924c2a6bbccc0097bb804eac36ced7a62ec56b6a5142ab99e09a98b0",
+    "gateway_fixture_sha256": "86efae8f16672897bd0b1afa1cc9ff49f99119982cdc62af71dc91a0ee6d56f6",
+    "isolated": true,
+    "public_uplink": false,
+    "mobile_data": false,
+    "tokio_worker_threads": 2
+  },
+  "runs": [
+    {
+      "gateway_sha256": "e0df410498f9ca0df32051af2a15fd8d4c8f92fe5993caf9677fe8b8c03ac9c7",
+      "ip_link_sha256": "58af30f01f7dcb982386d7a9cadd6236b117212c40d33b590f6990006284790f",
+      "runner_exit_code": 1,
+      "phase_starts_s": {
+        "pair": -98.166,
+        "primary": -46.542,
+        "cut": 0.0,
+        "backup": 15.702,
+        "retry": 49.259,
+        "after_retry": 74.112,
+        "delayed": 132.0,
+        "disconnect": 176.219
+      },
+      "outage": {
+        "attempts": [
+          {
+            "action": "direct",
+            "start_s": 0.2139,
+            "completed_s": 3.1067,
+            "result": "timeout",
+            "same_path_at_both_checks": true
+          },
+          {
+            "action": "exit",
+            "start_s": 3.2198,
+            "completed_s": 4.9476,
+            "result": "timeout",
+            "same_path_at_both_checks": true
+          },
+          {
+            "action": "direct",
+            "start_s": 5.0566,
+            "completed_s": 8.0768,
+            "result": "timeout",
+            "same_path_at_both_checks": true
+          },
+          {
+            "action": "direct",
+            "start_s": 8.2275,
+            "completed_s": 11.2256,
+            "result": "timeout",
+            "same_path_at_both_checks": true
+          }
+        ],
+        "loss_confirmed_s": 0.1528,
+        "switch": {
+          "last_unconfirmed_s": 14.8646,
+          "last_backup_absent_s": 14.3286,
+          "backup_client_observed_s": 14.4774,
+          "android_authenticated_s": 15.0174,
+          "same_underlay_generation": true,
+          "fresh_echo": {
+            "start_s": 15.0215,
+            "completed_s": 15.6108,
+            "result": "pass"
+          }
+        },
+        "direct": {
+          "connections": 0,
+          "bytes": 0
+        }
+      },
+      "admission_counts": {
+        "pair": {
+          "admitted": {
+            "tcp4": 1
+          },
+          "rejected": {}
+        },
+        "primary": {
+          "admitted": {
+            "dns4": 12,
+            "udp4": 1,
+            "tcp4": 1,
+            "dns6": 4,
+            "https4": 2,
+            "udp6": 1,
+            "tcp6": 1,
+            "https6": 2
+          },
+          "rejected": {}
+        },
+        "cut": {
+          "admitted": {
+            "tcp4": 1
+          },
+          "rejected": {}
+        },
+        "backup": {
+          "admitted": {
+            "dns4": 8,
+            "udp4": 1,
+            "tcp4": 2,
+            "https4": 1,
+            "udp6": 1,
+            "tcp6": 1
+          },
+          "rejected": {
+            "https6": 5
+          }
+        },
+        "retry": {
+          "admitted": {
+            "dns6": 2
+          },
+          "rejected": {
+            "dns4": 7,
+            "dns6": 5,
+            "tcp4": 2
+          }
+        },
+        "delayed": {
+          "admitted": {
+            "dns4": 12,
+            "udp4": 1,
+            "tcp4": 1,
+            "https4": 2,
+            "udp6": 1,
+            "tcp6": 1,
+            "https6": 2
+          },
+          "rejected": {}
+        }
+      },
+      "backup_denied_at_s": [
+        41.022,
+        42.035,
+        43.059,
+        44.082,
+        45.107
+      ],
+      "samples": {
+        "first_https6_denial": {
+          "relative_to_cut_s": 41.022,
+          "packet_class": "https6",
+          "before_cleanup": 32,
+          "current_size": 32,
+          "capacity_blocked": true,
+          "earliest_active_expiry_s": 4.467,
+          "breakdown": {
+            "dns_replied": 24,
+            "dns_no_reply": 0,
+            "other_udp_replied": 4,
+            "other_udp_no_reply": 0,
+            "tcp_closing": 3,
+            "tcp_one_fin": 1,
+            "tcp_no_reply": 0,
+            "tcp_reply_and_client_ack": 0,
+            "tcp_reply_other": 0,
+            "stale": 0
+          }
+        },
+        "last_https6_denial": {
+          "relative_to_cut_s": 45.107,
+          "packet_class": "https6",
+          "before_cleanup": 32,
+          "current_size": 32,
+          "capacity_blocked": true,
+          "earliest_active_expiry_s": 0.382,
+          "breakdown": {
+            "dns_replied": 24,
+            "dns_no_reply": 0,
+            "other_udp_replied": 4,
+            "other_udp_no_reply": 0,
+            "tcp_closing": 3,
+            "tcp_one_fin": 1,
+            "tcp_no_reply": 0,
+            "tcp_reply_and_client_ack": 0,
+            "tcp_reply_other": 0,
+            "stale": 0
+          }
+        },
+        "next_tcp4_admission": {
+          "relative_to_cut_s": 46.424,
+          "packet_class": "tcp4",
+          "before_cleanup": 32,
+          "current_size": 31,
+          "capacity_blocked": false,
+          "earliest_active_expiry_s": 5.801,
+          "breakdown": {
+            "dns_replied": 24,
+            "dns_no_reply": 0,
+            "other_udp_replied": 4,
+            "other_udp_no_reply": 0,
+            "tcp_closing": 2,
+            "tcp_one_fin": 1,
+            "tcp_no_reply": 0,
+            "tcp_reply_and_client_ack": 0,
+            "tcp_reply_other": 0,
+            "stale": 0
+          }
+        },
+        "first_retry_denial": {
+          "relative_to_cut_s": 49.449,
+          "packet_class": "dns4",
+          "before_cleanup": 32,
+          "current_size": 32,
+          "capacity_blocked": true,
+          "earliest_active_expiry_s": 2.776,
+          "breakdown": {
+            "dns_replied": 24,
+            "dns_no_reply": 0,
+            "other_udp_replied": 4,
+            "other_udp_no_reply": 0,
+            "tcp_closing": 4,
+            "tcp_one_fin": 0,
+            "tcp_no_reply": 0,
+            "tcp_reply_and_client_ack": 0,
+            "tcp_reply_other": 0,
+            "stale": 0
+          }
+        },
+        "delayed_first_flow": {
+          "relative_to_cut_s": 132.241,
+          "packet_class": "dns4",
+          "before_cleanup": 32,
+          "current_size": 12,
+          "capacity_blocked": false,
+          "earliest_active_expiry_s": 3.906,
+          "breakdown": {
+            "dns_replied": 10,
+            "dns_no_reply": 0,
+            "other_udp_replied": 2,
+            "other_udp_no_reply": 0,
+            "tcp_closing": 0,
+            "tcp_one_fin": 0,
+            "tcp_no_reply": 0,
+            "tcp_reply_and_client_ack": 0,
+            "tcp_reply_other": 0,
+            "stale": 0
+          }
+        }
+      },
+      "probe_results": {
+        "primary": {
+          "passed": true,
+          "services": {
+            "dns_v4": 12,
+            "udp_v4": 1,
+            "tcp_v4": 1,
+            "dns_v6": 4,
+            "https-bulk_v4": 1,
+            "udp_v6": 1,
+            "tcp_v6": 1,
+            "https-bulk_v6": 1,
+            "doh_v6": 1
+          }
+        },
+        "backup": {
+          "passed": false,
+          "services": {
+            "dns_v4": 8,
+            "udp_v4": 1,
+            "tcp_v4": 1,
+            "https-bulk_v4": 1,
+            "udp_v6": 1,
+            "tcp_v6": 1
+          },
+          "next_ipv4_echo": "pass",
+          "status": {
+            "primary_gateway_absent": true,
+            "backup_gateway": true,
+            "backup_client": true,
+            "same_backup_socket": true,
+            "both_vpn_defaults": true,
+            "events": {}
+          },
+          "failure": "https_ipv6_connect_timeout_5000_ms"
+        },
+        "retry": {
+          "passed": false,
+          "services": {
+            "dns_v6": 1
+          },
+          "next_ipv4_echo": "timeout",
+          "status": {
+            "primary_gateway_absent": true,
+            "backup_gateway": true,
+            "backup_client": true,
+            "same_backup_socket": true,
+            "both_vpn_defaults": true,
+            "events": {}
+          },
+          "failure": "ipv4_name_resolution_failed"
+        },
+        "delayed": {
+          "passed": true,
+          "services": {
+            "dns_v4": 12,
+            "udp_v4": 1,
+            "tcp_v4": 1,
+            "https-bulk_v4": 1,
+            "udp_v6": 1,
+            "tcp_v6": 1,
+            "https-bulk_v6": 1,
+            "doh_v6": 1
+          },
+          "status": {
+            "primary_gateway_absent": true,
+            "backup_gateway": true,
+            "backup_client": true,
+            "same_backup_socket": true,
+            "both_vpn_defaults": true,
+            "events": {}
+          }
+        }
+      },
+      "direct_ipv4": {
+        "before_connect": {
+          "connections": 1,
+          "bytes": 1
+        },
+        "during_vpn": {
+          "connections": 0,
+          "bytes": 0
+        },
+        "after_disconnect": {
+          "connections": 1,
+          "bytes": 1
+        }
+      }
+    },
+    {
+      "gateway_sha256": "2c6f4fc55cc88a3657a0ee87e791c00e422c856fa2fc4402663608823d50c6c8",
+      "ip_link_sha256": "ca603febc8bf80df59346e226d7c2a500b52b802d6ae3e8bdc38e9072fe1ca97",
+      "runner_exit_code": 0,
+      "phase_starts_s": {
+        "pair": -108.056,
+        "primary": -55.951,
+        "cut": 0.0,
+        "backup": 15.384,
+        "disconnect": 70.267
+      },
+      "outage": {
+        "attempts": [
+          {
+            "action": "direct",
+            "start_s": 0.2403,
+            "completed_s": 3.3423,
+            "result": "timeout",
+            "same_path_at_both_checks": true
+          },
+          {
+            "action": "exit",
+            "start_s": 3.4542,
+            "completed_s": 5.3602,
+            "result": "timeout",
+            "same_path_at_both_checks": true
+          },
+          {
+            "action": "direct",
+            "start_s": 5.5025,
+            "completed_s": 8.5612,
+            "result": "timeout",
+            "same_path_at_both_checks": true
+          },
+          {
+            "action": "direct",
+            "start_s": 8.725,
+            "completed_s": 11.7412,
+            "result": "timeout",
+            "same_path_at_both_checks": false
+          }
+        ],
+        "loss_confirmed_s": 0.1539,
+        "switch": {
+          "last_unconfirmed_s": 14.2641,
+          "last_backup_absent_s": 13.8297,
+          "backup_client_observed_s": 13.9995,
+          "android_authenticated_s": 14.4157,
+          "same_underlay_generation": true,
+          "fresh_echo": {
+            "start_s": 14.4191,
+            "completed_s": 15.2877,
+            "result": "pass"
+          }
+        },
+        "direct": {
+          "connections": 0,
+          "bytes": 0
+        }
+      },
+      "admission_counts": {
+        "pair": {
+          "admitted": {
+            "tcp4": 1,
+            "dns4": 2
+          },
+          "rejected": {}
+        },
+        "primary": {
+          "admitted": {
+            "dns4": 10,
+            "udp4": 1,
+            "tcp4": 1,
+            "dns6": 4,
+            "https4": 2,
+            "udp6": 1,
+            "tcp6": 1,
+            "https6": 2
+          },
+          "rejected": {}
+        },
+        "cut": {
+          "admitted": {
+            "tcp4": 1
+          },
+          "rejected": {}
+        },
+        "backup": {
+          "admitted": {
+            "dns4": 8,
+            "udp4": 1,
+            "tcp4": 1,
+            "https4": 2,
+            "udp6": 1,
+            "tcp6": 1,
+            "https6": 2,
+            "dns6": 3
+          },
+          "rejected": {
+            "dns4": 5,
+            "dns6": 2
+          }
+        }
+      },
+      "backup_denied_at_s": [
+        48.743,
+        48.752,
+        53.702,
+        58.755,
+        61.801,
+        61.804,
+        63.698
+      ],
+      "samples": {
+        "first_dns4_denial": {
+          "relative_to_cut_s": 48.743,
+          "packet_class": "dns4",
+          "before_cleanup": 32,
+          "current_size": 32,
+          "capacity_blocked": true,
+          "earliest_active_expiry_s": 3.29,
+          "breakdown": {
+            "dns_replied": 24,
+            "dns_no_reply": 0,
+            "other_udp_replied": 4,
+            "other_udp_no_reply": 0,
+            "tcp_closing": 2,
+            "tcp_one_fin": 1,
+            "tcp_no_reply": 0,
+            "tcp_reply_and_client_ack": 1,
+            "tcp_reply_other": 0,
+            "stale": 0
+          },
+          "answered_dns_breakdown": {
+            "reused": 0,
+            "multiple_replies": 0,
+            "single_match": 24,
+            "other": 0,
+            "single_match_older_than_or_equal_s": {
+              "1": 24,
+              "2": 24,
+              "5": 22,
+              "10": 20,
+              "15": 20,
+              "30": 18,
+              "60": 14
+            }
+          }
+        },
+        "last_dns_denial": {
+          "relative_to_cut_s": 63.698,
+          "packet_class": "dns6",
+          "before_cleanup": 32,
+          "current_size": 32,
+          "capacity_blocked": true,
+          "earliest_active_expiry_s": 0.163,
+          "breakdown": {
+            "dns_replied": 25,
+            "dns_no_reply": 0,
+            "other_udp_replied": 4,
+            "other_udp_no_reply": 0,
+            "tcp_closing": 2,
+            "tcp_one_fin": 1,
+            "tcp_no_reply": 0,
+            "tcp_reply_and_client_ack": 0,
+            "tcp_reply_other": 0,
+            "stale": 0
+          },
+          "answered_dns_breakdown": {
+            "reused": 0,
+            "multiple_replies": 0,
+            "single_match": 25,
+            "other": 0,
+            "single_match_older_than_or_equal_s": {
+              "1": 25,
+              "2": 25,
+              "5": 25,
+              "10": 24,
+              "15": 24,
+              "30": 20,
+              "60": 16
+            }
+          }
+        },
+        "first_https6": {
+          "relative_to_cut_s": 45.327,
+          "packet_class": "https6",
+          "before_cleanup": 32,
+          "current_size": 31,
+          "capacity_blocked": false,
+          "earliest_active_expiry_s": 6.706,
+          "breakdown": {
+            "dns_replied": 24,
+            "dns_no_reply": 0,
+            "other_udp_replied": 4,
+            "other_udp_no_reply": 0,
+            "tcp_closing": 2,
+            "tcp_one_fin": 1,
+            "tcp_no_reply": 0,
+            "tcp_reply_and_client_ack": 0,
+            "tcp_reply_other": 0,
+            "stale": 0
+          },
+          "answered_dns_breakdown": {
+            "reused": 0,
+            "multiple_replies": 0,
+            "single_match": 24,
+            "other": 0,
+            "single_match_older_than_or_equal_s": {
+              "1": 22,
+              "2": 22,
+              "5": 22,
+              "10": 20,
+              "15": 20,
+              "30": 16,
+              "60": 14
+            }
+          }
+        },
+        "dns6_after_cleanup": {
+          "relative_to_cut_s": 66.771,
+          "packet_class": "dns6",
+          "before_cleanup": 32,
+          "current_size": 23,
+          "capacity_blocked": false,
+          "earliest_active_expiry_s": 3.774,
+          "breakdown": {
+            "dns_replied": 17,
+            "dns_no_reply": 0,
+            "other_udp_replied": 3,
+            "other_udp_no_reply": 0,
+            "tcp_closing": 2,
+            "tcp_one_fin": 1,
+            "tcp_no_reply": 0,
+            "tcp_reply_and_client_ack": 0,
+            "tcp_reply_other": 0,
+            "stale": 0
+          },
+          "answered_dns_breakdown": {
+            "reused": 0,
+            "multiple_replies": 0,
+            "single_match": 17,
+            "other": 0,
+            "single_match_older_than_or_equal_s": {
+              "1": 17,
+              "2": 17,
+              "5": 17,
+              "10": 17,
+              "15": 16,
+              "30": 12,
+              "60": 8
+            }
+          }
+        }
+      },
+      "probe_results": {
+        "primary": {
+          "passed": true,
+          "services": {
+            "dns_v4": 10,
+            "udp_v4": 1,
+            "tcp_v4": 1,
+            "dns_v6": 4,
+            "https-bulk_v4": 1,
+            "udp_v6": 1,
+            "tcp_v6": 1,
+            "https-bulk_v6": 1,
+            "doh_v6": 1
+          }
+        },
+        "backup": {
+          "passed": true,
+          "services": {
+            "dns_v4": 8,
+            "udp_v4": 1,
+            "tcp_v4": 1,
+            "https-bulk_v4": 1,
+            "udp_v6": 1,
+            "tcp_v6": 1,
+            "https-bulk_v6": 1,
+            "dns_v6": 3,
+            "doh_v6": 1
+          },
+          "status": {
+            "primary_gateway_absent": true,
+            "backup_gateway": true,
+            "backup_client": true,
+            "same_backup_socket": true,
+            "both_vpn_defaults": true,
+            "events": {}
+          }
+        }
+      },
+      "direct_ipv4": {
+        "before_connect": {
+          "connections": 1,
+          "bytes": 1
+        },
+        "during_vpn": {
+          "connections": 0,
+          "bytes": 0
+        },
+        "after_disconnect": {
+          "connections": 1,
+          "bytes": 1
+        }
+      }
+    }
+  ]
+}

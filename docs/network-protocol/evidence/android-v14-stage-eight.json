@@ -1,0 +1,157 @@
+{
+  "verified_utc": "2026-12-12T16:37:32Z",
+  "core_base": "6b84fa9a2347944235d65cb056f59881715fe640",
+  "core_changes": {
+    "net/crates/keystone-node/src/node.rs": "9e4282db7d7e7edfec7f8e3eb0b2c0583b65cad63d845cd44b77eba7cbf2bd90",
+    "net/crates/keystone-node/src/ip_link.rs": "2ccc59b20ec338334dc365de54c9b369e12d0e59b189aac9dd8bcc347291e235"
+  },
+  "core_files_compared": 52,
+  "android_files": [
+    {
+      "path": "AndroidManifest.xml",
+      "sha256": "3e07d23a3ede309466b183964959473f55daeec8d323c0a63e50e7387b2406a2"
+    },
+    {
+      "path": "DeviceKey.kt",
+      "sha256": "19028966cbd87cc34b435d9ae9ad7dd71dec34f8469fb76d461e2f1947af026a"
+    },
+    {
+      "path": "KeystoneVpnService.kt",
+      "sha256": "f22b6dfdef343248a8c2cbb1e31e30be60ab7dec19892931b4e0e7559ce5b27f"
+    },
+    {
+      "path": "MainActivity.kt",
+      "sha256": "07c4780ab8404d7c33de732f7965ece64995f5933dd6bd7b5a007c8cf9949e86"
+    },
+    {
+      "path": "build.sh",
+      "sha256": "4bceea60bc4cf74725ff2617c1d79b9e6c3b32050d7fccdf45bd63ea6b017f21"
+    },
+    {
+      "path": "native/Cargo.lock",
+      "sha256": "6e7cb3377e849015cae56416e696a2ce9130cacf912945193130c366675c331f"
+    },
+    {
+      "path": "native/Cargo.toml",
+      "sha256": "16e053cf054a7360b3b382d636adc2544f1759c9c738ef1d65022e36c81fa91a"
+    },
+    {
+      "path": "native/src/lib.rs",
+      "sha256": "25c079b002945dca37d478b580fe6c84665f43400c6d34ea6750ea22340b96b3"
+    }
+  ],
+  "build_input_list_sha256": "3223f09bf717dd332c0ca7da8c2e5201badf4731290026a695f23aef3a67fd95",
+  "version": "0.1.13-alpha-test (14)",
+  "min_api": 29,
+  "target_api": 35,
+  "apk_sha256": "d365dcc06ca3018f94f2598fe46d9e9fc227b6e0f4aee693c9fdc8e52c77c52c",
+  "baseline_code_13_sha256": "c90b89ea584626a68e5cf2addda20fffbb8c81d60daa3f61581692ccf48128db",
+  "apksigner_v3_same_single_test_certificate": true,
+  "zipalign_16k_checked": true,
+  "jni": {
+    "arm64-v8a": {
+      "sha256": "0112d5c0804c125beb756712ea25ed29bca78825c9174b0f6bc948c00f21c4b1",
+      "load_alignment": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    },
+    "x86_64": {
+      "sha256": "2add23e425d2e8e4dee9769c4e383b1aeaf651fd736fa35b45490b9667d33ee8",
+      "load_alignment": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    }
+  },
+  "worker_sha256": "ad5e582379775b9a185489ead5f8b2a52b5a09397829fe1aef4510107a93ab8e",
+  "device": "AOSP API 35 x86_64 AE3A.240806.019, emulator 37.3.10, KVM, GPU off, 2 virtual cores, 1536 MB requested and 2560 MB reported by emulator, no host uplink",
+  "in_place_update_from_code13": {
+    "retained_device_id": true,
+    "retained_pin_and_tls_contact": true,
+    "dual_stack_tcp_udp_echoes": [
+      {
+        "stage": "before",
+        "count": 4
+      },
+      {
+        "stage": "after",
+        "count": 4
+      },
+      {
+        "stage": "after reboot and manual connect",
+        "count": 4
+      }
+    ],
+    "manual_disconnects": 2
+  },
+  "full_exit": {
+    "signed_backup_same_exit": true,
+    "handover": [
+      {
+        "to": "Cellular",
+        "locked": false,
+        "authenticated_s": 0.9,
+        "fresh_tcp_s": 1.12,
+        "original_socket_total_verified": 96
+      },
+      {
+        "to": "Wifi",
+        "locked": false,
+        "authenticated_s": 5.08,
+        "fresh_tcp_s": 5.28,
+        "original_socket_total_verified": 14
+      },
+      {
+        "to": "Cellular",
+        "locked": true,
+        "authenticated_s": 0.91,
+        "fresh_tcp_s": 1.25,
+        "original_socket_total_verified": 96
+      }
+    ],
+    "both_radios_down_vpn_routes_kept": true,
+    "fresh_tcp_after_wifi_return_s": 7.21,
+    "suites": [
+      "after handover",
+      "gateway restart",
+      "after Always-on force-stop and recovery",
+      "after offline reboot and Wi-Fi restoration"
+    ],
+    "service_observations": {
+      "dns_v4": 58,
+      "dns_v6": 4,
+      "doh_v6": 4,
+      "https-bulk_v4": 4,
+      "https-bulk_v6": 4,
+      "https_v4": 2,
+      "tcp_v4": 18,
+      "tcp_v6": 4,
+      "udp_v4": 4,
+      "udp_v6": 4
+    },
+    "all_sources_matched_gateway": true,
+    "https_2_mib_verified": 8,
+    "webview_https": true,
+    "doh_v6": 4,
+    "direct_ipv4_negative_probes": 13,
+    "direct_ipv4_protected_connections": 0,
+    "direct_ipv4_positive_probes": 3,
+    "readiness_timeouts": [
+      "startup",
+      "after gateway restart"
+    ],
+    "unavailable_during_boot": 1,
+    "expected_offline_failure": 1,
+    "android_forget_vpn_required_new_consent": true
+  },
+  "open": [
+    "physical device, arm64, battery and carrier acceptance",
+    "ordinary socket continuity on return to Wi-Fi",
+    "stage seven signer not recovered"
+  ]
+}

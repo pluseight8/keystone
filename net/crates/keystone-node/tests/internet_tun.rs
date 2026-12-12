@@ -231,6 +231,108 @@ async fn internet_profiles_enforce_dual_stack_round_trip_and_recover_to_pinned_e
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn internet_exit_reuses_one_answered_dns_slot_for_a_new_udp_flow() {
+    let client_ip = CLIENT_IPS[0];
+    let service_ip = SERVICE_IPS[0];
+    let dns = |port: u16, reply: bool| {
+        let mut packet = if reply {
+            udp(service_ip, client_ip, 53, port)
+        } else {
+            udp(client_ip, service_ip, port, 53)
+        };
+        // Query the A record for "test." using the local port as transaction ID.
+        packet.extend_from_slice(&port.to_be_bytes());
+        let flags = if reply { 0x81 } else { 1 };
+        packet.extend_from_slice(&[flags, 0, 0, 1, 0, u8::from(reply), 0, 0, 0, 0]);
+        packet.extend_from_slice(b"\x04test\x00\x00\x01\x00\x01");
+        if reply {
+            packet.extend_from_slice(&[0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1]);
+        }
+        let len = packet.len() as u16;
+        packet[2..4].copy_from_slice(&len.to_be_bytes());
+        packet[24..26].copy_from_slice(&(len - 20).to_be_bytes());
+        packet
+    };
+
+    let client_id = NodeIdentity::generate().unwrap();
+    let exit_id = NodeIdentity::generate().unwrap();
+    let addresses = vec![client_ip.parse().unwrap()];
+    let (client_link, mut client_events) =
+        IpLink::internet_client(exit_id.node_id(), addresses.clone()).unwrap();
+    let (exit_link, mut exit_events) =
+        IpLink::internet_gateway(client_id.node_id(), addresses).unwrap();
+    let mut client_cfg = NodeConfig::test_participant("IP client");
+    client_cfg.ip_link = Some(client_link);
+    let mut exit_cfg = NodeConfig::test_participant("four-flow exit");
+    exit_cfg.ip_link = Some(exit_link);
+    exit_cfg.policy.roles = RoleFlags::EXIT_NODE;
+    exit_cfg.policy.exit_policy = Some(ExitPolicySummary {
+        max_concurrent_flows: 4,
+        allowed_ports: vec![53, 443],
+        ..Default::default()
+    });
+    exit_cfg.exit_testbed_allowlist = [53, 443]
+        .map(|port| format!("{service_ip}:{port}").parse().unwrap())
+        .into();
+    let client = KeystoneNode::start(client_id, client_cfg).await.unwrap();
+    let exit = KeystoneNode::start(exit_id, exit_cfg).await.unwrap();
+    link(&client, &exit).await;
+    client.prepare_ip_exit().await.unwrap();
+
+    let pending = 43001;
+    let answered = [43002, 43003];
+    let live = udp(client_ip, service_ip, 43004, 443);
+    let next = udp(client_ip, service_ip, 43005, 443);
+    for request in [
+        dns(pending, false),
+        live.clone(),
+        dns(answered[0], false),
+        dns(answered[1], false),
+    ] {
+        client.send_ip_packet(request.clone()).await.unwrap();
+        assert_eq!(await_packet(&mut exit_events).await, request);
+    }
+    for port in answered {
+        let reply = dns(port, true);
+        exit.send_ip_packet(reply.clone()).await.unwrap();
+        assert_eq!(await_packet(&mut client_events).await, reply);
+    }
+
+    // Both requests share the ordered TLS link. Receiving the active flow first
+    // confirms the fifth tuple was refused while the answers were still fresh.
+    client.send_ip_packet(next.clone()).await.unwrap();
+    client.send_ip_packet(live.clone()).await.unwrap();
+    assert_eq!(await_packet(&mut exit_events).await, live);
+
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    client.send_ip_packet(next.clone()).await.unwrap();
+    assert_eq!(await_packet(&mut exit_events).await, next);
+
+    // A coarse clock may give both answers the same timestamp. Exactly one
+    // old mapping must be gone and the other must still deliver its reply.
+    let mut retired = 0;
+    for port in answered {
+        let reply = dns(port, true);
+        if exit.send_ip_packet(reply.clone()).await.is_err() {
+            retired += 1;
+        } else {
+            assert_eq!(await_packet(&mut client_events).await, reply);
+        }
+    }
+    assert_eq!(retired, 1);
+    for reply in [
+        dns(pending, true),
+        udp(service_ip, client_ip, 443, 43004),
+        udp(service_ip, client_ip, 443, 43005),
+    ] {
+        exit.send_ip_packet(reply.clone()).await.unwrap();
+        assert_eq!(await_packet(&mut client_events).await, reply);
+    }
+    client.shutdown().await;
+    exit.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn healthy_static_contact_redials_promptly_after_same_endpoint_restarts() {
     use keystone_node::StaticContact;
 

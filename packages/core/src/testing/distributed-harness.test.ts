@@ -8,14 +8,35 @@ import { StreamingPlaybackSource } from '../social/music.js';
 import { VideoPlaybackSource } from '../social/video.js';
 import { buildShortFeed } from '../social/shorts.js';
 import { LocalDiscoveryIndex } from '../social/discovery.js';
-import { DistributedHarness, settle } from './distributed-harness.js';
+import { DistributedHarness, FileTestStateStore, settle, type DistributedNode } from './distributed-harness.js';
+import { PersistentSocialStorage } from '../social/storage.js';
 import { eventuallyNearby } from './nearby-exchange-fixture.js';
 import { FileTransferManager, type FileProviderDirectory } from '../social/files.js';
 import { createUnifiedContextSources, UnifiedContextResolver } from '../ai/context.js';
 
 const roots: string[] = [];
-afterEach(async () => { await settle(); await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true }))); });
-async function harness(names = ['alice', 'bob', 'mallory']) { const root = await mkdtemp(join(tmpdir(), 'keystone-distributed-')); roots.push(root); return DistributedHarness.create(root, names); }
+const running = new Set<DistributedHarness>();
+afterEach(async () => {
+  // An assertion can interrupt a test before its explicit close.
+  await Promise.all([...running].map(network => network.close()));
+  running.clear();
+  await settle();
+  await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true })));
+});
+async function harness(names = ['alice', 'bob', 'mallory']) {
+  const root = await mkdtemp(join(tmpdir(), 'keystone-distributed-'));
+  roots.push(root);
+  const network = await DistributedHarness.create(root, names);
+  running.add(network);
+  return network;
+}
+
+// Each check must reopen the committed snapshot. The live store can show
+// a message before the conversation update or its receipt reaches disk.
+function savedMessages(node: DistributedNode) {
+  return new PersistentSocialStorage(new FileTestStateStore(join(node.dataDir, 'messages.json')));
+}
+const delivery = { timeout: 5000, interval: 20 };
 async function eventually(check: () => Promise<boolean>, attempts = 40): Promise<void> { for (let index = 0; index < attempts; index += 1) { if (await check()) return; await settle(); } throw new Error('Condition did not converge'); }
 
 class BytesProvider implements ContentProvider {
@@ -192,7 +213,15 @@ describe('distributed harness: production protocol services over a controlled tr
     const replay = network.network.history().find(value => value.to === bob.keys.nodeId && value.envelope.type === 'social.message'); if (replay) { network.network.inject(bob.keys.nodeId, replay.envelope); network.network.inject(bob.keys.nodeId, replay.envelope); await settle(); } expect((await bob.groups.history(group.id)).filter(value => value.id === first.id)).toHaveLength(1);
     network.network.setOnline(charlie.keys.nodeId, false); const second = await alice.groups.sendText(group.id, 'While Charlie is offline'); await settle(); expect((await bob.groups.history(group.id)).map(value => value.id)).toContain(second.id); expect((await charlie.groups.history(group.id)).map(value => value.id)).not.toContain(second.id);
     network.network.setOnline(charlie.keys.nodeId, true); await alice.messages.flush(charlie.keys.nodeId); await settle(); expect((await charlie.groups.history(group.id)).map(value => value.id)).toContain(second.id);
-    const reply = await bob.groups.sendText(group.id, 'Reply', { replyTo: first.id, quote: { messageId: first.id, text: 'Hello everyone' } }); const reaction = await bob.groups.react(group.id, first.id, '👍'); const edited = await bob.groups.editText(group.id, reply.id, 'Edited reply'); const deleted = await alice.groups.deleteMessage(group.id, first.id); await settle();
+    const reply = await bob.groups.sendText(group.id, 'Reply', { replyTo: first.id, quote: { messageId: first.id, text: 'Hello everyone' } });
+    const reaction = await bob.groups.react(group.id, first.id, '👍');
+    const edited = await bob.groups.editText(group.id, reply.id, 'Edited reply');
+    const deleted = await alice.groups.deleteMessage(group.id, first.id);
+    await vi.waitFor(async () => {
+      expect((await savedMessages(bob).getConversation(group.id))?.lastMessageId).toBe(deleted.id);
+      expect((await savedMessages(charlie).messages(group.id)).map(value => value.id))
+        .toEqual(expect.arrayContaining([reply.id, reaction.id, edited.id, deleted.id]));
+    }, delivery);
     expect(reply.payload.kind === 'text' && reply.payload.replyTo).toBe(first.id); expect(reaction.payload.kind === 'reaction' && reaction.payload.targetMessageId).toBe(first.id); expect(edited.supersedes).toBe(reply.id); expect(deleted.deleted).toBe(true); expect((await charlie.groups.history(group.id)).map(value => value.id)).toEqual(expect.arrayContaining([reply.id, reaction.id, edited.id, deleted.id]));
     expect((await bob.groups.get(group.id))?.unreadCount).toBeGreaterThan(0); await bob.groups.markRead(group.id, deleted.id); expect((await bob.groups.get(group.id))?.unreadCount).toBe(0);
     await alice.groups.typing(group.id, true); await settle(); expect(bob.messages.typingPeers(group.id)).toContain(alice.keys.nodeId); await alice.groups.typing(group.id, false); await settle(); expect(bob.messages.typingPeers(group.id)).not.toContain(alice.keys.nodeId);
@@ -206,17 +235,22 @@ describe('distributed harness: production protocol services over a controlled tr
     const network = await harness(['alice', 'bob', 'mallory']); const alice = network.node('alice'), bob = network.node('bob'), mallory = network.node('mallory');
     network.network.pauseDelivery(); const sent = [];
     for (const text of ['1', '2', '3', '4', '5']) sent.push(await alice.messages.sendText(bob.keys.nodeId, text));
+    const sentIds = sent.map(message => message.id);
     const unique = [...new Map(network.network.pending().filter(value => value.envelope.type === 'social.message').map(value => [value.envelope.id, value])).values()];
     network.network.clearPending(); network.network.pauseDelivery(false);
     for (const index of [3, 1, 4, 0, 2]) network.network.inject(bob.keys.nodeId, unique[index]!.envelope);
-    await settle();
+    await vi.waitFor(async () => {
+      const saved = savedMessages(alice);
+      const receipts = await Promise.all(sentIds.map(id => saved.deliveryState(id)));
+      expect(receipts).toEqual(sentIds.map(() => 'delivered'));
+    }, delivery);
     const conversation = await alice.messages.createConversation(bob.keys.nodeId);
     expect((await bob.messages.history(conversation.id)).map(message => message.payload.kind === 'text' ? message.payload.text : '')).toEqual(['1', '2', '3', '4', '5']);
     const wire = network.network.history().find(value => value.envelope.type === 'social.message') ?? { envelope: { version: 1 as const, type: 'social.message', id: crypto.randomUUID(), sender: alice.keys.nodeId, recipient: bob.keys.nodeId, nonce: crypto.randomUUID(), expiresAt: new Date(Date.now() + 60_000).toISOString(), body: {}, signature: 'invalid' } };
     network.network.inject(bob.keys.nodeId, { ...wire.envelope, nonce: crypto.randomUUID(), signature: 'invalid' });
     network.network.inject(bob.keys.nodeId, { ...wire.envelope, nonce: crypto.randomUUID(), sender: mallory.keys.nodeId });
     network.network.inject(bob.keys.nodeId, { ...wire.envelope, nonce: crypto.randomUUID(), body: { malformed: true } });
-    await settle(); expect((await bob.messages.history(conversation.id)).map(message => message.id)).toEqual(sent.map(message => message.id));
+    await settle(); expect((await bob.messages.history(conversation.id)).map(message => message.id)).toEqual(sentIds);
     await network.close();
   });
 

@@ -1,0 +1,312 @@
+{
+  "date": "2026-12-12",
+  "source": "6b84fa9a2347944235d65cb056f59881715fe640",
+  "android": {
+    "version_code": 13,
+    "version_name": "0.1.12-alpha-test",
+    "apk_sha256": "c90b89ea584626a68e5cf2addda20fffbb8c81d60daa3f61581692ccf48128db"
+  },
+  "worker_sha256": "c2f226e88b9149a384f486b7e6526345e1a2155bf8d2649a5dd959b550b9f43f",
+  "guest": {
+    "android": 15,
+    "api": 35,
+    "abi": "x86_64",
+    "image": "AE3A.240806.019",
+    "emulator": "37.3.10.0",
+    "virtual_cores": 2,
+    "requested_memory_mib": 1536,
+    "adjusted_memory_mb": 2560,
+    "public_uplink": false
+  },
+  "fixture": {
+    "profile": "internet_exit",
+    "signed_backup": true,
+    "compare_bound": true,
+    "radio_wait_s": 40,
+    "held_socket_family": "IPv4",
+    "held_echo_count": 96,
+    "held_echo_bytes": 8192,
+    "held_inter_exchange_sleep_ms": 250,
+    "held_read_timeout_ms": 18000,
+    "late_above_ms": 3500,
+    "fresh_echo_family": "IPv4",
+    "direct_listener_family": "IPv4",
+    "direct_connect_timeout_ms": 2500,
+    "https_bytes_per_family_per_suite": 2097152
+  },
+  "runs": [
+    {
+      "run": 1,
+      "bound_socket_opened": "first",
+      "runner_exit_code": 0,
+      "radio_events": [
+        "Wifi",
+        "Unknown",
+        "Cellular",
+        "Wifi",
+        "Unknown",
+        "Cellular",
+        "Unknown",
+        "Wifi"
+      ],
+      "authenticated_radios": [
+        "Wifi",
+        "Cellular",
+        "Wifi",
+        "Cellular",
+        "Wifi"
+      ],
+      "held_sockets_opened": 6,
+      "direct_ipv4": {
+        "before_connect": true,
+        "protected_attempts": 8,
+        "protected_timeouts": 8,
+        "additional_connections_at_protected_checks": 0,
+        "additional_bytes_at_protected_checks": 0,
+        "after_disconnect": true
+      },
+      "readiness_timeouts_at_startup": 1,
+      "service": {
+        "records": 65,
+        "all_sources_match_gateway": true,
+        "counts": {
+          "dns_v4": 30,
+          "dns_v6": 8,
+          "doh_v6": 2,
+          "https-bulk_v4": 2,
+          "https-bulk_v6": 2,
+          "https_v4": 1,
+          "tcp_v4": 14,
+          "tcp_v6": 2,
+          "udp_v4": 2,
+          "udp_v6": 2
+        }
+      },
+      "transitions": [
+        {
+          "target": "Cellular",
+          "screen_asleep": false,
+          "authenticated_s": 0.77,
+          "fresh_tcp_s": 0.91,
+          "bound": {
+            "verified_at_pre_trigger_sample": 2,
+            "verified_total": 96,
+            "peak_verified_ms": 1350,
+            "verified_over_3500_ms": 0,
+            "outcome": "finished"
+          },
+          "ordinary": {
+            "verified_at_pre_trigger_sample": 1,
+            "verified_total": 96,
+            "peak_verified_ms": 1405,
+            "verified_over_3500_ms": 0,
+            "outcome": "finished"
+          }
+        },
+        {
+          "target": "Wifi",
+          "screen_asleep": false,
+          "authenticated_s": 6.6,
+          "fresh_tcp_s": 6.76,
+          "bound": {
+            "verified_at_pre_trigger_sample": 3,
+            "verified_total": 96,
+            "peak_verified_ms": 4190,
+            "verified_over_3500_ms": 1,
+            "outcome": "finished"
+          },
+          "ordinary": {
+            "verified_at_pre_trigger_sample": 1,
+            "verified_total": 14,
+            "peak_verified_ms": 260,
+            "verified_over_3500_ms": 0,
+            "outcome": "SocketException"
+          }
+        },
+        {
+          "target": "Cellular",
+          "screen_asleep": true,
+          "authenticated_s": 0.79,
+          "fresh_tcp_s": 1.02,
+          "bound": {
+            "verified_at_pre_trigger_sample": 2,
+            "verified_total": 96,
+            "peak_verified_ms": 618,
+            "verified_over_3500_ms": 0,
+            "outcome": "finished"
+          },
+          "ordinary": {
+            "verified_at_pre_trigger_sample": 2,
+            "verified_total": 96,
+            "peak_verified_ms": 1245,
+            "verified_over_3500_ms": 0,
+            "outcome": "finished"
+          }
+        }
+      ],
+      "both_radios_off": {
+        "exit_echo": false,
+        "both_defaults_retained": true,
+        "restored_wifi_fresh_tcp_s": 5.41
+      },
+      "completed_suites": 2,
+      "verified_bulk_downloads": 4,
+      "verified_webview_loads": 1,
+      "readiness_timeouts_after_gateway_restart": 2,
+      "manual_disconnect_removed_defaults": true
+    },
+    {
+      "run": 2,
+      "bound_socket_opened": "second",
+      "runner_exit_code": 1,
+      "radio_events": [
+        "Wifi",
+        "Unknown"
+      ],
+      "authenticated_radios": [
+        "Wifi"
+      ],
+      "held_sockets_opened": 2,
+      "direct_ipv4": {
+        "before_connect": true,
+        "protected_attempts": 1,
+        "protected_timeouts": 1,
+        "additional_connections_at_protected_checks": 0,
+        "additional_bytes_at_protected_checks": 0,
+        "after_disconnect": null
+      },
+      "readiness_timeouts_at_startup": 1,
+      "service": {
+        "records": 3,
+        "all_sources_match_gateway": true,
+        "counts": {
+          "tcp_v4": 3
+        }
+      },
+      "transitions": [],
+      "stopped_at": "waiting_for_first_cellular_authentication",
+      "post_trigger_held_socket_outcomes": null,
+      "completed_suites": 0
+    },
+    {
+      "run": 3,
+      "bound_socket_opened": "second",
+      "runner_exit_code": 0,
+      "radio_events": [
+        "Wifi",
+        "Unknown",
+        "Cellular",
+        "Wifi",
+        "Unknown",
+        "Cellular",
+        "Unknown",
+        "Wifi"
+      ],
+      "authenticated_radios": [
+        "Wifi",
+        "Cellular",
+        "Wifi",
+        "Cellular",
+        "Wifi"
+      ],
+      "held_sockets_opened": 6,
+      "direct_ipv4": {
+        "before_connect": true,
+        "protected_attempts": 8,
+        "protected_timeouts": 8,
+        "additional_connections_at_protected_checks": 0,
+        "additional_bytes_at_protected_checks": 0,
+        "after_disconnect": true
+      },
+      "readiness_timeouts_at_startup": 1,
+      "service": {
+        "records": 66,
+        "all_sources_match_gateway": true,
+        "counts": {
+          "dns_v4": 30,
+          "dns_v6": 8,
+          "doh_v6": 2,
+          "https-bulk_v4": 2,
+          "https-bulk_v6": 2,
+          "https_v4": 2,
+          "tcp_v4": 14,
+          "tcp_v6": 2,
+          "udp_v4": 2,
+          "udp_v6": 2
+        }
+      },
+      "transitions": [
+        {
+          "target": "Cellular",
+          "screen_asleep": false,
+          "authenticated_s": 0.8,
+          "fresh_tcp_s": 1.17,
+          "ordinary": {
+            "verified_at_pre_trigger_sample": 2,
+            "verified_total": 96,
+            "peak_verified_ms": 1095,
+            "verified_over_3500_ms": 0,
+            "outcome": "finished"
+          },
+          "bound": {
+            "verified_at_pre_trigger_sample": 1,
+            "verified_total": 96,
+            "peak_verified_ms": 1351,
+            "verified_over_3500_ms": 0,
+            "outcome": "finished"
+          }
+        },
+        {
+          "target": "Wifi",
+          "screen_asleep": false,
+          "authenticated_s": 5.0,
+          "fresh_tcp_s": 5.15,
+          "ordinary": {
+            "verified_at_pre_trigger_sample": 2,
+            "verified_total": 15,
+            "peak_verified_ms": 89,
+            "verified_over_3500_ms": 0,
+            "outcome": "SocketException"
+          },
+          "bound": {
+            "verified_at_pre_trigger_sample": 1,
+            "verified_total": 96,
+            "peak_verified_ms": 2039,
+            "verified_over_3500_ms": 0,
+            "outcome": "finished"
+          }
+        },
+        {
+          "target": "Cellular",
+          "screen_asleep": true,
+          "authenticated_s": 0.78,
+          "fresh_tcp_s": 1.27,
+          "ordinary": {
+            "verified_at_pre_trigger_sample": 3,
+            "verified_total": 96,
+            "peak_verified_ms": 656,
+            "verified_over_3500_ms": 0,
+            "outcome": "finished"
+          },
+          "bound": {
+            "verified_at_pre_trigger_sample": 2,
+            "verified_total": 96,
+            "peak_verified_ms": 361,
+            "verified_over_3500_ms": 0,
+            "outcome": "finished"
+          }
+        }
+      ],
+      "both_radios_off": {
+        "exit_echo": false,
+        "both_defaults_retained": true,
+        "restored_wifi_fresh_tcp_s": 5.49
+      },
+      "completed_suites": 2,
+      "verified_bulk_downloads": 4,
+      "verified_webview_loads": 1,
+      "readiness_timeouts_after_gateway_restart": 2,
+      "manual_disconnect_removed_defaults": true
+    }
+  ]
+}

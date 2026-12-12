@@ -5562,6 +5562,7 @@ mod exit_flow_tests {
         for seq in 0..3 {
             let upload = local.handle_e2e_inner(peer, peer, session, record(id ^ 1, seq));
             let download = local.handle_e2e_inner(peer, peer, session, record(id, seq));
+            let started = tokio::time::Instant::now();
             tokio::pin!(upload, download);
             tokio::select! {
                 biased;
@@ -5580,6 +5581,7 @@ mod exit_flow_tests {
             assert_eq!(from_client.try_recv().unwrap(), vec![seq as u8 + 1]);
             assert_eq!(received.try_recv().unwrap().unwrap(), vec![seq as u8 + 1]);
             tokio::try_join!(upload, download).unwrap();
+            assert!(started.elapsed() < Duration::from_millis(50));
         }
         let finish = E2eInnerMessage::ExitTcpFinish {
             flow_id: id,
@@ -5597,7 +5599,9 @@ mod exit_flow_tests {
             .handle_e2e_inner(peer, peer, session, record(id ^ 1, 3))
             .await
             .unwrap();
-        assert!(started.elapsed() <= Duration::from_millis(55));
+        assert!(
+            (Duration::from_millis(50)..=Duration::from_millis(55)).contains(&started.elapsed())
+        );
         local
             .handle_e2e_inner(peer, peer, session, record(id ^ 1, 4))
             .await

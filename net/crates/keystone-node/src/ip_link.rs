@@ -13,6 +13,7 @@ use crate::tun::{parse_ip_header, ParsedIpHeader};
 
 pub const IP_LINK_MTU: usize = 1280;
 const MAX_EXIT_IP_FLOWS: usize = 1024;
+const DNS_REPLY_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug)]
 pub struct IpPair {
@@ -53,9 +54,44 @@ impl IpFlow {
 struct FlowGrant {
     session: [u8; 16],
     deadline: Instant,
+    dns: DnsExchange,
     request_fin: bool,
     reply_fin: bool,
     closing: bool,
+}
+
+// Only a single-request DNS tuple with a matching reply may retire early.
+// This state can shorten a grant. It cannot authorize or extend one.
+#[derive(Debug)]
+enum DnsExchange {
+    Ineligible,
+    Pending(u16),
+    Answered(Instant),
+}
+
+impl DnsExchange {
+    fn completed_at(&self) -> Option<Instant> {
+        match self {
+            Self::Answered(t) => Some(*t),
+            _ => None,
+        }
+    }
+
+    fn transaction(packet: &[u8], reply: bool) -> Option<u16> {
+        // inspect() already checked the packet and forbids IP options and
+        // fragments. Do not treat an ICMP quote of a UDP tuple as its answer.
+        let offset = match packet.first()? >> 4 {
+            4 if packet.get(9) == Some(&17) => 20 + 8,
+            6 if packet.get(6) == Some(&17) => 40 + 8,
+            _ => return None,
+        };
+        let header = packet.get(offset..offset + 12)?;
+        // Standard QUERY, one question. No domain names or answers are kept.
+        if header[2] & 0xf8 != (u8::from(reply) << 7) || header[4..6] != [0, 1] {
+            return None;
+        }
+        Some(u16::from_be_bytes([header[0], header[1]]))
+    }
 }
 
 impl FlowGrant {
@@ -63,6 +99,7 @@ impl FlowGrant {
         Self {
             session,
             deadline: flow.expiry(now),
+            dns: DnsExchange::Ineligible,
             request_fin: false,
             reply_fin: false,
             closing: false,
@@ -71,6 +108,12 @@ impl FlowGrant {
 
     fn accepts(&self, session: [u8; 16], now: Instant) -> bool {
         self.session == session && self.deadline > now
+    }
+
+    fn reclaimable_at(&self, now: Instant) -> bool {
+        self.dns
+            .completed_at()
+            .is_some_and(|answered| now.saturating_duration_since(answered) >= DNS_REPLY_GRACE)
     }
 
     fn observe_tcp(&mut self, tcp_flags: u8, request: bool, now: Instant) {
@@ -259,12 +302,23 @@ impl IpLink {
         limit: usize,
         packet: &[u8],
     ) -> Result<()> {
+        self.admit_request_at(flow, session, limit, packet, Instant::now)
+    }
+
+    fn admit_request_at(
+        &self,
+        flow: IpFlow,
+        session: [u8; 16],
+        limit: usize,
+        packet: &[u8],
+        clock: impl FnOnce() -> Instant,
+    ) -> Result<()> {
         let mut flows = self
             .flows
             .lock()
             .map_err(|_| anyhow::anyhow!("IP flow state unavailable"))?;
         let limit = limit.min(MAX_EXIT_IP_FLOWS);
-        let now = Instant::now();
+        let now = clock();
         ensure!(limit > 0, "IP flow capacity reached");
         let flags = tcp_flags(packet);
         if let Some(grant) = flows
@@ -279,6 +333,8 @@ impl IpLink {
             if !grant.closing {
                 grant.deadline = flow.expiry(now);
             }
+            // Even another request with the same ID could be concurrent.
+            grant.dns = DnsExchange::Ineligible;
             if let Some(flags) = flags {
                 grant.observe_tcp(flags, true, now);
             }
@@ -287,8 +343,26 @@ impl IpLink {
         if flows.len() >= limit {
             flows.retain(|_, grant| grant.accepts(session, now));
         }
+        if flows.len() == limit {
+            // A resolver may use a fresh UDP socket per lookup. Only under
+            // pressure retire one completed lookup instead of waiting for
+            // its normal 120 s UDP timeout. Pending and shared tuples stay.
+            let oldest = flows
+                .iter()
+                .filter(|(_, grant)| grant.reclaimable_at(now))
+                .min_by_key(|(_, grant)| grant.dns.completed_at())
+                .map(|(key, _)| *key);
+            if let Some(key) = oldest {
+                flows.remove(&key);
+            }
+        }
         ensure!(flows.len() < limit, "IP flow capacity reached");
         let mut grant = FlowGrant::new(flow, session, now);
+        if flow.protocol == 17 && flow.service.port() == 53 {
+            if let Some(id) = DnsExchange::transaction(packet, false) {
+                grant.dns = DnsExchange::Pending(id);
+            }
+        }
         if let Some(flags) = flags {
             grant.observe_tcp(flags, true, now);
         }
@@ -327,6 +401,10 @@ impl IpLink {
             .ok_or_else(|| anyhow::anyhow!("no live request in this session for IP packet"))?;
         if let Some(flags) = tcp_flags(packet) {
             grant.observe_tcp(flags, false, now);
+        } else if let DnsExchange::Pending(id) = grant.dns {
+            if DnsExchange::transaction(packet, true) == Some(id) {
+                grant.dns = DnsExchange::Answered(now);
+            }
         }
         Ok(())
     }
@@ -469,40 +547,6 @@ fn mtu_reply(ip: &ParsedIpHeader, data: &[u8]) -> Result<IpFlow> {
     flow_tuple(&inner, &quoted[header..inner.total_len], true)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn only_the_pinned_peer_and_assigned_pair_can_inject_packets() {
-        let peer = NodeId([1; 32]);
-        let (link, mut queue) = IpLink::new(
-            peer,
-            vec![IpPair {
-                local: "192.0.2.1".parse().unwrap(),
-                remote: "192.0.2.2".parse().unwrap(),
-            }],
-        )
-        .unwrap();
-        let mut packet = vec![0; 28];
-        packet[0] = 0x45;
-        packet[3] = 28;
-        packet[9] = 17;
-        packet[12..20].copy_from_slice(&[192, 0, 2, 2, 192, 0, 2, 1]);
-        packet[25] = 8;
-        assert!(link.deliver(NodeId([2; 32]), 4, packet.clone()).is_err());
-        assert!(link.check(&packet, false).is_err());
-        assert!(link.deliver(peer, 6, packet.clone()).is_err());
-        link.deliver(peer, 4, packet.clone()).unwrap();
-        assert_eq!(queue.try_recv().unwrap(), packet);
-        for (index, value) in [(0, 0x46), (6, 0x20), (7, 1), (9, 43), (16, 127), (25, 1)] {
-            let mut invalid = packet.clone();
-            invalid[index] = value;
-            assert!(link.deliver(peer, 4, invalid).is_err());
-        }
-        assert!(queue.try_recv().is_err());
-    }
-}
-
 /// Drive an already configured IFF_TUN | IFF_NO_PI, O_NONBLOCK descriptor.
 /// Descriptor creation, routing, firewall rules and namespace membership belong to the caller.
 /// See https://docs.kernel.org/networking/tuntap.html and Tokio's AsyncFd::async_io contract.
@@ -531,7 +575,7 @@ pub async fn drive_linux_tun(
                 let Some(packet) = inbound else { return Ok(()) };
                 loop {
                     let mut ready = fd.writable().await?;
-                    let checked = node.write_ip_to_tun(&packet, || ready.try_io(|fd| (&*fd.get_ref()).write(&packet))).await;
+                    let checked = node.write_ip_to_tun(&packet, || ready.try_io(|fd| fd.get_ref().write(&packet))).await;
                     match checked {
                         // Reject a packet if a session, flow or policy expired before delivery.
                         Err(_) => break,
@@ -544,5 +588,232 @@ pub async fn drive_linux_tun(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn query(version: u8, port: u16) -> IpFlow {
+        let (client, service) = match version {
+            4 => ("192.0.2.1", "192.0.2.2"),
+            6 => ("2001:db8::1", "2001:db8::2"),
+            _ => unreachable!(),
+        };
+        IpFlow {
+            client: SocketAddr::new(client.parse().unwrap(), port),
+            service: SocketAddr::new(service.parse().unwrap(), 53),
+            protocol: 17,
+        }
+    }
+
+    fn dns_packet(link: &IpLink, flow: IpFlow, id: u16, reply: bool) -> Vec<u8> {
+        let (src, dst) = if reply {
+            (flow.service, flow.client)
+        } else {
+            (flow.client, flow.service)
+        };
+        let mut packet = match (src.ip(), dst.ip()) {
+            (IpAddr::V4(src), IpAddr::V4(dst)) => {
+                let mut packet = vec![0; 20];
+                packet[0] = 0x45;
+                packet[9] = 17;
+                packet[12..16].copy_from_slice(&src.octets());
+                packet[16..20].copy_from_slice(&dst.octets());
+                packet
+            }
+            (IpAddr::V6(src), IpAddr::V6(dst)) => {
+                let mut packet = vec![0; 40];
+                packet[0] = 0x60;
+                packet[6] = 17;
+                packet[8..24].copy_from_slice(&src.octets());
+                packet[24..40].copy_from_slice(&dst.octets());
+                packet
+            }
+            _ => unreachable!(),
+        };
+        let mut dns = vec![
+            0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 4, b't', b'e', b's', b't', 0, 0, 1, 0, 1,
+        ];
+        dns[..2].copy_from_slice(&id.to_be_bytes());
+        if reply {
+            dns[2] |= 0x80;
+        }
+        let len = (8 + dns.len()) as u16;
+        if src.is_ipv4() {
+            packet[2..4].copy_from_slice(&(20 + len).to_be_bytes());
+        } else {
+            packet[4..6].copy_from_slice(&len.to_be_bytes());
+        }
+        packet.extend_from_slice(&src.port().to_be_bytes());
+        packet.extend_from_slice(&dst.port().to_be_bytes());
+        packet.extend_from_slice(&len.to_be_bytes());
+        packet.extend_from_slice(&[0, 0]);
+        packet.extend(dns);
+        assert_eq!(link.inspect(&packet, !reply).unwrap().1, flow);
+        packet
+    }
+
+    #[test]
+    fn a_full_table_reuses_only_the_oldest_completed_dns_exchange() {
+        let [first, second, pending, next] = [1024, 1025, 1026, 1027].map(|port| query(4, port));
+        let (link, _rx) =
+            IpLink::internet_gateway(NodeId([1; 32]), vec![first.client.ip()]).unwrap();
+        let session = [5; 16];
+        let request = |flow| dns_packet(&link, flow, 7, false);
+        let answer = |flow| dns_packet(&link, flow, 7, true);
+        for flow in [first, second, pending] {
+            link.admit_request(flow, session, 3, &request(flow))
+                .unwrap();
+        }
+        assert!(link
+            .admit_request(next, session, 3, &request(next))
+            .is_err());
+        for flow in [first, second] {
+            link.observe_reply(flow, session, &answer(flow)).unwrap();
+        }
+        let (t1, t2) = {
+            let flows = link.flows.lock().unwrap();
+            let t1 = flows[&first].dns.completed_at().unwrap();
+            let t2 = flows[&second].dns.completed_at().unwrap();
+            assert!(!flows[&first].reclaimable_at(t1 + Duration::from_millis(4999)));
+            assert!(flows[&first].reclaimable_at(t1 + Duration::from_secs(5)));
+            (t1, t2)
+        };
+        let admit = |time| link.admit_request_at(next, session, 3, &request(next), || time);
+        assert!(admit(t1 + Duration::from_millis(4999)).is_err());
+        let now = t2 + Duration::from_secs(5);
+        admit(now).unwrap();
+        assert_eq!(link.flows.lock().unwrap().len(), 3);
+        // A coarse monotonic clock can give the two answers the same timestamp.
+        let (retired, retained) = if link.check_flow(first, session).is_err() {
+            (first, second)
+        } else {
+            assert_eq!(t1, t2);
+            (second, first)
+        };
+        assert!(link
+            .observe_reply(retired, session, &answer(retired))
+            .is_err());
+        for flow in [retained, pending, next] {
+            link.check_flow(flow, session).unwrap();
+        }
+        let fresh = dns_packet(&link, retired, 8, false);
+        link.admit_request_at(retired, session, 3, &fresh, || now)
+            .unwrap();
+        assert!(link.check_flow(retained, session).is_err());
+        assert!(matches!(
+            link.flows.lock().unwrap()[&retired].dns,
+            DnsExchange::Pending(8)
+        ));
+    }
+
+    #[test]
+    fn normal_expiry_takes_priority_over_retiring_answered_queries() {
+        let [answered, pending, next] = [1100, 1101, 1102].map(|port| query(6, port));
+        let (link, _rx) =
+            IpLink::internet_gateway(NodeId([1; 32]), vec![answered.client.ip()]).unwrap();
+        let session = [1; 16];
+        let request = |flow| dns_packet(&link, flow, 11, false);
+        assert!(link
+            .admit_request(answered, session, 0, &request(answered))
+            .is_err());
+        link.admit_request(pending, session, 2, &request(pending))
+            .unwrap();
+        let end = link.flows.lock().unwrap()[&pending].deadline;
+        link.admit_request_at(answered, session, 2, &request(answered), || {
+            end - Duration::from_secs(90)
+        })
+        .unwrap();
+        link.observe_reply(answered, session, &dns_packet(&link, answered, 11, true))
+            .unwrap();
+        // There is room after pruning the first entry at its normal deadline.
+        link.admit_request_at(next, session, 2, &request(next), || end)
+            .unwrap();
+        assert!(link.check_flow(pending, session).is_err());
+        link.check_flow(answered, session).unwrap();
+        link.check_flow(next, session).unwrap();
+        assert!(link
+            .admit_request_at(pending, session, 1, &request(pending), || end)
+            .is_err());
+        link.check_flow(answered, session).unwrap();
+        link.check_flow(next, session).unwrap();
+    }
+
+    #[test]
+    fn dns_reclamation_excludes_shared_tuples_and_unmatched_replies() {
+        for version in [4, 6] {
+            let flow = query(version, 1024);
+            let (link, _rx) =
+                IpLink::internet_gateway(NodeId([1; 32]), vec![flow.client.ip()]).unwrap();
+            let session = [8; 16];
+            let request = dns_packet(&link, flow, 1, false);
+            let answer = dns_packet(&link, flow, 1, true);
+            link.admit_request(flow, session, 1, &request).unwrap();
+            let eligible = || {
+                link.flows.lock().unwrap()[&flow]
+                    .dns
+                    .completed_at()
+                    .is_some()
+            };
+            assert!(link.observe_reply(flow, [0; 16], &answer).is_err());
+            for other in [&request, &dns_packet(&link, flow, 2, true), &answer[..20]] {
+                link.observe_reply(flow, session, other).unwrap();
+                assert!(!eligible());
+            }
+            link.observe_reply(flow, session, &answer).unwrap();
+            assert!(eligible());
+            link.admit_request(flow, session, 1, &request).unwrap();
+            link.observe_reply(flow, session, &answer).unwrap();
+            assert!(!eligible());
+            link.clear_flows();
+            // Reusing a tuple while the first query is still pending also excludes it.
+            link.admit_request(flow, session, 1, &request).unwrap();
+            link.admit_request(flow, session, 1, &request).unwrap();
+            link.observe_reply(flow, session, &answer).unwrap();
+            assert!(!eligible());
+            link.clear_flows();
+            let mut other = flow;
+            other.service.set_port(443);
+            link.admit_request(other, session, 1, &dns_packet(&link, other, 1, false))
+                .unwrap();
+            link.observe_reply(other, session, &dns_packet(&link, other, 1, true))
+                .unwrap();
+            assert!(link.flows.lock().unwrap()[&other]
+                .dns
+                .completed_at()
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn only_the_pinned_peer_and_assigned_pair_can_inject_packets() {
+        let peer = NodeId([1; 32]);
+        let (link, mut queue) = IpLink::new(
+            peer,
+            vec![IpPair {
+                local: "192.0.2.1".parse().unwrap(),
+                remote: "192.0.2.2".parse().unwrap(),
+            }],
+        )
+        .unwrap();
+        let mut packet = vec![0; 28];
+        packet[0] = 0x45;
+        packet[3] = 28;
+        packet[9] = 17;
+        packet[12..20].copy_from_slice(&[192, 0, 2, 2, 192, 0, 2, 1]);
+        packet[25] = 8;
+        assert!(link.deliver(NodeId([2; 32]), 4, packet.clone()).is_err());
+        assert!(link.check(&packet, false).is_err());
+        assert!(link.deliver(peer, 6, packet.clone()).is_err());
+        link.deliver(peer, 4, packet.clone()).unwrap();
+        assert_eq!(queue.try_recv().unwrap(), packet);
+        for (index, value) in [(0, 0x46), (6, 0x20), (7, 1), (9, 43), (16, 127), (25, 1)] {
+            let mut invalid = packet.clone();
+            invalid[index] = value;
+            assert!(link.deliver(peer, 4, invalid).is_err());
+        }
+        assert!(queue.try_recv().is_err());
     }
 }

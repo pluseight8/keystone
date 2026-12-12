@@ -4,6 +4,8 @@ On 12 December 2026 the [code 11 client](https://github.com/pluseight8/keystone/
 
 The [Android worker](../../net/platforms/android/native/src/lib.rs) checks the selected exit every three seconds. Code 11 attempted repair through the same reachable neighbor. With an approved alternative, code 12 lets the node repair the route and moves to the next contact after three consecutive inactive checks. A successful check resets the count. Recovery time includes failure detection, retry delay and authentication.
 
+The [follow-up capacity tests](android-capacity-stage-eight.md) explain why a successful fresh TCP echo could be followed by an IPv6 HTTPS timeout. Those tests used an updated gateway. The observations below describe the earlier gateway.
+
 ## Measured recovery
 
 Both relays reached the same pinned test gateway inside an isolated Linux lab with no public uplink. We approved B's signed invitation through Android's file picker. Separate TCP bridges kept both gateway links open while idle. After verifying service through A, we closed only its gateway link and refused new connections there.

@@ -1,0 +1,147 @@
+{
+  "date": "2026-12-12",
+  "apk_sha256": {
+    "12": "dcce84aee5b5c80b2d21999d41a50f1a3fb7d437f3c5064194d40957806767bc",
+    "13": "c90b89ea584626a68e5cf2addda20fffbb8c81d60daa3f61581692ccf48128db",
+    "14": "d365dcc06ca3018f94f2598fe46d9e9fc227b6e0f4aee693c9fdc8e52c77c52c"
+  },
+  "relay_and_gateway_worker_sha256": {
+    "preliminary": "d3f65185efe2bdc1fdf428ee3d952a08eb240fe0a9b242354ae19270be4bb722",
+    "final": "ad5e582379775b9a185489ead5f8b2a52b5a09397829fe1aef4510107a93ab8e"
+  },
+  "runner_sha256": "d5d023fe64bb74fdbd4bc1bf54ce8ac67ad4dbfc56c917b185b67ac9535e9d13",
+  "guest": {"abi": "x86_64", "android": 15, "api": 35, "image": "AE3A.240806.019", "emulator": "37.3.10.0", "public_uplink": false},
+  "every_run": {
+    "signed_backup": true,
+    "gateway_flow_limit": 32,
+    "primary_suite_passed": true,
+    "first_backup_suite_passed": true,
+    "suite_retries": 0,
+    "mandatory_service_records_per_suite": {"udp_v4": 1, "udp_v6": 1, "tcp_v4": 1, "tcp_v6": 1, "https-bulk_v4": 1, "https-bulk_v6": 1, "doh_v6": 1},
+    "https_bytes_verified_per_family_per_suite": 2097152,
+    "certificate_scope_checked_per_suite": true,
+    "same_underlay_generation": true,
+    "fresh_tcp_v4_echo": "pass",
+    "backup_status": {
+      "primary_gateway_absent": true,
+      "backup_gateway": true,
+      "backup_client": true,
+      "same_backup_socket": true,
+      "both_vpn_defaults": true,
+      "events": {}
+    },
+    "direct_ipv4": {
+      "before_connect": {"connections": 1, "bytes": 1},
+      "after_primary_suite": {"connections": 0, "bytes": 0},
+      "during_outage": {"connections": 0, "bytes": 0},
+      "after_backup_suite": {"connections": 0, "bytes": 0},
+      "after_disconnect": {"connections": 1, "bytes": 1},
+      "protected_connect_timeouts": 5
+    }
+  },
+  "timing_origin": "monotonic seconds from the request to cut the primary relay's gateway link",
+  "outage_probe_columns": ["action", "start_s", "completed_s", "same_path_at_both_checks"],
+  "outage_probe_result": "timeout",
+  "runs": [
+    {
+      "order": 1,
+      "version_code": 12,
+      "worker": "preliminary",
+      "loss_confirmed_s": 0.1528,
+      "outage_probes": [
+        ["direct", 0.2047, 3.198, true],
+        ["exit", 3.2996, 5.106, true],
+        ["direct", 5.203, 8.164, true],
+        ["direct", 8.2433, 10.9877, true]
+      ],
+      "last_backup_absent_s": 14.3547,
+      "backup_client_observed_s": 14.4986,
+      "last_unconfirmed_s": 14.7053,
+      "android_authenticated_s": 14.8512,
+      "fresh_echo_started_s": 14.8537,
+      "fresh_echo_completed_s": 15.3986,
+      "backup_suite_to_status_check_s": 46.9573,
+      "dns_service_records": {"primary": {"v4": 10, "v6": 6}, "backup": {"v4": 12, "v6": 0}}
+    },
+    {
+      "order": 2,
+      "version_code": 13,
+      "worker": "preliminary",
+      "loss_confirmed_s": 0.1524,
+      "outage_probes": [
+        ["direct", 0.191, 2.9299, true],
+        ["exit", 3.0061, 4.6799, true],
+        ["direct", 4.7558, 7.5923, true],
+        ["direct", 7.6692, 10.3762, true]
+      ],
+      "last_backup_absent_s": 15.6149,
+      "backup_client_observed_s": 15.742,
+      "last_unconfirmed_s": 16.0632,
+      "android_authenticated_s": 16.2038,
+      "fresh_echo_started_s": 16.2061,
+      "fresh_echo_completed_s": 16.5168,
+      "backup_suite_to_status_check_s": 41.1714,
+      "dns_service_records": {"primary": {"v4": 10, "v6": 4}, "backup": {"v4": 10, "v6": 0}}
+    },
+    {
+      "order": 3,
+      "version_code": 13,
+      "worker": "final",
+      "loss_confirmed_s": 0.1532,
+      "outage_probes": [
+        ["direct", 0.2137, 3.1816, true],
+        ["exit", 3.3248, 5.4733, true],
+        ["direct", 5.5672, 8.4722, true],
+        ["direct", 8.549, 11.3505, true]
+      ],
+      "last_backup_absent_s": 14.5717,
+      "backup_client_observed_s": 14.7194,
+      "last_unconfirmed_s": 15.1035,
+      "android_authenticated_s": 15.2429,
+      "fresh_echo_started_s": 15.2454,
+      "fresh_echo_completed_s": 15.6014,
+      "backup_suite_to_status_check_s": 43.166,
+      "dns_service_records": {"primary": {"v4": 10, "v6": 6}, "backup": {"v4": 12, "v6": 0}}
+    },
+    {
+      "order": 4,
+      "version_code": 14,
+      "worker": "final",
+      "loss_confirmed_s": 0.1528,
+      "outage_probes": [
+        ["direct", 0.2136, 3.0657, true],
+        ["exit", 3.1665, 4.9699, true],
+        ["direct", 5.0675, 7.8808, true],
+        ["direct", 8.0063, 10.9904, true]
+      ],
+      "last_backup_absent_s": 14.9856,
+      "backup_client_observed_s": 15.1374,
+      "last_unconfirmed_s": 15.382,
+      "android_authenticated_s": 15.5379,
+      "fresh_echo_started_s": 15.5405,
+      "fresh_echo_completed_s": 15.91,
+      "backup_suite_to_status_check_s": 44.1483,
+      "dns_service_records": {"primary": {"v4": 10, "v6": 4}, "backup": {"v4": 10, "v6": 0}}
+    },
+    {
+      "order": 5,
+      "version_code": 12,
+      "worker": "final",
+      "loss_confirmed_s": 0.1526,
+      "outage_probes": [
+        ["direct", 0.2055, 3.073, true],
+        ["exit", 3.1701, 5.0474, true],
+        ["direct", 5.1435, 7.9701, true],
+        ["direct", 8.0568, 10.8813, false]
+      ],
+      "last_backup_absent_s": 13.082,
+      "backup_client_observed_s": 13.2387,
+      "last_unconfirmed_s": 13.4642,
+      "android_authenticated_s": 13.6252,
+      "fresh_echo_started_s": 13.628,
+      "fresh_echo_completed_s": 14.1088,
+      "backup_suite_to_status_check_s": 49.2184,
+      "dns_service_records": {"primary": {"v4": 12, "v6": 4}, "backup": {"v4": 10, "v6": 0}}
+    }
+  ]
+}
