@@ -290,7 +290,7 @@ jobs:
           cargo build --locked --release --manifest-path net/Cargo.toml -p keystone-ffi --target aarch64-apple-ios
       - name: Run the provider's NetworkExtension route configuration on macOS
         run: |
-          xcrun swiftc -parse-as-library net/platforms/ios/KeystonePeerProfile.swift \
+          xcrun swiftc -parse-as-library net/platforms/ios/KeystonePacketSession.swift net/platforms/ios/KeystonePeerProfile.swift \
             net/platforms/apple/peer_profile_check.swift -o "$RUNNER_TEMP/peer-profile"
           "$RUNNER_TEMP/peer-profile"
       - name: Build and link the macOS and iOS apps and extensions

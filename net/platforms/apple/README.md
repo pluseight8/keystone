@@ -40,6 +40,22 @@ A Linux loopback test sent and received IPv4 and IPv6 packets through one C ABI 
 The macOS runner can instantiate the provider's actual NetworkExtension settings before signing. The executable checks the exact remote /32 and optional /128, MTU 1280, system DNS scope, serialization into the native peer configuration and rejection of an incomplete address pair or a full-network flag. Signed activation, packet delivery on a physical interface, sleep recovery and uninstall still require the provisioned-device procedure above.
 
 ```sh
-xcrun swiftc -parse-as-library net/platforms/ios/KeystonePeerProfile.swift net/platforms/apple/peer_profile_check.swift -o /tmp/keystone-profile-check
+xcrun swiftc -parse-as-library net/platforms/ios/KeystonePacketSession.swift \
+    net/platforms/ios/KeystonePeerProfile.swift net/platforms/apple/peer_profile_check.swift \
+    -o /tmp/keystone-profile-check
 /tmp/keystone-profile-check
 ```
+
+## Packet failure and restart
+
+Both extensions retire a failed channel on the provider's serial queue. The first failed read, write or send interrupts native I/O. The provider waits for both workers to return, closes the handle and [reports the tunnel error](https://developer.apple.com/documentation/networkextension/nepackettunnelprovider/canceltunnelwitherror(_:)). A concurrent stop waits for the same close. Callbacks for the old channel cannot stop a replacement. Recovery requires a new authenticated start. The provider never retries a failed packet.
+
+The macOS check above also exercises lifecycle ordering with a simulated drain. On Linux, run just that portion with Swift.
+
+```sh
+swiftc -parse-as-library net/platforms/ios/KeystonePacketSession.swift \
+    net/platforms/apple/peer_profile_check.swift -o /tmp/keystone-session-check
+/tmp/keystone-session-check
+```
+
+On each provisioned device, interrupt the pinned peer during bidirectional traffic, observe a failed send and check that the provider disconnects. Repeat while stopping from the app. Restore the peer, reconnect with the same pin and verify fresh IPv4 and IPv6 markers. Include a sleep/wake cycle and check extension memory and open handles across restarts. A simulated drain only checks callback ordering.

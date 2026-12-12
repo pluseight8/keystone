@@ -29,7 +29,7 @@ The cost helper asks Network List Manager about the route to that one numeric ne
 
 Prepare a disposable Windows VM with a trusted Wintun runtime in System32 and an existing dedicated adapter. Assign a unique RFC 1918 IPv4 address, MTU 1280 and only the remote peer /32 route on that adapter. Set Windows Firewall to permit only the intended test application between this pair. Keep the neighbor TCP socket on its physical interface. Use a peer running the same experimental IP protocol with the Windows public NodeId and reversed inner addresses configured. Windows WFP, system-wide leak protection, internet NAT, DNS redirection and physical-device behavior remain open. No installer is included. [Wintun API](https://git.zx2c4.com/wintun/tree/api/wintun.h)
 
-1. In the adapter operator console, start `wintun-broker.exe KeystoneLab 10.88.0.1 10.88.0.2` and copy its one-use pipe ID. The broker opens the existing adapter. It checks each packet against the local and remote addresses and TCP/UDP headers. It reads no seed, accepts no network connections and changes no routes.
+1. In the adapter operator console, start `wintun-broker.exe KeystoneLab 10.88.0.1 10.88.0.2` and copy its one-use pipe ID. The broker opens the existing adapter. It checks each packet against the local and remote addresses and TCP/UDP headers. It reads no seed, accepts no network connections and changes no routes. The participant has two minutes to attach. Prepare the profile first or restart the broker for a new ID if the wait expires.
 2. In an unelevated console under the same Windows account, create a UTF-8 JSON file without BOM using the fields below. The neighbor TCP socket must be its actual reachable address. Replace PEER_NODE_ID with its full 64-digit public ID.
 3. Run `ip-participant.exe PIPE_ID peer.json PATH_TO_IDENTITY.dpapi`. The participant checks the direct TLS identity, E2E identity, IP capability and authenticated probe before joining the broker pipe.
 4. Send traffic to the peer /32. Ending either process disconnects the other packet pump. Decommission the preconfigured adapter and its host route through the operator environment.
@@ -118,6 +118,19 @@ The existing IPv4-only broker invocation remains available. To add IPv6 in the d
 Add both `"local_ipv6": "fd71::1"` and `"remote_ipv6": "fd71::2"` to the worker JSON. Confirm that `Find-NetRoute -RemoteIPAddress fd71::2` selects the test adapter and the numeric IPv4 neighbor selects the original underlay. Exchange distinct TCP and UDP application markers over each family. Repeat with IPv6 omitted from the broker while leaving it in the worker profile. The broker must drop IPv6 in that case. The filter only accepts the configured pair in the proper direction and direct TCP/UDP headers. It rejects IPv4 fragments and options, IPv6 extension/fragment headers and inconsistent packet or transport lengths. Stop both processes and remove the operator-created host routes after the test.
 
 The portable broker classifier was exercised on Linux under AddressSanitizer and UndefinedBehaviorSanitizer. The x64 PE broker and participant cross-built. The x64 Windows Rust FFI test also exchanged both assigned families and rejected an extra host under Wine in an isolated loopback namespace. The cross-build runs the classifier regression suite automatically on Linux. A signed native Wintun device, Windows routing and WFP remain target-host acceptance items.
+
+## Broker attachment and pump shutdown
+
+The broker starts its Wintun session only after a local client attaches. When authentication fails before attachment or the participant exits early, the broker stops waiting after 120 seconds. It requests cancellation and joins its worker before closing the pipe and adapter. A connection that finishes during cancellation cannot start the packet pumps. Cancellation and cleanup can take additional time. The deadline only applies to initial attachment. [ConnectNamedPipe](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-connectnamedpipe) · [CancelSynchronousIo](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelsynchronousio)
+
+Run the check from a Visual Studio x64 developer prompt. It uses a short test timeout, immediately reopens a fresh pipe with the same test name, verifies an early client can exchange a marker, and checks failure propagation in both pump directions. It needs no adapter or elevation.
+
+```bat
+cl /std:c17 /W4 /Fe:pumps.exe net\platforms\windows\tests\pumps.c
+pumps.exe
+```
+
+In the Wintun VM also leave the broker idle until it exits with an error. Verify that the old ID can no longer attach. Start a fresh broker and participant and repeat the two-family marker checks.
 
 ## Native filter lifetime check
 

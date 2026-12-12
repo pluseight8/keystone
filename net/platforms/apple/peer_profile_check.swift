@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-import Darwin
 import Foundation
+#if !os(Linux)
+import Darwin
 import NetworkExtension
+#endif
 
 @main
 struct PeerProfileCheck {
     static func main() throws {
+        checkPacketSession()
+        #if !os(Linux)
         let proto = NETunnelProviderProtocol()
         let v4 = ["peer_id": String(repeating: "a", count: 64), "peer_tcp": "192.0.2.9:4400",
                   "local_ip": "10.77.0.1", "remote_ip": "10.77.0.2"]
@@ -48,5 +52,43 @@ struct PeerProfileCheck {
         precondition(attempted == 33)
         precondition(!PeerBatch.send(packets, []) { _ in false })
         print("Verified IPv4/IPv6 host routes, MTU, DNS scope, and invalid profile rejection.")
+        #endif
+    }
+
+    static func checkPacketSession() {
+        final class Channel {}
+        var drains = 0
+        var drained: (() -> Void)?
+        var events = [String]()
+        let session = PacketSession<Channel> { _, done in
+            drains += 1
+            drained = done
+        }
+        let first = Channel()
+        let second = Channel()
+        session.begin(first)
+        // The first failed direction retires the channel before waking its peer.
+        session.finish(first) { events.append("failed") }
+        precondition(session.active == nil && !session.canStart)
+        session.finish(first) { preconditionFailure("duplicate error") }
+        session.stop { events.append("stop 1") }
+        session.stop { events.append("stop 2") }
+        precondition(drains == 1 && events.isEmpty)
+        drained!()
+        drained = nil
+        precondition(events == ["failed", "stop 1", "stop 2"] && session.canStart)
+
+        session.begin(second)
+        session.finish(first) { preconditionFailure("stale error") }
+        precondition(session.active === second && drains == 1)
+        session.stop { events.append("normal stop") }
+        session.finish(second) { preconditionFailure("expected interrupt") }
+        precondition(drains == 2 && events.count == 3)
+        drained!()
+        drained = nil
+        session.stop { events.append("already stopped") }
+        precondition(session.canStart && drains == 2)
+        precondition(events.suffix(2) == ["normal stop", "already stopped"])
+        print("Verified packet failure, concurrent stop, restart and late callback handling.")
     }
 }

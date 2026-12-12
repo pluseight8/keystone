@@ -139,12 +139,14 @@ int main(int argc, char **argv)
     s.bridge.pipe = local_pipe(tag);
     if (s.bridge.pipe != INVALID_HANDLE_VALUE) {
         puts(tag); fflush(stdout);
-        if (ConnectNamedPipe(s.bridge.pipe, NULL) || GetLastError() == ERROR_PIPE_CONNECTED) {
+        if (await_client(s.bridge.pipe, 120000)) {
             s.session = start(adapter, 128 * 1024);
             if (s.session) {
                 result = run_pumps(&s.bridge, from_adapter, from_pipe, &s, NULL);
                 end(s.session);
             }
+        } else {
+            fputs("Participant attachment failed or timed out. Restart the broker for a new ID.\n", stderr);
         }
         CloseHandle(s.bridge.pipe);
     }

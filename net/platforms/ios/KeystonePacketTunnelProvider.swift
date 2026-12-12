@@ -32,40 +32,34 @@ private final class PacketChannel {
 
 final class KeystonePacketTunnelProvider: NEPacketTunnelProvider {
     private let state = DispatchQueue(label: "org.keystone.net.lifecycle")
-    private var active: PacketChannel?
+    private lazy var session = PacketSession<PacketChannel> { [queue = self.state] channel, done in
+        channel.stop(on: queue, completion: done)
+    }
     private var startCompletion: ((Error?) -> Void)?
 
-    // A second OS stop joins the same drain. The next start must wait until
-    // callbacks that already entered native I/O have returned.
-    private var stopWaiters: [() -> Void]?
-
-    private func drain(_ channel: PacketChannel, completion: @escaping () -> Void) {
-        stopWaiters = [completion]
-        channel.stop(on: state) {
-            let waiters = self.stopWaiters ?? []
-            self.stopWaiters = nil
-            waiters.forEach { $0() }
+    private func packetFailure(_ channel: PacketChannel) {
+        session.finish(channel) {
+            self.cancelTunnelWithError(TunnelError.packetFlow)
         }
     }
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         state.async {
-            guard self.active == nil, self.startCompletion == nil, self.stopWaiters == nil else {
+            guard self.session.canStart else {
                 completionHandler(TunnelError.profile)
                 return
             }
             do {
                 let profile = try PeerProfile(self.protocolConfiguration)
                 let channel = try PacketChannel(profile: profile)
-                self.active = channel
+                self.session.begin(channel)
                 self.startCompletion = completionHandler
                 self.setTunnelNetworkSettings(profile.networkSettings()) { error in
                     self.state.async {
-                        guard self.active === channel, let complete = self.startCompletion else { return }
+                        guard self.session.active === channel, let complete = self.startCompletion else { return }
                         self.startCompletion = nil
                         if let error = error {
-                            self.active = nil
-                            self.drain(channel) { complete(error) }
+                            self.session.finish(channel) { complete(error) }
                             return
                         }
                         self.receive(channel)
@@ -98,21 +92,17 @@ final class KeystonePacketTunnelProvider: NEPacketTunnelProvider {
                     ks_v2_ip_read(channel.handle, $0.baseAddress, $0.count)
                 }
                 if size <= 0 {
-                    self.state.async {
-                        if self.active === channel { self.cancelTunnelWithError(TunnelError.packetFlow) }
-                    }
+                    self.state.async { self.packetFailure(channel) }
                     return
                 }
                 let packet = Data(buffer.prefix(Int(size)))
                 // Synchronous handoff avoids an unbounded queue of replies.
                 let delivered = self.state.sync {
-                    guard self.active === channel, let family = Self.family(of: packet) else { return false }
+                    guard self.session.active === channel, let family = Self.family(of: packet) else { return false }
                     return self.packetFlow.writePackets([packet], withProtocols: [NSNumber(value: family)])
                 }
                 if !delivered {
-                    self.state.async {
-                        if self.active === channel { self.cancelTunnelWithError(TunnelError.packetFlow) }
-                    }
+                    self.state.async { self.packetFailure(channel) }
                     return
                 }
             }
@@ -123,7 +113,7 @@ final class KeystonePacketTunnelProvider: NEPacketTunnelProvider {
         packetFlow.readPackets { [weak self, weak channel] packets, families in
             guard let self = self, let channel = channel else { return }
             self.state.async {
-                guard self.active === channel else { return }
+                guard self.session.active === channel else { return }
                 channel.io.enter()
                 channel.writers.async {
                     defer { channel.io.leave() }
@@ -133,9 +123,9 @@ final class KeystonePacketTunnelProvider: NEPacketTunnelProvider {
                         }
                     }
                     self.state.async {
-                        guard self.active === channel else { return }
+                        guard self.session.active === channel else { return }
                         if ok { self.readBatch(channel) }
-                        else { self.cancelTunnelWithError(TunnelError.packetFlow) }
+                        else { self.packetFailure(channel) }
                     }
                 }
             }
@@ -146,14 +136,7 @@ final class KeystonePacketTunnelProvider: NEPacketTunnelProvider {
         state.async {
             let starting = self.startCompletion
             self.startCompletion = nil
-            let channel = self.active
-            self.active = nil
-            if self.stopWaiters != nil {
-                self.stopWaiters?.append(completionHandler)
-                return
-            }
-            guard let channel = channel else { completionHandler(); return }
-            self.drain(channel) {
+            self.session.stop {
                 starting?(TunnelError.cancelled)
                 completionHandler()
             }
