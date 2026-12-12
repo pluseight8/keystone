@@ -394,9 +394,17 @@ export class AgentVisitService {
     const unsignedVisit = { version: 1 as const, id: unsignedToken.visitId, invitationId: invitation.id, visitor: invitation.visitor, host: this.localAgent, capabilities, approvalMode: input.approvalMode, tokenId: token.id, createdAt, expiresAt, status: 'active' as const, revision: 1 };
     const visit: AgentVisit = { ...unsignedVisit, signature: await signCanonical(unsignedVisit, canonicalBytes => this.crypto.sign(canonicalBytes, this.local.privateKey)) };
     const session: GuestAgentSession = { version: 1, id: randomId(), visitId: visit.id, role: 'host', localAgent: this.localAgent, remoteAgent: invitation.visitor, tokenId: token.id, status: 'active', startedAt: createdAt, requestCount: 0 };
-    this.invitations.set(invitation.id, { ...invitation, status: 'accepted' });
-    this.visits.set(visit.id, visit); this.tokens.set(token.id, token); this.sessions.set(session.id, session);
-    await this.send(invitation.visitor.identityId, { kind: 'accept', visit, token });
+    await this.send(invitation.visitor.identityId, { kind: 'accept', visit, token }, () => {
+      // Complete the mandatory checks before activating the host. A fast peer
+      // may send its first request as soon as the transport accepts the reply.
+      if (this.requireInvitation(invitation.id) !== invitation || this.effectiveInvitationStatus(invitation) !== 'pending') {
+        throw new AgentVisitError('VISIT_EXPIRED', 'Invitation is no longer pending');
+      }
+      this.invitations.set(invitation.id, { ...invitation, status: 'accepted' });
+      this.visits.set(visit.id, visit);
+      this.tokens.set(token.id, token);
+      this.sessions.set(session.id, session);
+    });
     this.record({ event: 'visit.accepted', outcome: 'accepted', visitId: visit.id, visitor: visit.visitor, host: visit.host, capabilities: capabilityLabels(capabilities), dataClasses: [], toolIntents: [] });
     await this.persist();
     return { visit: clone(visit), token: clone(token), session: clone(session) };
@@ -414,17 +422,21 @@ export class AgentVisitService {
     assertShareableDataClass(dataClass);
     assertOperation(input.operation, input.toolId);
     if (!hasCapability(visit.capabilities, input.operation, input.toolId, this.now())) throw new AgentVisitError('CAPABILITY_DENIED', 'Requested operation is outside the delegation token');
+    const request = { requestId, operation: input.operation, ...(input.toolId ? { toolId: assertId(input.toolId) } : {}), input: safeClone(input.input), dataClass };
     const timer = setTimeout(() => { const pending = this.pending.get(requestId); if (!pending) return; this.pending.delete(requestId); pending.reject(new AgentVisitError('TIMEOUT', 'Guest agent request timed out')); }, Math.max(100, Math.min(timeoutMs, 120_000)));
     const promise = new Promise<AgentVisitResult>((resolve, reject) => this.pending.set(requestId, { visitId, resolve, reject, timer }));
     try {
-      await this.send(visit.host.identityId, { kind: 'request', visit, token, request: { requestId, operation: input.operation, ...(input.toolId ? { toolId: assertId(input.toolId) } : {}), input: safeClone(input.input), dataClass } });
-    } catch (error) {
-      const pending = this.pending.get(requestId);
-      if (pending) { this.pending.delete(requestId); clearTimeout(pending.timer); pending.reject(error instanceof AgentVisitError ? error : new AgentVisitError('TRANSPORT', 'Agent visit transport failed')); }
-      throw error;
+      // Observe a timeout or a fast response even while delivery is pending.
+      // A refused send must reject the caller exactly once.
+      const delivery = this.send(visit.host.identityId, { kind: 'request', visit, token, request }).then(() => {
+        this.record({ event: 'visit.request', outcome: 'sent', visitId, requestId, visitor: visit.visitor, host: visit.host, capabilities: capabilityLabels([requiredCapability(input.operation)]), dataClasses: [dataClass], toolIntents: input.toolId ? [input.toolId] : [] });
+      });
+      const [result] = await Promise.all([promise, delivery]);
+      return result;
+    } finally {
+      this.pending.delete(requestId);
+      clearTimeout(timer);
     }
-    this.record({ event: 'visit.request', outcome: 'sent', visitId, requestId, visitor: visit.visitor, host: visit.host, capabilities: capabilityLabels([requiredCapability(input.operation)]), dataClasses: [dataClass], toolIntents: input.toolId ? [input.toolId] : [] });
-    return promise;
   }
 
   async revokeVisit(visitId: string, reason = 'revoked by host'): Promise<void> {
@@ -587,15 +599,26 @@ export class AgentVisitService {
     await this.persist();
   }
 
-  private async send(peer: NodeId, body: VisitMessage): Promise<void> {
+  private async send(peer: NodeId, body: VisitMessage, beforeDelivery?: () => void): Promise<void> {
     if (!(await this.surfaceEligible(`agent-visit:${peer}`, body, this.surfaceForMessage(body)))) throw new AgentVisitError('UNSHAREABLE_DATA', 'Agent Visit payload failed mandatory safety gating');
     const unsigned: UnsignedEnvelope = { version: 1, type: AGENT_VISIT_ENVELOPE, id: randomId(), sender: this.local.nodeId, recipient: peer, nonce: await this.crypto.randomNonce(), expiresAt: new Date(this.now() + AGENT_VISIT_MAX_LIFETIME_MS).toISOString(), body };
     if (new TextEncoder().encode(canonicalJson(body)).byteLength > AGENT_VISIT_MAX_OBJECT_BYTES) throw new AgentVisitError('INVALID_ARGUMENT', 'Agent visit message is too large');
-    await this.transport.connect(peer); await this.transport.send(peer, { ...unsigned, signature: await this.security.sign(unsigned) });
+    await this.transport.connect(peer);
+    const signature = await this.security.sign(unsigned);
+    beforeDelivery?.();
+    await this.transport.send(peer, { ...unsigned, signature });
   }
 
   private surfaceForMessage(body: VisitMessage): 'AGENT_VISITS' | 'AGENT_ROOMS' { return body.kind === 'room' || body.kind === 'room_message' ? 'AGENT_ROOMS' : 'AGENT_VISITS'; }
-  private async surfaceEligible(objectId: string, value: unknown, surface: 'AGENT_VISITS' | 'AGENT_ROOMS' = 'AGENT_VISITS'): Promise<boolean> { return (await this.protectedSurfaces.evaluate(surface, { objectId, domain: 'DIRECT_SHARED', value, content: value, sourceType: 'agent', verified: true, authorized: true, sharing: true })) !== undefined; }
+  private async surfaceEligible(objectId: string, value: VisitMessage | AgentVisit | AgentInvitation | GuestAgentSession | AgentRoom, surface: 'AGENT_VISITS' | 'AGENT_ROOMS' = 'AGENT_VISITS'): Promise<boolean> {
+    // Keep the entire object for hashing, authorization and external classifiers.
+    // Only the local text rules need a view without verified binary signatures.
+    return (await this.protectedSurfaces.evaluate(surface, {
+      objectId, domain: 'DIRECT_SHARED', value, content: value,
+      text: await visitRuleText(this.crypto, value),
+      sourceType: 'agent', verified: true, authorized: true, sharing: true,
+    })) !== undefined;
+  }
 
   private async resignVisit(value: Omit<AgentVisit, 'signature'>): Promise<AgentVisit> { const { signature: _signature, ...unsigned } = value as Omit<AgentVisit, 'signature'> & { signature?: string }; return { ...unsigned, signature: await signCanonical(unsigned, canonicalBytes => this.crypto.sign(canonicalBytes, this.local.privateKey)) }; }
   private sessionsForVisit(id: string): GuestAgentSession[] { return [...this.sessions.values()].filter(value => value.visitId === id); }
@@ -652,6 +675,27 @@ function assertOperation(operation: AgentVisitOperation, toolId?: string): void 
 function assertOperationSafe(operation: AgentVisitOperation, toolId?: string): boolean { try { assertOperation(operation, toolId); return true; } catch { return false; } }
 function assertShareableDataClass(value: AIDataClass): asserts value is 'PUBLIC' | 'USER_EXPLICIT' { if (!AGENT_VISIT_SAFE_DATA_CLASSES.includes(value)) throw new AgentVisitError('UNSHAREABLE_DATA', 'Private and secret data cannot cross an agent visit'); }
 function capabilityLabels(values: readonly (AgentCapabilityRequest | AgentCapabilityGrant)[]): string[] { return values.map(value => value.capability === 'use_specific_tool' ? `${value.capability}:${value.toolId ?? ''}` : value.capability); }
+async function visitRuleText(crypto: CryptoProvider, value: VisitMessage | AgentVisit | AgentInvitation | GuestAgentSession | AgentRoom): Promise<string> {
+  // Only process the protocol's signing slots. Fields inside request input,
+  // response values, shared room context and grants always remain ordinary text.
+  async function signed(record: AgentVisit | AgentInvitation | AgentDelegationToken | AgentRoom) {
+    const signer = 'issuer' in record ? record.issuer
+      : 'owner' in record ? record.owner?.identityId
+      : 'invitationId' in record ? record.host?.identityId : record.visitor?.identityId;
+    if (!signer || !(await verifySigned(crypto, record, signer))) return record;
+    return { ...record, signature: '[verified]' };
+  }
+  if ('kind' in value) {
+    const body = { ...value };
+    for (const field of ['invitation', 'visit', 'token', 'room'] as const) {
+      const record = value[field];
+      if (record && typeof record === 'object') Object.assign(body, { [field]: await signed(record) });
+    }
+    return JSON.stringify(body);
+  }
+  return JSON.stringify('signature' in value ? await signed(value) : value);
+}
+
 async function verifySigned(crypto: CryptoProvider, value: { readonly signature: string }, signer: NodeId): Promise<boolean> { try { const { signature: _signature, ...unsigned } = value as Record<string, unknown>; return !!value.signature && await verifyCanonical(unsigned, value.signature, (canonicalBytes, rawSignature) => crypto.verify(canonicalBytes, rawSignature, signer)); } catch { return false; } }
 function parseMessage(value: unknown): VisitMessage | undefined { if (!value || typeof value !== 'object') return undefined; const candidate = value as VisitMessage; if (!['invitation', 'accept', 'request', 'response', 'revoke', 'end', 'room', 'room_message'].includes(candidate.kind)) return undefined; return candidate; }
 function parseSnapshot(value: unknown): AgentVisitSnapshot { if (!value || typeof value !== 'object' || (value as { version?: unknown }).version !== 1) throw new AgentVisitError('INVALID_STATE', 'Invalid agent visit state version'); const candidate = value as Partial<AgentVisitSnapshot>; if (!Array.isArray(candidate.invitations) || !Array.isArray(candidate.visits) || !Array.isArray(candidate.tokens) || !Array.isArray(candidate.sessions) || !Array.isArray(candidate.rooms) || !Array.isArray(candidate.seenIds) || !Array.isArray(candidate.usedGrants) || !Array.isArray(candidate.audit)) throw new AgentVisitError('INVALID_STATE', 'Invalid agent visit state shape'); return { version: 1, invitations: candidate.invitations.map(parseInvitation), visits: candidate.visits.map(parseVisit), tokens: candidate.tokens.map(parseToken), sessions: candidate.sessions.map(parseSession), rooms: candidate.rooms.map(parseRoom), seenIds: candidate.seenIds.filter(safeId).slice(-8_192), usedGrants: candidate.usedGrants.filter(value => !!value && safeId(value.visitId) && safeId(value.grantId) && Number.isSafeInteger(value.uses) && value.uses >= 0).map(value => ({ visitId: value.visitId, grantId: value.grantId, uses: value.uses })), audit: candidate.audit.map(parseAudit).slice(-AGENT_VISIT_MAX_AUDIT) }; }

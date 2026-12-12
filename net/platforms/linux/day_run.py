@@ -338,10 +338,19 @@ def run_locked(binary, out, seconds, fixture, startup, stall, teardown, grace, p
             last_sample = -1
             tick = start
             next_heartbeat = start + LEASE
-            while child.poll() is None:
+            while True:
                 if interrupted:
                     raise InterruptedError()
+                finished = child.poll() is not None
                 now = time.monotonic()
+                # Check the previous deadline before accepting fresh progress.
+                # A stalled host can resume the fixture before the supervisor.
+                if now > start + seconds + startup + teardown:
+                    raise TimeoutError("absolute fixture deadline exceeded")
+                if now - tick > (startup if last_sample < 0 else stall):
+                    raise TimeoutError("fixture progress watchdog expired")
+                if finished:
+                    break
                 if progress.exists():
                     snapshot = read_json(progress)
                     sample = number(snapshot, "elapsed_seconds")
@@ -353,10 +362,6 @@ def run_locked(binary, out, seconds, fixture, startup, stall, teardown, grace, p
                         raise ValueError("inconsistent fixture progress")
                     if sample > last_sample:
                         tick, last_sample = now, sample
-                if now > start + seconds + startup + teardown:
-                    raise TimeoutError("absolute fixture deadline exceeded")
-                if now - tick > (startup if last_sample < 0 else stall):
-                    raise TimeoutError("fixture progress watchdog expired")
                 if now >= next_heartbeat:
                     rec.update(last_tick_monotonic=now, last_heartbeat_utc=timestamp())
                     durable(path, rec)

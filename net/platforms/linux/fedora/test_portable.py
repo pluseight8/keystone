@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0 OR MIT
-"""Exercise two local builds, a rejected upgrade, menu recovery and clean removal."""
+"""Exercise local upgrades, interrupted preparation, menu recovery and removal."""
 
+import errno
 import hashlib
+import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
+from unittest.mock import patch
 
 import portable
 
@@ -22,6 +27,94 @@ def reject(*args):
     except ValueError:
         return
     raise AssertionError("an invalid change was accepted")
+
+
+def interrupt(data, archive, point):
+    extract = tarfile.TarFile.extract
+
+    def partial(package, member, *args, **kwargs):
+        extract(package, member, *args, **kwargs)
+        if member.isfile():
+            os._exit(77)
+
+    def before_switch(source, target):
+        assert target == data / "keystone-scope/current"
+        assert source.is_symlink() and source.readlink() != target.readlink()
+        os._exit(77)
+
+    pid = os.fork()
+    if pid == 0:
+        try:
+            if point == "extract":
+                tarfile.TarFile.extract = partial
+            else:
+                Path.replace = before_switch
+            install(data, archive)
+        finally:
+            os._exit(1)  # The selected interruption point was never reached.
+    _, status = os.waitpid(pid, 0)
+    assert os.waitstatus_to_exitcode(status) == 77, point
+
+
+def fail_sync(data, archive, point, old):
+    current = data / "keystone-scope/current"
+    fsync = os.fsync
+    failure = OSError(errno.EIO, f"simulated sync failure at {point}")
+
+    def fail(fd):
+        mode = os.fstat(fd).st_mode
+        if point == "file":
+            selected = stat.S_ISREG(mode)
+        elif point == "directory":
+            selected = stat.S_ISDIR(mode) and Path(os.readlink(f"/proc/self/fd/{fd}")).name == "bin"
+        else:
+            selected = (os.path.samefile(fd, current.parent) and
+                        (current.readlink() != old) == (point == "after-switch"))
+        if selected:
+            raise failure
+        fsync(fd)
+
+    with patch.object(os, "fsync", fail):
+        try:
+            install(data, archive)
+        except OSError as error:
+            assert error is failure
+        else:
+            raise AssertionError(f"missing sync at {point}")
+
+
+def test_recovery(first, second):
+    for point in ("extract", "switch", "file", "directory", "before-switch", "after-switch"):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / "local data"
+            current = data / "keystone-scope/current"
+            menu = data / "applications" / portable.DESKTOP
+            install(data, first)
+            old = current.readlink()
+            if point in ("extract", "switch"):
+                interrupt(data, second, point)
+                work, = data.glob(".keystone-scope-*")
+                assert work.stat().st_mode & 0o077 == 0
+                keep = work / "user-file"
+                keep.write_bytes(b"keep")
+            else:
+                fail_sync(data, second, point, old)
+                assert not list(data.glob(".keystone-scope-*"))
+                keep = data / ".keystone-scope-unrelated"
+                keep.write_bytes(b"keep")
+            # A failed directory sync after replace may already expose the
+            # complete new build. All earlier interruptions retain the old one.
+            assert (current.readlink() != old) == (point == "after-switch")
+            portable.manage(data, "check")
+            assert menu.is_file()
+            install(data, second)
+            portable.manage(data, "check")
+            assert current.readlink() != old
+            portable.validate(current.parent / old)
+            portable.manage(data, "remove")
+            assert not current.parent.exists() and not menu.is_symlink()
+            assert keep.read_bytes() == b"keep"
+        print("PASS portable recovery", point)
 
 
 def test(first, second, *, gtk):
@@ -62,6 +155,11 @@ def test(first, second, *, gtk):
         reject(data, "remove")
         assert extra.is_file() and menu.is_file()
         extra.unlink()
+        unknown = current.parent / "tmp-user-file"
+        unknown.write_bytes(b"unrecognized")
+        reject(data, "remove")
+        assert unknown.read_bytes() == b"unrecognized" and menu.is_file()
+        unknown.unlink()
         portable.manage(data, "remove")
         assert not menu.is_symlink() and not current.parent.exists()
         assert profile.read_bytes() == b"existing private fixture"
@@ -69,4 +167,6 @@ def test(first, second, *, gtk):
 
 
 if __name__ == "__main__":
-    test(Path(sys.argv[1]), Path(sys.argv[2]), gtk="--gtk" in sys.argv[3:])
+    first, second = map(Path, sys.argv[1:3])
+    test(first, second, gtk="--gtk" in sys.argv[3:])
+    test_recovery(first, second)

@@ -1,6 +1,9 @@
 import * as Y from 'yjs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SodiumCryptoProvider } from './crypto.js';
+import { SafetyRuntime, SafetySurfaceGate } from './security/content-safety.js';
+import { MandatorySafetySurfaceRegistry } from './security/safety-surfaces.js';
+import type { SharedVault } from './shared-vaults.js';
 // Replication is asynchronous; poll instead of fixed sleeps that flake under parallel load.
 import { eventuallyNearby } from './testing/nearby-exchange-fixture.js';
 import { IdentityManager, SelfEnvelopeSecurity } from './identity.js';
@@ -20,6 +23,56 @@ function make(identityId: string, storage = new MemoryVaultStorageAdapter(), sta
 }
 
 describe('Phase 54 Shared Vault collaboration', () => {
+  it('keeps the vault readable when a verified membership signature matches a text rule', async () => {
+    // This owner and vault ID produce a real epoch-three signature whose
+    // base64url representation contains a moderation match.
+    const owner = await new IdentityManager(new Uint8Array(32).fill(1)).sessionKeys('alice');
+    const guest = await new IdentityManager(new Uint8Array(32).fill(2)).sessionKeys('bob');
+    const now = () => Date.parse('2026-01-01T12:00:00.000Z');
+    const vault = new VaultService({ identityId: owner.nodeId, rootReference: 'local://fixture',
+      name: 'Test', storage: new MemoryVaultStorageAdapter(), now });
+    const protectedSurfaces = new MandatorySafetySurfaceRegistry(new SafetySurfaceGate(new SafetyRuntime()));
+    const evaluations = vi.spyOn(protectedSurfaces, 'evaluate');
+    const options = { vault, device: owner, crypto: new SodiumCryptoProvider(), protectedSurfaces, now };
+    const service = new SharedVaultService(options);
+    const id = 'production-shared-vault-1521';
+    await service.ready();
+    const ids = vi.spyOn(globalThis.crypto, 'randomUUID');
+    try {
+      ids.mockReturnValueOnce('11111111-1111-4111-8111-111111111111');
+      await service.create({ id, title: 'Production Shared Vault', visibility: 'private' });
+    } finally { ids.mockRestore(); }
+    await service.addMember(id, guest.nodeId);
+    expect((await service.get(id))?.epoch.epoch).toBe(2);
+    const removed = await service.removeMember(id, guest.nodeId);
+    expect(removed.epoch.epoch).toBe(3);
+    expect(removed.signature).toHaveLength(89);
+    expect(await service.get(id)).toEqual(removed);
+    expect(evaluations).toHaveBeenLastCalledWith('SHARED_VAULTS', expect.objectContaining({
+      value: removed, content: removed,
+    }));
+    expect(await service.list()).toEqual([removed]);
+    expect(await service.get(id, guest.nodeId)).toBeUndefined();
+    await service.close();
+
+    // Only the protocol signature is opaque. All descriptive fields remain
+    // subject to the same rules, including fields outside the signed payload.
+    const reopen = async (record: SharedVault) => {
+      const state = new InMemorySharedVaultStateStore();
+      await state.write({ version: 1, vaults: [record], replicas: [], pending: [], seen: [] });
+      const reader = new SharedVaultService({ ...options, state });
+      try { return await reader.get(id); } finally { await reader.close(); }
+    };
+    expect(await reopen(removed)).toEqual(removed);
+    expect(await reopen({ ...removed, title: 'scam' })).toBeUndefined();
+    expect(await reopen({ ...removed, description: 'scam' })).toBeUndefined();
+    expect(await reopen({ ...removed, members: removed.members.map(member =>
+      ({ ...member, devices: ['scam'] })) })).toBeUndefined();
+    expect(await reopen({ ...removed, signature: 'scam' })).toBeUndefined();
+    expect(await reopen({ ...removed, revision: removed.revision + 1 })).toBeUndefined();
+    vault.close();
+  });
+
   it('never serializes a private epoch key into a generic Shared Vault snapshot', async () => {
     const identity = await IdentityManager.generate(); const keys = await identity.sessionKeys('snapshot-device'); const state = new InMemorySharedVaultStateStore(); const vault = new VaultService({ identityId: keys.nodeId, rootReference: 'local://snapshot', name: 'Snapshot', storage: new MemoryVaultStorageAdapter() }); const service = new SharedVaultService({ vault, identityId: keys.nodeId, device: keys, crypto: new SodiumCryptoProvider(), privateKey: keys.privateKey, state }); await service.ready();
     await service.create({ id: 'opaque-vault', title: 'Opaque epoch', visibility: 'private' });

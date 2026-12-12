@@ -1,0 +1,220 @@
+{
+  "source": "c6042edd02be118abd5110215c30317489f33115",
+  "apk_sha256": "a558b5600239953b0ca5e85b59618465c14c7a5d7d633ceb39e25ec3bee3c2be",
+  "worker_sha256": "13c91477b46950f1d7e56f56c8890af9f6f2ccdc0c51951d0743a4fb338117fa",
+  "version_code": 10,
+  "emulator": "Android 15 API 35 x86_64 AE3A.240806.019, emulator 37.3.10, KVM, GPU off, 2 virtual cores, 2 GiB",
+  "profile": "Normal chosen exit, unmetered emulator Wi-Fi, virtual mobile data off",
+  "https_fixture_bytes_per_download": 2097152,
+  "https_fixture_sha256": "91d3beb88a9b2f778a6c44a1c53b63d3c79931845a9aef84b3fb414610bd1938",
+  "before_connect": {
+    "always_on_keystone": false,
+    "lockdown": false,
+    "default_v4": false,
+    "default_v6": false
+  },
+  "direct_before_connect": {
+    "tcp_connections": 1,
+    "bytes_received": 1
+  },
+  "before_idle": {
+    "always_on_keystone": true,
+    "lockdown": true,
+    "default_v4": true,
+    "default_v6": true,
+    "exit_ready_seconds_including_probe_start": 2.767,
+    "probe": {
+      "DNS": [
+        "IPv4",
+        "IPv6"
+      ],
+      "UDP": [
+        "IPv4",
+        "IPv6"
+      ],
+      "TCP held 5 seconds": [
+        "IPv4",
+        "IPv6"
+      ],
+      "HTTPS 2 MiB SHA-256": [
+        "IPv4",
+        "IPv6"
+      ],
+      "DoH_via_IPv6": true,
+      "WebView_HTTPS": true,
+      "test_ca_scope_rejection": true
+    },
+    "direct_control": {
+      "tcp_connections": 0,
+      "bytes_received": 0
+    },
+    "fixture_observations": {
+      "dns_v4": 18,
+      "doh_v6": 1,
+      "https-bulk_v4": 1,
+      "https-bulk_v6": 1,
+      "https_v4": 1,
+      "tcp_v4": 2,
+      "tcp_v6": 1,
+      "udp_v4": 1,
+      "udp_v6": 1
+    },
+    "readiness_attempts_including_success": 2,
+    "temporary_readiness_EACCES_count": 1
+  },
+  "before_idle_metrics": {
+    "rtt_samples": 28,
+    "own": 5298531,
+    "transit": 0,
+    "overhead": 14931,
+    "path_maintenance": 11764
+  },
+  "initial": {
+    "deep": "ACTIVE",
+    "mState": "ACTIVE",
+    "mDeepEnabled": "false",
+    "mForceIdle": "false",
+    "mDeviceIdleMode": "false",
+    "mIsPowered": "true",
+    "mWakefulness": "Awake"
+  },
+  "keystone_in_deviceidle_whitelist_output": false,
+  "before_force": {
+    "deep": "INACTIVE",
+    "mState": "INACTIVE",
+    "mDeepEnabled": "true",
+    "mForceIdle": "false",
+    "mDeviceIdleMode": "false",
+    "mIsPowered": "false",
+    "mWakefulness": "Asleep"
+  },
+  "idle_start": {
+    "deep": "IDLE",
+    "mState": "IDLE",
+    "mDeepEnabled": "true",
+    "mForceIdle": "true",
+    "mDeviceIdleMode": "true",
+    "mIsPowered": "false",
+    "mWakefulness": "Asleep",
+    "always_on_keystone": true,
+    "lockdown": true,
+    "default_v4": true,
+    "default_v6": true
+  },
+  "seconds": 135.0001,
+  "idle_end": {
+    "deep": "IDLE",
+    "mState": "IDLE",
+    "mDeepEnabled": "true",
+    "mForceIdle": "true",
+    "mDeviceIdleMode": "true",
+    "mIsPowered": "false",
+    "mWakefulness": "Asleep",
+    "always_on_keystone": true,
+    "lockdown": true,
+    "default_v4": true,
+    "default_v6": true
+  },
+  "awake": {
+    "deep": "ACTIVE",
+    "mState": "ACTIVE",
+    "mDeepEnabled": "false",
+    "mForceIdle": "false",
+    "mDeviceIdleMode": "false",
+    "mIsPowered": "true",
+    "mWakefulness": "Awake"
+  },
+  "after_wake_before_reopening_keystone": {
+    "always_on_keystone": true,
+    "lockdown": true,
+    "default_v4": true,
+    "default_v6": true,
+    "exit_ready_seconds_including_probe_start": 0.56,
+    "probe": {
+      "DNS": [
+        "IPv4",
+        "IPv6"
+      ],
+      "UDP": [
+        "IPv4",
+        "IPv6"
+      ],
+      "TCP held 5 seconds": [
+        "IPv4",
+        "IPv6"
+      ],
+      "HTTPS 2 MiB SHA-256": [
+        "IPv4",
+        "IPv6"
+      ],
+      "DoH_via_IPv6": true,
+      "WebView_HTTPS": true,
+      "test_ca_scope_rejection": true
+    },
+    "direct_control": {
+      "tcp_connections": 0,
+      "bytes_received": 0
+    },
+    "fixture_observations": {
+      "dns_v4": 12,
+      "doh_v6": 1,
+      "https-bulk_v4": 1,
+      "https-bulk_v6": 1,
+      "https_v4": 1,
+      "tcp_v4": 2,
+      "tcp_v6": 1,
+      "udp_v4": 1,
+      "udp_v6": 1
+    },
+    "readiness_attempts_including_success": 1,
+    "temporary_readiness_EACCES_count": 0
+  },
+  "path_event_deltas": {
+    "authenticated": 0,
+    "authenticated-path-lost": 0,
+    "retired-for-network-change": 0,
+    "dial": 0,
+    "retry-backoff": 0
+  },
+  "after_wake_metrics": {
+    "rtt_samples": 64,
+    "own": 10593686,
+    "transit": 0,
+    "overhead": 40608,
+    "path_maintenance": 36749
+  },
+  "after_disconnect": {
+    "always_on_keystone": false,
+    "lockdown": false,
+    "default_v4": false,
+    "default_v6": false
+  },
+  "direct_after_disconnect": {
+    "tcp_connections": 1,
+    "bytes_received": 1
+  },
+  "all_service_sources_match_gateway": true,
+  "fixture_observations_total": {
+    "dns_v4": 32,
+    "dns_v6": 2,
+    "doh_v6": 2,
+    "https-bulk_v4": 2,
+    "https-bulk_v6": 2,
+    "https_v4": 2,
+    "tcp_v4": 5,
+    "tcp_v6": 2,
+    "udp_v4": 2,
+    "udp_v6": 2
+  },
+  "same_device_identity_and_installed_apk_digest": true,
+  "final": {
+    "deep": "ACTIVE",
+    "mState": "ACTIVE",
+    "mDeepEnabled": "false",
+    "mForceIdle": "false",
+    "mDeviceIdleMode": "false",
+    "mIsPowered": "true",
+    "mWakefulness": "Awake"
+  },
+  "original_avd_userdata_and_encryption_images_unchanged": true
+}

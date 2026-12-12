@@ -19,3 +19,63 @@ Both NetworkManager guests exercised GTK start, pause, canceled restoration and 
 The guest's temporary Polkit rule authorizes specific test actions. Physical roaming, suspend, interactive administrator authentication and whole-host Bazzite protection remain unverified. Keep system integration confined to a dedicated VM.
 
 The same NetworkManager and worker isolation test was repeated with [c6042ed](https://github.com/pluseight8/keystone/commit/c6042edd02be118abd5110215c30317489f33115) after the dependency update. QEMU and the guest returned zero. The observer received 738 frames and dropped none. All three running-worker checks, restart, reconnect, GTK, protected traffic, DNS, restoration and removal assertions passed.
+
+## Fedora Cloud 45
+
+The [Fedora 45 key](https://fedoraproject.org/security/) fingerprint was `4F50A6114CD5C6976A7F1179655A4B02F577861E`. We checked the [signed checksum](https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-45-1.4-x86_64-CHECKSUM) with the matching distribution key using gpgv. Fedora Cloud Base Generic 45-1.4 x86-64 had SHA-256 `50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0`. The guest supplied kernel 7.2.11-300.fc45.x86_64, systemd 262 and the required networking packages. No external NIC, extra RPM, host policy change or physical system installation was used.
+
+### Resolver labels
+
+The guard mounts replacement resolver and NSS files from a private runtime directory. In a [controlled comparison](evidence/fedora-labels-stage-eight.jsonl), both appeared as `var_run_t` while mounted. Network checks still passed, yet the guest journal reported 28 SELinux denials for `resolv.conf` and 21 for `nsswitch.conf`. After copying the destination labels onto just the two temporary files with [chcon --reference](https://www.man7.org/linux/man-pages/man1/chcon.1.html), the guest observed `net_conf_t` and `etc_t` respectively before, during and after protection, including a guard restart. The second journal query returned no matching denials. These counts cover available journal entries through the query time only.
+
+The pair used an adapted Fedora fixture from ccd18d9, with identical observer code and output through a pipe in both runs. An earlier diagnostic had let confined tools inherit a descriptor to the private test log, resulting in unrelated log denials. The pair changed only the handling of the two runtime copies. The maintained guard additionally compares the resulting extended attributes with their targets before mounting. Failure leaves lockdown in place. The original resolver, NSS files, credentials, parent directory and policy retain their labels.
+
+### Repeat the tests
+
+Use the [NoCloud prerequisites](../../net/platforms/linux/README.md#qemu-vm-acceptance), a verified image in `image`, the worker in `bin` and private output storage. Run the following in Bash. Do not mount the ISO on a machine that you use for regular work. It contains privileged provisioning commands for this disposable VM only.
+
+```bash
+set -euo pipefail
+umask 077
+out=$(mktemp -d)
+for scenario in lifecycle boot; do
+  flags=()
+  if [[ $scenario == boot ]]; then flags=(--check-boot-lockdown); fi
+  python3 net/platforms/linux/vm_seed.py --fedora-cloud --binary "$bin" \
+    --output "$out/$scenario.iso" "${flags[@]}"
+  timeout -k 5 520 qemu-system-x86_64 -no-user-config -nodefaults -accel kvm \
+    -machine q35 -cpu host -smp 2 -m 1440 -display none -monitor none -serial stdio \
+    -nic none -snapshot -drive "file=$image,if=virtio,format=qcow2" \
+    -drive "file=$out/$scenario.iso,media=cdrom,format=raw,readonly=on" \
+    -sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny \
+    > "$out/$scenario.log" 2>&1
+done
+```
+
+Check the logged worker digest, QEMU exit, exactly one matching JSON receipt and the corresponding success marker. Require `KNP_VM_RESULT` followed by `KNP_VM_FINISHED=0` for lifecycle. For boot require `KNP_VM_REBOOT_DEFERRED`, `KNP_VM_BOOT_RESULT` and `KNP_VM_BOOT_FINISHED=0`. Both Fedora results must report Enforcing. Keep serial logs private. The offline guest has no SSH host keys and sshd startup can fail. The lifecycle deliberately exercises refused service starts. A powered-off guest alone establishes no result.
+
+### Integrated runs on the installed worker
+
+All five [independent receipts](evidence/guest-stage-eight.json) use the b5ad524 worker with SHA-256 `52a524232707d0f56170ae9cd10f718d6af3cdc7f97bfc71d1cbf3c6402c1790`. The seed contents were read back to verify the executable and record the precise guest scripts. QEMU 11.1.2 used KVM, a separate snapshot per test and the sandbox options above.
+
+| Guest and scenario | Observations | Coverage |
+|---|---|---|
+| Fedora lifecycle | 477 received, zero dropped | Enforcing, resolver contexts, restart, worker isolation and explicit restore |
+| Fedora boot | 35 received, zero dropped | Enforcing, lockdown before network-pre, both IP families and DNS after restore |
+| Debian 13.8 NetworkManager | 738 received, zero dropped | Two dynamic links before protection, fixed reconnect, private GTK and Polkit fixture, restore and removal |
+| Debian 13.8 boot | 35 received, zero dropped | Lockdown before network-pre, positive control after restore |
+| Debian 13.8 systemd-networkd | Two distinct links | DHCPv4 leases, RA prefixes, both default routes and DNS changes on each link |
+
+During Fedora's live activation, one ordinary IPv4 frame was seen in `lockdown_enabling`, before the harness marked lockdown active. Coverage begins when the filter commits. The protected phases on both guests showed zero direct application or DNS probes. The reboot tests separately cover startup ordering. There is no claim of protection before activation, during initramfs networking or on a physical Bazzite host.
+
+The [Fedora container check](../../net/platforms/linux/fedora/test_guest_seed.py) reads lifecycle, reboot and fixed NetworkManager ISOs back, checks script syntax and executable bytes and requires rejection of incompatible scenarios and reuse of the output path. It leaves boot and network testing to the disconnected guests.
+
+### Fixed NetworkManager profile on Fedora
+
+The [additional scenario](../../net/platforms/linux/vm_network_manager.py) uses the Fedora image's existing NetworkManager and systemd-resolved. Build a fresh lifecycle ISO with both `--fedora-cloud` and `--check-fixed-network-manager` and run it using the same snapshot procedure. It uses no GTK authorization rule. The guest verifies the fixed profile and resolver labels after reapplying the profile, disconnecting the virtual device and reactivating the profile. It also checks refusal of a restoration request from an unrelated account.
+
+The [fixed profile run and baseline](evidence/fedora-fixed-stage-eight.jsonl) received 578 and 460 frames respectively with zero capture drops. The fixed profile disconnected with `nmcli device disconnect under0`. Both address families stopped delivering and then recovered. Enforcing, both service restarts and explicit restoration passed.
+
+**Automatic profile fallback is still open.** [Two separate controls](evidence/fedora-reconnect-controls-stage-eight.jsonl) that deactivated just the connection each failed the same strict capture check with two unexpected IPv4 frames. The diagnostic replay identified both as UDP 68 to 67 and recorded NetworkManager automatically selecting another wired profile and starting DHCPv4. This is consistent with the distinction between connection and device operations in the [nmcli manual](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nmcli.html). The packet check retains its original criteria. The fixed-device result cannot establish behavior during automatic fallback or roaming.
+
+A [repeat with the integrated scripts](evidence/guest-managed-stage-eight.json) verified the installed worker, the exact launcher and both test modules against the input media. The fixed Fedora scenario observed 584 frames and Debian NetworkManager observed 752. Neither dropped any frames at the capture socket. Both reported recovery, verified the three worker isolation checks and restored the original routes and resolver. These runs precede any further work on automatic fallback.

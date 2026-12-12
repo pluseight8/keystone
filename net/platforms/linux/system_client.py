@@ -273,6 +273,17 @@ def matches_running_profile(profile):
     return all(os.path.samefile(source, target) for source, target in state["binds"])
 
 
+def label_resolver_copy(source, destination):
+    # Bind mounts expose the source inode's label. Only the newly written
+    # resolver and NSS copies should inherit their respective target labels.
+    if not Path("/sys/fs/selinux/enforce").is_file():
+        return
+    target = destination.resolve(strict=True)
+    command("chcon", f"--reference={target}", source)
+    if os.getxattr(source, "security.selinux") != os.getxattr(target, "security.selinux"):
+        raise RuntimeError("resolver copy has the wrong SELinux context")
+
+
 def up(profile):
     if RUN.exists():
         if not matches_running_profile(profile):
@@ -319,6 +330,8 @@ def up(profile):
     # directory private so the control token remains accessible only to root.
     RESOLVER.chmod(0o644)
     NSS.chmod(0o644)
+    label_resolver_copy(RESOLVER, target)
+    label_resolver_copy(NSS, Path("/etc/nsswitch.conf"))
     if CACHE.is_dir():
         CACHE.chmod(0o755)
     command("nft", "-f", "-", input=profile.filter(), text=True)

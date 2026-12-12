@@ -81,6 +81,14 @@ class TimingTests(unittest.TestCase):
             sample.pop("worker", None)
         self.assertIsNone(evidence.resources(samples, 300, receipt))
 
+    def test_elapsed_gap_even_with_complete_sequence(self):
+        samples, receipt = self.samples()
+        samples[-1]["monotonic_ns"] = samples[-2]["monotonic_ns"] + 60_000_000_000
+        self.assertEqual(evidence.resources(samples, 300, receipt)["longest_sample_gap_ms"], 60_000)
+        samples[-1]["monotonic_ns"] += 1
+        with self.assertRaises(ValueError):
+            evidence.resources(samples, 300, receipt)
+
     def test_progress_must_match_receipt(self):
         samples, receipt = self.samples()
         for rows in (samples[1:], samples[:-1], samples[:2] + samples[3:]):

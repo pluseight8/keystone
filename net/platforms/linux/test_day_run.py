@@ -182,6 +182,35 @@ out=Path(sys.argv[sys.argv.index('--result')+1])
             final, _ = d.status(self.out)
             self.assertIn("watchdog", final["reason"])
 
+    def test_late_poll_cannot_accept_new_progress_or_finished_child(self):
+        # Delay only the supervisor after the first observed sample. The
+        # child can advance its status or exit successfully in the meantime.
+        original_sleep = time.sleep
+        for finish in (False, True):
+            self.out = self.root / f"late-{finish}"
+            self.prepare(f"""
+progress = out.with_suffix('.status.json')
+for elapsed in (0, 1):
+    staging = progress.with_suffix('.tmp')
+    staging.write_text(json.dumps(dict(status='running', planned_seconds=1, elapsed_seconds=elapsed)))
+    staging.replace(progress)
+    if elapsed == 0:
+        time.sleep(0.25)
+time.sleep({0.8 if finish else 2.5})
+out.write_text({json.dumps(sample())!r})
+""")
+            original_read = d.read_json
+            def slow_read(path):
+                result = original_read(path)
+                if path.name == "mixed.status.json" and result["elapsed_seconds"] == 0:
+                    original_sleep(1.3)
+                return result
+
+            with patch.object(d, "read_json", slow_read):
+                self.assertEqual(self.invoke(stall=0.5), 1)
+            final, _ = d.status(self.out)
+            self.assertIn("watchdog", final["reason"])
+
     def test_no_reuse_of_unfinished_or_occupied_output(self):
         self.out.mkdir(mode=0o700)
         (self.out / "mixed.json").write_text(json.dumps(sample()))

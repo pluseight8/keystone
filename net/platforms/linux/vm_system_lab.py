@@ -461,15 +461,30 @@ def configure_manager_rule(stack):
     assert conf.name in sysout("networkctl", "--no-pager", "status", "ks-policy0")
 
 
-def exercise(work):
+def exercise(work, distribution):
     import vm_network_manager as manager
 
-    managed = manager.MARKER.is_file()
+    fedora = distribution == "fedora"
+
+    def resolver_contexts():
+        if not fedora:
+            return None
+        assert sysout("getenforce").strip() == "Enforcing"
+        return {name: os.getxattr(name, "security.selinux").rstrip(b"\0").decode()
+                for name in ("/etc/resolv.conf", "/etc/nsswitch.conf")}
+
+    gtk = manager.MARKER.is_file()
+    fixed_only = manager.FIXED_MARKER.is_file()
+    if (gtk and fedora) or (fixed_only and not fedora):
+        raise SystemExit("NetworkManager scenario does not match the guest")
+    managed = gtk or fixed_only
     gateway, service = make_namespace(), make_namespace()
     with contextlib.ExitStack() as stack:
         stack.callback(os.close, gateway)
         stack.callback(os.close, service)
-        observations = manager.setup(stack) if managed else {}
+        observations = manager.setup(stack) if gtk else {}
+        if fixed_only:
+            observations = manager.setup_fixed()
         configure_manager_rule(stack)
         gateway_proc, calls = configure(work, gateway, service, stack, managed)
         run("systemd-analyze", "verify", *(
@@ -484,10 +499,14 @@ def exercise(work):
         original_filter = sysout("nft", "list", "table", "inet", "knp_fixture_existing")
         resolver = Path("/etc/resolv.conf")
         source_dns = hashlib.sha256(resolver.read_bytes()).hexdigest()
+        source_nss = Path("/etc/nsswitch.conf").read_bytes()
+        labels = resolver_contexts()
+        if fedora:
+            observations["selinux_file_contexts"] = labels
         rules = [sysout("ip", flag, "rule", "show") for flag in ("-4", "-6")]
         routes = main_routes()
         before_os, _ = network_snapshot(system_services=True)
-        assert before_os["distribution"] == "debian"
+        assert before_os["distribution"] == distribution
         capture = Capture()
         established = [
             stack.enter_context(socket.create_connection((peer, DECOY_PORT), timeout=3))
@@ -516,6 +535,7 @@ def exercise(work):
 
         capture.set_phase("guard_installing")
         run("systemctl", "start", GUARD_SERVICE)
+        assert resolver_contexts() == labels
         capture.set_phase("guard_before_worker")
         transport_checks(established)
         # Keep the exit silent so the first worker cannot authenticate while the
@@ -523,7 +543,7 @@ def exercise(work):
         gateway_proc.send_signal(signal.SIGSTOP)
         capture.set_phase("starting")
         try:
-            if managed:
+            if gtk:
                 manager.exercise_gui("start")
             else:
                 run("systemctl", "start", "keystone-system-client")
@@ -534,6 +554,12 @@ def exercise(work):
         assert f"nameserver {SERVICE4}" in resolver.read_text()
         wait_for(lambda: can_exchange(SERVICE4) and can_exchange(SERVICE6), 25)
         if managed:
+            def check_fixed_profile(active):
+                if fixed_only:
+                    assert manager.fixed_active() == active
+                    assert resolver_contexts() == labels
+                    assert f"nameserver {SERVICE4}" in resolver.read_text()
+
             capture.set_phase("manager_reapplied")
             denied = subprocess.run(
                 ["runuser", "-u", "nobody", "--", "systemctl", "--no-ask-password",
@@ -544,25 +570,35 @@ def exercise(work):
             observations["other_account_restore_denied"] = True
             run("nmcli", "general", "reload")
             run("nmcli", "device", "reapply", "under0")
+            check_fixed_profile(True)
             assert f"nameserver {SERVICE4}" in resolver.read_text()
             assert sysout("systemctl", "is-active", "systemd-resolved").strip() == "active"
             wait_for(lambda: can_exchange(SERVICE4) and can_exchange(SERVICE6), 25)
             transport_checks(established)
             observations["fixed_underlay_profile_reapplied"] = True
             capture.set_phase("manager_disconnected")
-            run("nmcli", "connection", "down", manager.PROFILE)
+            if fixed_only:
+                # Disconnect this device explicitly. Deactivating one profile
+                # still permits NetworkManager to activate another on under0.
+                run("nmcli", "device", "disconnect", "under0")
+            else:
+                run("nmcli", "connection", "down", manager.PROFILE)
+            check_fixed_profile(False)
             assert not can_exchange(SERVICE4) and not can_exchange(SERVICE6)
             transport_checks(established)
             capture.set_phase("manager_reconnected")
             run("nmcli", "--wait", "25", "connection", "up", manager.PROFILE)
+            check_fixed_profile(True)
             wait_for(lambda: can_exchange(SERVICE4) and can_exchange(SERVICE6), 30)
             transport_checks(established)
             assert f"nameserver {SERVICE4}" in resolver.read_text()
             observations["fixed_underlay_reconnected"] = True
+            if fixed_only:
+                observations["fixed_profile_checked"] = ["reapplied", "disconnected", "reconnected"]
         run(
             "runuser",
             "-u",
-            "debian",
+            distribution,
             "--",
             sys.executable,
             SCRIPT,
@@ -582,6 +618,7 @@ def exercise(work):
         with probe_during_restart():
             run("systemctl", "restart", GUARD_SERVICE)
             wait_for(lambda: can_exchange(SERVICE4) and can_exchange(SERVICE6), 27)
+        assert resolver_contexts() == labels
         restarted_pid = check_worker_isolation()
         assert restarted_pid != pid
         transport_checks(established)
@@ -607,7 +644,7 @@ def exercise(work):
         wait_for(lambda: can_exchange(SERVICE4) and can_exchange(SERVICE6), 25)
         transport_checks(established)
         capture.set_phase("worker_stopped")
-        if managed:
+        if gtk:
             manager.exercise_gui("pause")
         else:
             run("systemctl", "stop", "keystone-system-client")
@@ -616,7 +653,7 @@ def exercise(work):
         run(
             "runuser",
             "-u",
-            "debian",
+            distribution,
             "--",
             sys.executable,
             SCRIPT,
@@ -641,7 +678,7 @@ def exercise(work):
         transport_checks(established)
         run("systemctl", "stop", GUARD_SERVICE, LOCKDOWN_SERVICE)
         capture.set_phase("restored")
-        if managed:
+        if gtk:
             # The preceding deliberate guard failure remains visible in
             # systemd even after stop. Acknowledge it before the normal UI test.
             if subprocess.run(["systemctl", "is-failed", "--quiet", GUARD_SERVICE], check=False).returncode == 0:
@@ -652,6 +689,8 @@ def exercise(work):
         else:
             run("/usr/local/lib/keystone/system_client.py", "restore")
         assert hashlib.sha256(resolver.read_bytes()).hexdigest() == source_dns
+        assert Path("/etc/nsswitch.conf").read_bytes() == source_nss
+        assert resolver_contexts() == labels
         assert rules == [sysout("ip", flag, "rule", "show") for flag in ("-4", "-6")]
         after = main_routes()
         assert routes == after, (routes, after)
@@ -674,13 +713,13 @@ def exercise(work):
             if phase not in {"positive", "lockdown_enabling", "restored"}
             for key in ("ipv4_other", "ipv6_other", "ipv4_dns", "ipv6_dns")
         ), phases
-        if managed:
+        if gtk:
             manager.remove_fixture_units()
             observations["units_removed_after_restore"] = True
         return {
             **observations,
             "guest_kernel": os.uname().release,
-            "guest": sysout("cat", "/etc/debian_version").strip(),
+            "guest": sysout("cat", "/etc/fedora-release" if fedora else "/etc/debian_version").strip(),
             "capture": phases,
             "capture_socket_received": captured,
             "capture_socket_dropped": dropped,
@@ -747,6 +786,7 @@ def main():
         "--ordinary", choices=("healthy", "blocked"), help=argparse.SUPPRESS
     )
     parser.add_argument("--boot-lockdown", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--fedora-cloud", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.ordinary:
         return ordinary_application(args.ordinary == "healthy")
@@ -756,10 +796,16 @@ def main():
     # The guest fixture must start without physical/default network access.
     for family in ("-4", "-6"):
         assert not sysout("ip", family, "route", "show", "default").strip()
+    distribution = "fedora" if args.fedora_cloud else "debian"
+    if args.fedora_cloud:
+        assert sysout("getenforce").strip() == "Enforcing"
     with tempfile.TemporaryDirectory(prefix="knp-vm-") as work:
-        scenario = boot_lockdown if args.boot_lockdown else exercise
         label = "KNP_VM_BOOT_RESULT " if args.boot_lockdown else "KNP_VM_RESULT "
-        print(label + json.dumps(scenario(Path(work)), sort_keys=True), flush=True)
+        result = boot_lockdown(Path(work)) if args.boot_lockdown else exercise(Path(work), distribution)
+        if args.fedora_cloud:
+            assert sysout("getenforce").strip() == "Enforcing"
+            result["selinux"] = "Enforcing"
+        print(label + json.dumps(result, sort_keys=True), flush=True)
 
 
 if __name__ == "__main__":

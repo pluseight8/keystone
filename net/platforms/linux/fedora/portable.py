@@ -49,6 +49,25 @@ def validate(directory):
           and fingerprint(directory) == directory.name, "unknown or modified release, kept intact")
 
 
+def sync_directory(directory):
+    fd = os.open(directory, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def sync_release(directory):
+    """Flush the fingerprinted files and their containing directories bottom up."""
+    for path in directory.iterdir():
+        if stat.S_ISDIR(path.lstat().st_mode):
+            sync_release(path)
+        else:
+            with path.open("rb") as stream:
+                os.fsync(stream.fileno())
+    sync_directory(directory)
+
+
 def smoke(directory):
     for tool in ("unshare", "mount", "ip", "nft", "setpriv", "prlimit"):
         check(shutil.which(tool), f"missing runtime command {tool}")
@@ -110,29 +129,46 @@ def manage(data, operation, archive=None, expected=None):
             releases = [p for p in root.iterdir() if p != current]
             for release in releases:
                 validate(release)
-            desktop.unlink(missing_ok=True)
+            if os.path.lexists(desktop):
+                desktop.unlink()
+                sync_directory(desktop.parent)
             current.unlink(missing_ok=True)
+            os.fsync(lock)
             for release in releases:
                 shutil.rmtree(release)
             root.rmdir()
+            sync_directory(data)
             return
         if operation == "install":
-            with tempfile.TemporaryDirectory(dir=root) as work:
+            # A killed installer can leave its private work behind. Keep it
+            # outside the release set and never sweep other temporary trees.
+            with tempfile.TemporaryDirectory(dir=data, prefix=".keystone-scope-") as work:
                 stage = Path(work) / "stage"
                 stage.mkdir(mode=0o700)
                 prepare(stage, current, archive, expected)
                 dest = root / fingerprint(stage)
                 if os.path.lexists(dest):
                     validate(dest)
+                    sync_release(dest)
                 else:
+                    sync_release(stage)
                     stage.rename(dest)
                 link = Path(work) / "next"
                 link.symlink_to(dest.name)
+                # Persist the release before switching. Both renames cross
+                # directories, so flush both sides of the selector change.
+                sync_directory(work)
+                os.fsync(lock)
+                sync_directory(data)
                 link.replace(current)
+                os.fsync(lock)
+                sync_directory(work)
+            sync_directory(data)
         validate(root / current.readlink())
         smoke(current)
         if not os.path.lexists(desktop):
             desktop.symlink_to(current / DESKTOP)
+        sync_directory(desktop.parent)
         print(current / "usr/bin/keystone-scope")
     finally:
         os.close(lock)

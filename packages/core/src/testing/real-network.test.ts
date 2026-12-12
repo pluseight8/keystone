@@ -354,8 +354,11 @@ describe('real Hyperswarm network validation', () => {
       const sharedVaultWire = await command(root, 'alice', { action: 'sharedVaultWire' } as any);
       expect(sharedVaultWire.result.ciphertext).toBe(true);
       const sharedVaultBobEpoch = (await command(root, 'bob', { action: 'sharedVaultRead', sharedVaultId } as any)).result.epoch as number;
-      await command(root, 'alice', { action: 'sharedVaultRemove', peer: 'bob', sharedVaultId } as any);
-      expect((await command(root, 'alice', { action: 'sharedVaultRead', sharedVaultId } as any)).result.epoch).toBe(sharedVaultBobEpoch + 1);
+      const sharedVaultRemoval = await command(root, 'alice', { action: 'sharedVaultRemove', peer: 'bob', sharedVaultId } as any);
+      expect(sharedVaultRemoval.result.epoch).toBe(sharedVaultBobEpoch + 1);
+      const ownerVault = (await command(root, 'alice', { action: 'sharedVaultRead', sharedVaultId } as any)).result;
+      expect(ownerVault, 'Shared Vault unavailable to its owner after member removal').toBeDefined();
+      expect(ownerVault.epoch).toBe(sharedVaultBobEpoch + 1);
       expect((await command(root, 'mallory', { action: 'sharedVaultRead', sharedVaultId } as any)).result).toBeUndefined();
 
       await command(root, 'alice', { action: 'webrtcOffer', peer: 'bob' }); await eventually(async () => (await command(root, 'bob', { action: 'signals' })).result.signals.some((signal: { type: string; callId: string }) => signal.type === 'call_offer' && signal.callId === 'network-call'));
@@ -489,9 +492,18 @@ describe('real Hyperswarm network validation', () => {
       // Phase 30: two independent Alice devices use the model physically
       // hosted by Alice Laptop. The fake provider is behind PersonalAIHost's
       // AIProvider boundary; tokens still cross real Hyperswarm/Noise frames.
-      const laptopAdvertisement = await command(root, 'alice_phone', { action: 'aiDiscover', peer: 'alice' });
-      expect(laptopAdvertisement.result.capability).toBe('AI_COMPUTE');
-      expect(laptopAdvertisement.result.models[0].ref).toEqual({ provider: 'test-host', model: 'qwen' });
+      // The restored laptop has a new transport. Require a live, signed
+      // advertisement on both devices before measuring concurrent inference.
+      // Retry only discovery on a missing reply, never the inference itself.
+      await Promise.all((['alice_phone', 'alice_tablet'] as const).map(async role => {
+        const reply = await eventually(async () => {
+          const response = await commandMaybe(root, role, { action: 'aiDiscover', peer: 'alice' });
+          return response.error === 'Personal AI host discovery timed out' ? undefined : response;
+        }, 20_000);
+        expect(reply.ok, reply.error).toBe(true);
+        expect(reply.result.capability).toBe('AI_COMPUTE');
+        expect(reply.result.models[0].ref).toEqual({ provider: 'test-host', model: 'qwen' });
+      }));
       const [phoneInference, tabletInference] = await Promise.all([
         command(root, 'alice_phone', { action: 'aiInfer', peer: 'alice', text: 'phone private inference' }),
         command(root, 'alice_tablet', { action: 'aiInfer', peer: 'alice', text: 'tablet private inference' }),

@@ -139,6 +139,8 @@ For boot protection on the dedicated fixed-underlay VM, enable `keystone-system-
 
 ## QEMU VM acceptance
 
+For Fedora Cloud 45 use `--fedora-cloud` in place of `--offline-debs DIR`. The [disconnected Fedora procedure](../../../docs/network-protocol/linux-vm-stage-eight.md#fedora-cloud-45) covers the service lifecycle, `--check-fixed-network-manager` and the separate reboot test. Require SELinux Enforcing. Use a fresh output filename. Automatic NetworkManager fallback to a different profile did not pass the strict capture requirement. The Debian options below retain their offline package inputs.
+
 The NoCloud seed generator requires Python with pycdlib 1.14.0, a compatible x86_64 Debian 13 genericcloud image, and locally downloaded amd64 nftables packages with their Debian runtime dependencies. The tested guest used nftables 1.1.3. On a matching Debian release, use `apt download nftables libnftables1 libnftnl11 libmnl0 libxtables12 libjansson4` from the directory passed below and use the Debian project's published image checksum. The QEMU invocation uses snapshot mode and gives the VM no QEMU NIC. The guest fixture builds the controlled underlay with veth links inside the disposable VM.
 
 ```sh

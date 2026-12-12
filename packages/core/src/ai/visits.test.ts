@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { canonicalJson, SodiumCryptoProvider } from '../crypto.js';
 import { IdentityManager, type DeviceSessionKeys } from '../identity.js';
 import { ContactEnvelopeSecurity, type SocialContact } from '../social/messaging.js';
@@ -36,6 +36,63 @@ async function setup() {
 function agent(keys: Record<string, DeviceSessionKeys>, name: string): AgentRef { return { agentId: `${name}-agent`, identityId: keys[name]!.nodeId }; }
 
 describe('Agent visits and rooms', () => {
+  it('classifies visit content separately from authenticated signature bytes', async () => {
+    // A real signature for this deterministic grant contains a four-letter
+    // moderation match when interpreted as prose in base64url.
+    const network = new ControlledNetwork();
+    const crypto = new SodiumCryptoProvider();
+    const issuedAt = '2026-01-01T12:00:00.000Z';
+    const expiresAt = '2026-01-01T12:01:00.000Z';
+    const keys = {
+      alice: await new IdentityManager(new Uint8Array(32).fill(1)).sessionKeys('alice'),
+      bob: await new IdentityManager(new Uint8Array(32).fill(2)).sessionKeys('bob'),
+    };
+    const service = (name: keyof typeof keys) => {
+      const local = keys[name];
+      return new AgentVisitService({
+        local, crypto, agentId: name + '-agent', now: () => Date.parse(issuedAt),
+        transport: new ControlledTransport(local.nodeId, network),
+        security: new ContactEnvelopeSecurity(local, contacts(keys, local)),
+      });
+    };
+    const alice = service('alice');
+    const bob = service('bob');
+    const ids = vi.spyOn(globalThis.crypto, 'randomUUID');
+    try {
+      ids.mockReturnValueOnce('33333333-3333-4333-8333-333333333333');
+      const invitation = await alice.createInvitation(agent(keys, 'bob'),
+        [{ capability: 'talk_to_host_agent' }], { expiresAt });
+      await alice.sendInvitation(invitation.id);
+      await vi.waitFor(async () => expect(await bob.listInvitations()).toHaveLength(1));
+      const offered = network.history().length;
+      await expect(bob.acceptInvitation(invitation.id, {
+        approvalMode: 'ALLOW_THIS_VISIT',
+        capabilities: [{ grantId: 'scam', capability: 'talk_to_host_agent', issuedAt, expiresAt, maxUses: 8 }],
+      })).rejects.toMatchObject({ code: 'UNSHAREABLE_DATA' });
+      expect(network.history()).toHaveLength(offered);
+      expect(bob.stats().activeVisits).toBe(0);
+      expect((await bob.listInvitations())[0]?.status).toBe('pending');
+      ids.mockReturnValueOnce('11111111-1111-4111-8111-111111111111')
+         .mockReturnValueOnce('22222222-2222-4222-8222-222222222222');
+      const accepted = await bob.acceptInvitation(invitation.id, {
+        approvalMode: 'ALLOW_THIS_VISIT',
+        capabilities: [{ grantId: 'grant-363', capability: 'talk_to_host_agent', issuedAt, expiresAt, maxUses: 8 }],
+      });
+      expect(accepted.token.signature).toHaveLength(89);
+      await vi.waitFor(async () => expect(await alice.listVisits()).toContainEqual(accepted.visit));
+      const before = network.history().length;
+      await expect(alice.request(accepted.visit.id, {
+        operation: 'talk_to_host_agent', input: { signature: accepted.token.signature, title: 'Meeting' },
+      })).rejects.toMatchObject({ code: 'UNSHAREABLE_DATA' });
+      expect(network.history()).toHaveLength(before);
+      expect(alice.stats().pending).toBe(0);
+    } finally {
+      ids.mockRestore();
+      bob.close();
+      alice.close();
+    }
+  });
+
   it('accepts a signed visit, executes only the granted host capability, and keeps private data local', async () => {
     const value = await setup(); let calls = 0;
     const bob = new AgentVisitService({ transport: value.bob.transport, crypto: value.crypto, security: value.security(value.bob.local), local: value.bob.local, agentId: 'bob-agent', host: { onGuestRequest: async request => { calls += 1; expect(request.untrusted).toBe(true); return { value: `Bob agreed: ${String(request.input)}`, dataClass: 'PUBLIC' }; } } });

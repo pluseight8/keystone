@@ -11,7 +11,7 @@ import re
 import statistics
 import sys
 
-from day_run import FIXTURE_FILES, number, read_json, reject_constant
+from day_run import FIXTURE_FILES, STALL, number, read_json, reject_constant
 from public_day_status import public_status
 
 
@@ -116,11 +116,15 @@ def resources(samples, planned, receipt):
     cumulative = dict.fromkeys((*peaks.values(), "worker_cpu_ms", "peak_scheduler_bytes",
                                 "observed_epoch_steps", "worker_restarts",
                                 "sampled_knp_overhead_bytes", "sampled_knp_path_maintenance_bytes"), 0)
-    previous = count = 0
+    previous = count = longest_gap = 0
     after_restart = None
     for sample in samples:
         require(number(sample, "planned_seconds") == planned)
-        previous = number(sample, "monotonic_ns", previous + 1)
+        now = number(sample, "monotonic_ns", previous + 1)
+        if count:
+            longest_gap = max(longest_gap, now - previous)
+            require(longest_gap <= STALL * 1_000_000_000)
+        previous = now
         # A status snapshot is written at worker observations 1, 6, 11, ...
         require(number(sample, "worker_samples") == 5 * count + 1)
         for field in cumulative:
@@ -141,6 +145,8 @@ def resources(samples, planned, receipt):
     require(count > 0 and count == (number(receipt, "worker_samples", 1) + 4) // 5)
     require(len(values["rss_kib"]) in (0, count))
     result = windows(values)
+    if result:
+        result["longest_sample_gap_ms"] = round(longest_gap / 1_000_000, 3)
     if result and after_restart is not None:
         result["after_last_verified_restart"] = windows(
             {k: v[after_restart:] for k, v in values.items()})

@@ -6,5 +6,5 @@ RUN dnf -y --setopt=install_weak_deps=False install \
     util-linux diffutils findutils openssl && dnf clean all
 ENV RUSTUP_TOOLCHAIN=1.99.1 PATH=/root/.cargo/bin:$PATH
 RUN rustup-init -y --no-modify-path --default-toolchain "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
-RUN dnf -y --setopt=install_weak_deps=False install rpm-sign gnupg2 gobject-introspection NetworkManager-libnm && dnf clean all
+RUN dnf -y --setopt=install_weak_deps=False install rpm-sign gnupg2 gobject-introspection NetworkManager-libnm python3-pycdlib && dnf clean all
 WORKDIR /src

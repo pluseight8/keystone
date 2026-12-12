@@ -1,0 +1,51 @@
+{
+  "scope": "Rust portable update CLI in a disposable offline VM",
+  "worker_commit": "b5ad52480b148cb80d38fcfe6572199bd756b63c",
+  "worker_sha256": "52a524232707d0f56170ae9cd10f718d6af3cdc7f97bfc71d1cbf3c6402c1790",
+  "fixture": "net/platforms/linux/vm_update_cut.py",
+  "fixture_sha256": "e14e9ef6eeeb36ef104308285339826e9f99fae2db94ed0ab912f560108ff1cd",
+  "generator": "update_lifecycle::export_power_cut_inputs",
+  "generator_source_sha256": "2bba0ace111265112135ba714b63246d7402f35de315ad8ae6b6a73b5be4bb7f",
+  "generator_test_sha256": "d5540d8423e6ef3b0eff5d47ef3fe72bd9e51f8b612fc6d3799be543444c93e2",
+  "test_signing": {
+    "threshold": 2,
+    "ephemeral_keys": 2,
+    "initial_floor": 5
+  },
+  "fixture_artifact": "/usr/bin/true padded with zeros for version 7",
+  "candidate_bytes": 67108864,
+  "guest_image": "debian-13-genericcloud-amd64.qcow2",
+  "guest_image_sha256": "003af4aaabaa9d85652a235b56ee2a15c8cfc2eb8f2c933d4d4223358e7e0bf0",
+  "guest_image_sha512_verified_before_and_after": true,
+  "boot_starts_utc": [
+    "2026-12-12T14:18:54Z",
+    "2026-12-12T14:20:59Z"
+  ],
+  "qemu": {
+    "version": "11.1.2",
+    "sha256": "b3daaa0a3ff17a70357dc5ad51a0f045e93212f603383ab85681f152b488a1ad",
+    "seabios_sha256": "54b82a3188d542bb97f2623d2e947a41e5f5cd32c84bddb67c6819301975b7d4",
+    "pycdlib": "1.14.0",
+    "accel": "kvm",
+    "machine": "q35",
+    "cpu": "host",
+    "smp": "2",
+    "m": "1024",
+    "monitor": "none",
+    "display": "none",
+    "nic": "none",
+    "sandbox": "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
+    "same_private_qcow2": true,
+    "cache": "none",
+    "snapshot": false
+  },
+  "result": {
+    "binary_sha256": "52a524232707d0f56170ae9cd10f718d6af3cdc7f97bfc71d1cbf3c6402c1790",
+    "staged_bytes_at_cut": 65536,
+    "prior_floor_after_guest_restart": 6,
+    "retried_floor": 7
+  },
+  "both_checkpointed_selections_executed": true,
+  "private_guest_copy_removed": true,
+  "limits": "One mid-copy VM power cut. No GUI installer, package upgrade or physical storage power-loss claim."
+}

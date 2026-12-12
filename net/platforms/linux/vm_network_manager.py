@@ -10,19 +10,31 @@ from internet_fixture import SERVICE4, SERVICE6
 from vm_managed_underlay import check_link, manage_device, output, run
 
 MARKER = Path("/mnt/knp-seed/knp-nm-acceptance")
+FIXED_MARKER = Path("/mnt/knp-seed/knp-fixed-nm-acceptance")
 PROFILE = "keystone-fixed-fixture"
 
 
-def require_guest():
+def require_guest(marker=MARKER):
     if (
         os.geteuid() != 0
-        or not MARKER.is_file()
+        or not marker.is_file()
         or output("systemd-detect-virt", "--vm").strip() not in {"kvm", "qemu"}
         or any(
             output("ip", f, "route", "show", "default").strip() for f in ("-4", "-6")
         )
     ):
         raise SystemExit("dedicated disconnected guest required")
+
+
+def setup_fixed():
+    """Keep Fedora's running services and existing NetworkManager configuration."""
+    require_guest(FIXED_MARKER)
+    for service in ("NetworkManager", "systemd-resolved"):
+        run("systemctl", "is-active", "--quiet", service)
+    return {
+        "network_manager": output("nmcli", "--version").strip(),
+        "network_manager_scope": "fixed_profile_only",
+    }
 
 
 def setup(stack):
@@ -100,10 +112,11 @@ def activate_fixed(stack):
     )
     stack.callback(run, "nmcli", "connection", "delete", PROFILE)
     run("nmcli", "--wait", "25", "connection", "up", PROFILE)
-    assert (
-        output("nmcli", "-g", "GENERAL.CONNECTION", "device", "show", "under0").strip()
-        == PROFILE
-    )
+    assert fixed_active()
+
+
+def fixed_active():
+    return output("nmcli", "-g", "GENERAL.CONNECTION", "device", "show", "under0").strip() == PROFILE
 
 
 def exercise_gui(action):

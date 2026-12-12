@@ -73,6 +73,35 @@ class GuardRouting(unittest.TestCase):
         self.assertTrue(self.matches(partial=True))
         self.assertFalse(self.matches())
 
+    def test_only_the_runtime_copy_receives_the_resolved_target_label(self):
+        source = Path("/run/keystone-system/resolv.conf")
+        with TemporaryDirectory() as tmp:
+            target = Path(tmp, "original")
+            target.touch()
+            link = Path(tmp, "resolver")
+            link.symlink_to(target)
+            with (
+                patch.object(Path, "is_file", return_value=True),
+                patch.object(guard, "command") as command,
+                patch.object(guard.os, "getxattr", return_value=b"label") as label,
+            ):
+                guard.label_resolver_copy(source, link)
+                command.assert_called_once_with("chcon", f"--reference={target.resolve()}", source)
+                label.side_effect = [b"runtime", b"resolver"]
+                with self.assertRaises(RuntimeError):
+                    guard.label_resolver_copy(source, link)
+                command.side_effect = PermissionError
+                with self.assertRaises(PermissionError):
+                    guard.label_resolver_copy(source, link)
+
+    def test_non_selinux_guest_needs_no_label_tool(self):
+        with (
+            patch.object(Path, "is_file", return_value=False),
+            patch.object(guard, "command") as command,
+        ):
+            guard.label_resolver_copy(guard.NSS, Path("/etc/nsswitch.conf"))
+            command.assert_not_called()
+
     def test_existing_owned_lockdown_is_reinstalled_as_one_transaction(self):
         with TemporaryDirectory() as tmp:
             marker = Path(tmp) / "guard-owned"
