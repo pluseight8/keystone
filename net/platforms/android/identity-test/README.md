@@ -1,0 +1,29 @@
+# Android identity recovery check
+
+The [runner](run.sh) compiles [DeviceKey.kt](../DeviceKey.kt) and a [self-instrumentation test](IdentityCheck.kt) into a separate test-only APK, `org.keystone.identitytest`. It requests no permissions. The package has its own Android Keystore namespace and private files. It contains no VPN, JNI library or launcher activity. A fresh test certificate signs each build.
+
+## Run on Linux
+
+Use an ordinary user with KVM and unprivileged user and network namespaces. Provide JDK 17 (`JAVA_HOME`), the Gradle 8.13 library directory (`KOTLIN_LIB`, Kotlin 2.0.21), and the Android SDK (`ANDROID_HOME`) with platform 35, build-tools 35.0.0, platform-tools, the emulator and the AOSP `system-images;android-35;default;x86_64` image. Install dependencies before starting. The host also needs Bash, `unshare`, `ip` and `zip`.
+
+From the repository root, pass an unused output directory.
+
+```sh
+out=$(mktemp -d)
+net/platforms/android/identity-test/run.sh "$out/result"
+```
+
+The runner starts with an empty environment apart from the supplied tool paths and private scratch locations. It creates a new network namespace with only loopback, a new emulator home, a blank AVD and a private adb server. It checks the emulator build properties before installing the APK. A successful check prints `INSTRUMENTATION_RESULT: identity=passed`, `INSTRUMENTATION_CODE: -1` and the SHA-256 digests of the production source and test APK. The output directory retains only `identity-test.apk`. The test directory containing the AVD and temporary signing key is removed on exit.
+
+## Checks
+
+* Before enrollment, read-only loading fails and leaves the no-backup directory and the app's Keystore empty.
+* Each of four independent remnants prevents enrollment even when no key exists. The test checks an unfinished `identity.gcm.new`, a `bytes.json` ledger marker and entries in the `peer` and `named-profiles` preferences.
+* With no remnants, enrollment creates one identity. Both entry points reopen it. The test compares all 32 bytes in memory and clears the arrays after comparison.
+* The test moves its encrypted file aside within the same private directory. Both entry points refuse the missing file, a truncated copy and a copy with a changed authentication tag. Each refusal must preserve the fixture and the original encrypted file. After each restoration, both entry points must read the same identity and leave the encrypted file unchanged.
+
+The test emits only a pass marker or the name of the failed stage. It never outputs a seed, derived ID or encrypted file. These checks cover Android Keystore and AtomicFile in an emulator. They do not measure hardware-backed storage, phone upgrades, uninstall recovery or VPN behavior.
+
+## Local result
+
+On 2026-12-12, two clean AOSP API 35 x86_64 guests (AE3A.240806.019, emulator 37.3.10, KVM) returned `identity=passed` and code `-1`. Both ran `DeviceKey.kt` with SHA-256 `19028966cbd87cc34b435d9ae9ad7dd71dec34f8469fb76d461e2f1947af026a`. The two APKs had different verified test certificates and no requested permissions. An earlier runner attempt ended without an instrumentation result and was excluded. The runner now uses separate input for its script and requires both pass markers and an output APK.

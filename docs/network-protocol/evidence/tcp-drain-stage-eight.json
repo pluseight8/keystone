@@ -1,0 +1,245 @@
+{
+  "date": "2026-12-12",
+  "roles_in_order": [
+    "client",
+    "relay",
+    "gateway"
+  ],
+  "sha256_by_label": {
+    "7": "7e10d94362a3a70c7c3d6b6d0892505450e97b109e4b9cbadc99cefd1a1103d7",
+    "8": "1cd55a7c31308c77faf51db0812d319e196a814a79fa908e47732a9428325cf0",
+    "9": "c2f226e88b9149a384f486b7e6526345e1a2155bf8d2649a5dd959b550b9f43f"
+  },
+  "label_key": {
+    "7": "cf5a129",
+    "8": "687a21f",
+    "9": "6c7a7e4 plus TCP drain change"
+  },
+  "node_rs_sha256": "e7d95baad4e863f46151a2fbaf6ebb3f08e6ce29d3ebdecb93499438cb71b059",
+  "fixture_sha256": "7917a5ed739bc66ccd924663fb9a6fca78afdc64c8843d3c0601c13a788cf811",
+  "normal_bytes": [
+    32768,
+    49152
+  ],
+  "bulk_bytes": [
+    1048576,
+    1048576
+  ],
+  "matrix": [
+    {
+      "worker_label": "8",
+      "payload": "normal",
+      "protocol": "tls",
+      "verified": [
+        "777",
+        "788",
+        "878",
+        "887",
+        "778",
+        "787",
+        "877",
+        "888"
+      ],
+      "request_eof": []
+    },
+    {
+      "worker_label": "8",
+      "payload": "normal",
+      "protocol": "quic",
+      "verified": [
+        "777",
+        "788",
+        "878",
+        "887",
+        "778",
+        "787",
+        "877",
+        "888"
+      ],
+      "request_eof": []
+    },
+    {
+      "worker_label": "8",
+      "payload": "bulk",
+      "protocol": "tls",
+      "verified": [
+        "777",
+        "788"
+      ],
+      "request_eof": [
+        "878",
+        "887",
+        "778",
+        "787",
+        "877",
+        "888"
+      ]
+    },
+    {
+      "worker_label": "8",
+      "payload": "bulk",
+      "protocol": "quic",
+      "verified": [
+        "788",
+        "878",
+        "778",
+        "787",
+        "877",
+        "888"
+      ],
+      "request_eof": [
+        "777",
+        "887"
+      ]
+    },
+    {
+      "worker_label": "9",
+      "payload": "normal",
+      "protocol": "tls",
+      "verified": [
+        "777",
+        "799",
+        "979",
+        "997",
+        "779",
+        "797",
+        "977",
+        "999"
+      ],
+      "request_eof": []
+    },
+    {
+      "worker_label": "9",
+      "payload": "normal",
+      "protocol": "quic",
+      "verified": [
+        "777",
+        "799",
+        "979",
+        "997",
+        "779",
+        "797",
+        "977",
+        "999"
+      ],
+      "request_eof": []
+    },
+    {
+      "worker_label": "9",
+      "payload": "bulk",
+      "protocol": "tls",
+      "verified": [
+        "777",
+        "799",
+        "979",
+        "779",
+        "977",
+        "999"
+      ],
+      "request_eof": [
+        "997",
+        "797"
+      ]
+    },
+    {
+      "worker_label": "9",
+      "payload": "bulk",
+      "protocol": "quic",
+      "verified": [
+        "777",
+        "799",
+        "979",
+        "997",
+        "779",
+        "797",
+        "977",
+        "999"
+      ],
+      "request_eof": []
+    }
+  ],
+  "tls_queue_observer": {
+    "build": "705fe284e91a8e5327db12153aec206d1d27264b45dfed705d8af5dba6dc83fc",
+    "attempts": 12,
+    "early_eof": [
+      {
+        "attempt": 2,
+        "received_bytes": 307173,
+        "next_expected": 140,
+        "observed": 140,
+        "free_queue_slots": 0,
+        "closed": false,
+        "relay_policy_blocks": 0
+      },
+      {
+        "attempt": 3,
+        "received_bytes": 327653,
+        "next_expected": 145,
+        "observed": 145,
+        "free_queue_slots": 0,
+        "closed": false,
+        "relay_policy_blocks": 0
+      },
+      {
+        "attempt": 7,
+        "received_bytes": 650213,
+        "next_expected": 227,
+        "observed": 227,
+        "free_queue_slots": 0,
+        "closed": false,
+        "relay_policy_blocks": 0
+      },
+      {
+        "attempt": 12,
+        "received_bytes": 451557,
+        "next_expected": 177,
+        "observed": 177,
+        "free_queue_slots": 0,
+        "closed": false,
+        "relay_policy_blocks": 0
+      }
+    ]
+  },
+  "all_updated_bulk": {
+    "tls": {
+      "verified": 32,
+      "attempts": 32
+    },
+    "quic": {
+      "verified": 32,
+      "attempts": 32
+    }
+  },
+  "paired_bulk": {
+    "tls_888": {
+      "verified": 6,
+      "request_eof_trials": [
+        1,
+        3,
+        4,
+        5,
+        6,
+        7,
+        10,
+        11,
+        14,
+        15
+      ]
+    },
+    "tls_889": {
+      "verified": 16,
+      "request_eof_trials": []
+    },
+    "quic_888": {
+      "verified": 14,
+      "request_eof_trials": [
+        2,
+        4
+      ]
+    },
+    "quic_889": {
+      "verified": 16,
+      "request_eof_trials": []
+    }
+  }
+}

@@ -170,8 +170,8 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/knp-packages"
           docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/knp-packages:/result" \
-            keystone-dev:45 bash -ec 'net/platforms/linux/fedora/package_lab.sh
-              install -m 0644 /tmp/packages/*.portable.tar /result'
+            keystone-dev:45 net/platforms/linux/fedora/package_lab.sh --export
+          (cd "$RUNNER_TEMP/knp-packages" && sha256sum --check SHA256SUMS)
       - name: Reopen the private home on fresh read-only roots without network access
         run: |
           net/platforms/linux/fedora/test_read_only.sh docker keystone-dev:45 \
@@ -233,6 +233,9 @@ jobs:
           /usr/bin/python3 net/platforms/linux/day_evidence.py --output "$run_dir" --binary-sha256 "$digest"
           for outer in tls quic; do
             timeout --kill-after=10s 160s /usr/bin/python3 net/platforms/linux/ipv6_pmtu_lab.py --outer "$outer"
+            timeout --kill-after=5s 45s /usr/bin/python3 -B net/platforms/linux/mixed_version_lab.py \
+              --client "$knp_worker" --relay "$knp_worker" --gateway "$knp_worker" \
+              --request-bytes 1048576 --reply-bytes 1048576 --transport "$outer"
           done
       - name: Exercise parser bounds under a fixed fuzz budget
         run: timeout --kill-after=10s 600s net/fuzz/run.sh 100000

@@ -6,17 +6,61 @@
 
 Проверенная конфигурация включает Bazzite 45.20261207 Silverblue x86-64, ядро 7.3.6, GNOME Wayland, SELinux Enforcing, Secure Boot, firewalld и NetworkManager. Для клиента нужны Python 3.12 или новее с PyGObject, GTK 4, libadwaita, iproute, nftables, util-linux, пользовательские пространства имён и доступ к TUN. Для установки нужен desktop-file-validate. Ручной лимит отправки доступен при наличии tc. Для автоматического определения тарифа нужен libnm. При неизвестной стоимости действует экономия.
 
-[Образ Fedora 45](../../net/platforms/linux/fedora/Containerfile) фиксирует исходный образ по digest и Rust 1.99.1. Версии пакетов Fedora зависят от даты обновления зеркала. Команды запускаются из корня проверенного полного репозитория. Сборка и тест пакетов выполняются в одноразовом rootless-контейнере. Для SELinux используйте отдельную копию без жёстких ссылок, чтобы не перемаркировать основной каталог. Не передавайте контейнеру домашний каталог, профили или сокет Podman.
+Выполните проверку на хосте перед сборкой. Если она завершается ошибкой, уточните, какая зависимость недоступна. Последние две строки внутри блока Python проверяют libnm для теста режима тарификации.
 
-```sh
-lab=$(mktemp -d)
-git clone --local --no-hardlinks . "$lab/source"
-podman build -t localhost/keystone-dev:45 net/platforms/linux/fedora
-podman run --rm -v "$lab/source:/src:ro,Z" localhost/keystone-dev:45 \
-    net/platforms/linux/fedora/package_lab.sh
+```bash
+(
+    set -e
+    for tool in git podman unshare mount setpriv prlimit ip nft desktop-file-validate; do
+        command -v "$tool"
+    done
+    test -c /dev/net/tun
+    test -r /dev/net/tun
+    test -w /dev/net/tun
+    unshare -Urnm true
+    /usr/bin/python3 -EsB - <<'PY'
+import sys, gi
+assert sys.version_info >= (3, 12)
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Gtk, Adw
+gi.require_version("NM", "1.0")
+from gi.repository import NM
+PY
+)
 ```
 
-Контейнер собирает клиент из зафиксированного Cargo.lock. Затем проверяет два локальных выпуска, переключение версий, удаление и целостность исполняемых файлов. Тест RPM использует временный ключ внутри удаляемого контейнера. Нет доверенной подписи для распространения. Не устанавливайте тестовый RPM на основной образ. Пакет Arch по-прежнему собирается в Arch с помощью `arch/build_package.py` без параметра формата.
+[Образ Fedora 45](../../net/platforms/linux/fedora/Containerfile) фиксирует исходный образ по digest и Rust 1.99.1. Версии пакетов Fedora зависят от даты обновления зеркала. Выполняйте следующие команды в Bash из корня проверенного полного репозитория. Сборка и тест пакетов выполняются в одноразовом rootless-контейнере. Для SELinux используйте отдельную копию без жёстких ссылок, чтобы не перемаркировать основной каталог. Не передавайте контейнеру домашний каталог, профили или сокет Podman.
+
+```bash
+lab=$(mktemp -d)
+git clone --local --no-hardlinks . "$lab/source"
+out="$lab/out"
+mkdir -m 700 "$out"
+podman build -t localhost/keystone-dev:45 "$lab/source/net/platforms/linux/fedora"
+podman run --rm -v "$lab/source:/src:ro,Z" -v "$out:/result:Z" \
+    localhost/keystone-dev:45 net/platforms/linux/fedora/package_lab.sh --export
+(cd "$out" && sha256sum --check SHA256SUMS)
+bin="$out/keystone-node"
+archives=("$out"/*-1.portable.tar)
+archive=${archives[0]}
+digest=$(awk '/-1\.portable\.tar$/ {print $1}' "$out/SHA256SUMS")
+```
+
+Продолжайте только после успешной проверки всех трёх файлов. В `$out` остаются два переносимых архива, исполняемый файл и их контрольные суммы. Хеши своей сборки позволяют проверить копирование. Подлинность внешних файлов требует отдельной проверки. Если Podman не может запускаться из текущего приложения, используйте обычный терминал пользователя с доступным rootless Podman.
+
+Контейнер собирает клиент из зафиксированного Cargo.lock. Затем проверяет два локальных выпуска, переключение версий, удаление и целостность исполняемых файлов. Тест RPM использует временный ключ внутри удаляемого контейнера. Нет доверенной подписи для распространения. Не устанавливайте тестовый RPM на основной образ. Пакет Arch по-прежнему собирается в Arch с помощью `arch/build_package.py` без параметра формата. Для воспроизведения [проверок Rust в CI](../../.github/workflows/network-protocol.yml) выполните отдельно проверки рабочей области и необязательных функций.
+
+```bash
+podman run --rm -v "$lab/source:/src:ro,Z" localhost/keystone-dev:45 bash -ec '
+    export CARGO_TARGET_DIR=/tmp/knp-target
+    cargo fmt --manifest-path net/Cargo.toml --all -- --check
+    cargo clippy --locked --manifest-path net/Cargo.toml --workspace --all-targets
+    cargo test --locked --manifest-path net/Cargo.toml --workspace
+    cargo test --locked --manifest-path net/Cargo.toml -p keystone-policy --features transit-reservations
+    cargo test --locked --manifest-path net/Cargo.toml -p keystone-transport --features benchmark-observer --example transport_observe
+'
+```
 
 ## Сборка переносимой версии
 
@@ -89,7 +133,7 @@ net/platforms/linux/fedora/test_read_only.sh podman localhost/keystone-dev:45 \
 
 Это проверка переносимости установки между чистыми окружениями. Обновление самого образа Bazzite, загрузка нового ядра и переходы между политиками SELinux требуют отдельной проверки.
 
-Для GTK по X11 нужен Xvfb. Вариант `--wayland` открывает отдельный виртуальный экран Cage с программным рендерингом и проверяет, что GTK выбрал именно Wayland. Для теста лимита нужен tc из iproute-tc. На этой машине недостающие инструменты извлечены из проверенных Fedora RPM в частный каталог разработчика. Запускайте команды с доступными в PATH инструментами. При изменении хоста сначала проверьте изолированное приложение.
+Для GTK нужны dbus-run-session и Xvfb при проверке X11. Вариант `--wayland` открывает отдельный виртуальный экран Cage с программным рендерингом и проверяет, что GTK выбрал именно Wayland. Для теста лимита нужен tc из iproute-tc. При его отсутствии уберите `--paced`, тогда ограничение скорости останется непроверенным. Для проверки IP нужны curl и openssl. На этой машине недостающие инструменты извлечены из проверенных Fedora RPM в частный каталог разработчика. Запускайте команды с доступными в PATH инструментами. При изменении хоста сначала проверьте изолированное приложение.
 
 ```sh
 python3 net/platforms/linux/fedora/test_modes.py

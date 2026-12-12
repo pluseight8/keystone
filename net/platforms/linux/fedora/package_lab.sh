@@ -3,6 +3,10 @@
 # Run in a disposable Fedora container on a read-only, full-history source checkout.
 set -euo pipefail
 test -f /run/.containerenv || test -f /.dockerenv
+if (( $# )); then
+    test "$#" = 1 && test "$1" = --export || exit 2
+    test -d /result && test -z "$(ls -A /result)" || exit 2
+fi
 cd /src
 git config --global --add safe.directory /src
 export CARGO_TARGET_DIR=/tmp/knp-target
@@ -25,3 +29,9 @@ for release in 1 2; do
 done
 python3 -B "$linux/fedora/test_portable.py" /tmp/packages/*-1.portable.tar /tmp/packages/*-2.portable.tar
 "$linux/fedora/test_rpm.sh" /tmp/packages/*-1.*rpm /tmp/packages/*-2.*rpm
+if (( $# )); then
+    install -m 0644 /tmp/packages/*.portable.tar /result/
+    install -m 0755 "$binary" /result/keystone-node
+    cd /result
+    sha256sum *.portable.tar keystone-node > SHA256SUMS
+fi

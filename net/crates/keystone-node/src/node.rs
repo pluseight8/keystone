@@ -197,6 +197,14 @@ struct ClientTcpFlow {
     next_rx: u64,
 }
 
+// Pause the ordered neighbor reader after the last free slot was used.
+// No extra payload is held, no mutex is held, and the permit is returned
+// immediately. A later record still has to pass every normal admission check.
+// Bound head-of-line delay for the other streams sharing this neighbor.
+async fn allow_tcp_drain<T>(sender: mpsc::Sender<T>) {
+    let _ = tokio::time::timeout(Duration::from_millis(50), sender.reserve()).await;
+}
+
 // Distinct namespaces when both participants act as exits for one another.
 fn owns_flow(owner: NodeId, peer: NodeId, flow_id: u64) -> bool {
     flow_id & 1 == u64::from(owner > peer)
@@ -4234,6 +4242,11 @@ impl KeystoneNode {
                             && flow.tx.try_send(Ok(data)).is_ok()
                         {
                             flow.next_rx += 1;
+                            if flow.tx.capacity() == 0 {
+                                let sender = flow.tx.clone();
+                                drop(flows);
+                                allow_tcp_drain(sender).await;
+                            }
                         } else {
                             let _ = flow
                                 .tx
@@ -4254,6 +4267,13 @@ impl KeystoneNode {
                                 .is_some_and(|tx| tx.try_send(data).is_ok())
                         {
                             flow.next_rx += 1;
+                            if let Some(sender) =
+                                flow.tx_to_upstream.as_ref().filter(|tx| tx.capacity() == 0)
+                            {
+                                let sender = sender.clone();
+                                drop(flows);
+                                allow_tcp_drain(sender).await;
+                            }
                         } else {
                             // Dropping _stop terminates the upstream task before any later record can be written.
                             flows.remove(&key);
@@ -5503,6 +5523,89 @@ mod exit_flow_tests {
         drop(selection);
         client.shutdown().await;
         gateway.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn tcp_receivers_allow_a_full_queue_to_drain_without_holding_the_flow_map() {
+        let local = KeystoneNode::start(
+            NodeIdentity::generate().unwrap(),
+            NodeConfig::test_participant("flow-drain"),
+        )
+        .await
+        .unwrap();
+        let peer = NodeIdentity::generate().unwrap().node_id();
+        let id = local.new_exit_flow_id(peer).unwrap();
+        let session = [1; 16];
+        let key = (peer, session, id ^ 1);
+        let (out, mut from_client) = mpsc::channel(1);
+        let (stop, closed) = oneshot::channel();
+        local.inner.exit_tcp_flows.lock().await.insert(
+            key,
+            ActiveExitFlow {
+                tx_to_upstream: Some(out),
+                next_rx: 0,
+                _stop: stop,
+            },
+        );
+        let (tx, mut received) = mpsc::channel(1);
+        local
+            .inner
+            .client_tcp_flows
+            .lock()
+            .await
+            .insert((peer, id), ClientTcpFlow { tx, next_rx: 0 });
+        let record = |flow_id, seq| E2eInnerMessage::ExitTcpData {
+            flow_id,
+            seq,
+            data: vec![seq as u8 + 1],
+        };
+        for seq in 0..3 {
+            let upload = local.handle_e2e_inner(peer, peer, session, record(id ^ 1, seq));
+            let download = local.handle_e2e_inner(peer, peer, session, record(id, seq));
+            tokio::pin!(upload, download);
+            tokio::select! {
+                biased;
+                _ = &mut upload => panic!("upstream did not wait for capacity"),
+                _ = &mut download => panic!("client did not wait for capacity"),
+                _ = tokio::task::yield_now() => {}
+            }
+            assert_eq!(
+                local.inner.exit_tcp_flows.try_lock().unwrap()[&key].next_rx,
+                seq + 1
+            );
+            assert_eq!(
+                local.inner.client_tcp_flows.try_lock().unwrap()[&(peer, id)].next_rx,
+                seq + 1
+            );
+            assert_eq!(from_client.try_recv().unwrap(), vec![seq as u8 + 1]);
+            assert_eq!(received.try_recv().unwrap().unwrap(), vec![seq as u8 + 1]);
+            tokio::try_join!(upload, download).unwrap();
+        }
+        let finish = E2eInnerMessage::ExitTcpFinish {
+            flow_id: id,
+            next_seq: 3,
+        };
+        local
+            .handle_e2e_inner(peer, peer, session, finish)
+            .await
+            .unwrap();
+        assert_eq!(received.recv().await, Some(Ok(Vec::new())));
+
+        // A stalled consumer cannot block other frames on this neighbor indefinitely.
+        let started = tokio::time::Instant::now();
+        local
+            .handle_e2e_inner(peer, peer, session, record(id ^ 1, 3))
+            .await
+            .unwrap();
+        assert!(started.elapsed() <= Duration::from_millis(55));
+        local
+            .handle_e2e_inner(peer, peer, session, record(id ^ 1, 4))
+            .await
+            .unwrap();
+        assert!(closed.await.is_err());
+        assert_eq!(from_client.recv().await, Some(vec![4]));
+        assert_eq!(from_client.recv().await, None);
+        local.shutdown().await;
     }
 
     #[tokio::test]

@@ -12,9 +12,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.AtomicFile
 import android.view.View
 import android.view.WindowInsets
 import android.widget.ScrollView
@@ -27,50 +24,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
-import java.security.KeyStore
-import java.security.SecureRandom
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
-
-object DeviceKey {
-    @Synchronized fun load(ctx: Context): ByteArray {
-        val file = AtomicFile(ctx.noBackupFilesDir.resolve("identity.gcm"))
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        var key = store.getKey("knp-identity", null) as SecretKey?
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        val blob = try { file.readFully() } catch (_: java.io.FileNotFoundException) { null }
-        if (blob != null) {
-            require(key != null) { "Device key unavailable" }
-            require(blob.size == 60)
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, blob.copyOfRange(0, 12)))
-            return cipher.doFinal(blob, 12, 48)
-        }
-        if (key == null) {
-            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-            generator.init(KeyGenParameterSpec.Builder("knp-identity",
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
-            key = generator.generateKey()
-        }
-        val seed = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        cipher.init(Cipher.ENCRYPT_MODE, key)
-        val encrypted = cipher.doFinal(seed)
-        val output = file.startWrite()
-        try {
-            output.write(cipher.iv)
-            output.write(encrypted)
-            file.finishWrite(output)
-        } catch (e: Exception) {
-            file.failWrite(output)
-            seed.fill(0)
-            throw e
-        }
-        return seed
-    }
-}
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
@@ -361,9 +314,12 @@ class MainActivity : Activity() {
         }
         val scope = label("")
         label(words("This device's NodeId", "NodeId этого устройства"))
-        val own = runCatching { val seed = DeviceKey.load(this); try { Bridge.identity(seed) } finally { seed.fill(0) } }.getOrNull()
+        val own = runCatching { val seed = DeviceKey.loadOrCreate(this); try { Bridge.identity(seed) } finally { seed.fill(0) } }.getOrNull()
         hasKey = own != null
-        label(own ?: words("Device key unavailable", "Ключ устройства недоступен")).setTextIsSelectable(true)
+        label(own ?: words(
+            "Device key unavailable. Keep app data and restore the original identity before connecting.",
+            "Ключ устройства недоступен. Сохраните данные приложения и восстановите исходный ключ перед подключением."
+        )).setTextIsSelectable(true)
         if (own != null) {
             column.addView(Button(this).apply {
                 text = words("Copy public NodeId", "Скопировать публичный NodeId")
