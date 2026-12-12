@@ -24,6 +24,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.inputmethod.InputMethodManager
 import android.widget.ScrollView
 import android.widget.ArrayAdapter
@@ -54,6 +55,7 @@ class MainActivity : Activity() {
     private var expanded = false
     private var showConnect = true
     private val dark by lazy { resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES }
+    private val primaryText by lazy { Color.parseColor(if (dark) "#EFF7F4" else "#142723") }
     private val accent by lazy { Color.parseColor(if (dark) "#73E1CA" else "#006854") }
     private val subdued by lazy { Color.parseColor(if (dark) "#B8C9C4" else "#465B55") }
     private lateinit var systemPolicy: TextView
@@ -363,6 +365,7 @@ class MainActivity : Activity() {
         }
         header.addView(TextView(this).apply {
             text = "Keystone"
+            setTextColor(primaryText)
             textSize = 23f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             isAccessibilityHeading = true
@@ -433,6 +436,7 @@ class MainActivity : Activity() {
         })
         status = label(words("Reading VPN status…", "Определение состояния VPN…"), overview).apply {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(primaryText)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         scope = label("", overview).apply {
@@ -730,6 +734,18 @@ class MainActivity : Activity() {
             setMargins(pad, dp(8), pad, pad)
         })
         setContentView(page)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // The page draws behind the status bar. Match its icons to the page
+            // after attachment, without overriding system navigation controls.
+            if (Build.VERSION.SDK_INT < 35) {
+                @Suppress("DEPRECATION")
+                window.statusBarColor = Color.TRANSPARENT
+            }
+            page.post {
+                val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
+            }
+        }
         page.requestApplyInsets()
     }
     private fun startTunnel() {

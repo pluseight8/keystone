@@ -1,0 +1,167 @@
+{
+  "verified_utc": "2026-12-12T22:25:43Z",
+  "core_base": "208561051842d412a6ba1775212c62ee9e3e0c68",
+  "core_changes": {
+    "net/crates/keystone-node/src/link_peer.rs": "420aaf3ea8f610c15069252506c967adf05dfe3fbd9eea0868bee6fda584a9a7",
+    "net/crates/keystone-node/src/cli_join.rs": "816362d90d243c218cb41c613fbffbc7214c3ad9f80f5f8d101035960fc0a420",
+    "net/crates/keystone-node/src/main.rs": "a0ea46b3f69ad64f134722841635d9ca30a12c9ec9a83710a6d828b6314e14b6",
+    "net/crates/keystone-node/src/nearby.rs": "0e9975c4a7552f5c64a2f70a8058ae105514631a553f1125993f16ddfab532cf"
+  },
+  "core_files_compared": 55,
+  "android_files": [
+    {
+      "path": "LocalParticipant.kt",
+      "sha256": "dfdfc9b54fbad9eba49ca111b51021d1b108932939bcf0ff26b8689ad40073b6"
+    },
+    {
+      "path": "AndroidManifest.xml",
+      "sha256": "0d5b62459ade57d5d47c2080c0659b286de70fb856f2f60197c295ebdab7061f"
+    },
+    {
+      "path": "build.sh",
+      "sha256": "db9443ca419edf90c37b94ce83255526faadb3e8f18845d4faf54ecbb24a2e6a"
+    },
+    {
+      "path": "MainActivity.kt",
+      "sha256": "375128e3b47daa388ac1347afcb2f7b91f5fd1a07a9211a2fc0b448e916916a8"
+    },
+    {
+      "path": "DeviceKey.kt",
+      "sha256": "19028966cbd87cc34b435d9ae9ad7dd71dec34f8469fb76d461e2f1947af026a"
+    },
+    {
+      "path": "KeystoneVpnService.kt",
+      "sha256": "78e55659f8ddc3f4e28922e872f524c09c8b1672ca19c63ba542e2b865442ff4"
+    },
+    {
+      "path": "native/Cargo.toml",
+      "sha256": "16e053cf054a7360b3b382d636adc2544f1759c9c738ef1d65022e36c81fa91a"
+    },
+    {
+      "path": "native/Cargo.lock",
+      "sha256": "1becfd2a1371c5ff6a67d43f82e159e1a291c2ac647f683465152072bdb9b625"
+    },
+    {
+      "path": "native/src/lib.rs",
+      "sha256": "9f1068321f0e5d91c02e196a38593019cec9359b291a566fbce7a00db38c0a38"
+    }
+  ],
+  "build_input_list_sha256": "de7c6088ef03d97cbf67cf06901089d383ce232e23ee6f166575db3175d0ef32",
+  "version": "0.1.15-alpha-test (16)",
+  "min_api": 29,
+  "target_api": 35,
+  "apk_sha256": "3119e39ebb592f5cbd8b7bd45149239a9cc83346e80d8579dab75ef5549f77d9",
+  "baseline_code_15_sha256": "a9731047437b9aef751f2c86e620412fdcef8d282d959859f6927c96483f867b",
+  "apksigner_v3_same_single_test_certificate": true,
+  "zipalign_16k_checked": true,
+  "jni": {
+    "arm64-v8a": {
+      "sha256": "1e684bb85b15cec8c6dcfa2adc9a42167a8f0038a59cf97ae3eaf3f4f991f999",
+      "load_alignment": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    },
+    "x86_64": {
+      "sha256": "f8ef07b690bb9ad5b608a1c97b73f93997d34c766332dd3f3f063df1603e204d",
+      "load_alignment": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    }
+  },
+  "worker_sha256": "05ed51cb3d3fd63d4395a17c40654b3e63d9c5e5891ea903223c62103c1b518a",
+  "device": "isolated AOSP API 35 x86_64 AE3A.240806.019, KVM",
+  "in_place_upgrade": {
+    "previous_code": 15,
+    "retained_public_id": true,
+    "retained_peer_and_contact": true,
+    "dual_stack_echoes": 12,
+    "reboot_requires_manual_reconnect": true
+  },
+  "setup_code": {
+    "https_html_resets": 0,
+    "system_dns_a_responses": 4,
+    "system_dns_aaaa_responses": 4,
+    "suites": 4,
+    "webview_https": true,
+    "offline_boot_lockdown": true,
+    "manual_disconnect": true,
+    "consent_after_revoke": true,
+    "services": {
+      "tcp_v4": 12,
+      "dns_v4": 60,
+      "udp_v4": 4,
+      "https-bulk_v4": 4,
+      "udp_v6": 4,
+      "tcp_v6": 4,
+      "https-bulk_v6": 4,
+      "doh_v6": 4,
+      "https_v4": 1
+    },
+    "other_source_observations": 0,
+    "negative_probe_lines": 9,
+    "device_binding": true,
+    "cancel_checked": true
+  },
+  "backup": {
+    "https_html_resets": 0,
+    "system_dns_a_responses": 4,
+    "system_dns_aaaa_responses": 4,
+    "suites": 4,
+    "webview_https": true,
+    "offline_boot_lockdown": true,
+    "manual_disconnect": true,
+    "consent_after_revoke": true,
+    "services": {
+      "tcp_v4": 19,
+      "dns_v6": 10,
+      "dns_v4": 52,
+      "udp_v4": 4,
+      "https-bulk_v4": 4,
+      "udp_v6": 4,
+      "tcp_v6": 4,
+      "https-bulk_v6": 4,
+      "doh_v6": 4,
+      "https_v4": 1
+    },
+    "other_source_observations": 0,
+    "negative_probe_lines": 18,
+    "handover": [
+      {
+        "to": "Cellular",
+        "locked": false,
+        "authenticated_s": 0.85,
+        "fresh_tcp_s": 1.27,
+        "original_socket_total_verified": 96,
+        "original_completed": true
+      },
+      {
+        "to": "Wifi",
+        "locked": false,
+        "authenticated_s": 1.27,
+        "fresh_tcp_s": 1.44,
+        "original_socket_total_verified": 2,
+        "original_completed": false
+      },
+      {
+        "to": "Cellular",
+        "locked": true,
+        "authenticated_s": 0.94,
+        "fresh_tcp_s": 1.17,
+        "original_socket_total_verified": 96,
+        "original_completed": true
+      }
+    ],
+    "wifi_return_fresh_tcp_s": 5.46
+  },
+  "open": [
+    "physical device, arm64, battery and carrier acceptance",
+    "ordinary socket continuity on return to Wi-Fi",
+    "stage seven signer not recovered"
+  ]
+}

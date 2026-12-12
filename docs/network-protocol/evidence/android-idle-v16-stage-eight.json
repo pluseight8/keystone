@@ -1,0 +1,135 @@
+{
+  "apk_sha256": "3119e39ebb592f5cbd8b7bd45149239a9cc83346e80d8579dab75ef5549f77d9",
+  "worker_sha256": "05ed51cb3d3fd63d4395a17c40654b3e63d9c5e5891ea903223c62103c1b518a",
+  "modes": [
+    {
+      "screen_off_window_s": 135.0326,
+      "same_tcp_socket_at_5s_checks": true,
+      "isolated_loopback_ip": {
+        "client_to_peer_bytes": 1611,
+        "client_to_peer_packets": 12,
+        "peer_to_client_bytes": 1558,
+        "peer_to_client_packets": 11
+      },
+      "encrypted_socket_payload_bytes": {
+        "client_to_peer": 987,
+        "peer_to_client": 986
+      },
+      "total_ip_bytes": 3169,
+      "total_tcp_payload_bytes": 1973,
+      "position": 1,
+      "mode": "Economy",
+      "android_underlay": "Wi-Fi unmetered",
+      "screen_start": "Asleep",
+      "screen_end": "Asleep",
+      "ui_observation_window_s": 142.7,
+      "ui_deltas": {
+        "rtt_samples": 1,
+        "own": 0,
+        "transit": 0,
+        "overhead": 1709,
+        "path_maintenance": 1305
+      },
+      "path_event_deltas": {
+        "authenticated": 0,
+        "authenticated-path-lost": 0,
+        "retired-for-network-change": 0,
+        "dial": 0,
+        "retry-backoff": 0
+      },
+      "fresh_transactions_after_wake": {
+        "TCP_v4": true,
+        "UDP_v4": true,
+        "TCP_v6": true,
+        "UDP_v6": true
+      },
+      "tun_gone": true
+    },
+    {
+      "screen_off_window_s": 135.0008,
+      "same_tcp_socket_at_5s_checks": true,
+      "isolated_loopback_ip": {
+        "client_to_peer_bytes": 2639,
+        "client_to_peer_packets": 20,
+        "peer_to_client_bytes": 2478,
+        "peer_to_client_packets": 17
+      },
+      "encrypted_socket_payload_bytes": {
+        "client_to_peer": 1599,
+        "peer_to_client": 1594
+      },
+      "total_ip_bytes": 5117,
+      "total_tcp_payload_bytes": 3193,
+      "position": 2,
+      "mode": "Normal",
+      "android_underlay": "Wi-Fi unmetered",
+      "screen_start": "Asleep",
+      "screen_end": "Asleep",
+      "ui_observation_window_s": 142.38,
+      "ui_deltas": {
+        "rtt_samples": 7,
+        "own": 0,
+        "transit": 0,
+        "overhead": 2753,
+        "path_maintenance": 2349
+      },
+      "path_event_deltas": {
+        "authenticated": 0,
+        "authenticated-path-lost": 0,
+        "retired-for-network-change": 0,
+        "dial": 0,
+        "retry-backoff": 0
+      },
+      "fresh_transactions_after_wake": {
+        "TCP_v4": true,
+        "UDP_v4": true,
+        "TCP_v6": true,
+        "UDP_v6": true
+      },
+      "tun_gone": true
+    },
+    {
+      "screen_off_window_s": 135.0002,
+      "same_tcp_socket_at_5s_checks": true,
+      "isolated_loopback_ip": {
+        "client_to_peer_bytes": 4233,
+        "client_to_peer_packets": 33,
+        "peer_to_client_bytes": 3926,
+        "peer_to_client_packets": 23
+      },
+      "encrypted_socket_payload_bytes": {
+        "client_to_peer": 2517,
+        "peer_to_client": 2730
+      },
+      "total_ip_bytes": 8159,
+      "total_tcp_payload_bytes": 5247,
+      "position": 3,
+      "mode": "Low Latency",
+      "android_underlay": "Wi-Fi unmetered",
+      "screen_start": "Asleep",
+      "screen_end": "Asleep",
+      "ui_observation_window_s": 142.49,
+      "ui_deltas": {
+        "rtt_samples": 14,
+        "own": 0,
+        "transit": 0,
+        "overhead": 5043,
+        "path_maintenance": 4437
+      },
+      "path_event_deltas": {
+        "authenticated": 0,
+        "authenticated-path-lost": 0,
+        "retired-for-network-change": 0,
+        "dial": 0,
+        "retry-backoff": 0
+      },
+      "fresh_transactions_after_wake": {
+        "TCP_v4": true,
+        "UDP_v4": true,
+        "TCP_v6": true,
+        "UDP_v6": true
+      },
+      "tun_gone": true
+    }
+  ]
+}

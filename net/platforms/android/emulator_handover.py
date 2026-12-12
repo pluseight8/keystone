@@ -249,19 +249,25 @@ def direct_control(guest, expect_cellular, cost_control=False):
             )
             return reached
 
+        def default_wifi():
+            # Boot completion can precede both DHCP and selection of the default
+            # network. A connected SSID alone can coexist with a cellular default.
+            wifi = guest.shell("cmd", "wifi", "status").splitlines()
+            if 'Wifi is connected to "AndroidWifi"' not in wifi:
+                return None
+            service = guest.shell("dumpsys", "connectivity")
+            default = re.search(r"Active default network: (\d+)\b", service)
+            if default and any("ni{WIFI" in line and f"network{{{default[1]}}}" in line
+                               for line in service.splitlines()):
+                return default[1]
+            return None
+
+        previous = ExitFixture.wait(default_wifi, 60)
         if not observation("Wi-Fi"):
             raise RuntimeError("positive preflight TCP control failed")
         if cost_control:
             # Android can remove the Wi-Fi network object while applying the
             # billing override even though the fixture SSID is unchanged.
-            def active_id():
-                default = re.search(
-                    r"Active default network: (\w+)",
-                    guest.shell("dumpsys", "connectivity"),
-                )
-                return default[1] if default else "unknown"
-
-            previous = active_id()
             setting = guest.adb + [
                 "shell",
                 "cmd",
@@ -281,7 +287,7 @@ def direct_control(guest, expect_cellular, cost_control=False):
                         "Android did not apply the Wi-Fi billing override"
                     )
                 time.sleep(6)
-                current = active_id()
+                current = ExitFixture.wait(default_wifi, 30)
                 if not observation("Same SSID after billing override"):
                     raise RuntimeError(
                         "direct echo did not recover after the billing override"

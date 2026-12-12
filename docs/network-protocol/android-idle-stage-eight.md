@@ -39,6 +39,10 @@ python3 net/platforms/android/idle_counters.py --check "$lab/idle.json"
 
 In the [code 15 emulator test](evidence/android-idle-v15-stage-eight.json), each mode kept the authenticated personal peer socket at the five-second checks. During roughly 135 seconds with the screen off, Economy used 3,169 IP bytes, Normal used 5,117 and Low Latency used 8,672. The interface recorded 1, 7 and 14 new RTT samples respectively. New TCP and UDP transactions succeeded on both IP families after each wake. This measures a personal peer over virtual Wi-Fi. Foreground-only nearby participation stops on Home. Neither result measures electrical energy.
 
+## Code 16 repeat
+
+The [code 16 comparison](evidence/android-idle-v16-stage-eight.json) recorded 3,169 IP bytes over 23 packets in Economy, 5,117 over 37 in Normal and 8,159 over 56 in Low Latency. UI RTT sample counts increased by 1, 7 and 14 across the slightly longer observation intervals. The guest used unmetered virtual Wi-Fi and mobile data was off. The foreground-only local discovery session was inactive. The repeated order and single short sample per mode limit comparisons.
+
 ## Check the published numbers
 
 From the repository root, run the [counter helper](../../net/platforms/android/idle_counters.py) offline. It recomputes directional sums and checks the recorded timing, connection state and wake results. The aggregate contains no raw time series.
@@ -47,6 +51,7 @@ From the repository root, run the [counter helper](../../net/platforms/android/i
 python3 net/platforms/android/idle_counters.py --check docs/network-protocol/evidence/android-idle-stage-eight.json
 python3 net/platforms/android/idle_counters.py --check docs/network-protocol/evidence/android-idle-v14-stage-eight.json
 python3 net/platforms/android/idle_counters.py --check docs/network-protocol/evidence/android-idle-v15-stage-eight.json
+python3 net/platforms/android/idle_counters.py --check docs/network-protocol/evidence/android-idle-v16-stage-eight.json
 ```
 
 ## Repeat the measurement

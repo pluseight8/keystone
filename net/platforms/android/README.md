@@ -1,6 +1,6 @@
 # Keystone for Android
 
-## One-button connection · 0.1.15-alpha-test (16)
+## One-button connection · 0.1.16-alpha-test (17)
 
 The main screen shows the current state, the scope of the selected connection and one **Connect** or **Disconnect** button. Opening the app does not start a connection. A saved profile is ready for one tap. Android may still require VPN approval. A changed exit requires a separate trust decision.
 
@@ -16,7 +16,7 @@ The [foreground participant](LocalParticipant.kt) accepts one usable IPv4 addres
 
 ### Verify mutual discovery with a Linux participant
 
-Run [the TAP fixture](emulator_nearby.py) from a regular Linux shell outside `unshare`. Use a clean code 16 APK without a packaged peer, a matching Linux worker, KVM, unprivileged user and network namespaces, `/dev/net/tun`, iproute2, dnsmasq and Python 3.12+. Set `ANDROID_HOME` to an SDK with platform tools, the emulator and the `system-images;android-35;default;x86_64` image. The test creates a fresh guest and starts its own ADB server. No existing AVD or physical device is needed.
+Run [the TAP fixture](emulator_nearby.py) from a regular Linux shell outside `unshare`. Use a clean code 17 APK without a packaged peer, a matching Linux worker, KVM, unprivileged user and network namespaces, `/dev/net/tun`, iproute2, dnsmasq and Python 3.12+. Set `ANDROID_HOME` to an SDK with platform tools, the emulator and the `system-images;android-35;default;x86_64` image. The test creates a fresh guest and starts its own ADB server. No existing AVD or physical device is needed.
 
 ```bash
 cargo build --locked --release --manifest-path net/Cargo.toml -p keystone-node
@@ -92,6 +92,21 @@ python3 net/platforms/android/emulator_packaged_peer.py \
   --binary "$NODE" --peer-dir "$PEER_STATE" --peer-port "$PORT"
 ```
 
+## Russian first connection and Android themes
+
+Code 17 matches the status bar icons to the page and increases contrast for the heading and state. [Both themes](../../../docs/network-protocol/evidence/radio-and-locale-stage-eight.json) were checked at 720 × 1280 on separate fresh API 35 x86_64 emulators. The test applies Russian to Keystone only, checks that the button stays below the scroll area and compares IPv4 and IPv6 routes at six points. It checks Disconnect and Home independently. A [separate TAP run](../../../docs/network-protocol/evidence/nearby-android-v17-stage-eight.json) checks two actual Linux connections. At 130% and 150% font scale in light mode, the Russian text remained visible. During search, the gap above the button measured 135 and 86 pixels respectively. The two large-text runs added bounds logging and a screenshot during search to the same test. Physical devices and theme changes during a connection still need testing.
+
+For each theme use a new disposable emulator in the isolated lab. Export `KNP_OUTER_NETNS="$(readlink /proc/self/ns/net)"` before entering the network namespace. Set `NIGHT` to `no` for light or `yes` for dark. Use a fresh screenshot path. The test saves both the initial view and a second file with a .search.png suffix. To repeat the large-text checks, set FONT_SCALE to 1.3 or 1.5 in a fresh light-mode guest.
+
+```sh
+adb -P "$ADB_PORT" -s "$SERIAL" shell cmd uimode night "$NIGHT"
+adb -P "$ADB_PORT" -s "$SERIAL" shell settings put system font_scale "${FONT_SCALE:-1.0}"
+sleep 7
+adb -P "$ADB_PORT" -s "$SERIAL" shell cmd uimode night
+python3 net/platforms/android/emulator_russian.py \
+  --adb-port "$ADB_PORT" --serial "$SERIAL" --apk "$APK" --layout-shot "$WORK/$NIGHT.png"
+```
+
 ## Stage eight · tests on codes 15 and 16
 
 Code 16 balances which end of each local connection initiates. An [Android 15 emulator joined the Linux worker twice](../../../docs/network-protocol/evidence/nearby-android-v16-stage-eight.json). Disconnect and Home each cleared the connection. Android uses only the local discovery mode. The optional routed link requires two Linux endpoints. An update from 15 to 16 retained the ID, peer pin and TLS address. Both IP families worked before and after the update and after a reboot with manual reconnection.
@@ -126,7 +141,7 @@ To reproduce the radio and lockdown checks, use separate fresh AVDs in the [isol
 
 No Keystone account is required. You need a reachable peer operator who can authorize this device. A personal invitation sets up a route to that peer only.
 
-1. On code 16 open **Settings** and clear **Nearby participants**. Select **Copy public NodeId**. Send this device's public identifier to the peer operator through a private channel. Never send a seed or a signing key.
+1. On code 17 open **Settings** and clear **Nearby participants**. Select **Copy public NodeId**. Send this device's public identifier to the peer operator through a private channel. Never send a seed or a signing key.
 2. Obtain the operator's complete NodeId independently of the signed invitation. Save the invitation on the device. The [operator's invite command](../../crates/keystone-node/src/cli_invite.rs) issues a five-minute file with a numeric TLS address.
 3. Leave **Internet through a chosen exit** off. Tap **Import peer invitation**, enter the operator's NodeId and choose the local file. Check both the full identity and the contact address in the review. A mismatch or cancellation leaves the form unchanged.
 4. **Use peer** fills the two fields. You can still enter them manually. Tap **Connect** and review Android's VPN prompt. The invitation alone never starts a connection, requests VPN permission, saves a profile or enables an internet exit.
@@ -148,7 +163,7 @@ Run `cargo test --locked --manifest-path net/platforms/android/native/Cargo.toml
 
 ## Reproduce the emulator test
 
-For code 16 run the two commands below in separate disposable English API 35 guests, each in the [isolated lab](#full-internet-acceptance) without host default routes. Use the ordinary APK without a packaged peer. Set `AVD`, `ADB_PORT`, `APK`, `WORKER` and a fresh `EVIDENCE` directory for the corresponding guest. For the first command, keep the guest on AndroidWifi with a private IPv4 address and no other default transport.
+For code 17 run the two commands below in separate disposable English API 35 guests, each in the [isolated lab](#full-internet-acceptance) without host default routes. Use the ordinary APK without a packaged peer. Set `AVD`, `ADB_PORT`, `APK`, `WORKER` and a fresh `EVIDENCE` directory for the corresponding guest. For the first command, keep the guest on AndroidWifi with a private IPv4 address and no other default transport.
 
 ```bash
 python3 net/platforms/android/emulator_smoke.py \

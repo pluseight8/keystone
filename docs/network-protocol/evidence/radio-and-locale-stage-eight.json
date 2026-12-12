@@ -1,0 +1,69 @@
+{
+  "device": "AOSP API 35 x86_64 isolated KVM emulators",
+  "apk_16_sha256": "3119e39ebb592f5cbd8b7bd45149239a9cc83346e80d8579dab75ef5549f77d9",
+  "apk_17_sha256": "88fcd1bc714c1092a81fd0eeb633ff6825aaac30432b1a2ee8027f375f2e0cf1",
+  "worker_sha256": "05ed51cb3d3fd63d4395a17c40654b3e63d9c5e5891ea903223c62103c1b518a",
+  "code16_personal_peer": {
+    "strict_stable_generation_check_passed": false,
+    "guest_wifi_disconnected": true,
+    "authenticated_rebind": true,
+    "metered_mode": "Economy",
+    "automatic_return_to_wifi": true,
+    "screen_sleep_and_wake": true,
+    "invitation_pin_and_cancel": true,
+    "diagnostics_preview_allowlist_export": true,
+    "verified_echoes_after_explicit_connect": 28,
+    "echoes_per_family_and_protocol": 7,
+    "manual_reconnect_after_reboot": true
+  },
+  "billing_control_without_keystone": {
+    "guest_default_network_changed": true,
+    "direct_wifi_tcp_before_and_after": true
+  },
+  "code17_russian_ui": {
+    "script_sha256": "66b9e070075a5fbc9a360c1956b2e839af856f6258495857f3190fc8447e9ae2",
+    "width": 720,
+    "height": 1280,
+    "dpi": 320,
+    "themes": {
+      "light": {
+        "screen_sha256": "f3adfcd9d73ddb5ba5dcfe932d03bf8469941e3aa29c21da3bda011e289dbc04",
+        "started_search": 2,
+        "profile_fields_visible": false,
+        "disconnect_observed": true,
+        "stopped_after_home": true,
+        "route_table_and_vpn_checkpoints": 6
+      },
+      "dark": {
+        "screen_sha256": "c0b656858df32e28017c7073d281bd4b329e57b1dc4a5e475d61253e25114fb7",
+        "started_search": 2,
+        "profile_fields_visible": false,
+        "disconnect_observed": true,
+        "stopped_after_home": true,
+        "route_table_and_vpn_checkpoints": 6
+      }
+    },
+    "light_font_test_script_sha256": "8c3e7f47968e75c04aa7af4239214d4e0e8b7a1ac2b470d549d27c606b223b6d",
+    "light_font_scale": {
+      "1.3": {
+        "idle_gap_px": 186,
+        "search_gap_px": 135,
+        "route_table_and_vpn_checkpoints": 6,
+        "disconnect": true,
+        "home": true,
+        "before_sha256": "95c09e28c38bc7a6b029e002b5119f7f6b28445d5a1bb4d51cc75ea1437bf80c",
+        "search_sha256": "4639d58c7ea9c705f5c706bfbade7d89b303109722ca947e4360285f2eef195a"
+      },
+      "1.5": {
+        "idle_gap_px": 144,
+        "search_gap_px": 86,
+        "route_table_and_vpn_checkpoints": 6,
+        "disconnect": true,
+        "home": true,
+        "before_sha256": "93cda98b875a7fb41fd9b13befd525ab9543009142ccb6dea851eb68b9fae2bf",
+        "search_sha256": "c0b15f6d8c339037806021ff6b76c8f013a6fc43566722f74682609fd38cf5cb"
+      }
+    }
+  },
+  "physical_phone": false
+}
