@@ -38,9 +38,12 @@ def participant(cmd):
             child.wait(timeout=3)
 
 
-def trial(binary, mode, profile, seed, seconds, rate, hops):
+def trial(binary, mode, profile, seed, seconds, rate, hops, transit_cap=None):
     with network_pair(profile, seed) as peer, contextlib.ExitStack() as stack:
-        probe = stack.enter_context(participant([binary, "probe", mode, str(seconds), str(rate), str(hops)]))
+        command = [binary, "probe", mode, str(seconds), str(rate), str(hops)]
+        if transit_cap is not None:
+            command.append(str(transit_cap))
+        probe = stack.enter_context(participant(command))
         pins = read_marker(probe, "PINS")
         with inside(peer):
             server = stack.enter_context(participant([binary, "serve", mode]))
@@ -50,8 +53,18 @@ def trial(binary, mode, profile, seed, seconds, rate, hops):
         if probe.returncode:
             raise RuntimeError(f"relay workload exit {probe.returncode}")
         data = json.loads(response)
+        # Older binaries have no budget or deadline fields. Never attribute
+        # an explicit cap to one of those measurements.
+        reported_cap = data.get("transit_cap_Bps")
+        if transit_cap is not None and reported_cap != transit_cap:
+            raise ValueError("missing or mismatched transit cap")
+        if reported_cap is not None and not 0 < data.get("transit_effective_Bps", 0) <= reported_cap:
+            raise ValueError("invalid effective transit budget")
         for flow in [data["own"], *data["transit"]]:
-            assert 0 <= flow["verified"] <= flow["attempted"] <= flow["offered"]
+            if not 0 <= flow["verified"] <= flow["attempted"] <= flow["offered"]:
+                raise ValueError("invalid delivery counts")
+            if reported_cap is not None and not 0 <= flow.get("by_due_plus_150ms", -1) <= flow["verified"]:
+                raise ValueError("invalid deadline count")
         a, b = [flow["returned_bytes_in_window"] for flow in data["transit"]]
         data["transit_fairness"] = round((a + b)**2 / (2 * (a*a + b*b)), 5) if a + b else None
         return data
@@ -67,11 +80,15 @@ def main():
     p.add_argument("--profiles", nargs="+", choices=("clean", "rate-only", "burst"), default=["rate-only"])
     p.add_argument("--modes", nargs="+", choices=("quic", "tls"), default=["tls", "quic"])
     p.add_argument("--rates", nargs="+", type=int, default=[0, 120, 300])
+    p.add_argument("--transit-bytes-per-sec", type=int,
+                   help="shared relay ceiling before the own-load reduction (default: policy setting)")
     p.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args()
     if not (1 <= args.seconds <= 90 and 0 <= args.seed < 2**32 - 1
             and all(0 <= rate <= 500 for rate in args.rates)):
         p.error("trial outside fixture bounds")
+    if args.transit_bytes_per_sec is not None and not 0 < args.transit_bytes_per_sec < 2**64:
+        p.error("transit ceiling must be a positive unsigned 64-bit byte rate")
     if not args.isolated:
         os.execvp("unshare", ["unshare", "-Urnpf", "--kill-child", "--mount-proc",
                               sys.executable, __file__, "--isolated", *sys.argv[1:]])
@@ -88,7 +105,8 @@ def main():
                     row = {"binary_sha256": digest, "profile": profile, "mode": mode, "hops": args.hops,
                            "seed": args.seed, "seconds": args.seconds, "rate_per_transit_client": rate}
                     try:
-                        row.update(trial(binary, mode, profile, args.seed, args.seconds, rate, args.hops))
+                        row.update(trial(binary, mode, profile, args.seed, args.seconds, rate, args.hops,
+                                         args.transit_bytes_per_sec))
                     except (RuntimeError, TimeoutError, subprocess.SubprocessError, ValueError) as error:
                         # A subprocess exception can include a temporary participant pin.
                         row["error"] = type(error).__name__

@@ -1,0 +1,139 @@
+{
+  "source": "c6042edd02be118abd5110215c30317489f33115",
+  "apk_sha256": "a558b5600239953b0ca5e85b59618465c14c7a5d7d633ceb39e25ec3bee3c2be",
+  "worker_sha256": "13c91477b46950f1d7e56f56c8890af9f6f2ccdc0c51951d0743a4fb338117fa",
+  "emulator": "AOSP 15 API 35 x86_64 AE3A.240806.019, emulator 37.3.10, KVM, graphics off, two virtual cores and 2 GiB RAM",
+  "measurement": "Single AVD and private peer, new authenticated personal connection for each mode. Android activity put in background, screen off. Isolated host loopback only. No user payload during measured intervals.",
+  "scope": "IP counters cover private TLS peer socket including headers and ACKs at the host loopback output hook. TCP counters are encrypted payload at the peer. Android UI counters include adjacent time before sleep and after wake. No carrier cost or energy inferred.",
+  "modes": [
+    {
+      "position": 1,
+      "mode": "Economy",
+      "android_underlay": "Wi-Fi unmetered",
+      "screen_start": "Asleep",
+      "screen_end": "Asleep",
+      "screen_off_window_s": 134.9978,
+      "isolated_loopback_ip": {
+        "client_to_peer_packets": 14,
+        "client_to_peer_bytes": 1867,
+        "peer_to_client_packets": 13,
+        "peer_to_client_bytes": 1815
+      },
+      "total_ip_bytes": 3682,
+      "same_tcp_socket_at_5s_checks": true,
+      "encrypted_socket_payload_bytes": {
+        "client_to_peer": 1139,
+        "peer_to_client": 1139
+      },
+      "total_tcp_payload_bytes": 2278,
+      "ui_observation_window_s": 140.29,
+      "ui_deltas": {
+        "rtt_samples": 1,
+        "own": 0,
+        "transit": 0,
+        "overhead": 1970,
+        "path_maintenance": 1566
+      },
+      "path_event_deltas": {
+        "authenticated": 0,
+        "authenticated-path-lost": 0,
+        "retired-for-network-change": 0,
+        "dial": 0,
+        "retry-backoff": 0
+      },
+      "fresh_transactions_after_wake": {
+        "TCP_v4": true,
+        "UDP_v4": true,
+        "TCP_v6": true,
+        "UDP_v6": true
+      },
+      "tun_gone": true
+    },
+    {
+      "position": 2,
+      "mode": "Normal",
+      "android_underlay": "Wi-Fi unmetered",
+      "screen_start": "Asleep",
+      "screen_end": "Asleep",
+      "screen_off_window_s": 135.0023,
+      "isolated_loopback_ip": {
+        "client_to_peer_packets": 22,
+        "client_to_peer_bytes": 2895,
+        "peer_to_client_packets": 19,
+        "peer_to_client_bytes": 2735
+      },
+      "total_ip_bytes": 5630,
+      "same_tcp_socket_at_5s_checks": true,
+      "encrypted_socket_payload_bytes": {
+        "client_to_peer": 1751,
+        "peer_to_client": 1747
+      },
+      "total_tcp_payload_bytes": 3498,
+      "ui_observation_window_s": 140.36,
+      "ui_deltas": {
+        "rtt_samples": 7,
+        "own": 0,
+        "transit": 0,
+        "overhead": 3014,
+        "path_maintenance": 2610
+      },
+      "path_event_deltas": {
+        "authenticated": 0,
+        "authenticated-path-lost": 0,
+        "retired-for-network-change": 0,
+        "dial": 0,
+        "retry-backoff": 0
+      },
+      "fresh_transactions_after_wake": {
+        "TCP_v4": true,
+        "UDP_v4": true,
+        "TCP_v6": true,
+        "UDP_v6": true
+      },
+      "tun_gone": true
+    },
+    {
+      "position": 3,
+      "mode": "Low Latency",
+      "android_underlay": "Wi-Fi unmetered",
+      "screen_start": "Asleep",
+      "screen_end": "Asleep",
+      "screen_off_window_s": 134.9999,
+      "isolated_loopback_ip": {
+        "client_to_peer_packets": 34,
+        "client_to_peer_bytes": 4438,
+        "peer_to_client_packets": 23,
+        "peer_to_client_bytes": 3854
+      },
+      "total_ip_bytes": 8292,
+      "same_tcp_socket_at_5s_checks": true,
+      "encrypted_socket_payload_bytes": {
+        "client_to_peer": 2670,
+        "peer_to_client": 2658
+      },
+      "total_tcp_payload_bytes": 5328,
+      "ui_observation_window_s": 140.32,
+      "ui_deltas": {
+        "rtt_samples": 14,
+        "own": 0,
+        "transit": 0,
+        "overhead": 4580,
+        "path_maintenance": 4176
+      },
+      "path_event_deltas": {
+        "authenticated": 0,
+        "authenticated-path-lost": 0,
+        "retired-for-network-change": 0,
+        "dial": 0,
+        "retry-backoff": 0
+      },
+      "fresh_transactions_after_wake": {
+        "TCP_v4": true,
+        "UDP_v4": true,
+        "TCP_v6": true,
+        "UDP_v6": true
+      },
+      "tun_gone": true
+    }
+  ]
+}

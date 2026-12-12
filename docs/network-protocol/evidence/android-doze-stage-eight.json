@@ -1,0 +1,117 @@
+{
+  "source": "c6042edd02be118abd5110215c30317489f33115",
+  "apk_sha256": "a558b5600239953b0ca5e85b59618465c14c7a5d7d633ceb39e25ec3bee3c2be",
+  "worker_sha256": "13c91477b46950f1d7e56f56c8890af9f6f2ccdc0c51951d0743a4fb338117fa",
+  "emulator": "Android 15 API 35 x86_64 AE3A.240806.019, emulator 37.3.10, KVM, GPU off, 2 virtual cores, 2 GiB",
+  "profile": "Normal personal peer, unmetered emulator Wi-Fi, virtual mobile data off",
+  "initial": {
+    "deep": "ACTIVE",
+    "mState": "ACTIVE",
+    "mDeepEnabled": "false",
+    "mForceIdle": "false",
+    "mDeviceIdleMode": "false",
+    "mIsPowered": "true",
+    "mWakefulness": "Awake"
+  },
+  "initial_deep_enabled": false,
+  "keystone_in_deviceidle_whitelist_output": false,
+  "before_idle_peer_routes": {
+    "peer_v4": true,
+    "default_v4": false,
+    "peer_v6": true,
+    "default_v6": false
+  },
+  "before_idle_fresh_echoes": {
+    "TCP_v4": true,
+    "UDP_v4": true,
+    "TCP_v6": true,
+    "UDP_v6": true
+  },
+  "before_force": {
+    "deep": "INACTIVE",
+    "mState": "INACTIVE",
+    "mDeepEnabled": "true",
+    "mForceIdle": "false",
+    "mDeviceIdleMode": "false",
+    "mIsPowered": "false",
+    "mWakefulness": "Asleep"
+  },
+  "deep_start": {
+    "deep": "IDLE",
+    "mState": "IDLE",
+    "mDeepEnabled": "true",
+    "mForceIdle": "true",
+    "mDeviceIdleMode": "true",
+    "mIsPowered": "false",
+    "mWakefulness": "Asleep"
+  },
+  "start_peer_routes": {
+    "peer_v4": true,
+    "default_v4": false,
+    "peer_v6": true,
+    "default_v6": false
+  },
+  "deep_end": {
+    "deep": "IDLE",
+    "mState": "IDLE",
+    "mDeepEnabled": "true",
+    "mForceIdle": "true",
+    "mDeviceIdleMode": "true",
+    "mIsPowered": "false",
+    "mWakefulness": "Asleep"
+  },
+  "end_peer_routes": {
+    "peer_v4": true,
+    "default_v4": false,
+    "peer_v6": true,
+    "default_v6": false
+  },
+  "same_peer_tcp_socket_at_5s_checks": true,
+  "host_sample_window_s": 135.0009,
+  "host_loopback_ip_deltas": {
+    "client_to_peer_packets": 20,
+    "client_to_peer_bytes": 2639,
+    "peer_to_client_packets": 17,
+    "peer_to_client_bytes": 2478
+  },
+  "encrypted_tcp_payload_deltas": {
+    "client_to_peer": 1599,
+    "peer_to_client": 1594
+  },
+  "after_unforce_and_reset": {
+    "deep": "ACTIVE",
+    "mState": "ACTIVE",
+    "mDeepEnabled": "false",
+    "mForceIdle": "false",
+    "mDeviceIdleMode": "false",
+    "mIsPowered": "true",
+    "mWakefulness": "Awake"
+  },
+  "wake_peer_routes": {
+    "peer_v4": true,
+    "default_v4": false,
+    "peer_v6": true,
+    "default_v6": false
+  },
+  "after_wake_fresh_echo_sets_before_reopening_app": [
+    {
+      "TCP_v4": true,
+      "UDP_v4": true,
+      "TCP_v6": true,
+      "UDP_v6": true
+    }
+  ],
+  "same_peer_socket_before_and_after": true,
+  "observed_path_event_deltas": {
+    "authenticated": 0,
+    "authenticated-path-lost": 0,
+    "retired-for-network-change": 0,
+    "dial": 0,
+    "retry-backoff": 0
+  },
+  "transit_bytes_before_and_after": [
+    0,
+    0
+  ],
+  "peer_routes_absent_after_disconnect": true
+}

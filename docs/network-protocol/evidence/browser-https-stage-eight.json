@@ -1,0 +1,51 @@
+{
+  "worker_sha256": "52a524232707d0f56170ae9cd10f718d6af3cdc7f97bfc71d1cbf3c6402c1790",
+  "launcher_sha256": "8c39fa8e7b31ac817cae6617119dce03363d55e705359dcebf3978e256fa4bff",
+  "checks": {
+    "untrusted": {
+      "title": "Security Violation",
+      "web_process_sandbox": true,
+      "fixture_ca_visible": false
+    },
+    "v4": {
+      "title": "KNP v4 DOM verified",
+      "web_process_sandbox": true,
+      "fixture_ca_visible": false
+    },
+    "v6": {
+      "title": "KNP v6 DOM verified",
+      "web_process_sandbox": true,
+      "fixture_ca_visible": false
+    },
+    "tls-v4": {
+      "title": "KNP HTTPS v4 DOM verified",
+      "web_process_sandbox": true,
+      "fixture_ca_visible": true
+    },
+    "tls-v6": {
+      "title": "KNP HTTPS v6 DOM verified",
+      "web_process_sandbox": true,
+      "fixture_ca_visible": true
+    },
+    "untrusted-again": {
+      "title": "Security Violation",
+      "web_process_sandbox": true,
+      "fixture_ca_visible": false
+    }
+  },
+  "service_counts": {
+    "browser-dom-v4": 1,
+    "browser-dom-v6": 1,
+    "browser-page-v4": 1,
+    "browser-page-v6": 1,
+    "browser-tls-dom-v4": 1,
+    "browser-tls-dom-v6": 1,
+    "browser-tls-page-v4": 1,
+    "browser-tls-page-v6": 1
+  },
+  "scope_capture": {
+    "underlay_capture_packets": 10160,
+    "capture_dropped_packets": 0,
+    "plain_outer_service_packets": 0
+  }
+}

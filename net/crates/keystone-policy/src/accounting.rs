@@ -8,6 +8,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+#[cfg(test)]
+mod persistence_tests;
+#[cfg(all(unix, feature = "transit-reservations"))]
+mod reservations;
+
 #[derive(Debug, Error)]
 pub enum AccountingError {
     #[error("ledger I/O error: {0}")]
@@ -159,6 +164,8 @@ pub struct TrafficLedger {
     path: Option<PathBuf>,
     lock: Option<fs::File>,
     snapshot: AccountingSnapshot,
+    #[cfg(all(unix, feature = "transit-reservations"))]
+    reservation: reservations::Reservation,
 }
 
 impl TrafficLedger {
@@ -167,6 +174,8 @@ impl TrafficLedger {
             path: None,
             lock: None,
             snapshot: AccountingSnapshot::new(now_secs),
+            #[cfg(all(unix, feature = "transit-reservations"))]
+            reservation: Default::default(),
         }
     }
 
@@ -207,6 +216,8 @@ impl TrafficLedger {
             path: Some(path),
             lock: Some(lock),
             snapshot,
+            #[cfg(all(unix, feature = "transit-reservations"))]
+            reservation: Default::default(),
         })
     }
 
@@ -355,6 +366,8 @@ impl TrafficLedger {
 
     /// Charge observed inbound bytes and reserve the maximum encoded send cost before
     /// queueing foreign traffic. A canceled or failed write can conservatively overcount.
+    /// With `transit-reservations` on Unix, an unclean stop can additionally charge
+    /// up to 64 KiB of unused credit per ledger. A successful close writes exact usage.
     pub fn reserve_transit(
         &mut self,
         rx: u64,
@@ -364,6 +377,10 @@ impl TrafficLedger {
         daily_limit: Option<u64>,
         monthly_limit: Option<u64>,
     ) -> Result<bool, AccountingError> {
+        #[cfg(all(unix, feature = "transit-reservations"))]
+        if self.reservation.closed {
+            return Err(std::io::Error::other("traffic ledger is closed").into());
+        }
         self.record(TrafficBucket::Transit, rx, 0, metered, now);
         let allowed = now >= self.snapshot.latest_utc_secs
             && [
@@ -374,6 +391,11 @@ impl TrafficLedger {
             .all(|(limit, used)| limit.is_none_or(|cap| *used <= cap && tx <= cap - *used));
         if allowed {
             self.record(TrafficBucket::Transit, 0, tx, metered, now);
+            #[cfg(all(unix, feature = "transit-reservations"))]
+            if !metered && self.path.is_some() {
+                self.persist_unmetered(daily_limit, monthly_limit)?;
+                return Ok(true);
+            }
         }
         self.persist()?;
         Ok(allowed)
@@ -381,6 +403,10 @@ impl TrafficLedger {
 
     pub fn close(&mut self) -> Result<(), AccountingError> {
         self.persist()?;
+        #[cfg(all(unix, feature = "transit-reservations"))]
+        {
+            self.reservation.closed = true;
+        }
         self.path.take();
         self.lock.take();
         Ok(())
@@ -400,6 +426,12 @@ impl TrafficLedger {
 
     /// Persist atomically to disk so quotas cannot be bypassed by restarting the process.
     pub fn persist(&self) -> Result<(), AccountingError> {
+        self.write_snapshot(&self.snapshot)
+    }
+
+    fn write_snapshot(&self, snapshot: &AccountingSnapshot) -> Result<(), AccountingError> {
+        #[cfg(all(unix, feature = "transit-reservations"))]
+        self.reservation.invalidate();
         let Some(path) = &self.path else {
             return Ok(());
         };
@@ -408,10 +440,14 @@ impl TrafficLedger {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-        let data = serde_json::to_vec(&self.snapshot)?;
+        let data = serde_json::to_vec(snapshot)?;
         tmp.write_all(&data)?;
         tmp.as_file().sync_all()?;
         tmp.persist(path).map_err(|e| e.error)?;
+        #[cfg(all(test, unix, feature = "transit-reservations"))]
+        if self.reservation.fail_after_rename {
+            return Err(std::io::Error::other("test directory sync failure").into());
+        }
         #[cfg(unix)]
         fs::File::open(parent)?.sync_all()?;
         Ok(())

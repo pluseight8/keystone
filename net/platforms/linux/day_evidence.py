@@ -98,28 +98,53 @@ def udp_report(rows, errors, windows, receipt):
     return result
 
 
-def resources(samples, planned):
+def windows(values):
     # Compare equal windows of observed samples. This is descriptive, not a leak detector.
-    values = {k: [] for k in ("rss_kib", "fds", "sockets", "threads")}
-    previous = 0
-    count = 0
-    for sample in samples:
-        require(sample["planned_seconds"] == planned)
-        previous = number(sample, "monotonic_ns", previous)
-        count += 1
-        if "worker" in sample:
-            for field in values:
-                values[field].append(number(sample["worker"], field))
-    require(count > 0)
-    if not values["rss_kib"]:
-        return None
+    count = len(values["rss_kib"])
     size = min(60, count // 2)
-    require(len(values["rss_kib"]) == count)
     if not size:
         return None
     return {"samples": count, "samples_per_window": size,
             "first_median": {k: statistics.median(v[:size]) for k, v in values.items()},
             "last_median": {k: statistics.median(v[-size:]) for k, v in values.items()}}
+
+
+def resources(samples, planned, receipt):
+    peaks = {"rss_kib": "peak_rss_kib", "fds": "peak_worker_fds",
+             "threads": "peak_worker_threads", "sockets": "peak_worker_sockets"}
+    values = {k: [] for k in peaks}
+    cumulative = dict.fromkeys((*peaks.values(), "worker_cpu_ms", "peak_scheduler_bytes",
+                                "observed_epoch_steps", "worker_restarts",
+                                "sampled_knp_overhead_bytes", "sampled_knp_path_maintenance_bytes"), 0)
+    previous = count = 0
+    after_restart = None
+    for sample in samples:
+        require(number(sample, "planned_seconds") == planned)
+        previous = number(sample, "monotonic_ns", previous + 1)
+        # A status snapshot is written at worker observations 1, 6, 11, ...
+        require(number(sample, "worker_samples") == 5 * count + 1)
+        for field in cumulative:
+            value = number(sample, field, cumulative[field])
+            final = "peak_worker_rss_kib" if field == "peak_rss_kib" else field
+            require(value <= number(receipt, final))
+            cumulative[field] = value
+        queued = sum(number(sample["scheduler_queue_bytes"], k) for k in ("control", "own", "transit"))
+        require(queued <= cumulative["peak_scheduler_bytes"])
+        if after_restart is None and 0 < cumulative["worker_restarts"] == receipt["worker_restarts"]:
+            after_restart = count
+        count += 1
+        if "worker" in sample:
+            for field, peak in peaks.items():
+                value = number(sample["worker"], field)
+                require(value <= cumulative[peak])
+                values[field].append(value)
+    require(count > 0 and count == (number(receipt, "worker_samples", 1) + 4) // 5)
+    require(len(values["rss_kib"]) in (0, count))
+    result = windows(values)
+    if result and after_restart is not None:
+        result["after_last_verified_restart"] = windows(
+            {k: v[after_restart:] for k, v in values.items()})
+    return result
 
 
 def report(directory, expected):
@@ -137,7 +162,8 @@ def report(directory, expected):
     result["udp_including_retries"] = udp_report(
         list(journal(directory, "transactions", hashes)),
         journal(directory, "udp-errors", hashes), windows, summary)
-    result["worker_windows"] = resources(journal(directory, "samples", hashes), result["planned_seconds"])
+    result["worker_windows"] = resources(journal(directory, "samples", hashes),
+                                         result["planned_seconds"], summary)
     result["journal_sha256"] = hashes
     return result, 0
 

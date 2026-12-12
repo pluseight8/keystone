@@ -53,17 +53,49 @@ class TimingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             evidence.loss_windows([{"monotonic_ns": 100, "event": "outer_loss_started"}], 1)
 
-    def test_worker_samples_are_current_and_windows_do_not_overlap(self):
-        samples = [{"monotonic_ns": i, "planned_seconds": 300,
-                    "worker": {"rss_kib": value, "fds": 15, "sockets": 8, "threads": 17}}
+    def samples(self):
+        fixed = dict(peak_worker_fds=15, peak_worker_threads=17, peak_worker_sockets=8,
+                     observed_epoch_steps=0, sampled_knp_overhead_bytes=4,
+                     sampled_knp_path_maintenance_bytes=2, peak_scheduler_bytes=40)
+        receipt = dict(fixed, peak_worker_rss_kib=35, worker_samples=23, worker_cpu_ms=4, worker_restarts=1)
+        samples = [dict(fixed, monotonic_ns=i + 1, planned_seconds=300, worker_samples=i * 5 + 1,
+                        worker_restarts=int(i >= 2), worker_cpu_ms=i, peak_rss_kib=35,
+                        scheduler_queue_bytes={"own": 10, "control": 20, "transit": 10},
+                        worker={"rss_kib": value, "fds": 15, "sockets": 8, "threads": 17})
                    for i, value in enumerate([20, 24, 35, 18, 14])]
-        summary = evidence.resources(samples, 300)
+        return samples, receipt
+
+    def test_worker_samples_are_current_and_windows_do_not_overlap(self):
+        samples, receipt = self.samples()
+        summary = evidence.resources(samples, 300, receipt)
         self.assertEqual(summary["samples_per_window"], 2)
         self.assertEqual(summary["first_median"]["rss_kib"], 22)
         self.assertEqual(summary["last_median"]["rss_kib"], 16)
+        after = summary["after_last_verified_restart"]
+        self.assertEqual(after["samples"], 3)
+        self.assertEqual(after["first_median"]["rss_kib"], 35)
         del samples[2]["worker"]
         with self.assertRaises(ValueError):
-            evidence.resources(samples, 300)
+            evidence.resources(samples, 300, receipt)
+        for sample in samples:
+            sample.pop("worker", None)
+        self.assertIsNone(evidence.resources(samples, 300, receipt))
+
+    def test_progress_must_match_receipt(self):
+        samples, receipt = self.samples()
+        for rows in (samples[1:], samples[:-1], samples[:2] + samples[3:]):
+            with self.assertRaises(ValueError):
+                evidence.resources(rows, 300, receipt)
+        for field, value in (("worker_cpu_ms", 0), ("peak_rss_kib", 36), ("worker_samples", 21),
+                             ("worker_restarts", 2), ("observed_epoch_steps", 1)):
+            samples, receipt = self.samples()
+            samples[2][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                evidence.resources(samples, 300, receipt)
+        samples, receipt = self.samples()
+        samples[0]["scheduler_queue_bytes"]["own"] += 1
+        with self.assertRaises(ValueError):
+            evidence.resources(samples, 300, receipt)
 
 
 if __name__ == "__main__":

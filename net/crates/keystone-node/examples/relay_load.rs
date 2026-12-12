@@ -1,7 +1,7 @@
 //! Private relay-load fixture. The only exit destination is a local UDP echo.
 use anyhow::{ensure, Context, Result};
 use keystone_node::{KeystoneNode, NodeConfig};
-use keystone_policy::SocketClass;
+use keystone_policy::{NetworkPolicyConfig, SocketClass};
 use keystone_proto::identity::{NodeId, NodeIdentity};
 use keystone_proto::wire::{ExitPolicySummary, RoleFlags};
 use keystone_router::RouteRequirement;
@@ -101,7 +101,13 @@ async fn load(node: &KeystoneNode, run: Run, flow: u8, rate: u32) -> Result<Valu
                 return Ok(None);
             };
             ensure!(body == payload, "corrupt or misdirected reply");
-            Ok::<_, anyhow::Error>(Some((start.elapsed().as_micros(), Instant::now() <= end)))
+            let verified = Instant::now();
+            // Count scheduling lag against the deadline, unlike the request RTT.
+            Ok::<_, anyhow::Error>(Some((
+                (verified - start).as_micros(),
+                verified <= end,
+                verified <= due + Duration::from_millis(150),
+            )))
         });
     }
     while let Some(result) = pending.join_next().await {
@@ -109,10 +115,14 @@ async fn load(node: &KeystoneNode, run: Run, flow: u8, rate: u32) -> Result<Valu
     }
     let mut times = Vec::new();
     let mut bytes = 0;
+    let mut by_deadline = 0;
     for reply in replies {
-        if let Some((us, on_time)) = reply? {
+        if let Some((us, in_window, timely)) = reply? {
             times.push(us);
-            if on_time {
+            if timely {
+                by_deadline += 1;
+            }
+            if in_window {
                 bytes += len;
             }
         }
@@ -122,6 +132,7 @@ async fn load(node: &KeystoneNode, run: Run, flow: u8, rate: u32) -> Result<Valu
     let q = |pc: usize| times.get((times.len() * pc).div_ceil(100).saturating_sub(1));
     Ok(
         json!({"offered":count, "attempted":attempted, "verified":times.len(),
+        "by_due_plus_150ms":by_deadline,
         "returned_bytes_in_window":bytes, "max_schedule_lag_us":late, "payload_bytes": len,
         "rtt_us":{"p50":q(50),"p95":q(95),"p99":q(99),"max":times.last()}}),
     )
@@ -131,6 +142,15 @@ async fn probe(quic: bool, args: &[String]) -> Result<()> {
     let seconds = args[0].parse::<u32>()?;
     let transit_rate = args[1].parse::<u32>()?;
     let hops = args[2].parse::<usize>()?;
+    let cap = args
+        .get(3)
+        .map(|v| v.parse::<u64>())
+        .transpose()?
+        .unwrap_or_else(|| NetworkPolicyConfig::default().max_transit_bytes_per_sec);
+    ensure!(
+        cap > 0,
+        "the relay fixture requires a positive transit budget"
+    );
     ensure!((1..=90).contains(&seconds) && transit_rate <= 500 && (1..=2).contains(&hops));
     // The runner passes only ephemeral public discovery pins over local pipes.
     let mut identities = Vec::new();
@@ -164,6 +184,7 @@ async fn probe(quic: bool, args: &[String]) -> Result<()> {
         }
         if index == 0 {
             cfg.policy.low_latency_mode = true;
+            cfg.policy.max_transit_bytes_per_sec = cap;
             cfg.initial_underlay.own_app_active_load = true;
         }
         nodes.push(KeystoneNode::start(identity, cfg).await?);
@@ -201,6 +222,8 @@ async fn probe(quic: bool, args: &[String]) -> Result<()> {
         ensure!(path.primary.extra_hops() == hops, "unexpected route length");
     }
     let before = relay.snapshot().await;
+    let effective = relay.effective_policy().await.transit.effective_rate_bps;
+    ensure!((1..=cap).contains(&effective));
     ensure!(
         before.assist_allowed && before.low_latency_mode && before.underlay.own_app_active_load
     );
@@ -243,6 +266,7 @@ async fn probe(quic: bool, args: &[String]) -> Result<()> {
     println!(
         "{}",
         json!({
+            "transit_cap_Bps":cap, "transit_effective_Bps":effective,
             "own":own, "transit":[a,b], "forwarded":forwarded,
             "policy_blocked":after.relay_packets_blocked_policy-before.relay_packets_blocked_policy,
             "scheduler_transit_dropped":after.scheduler.transit_dropped-before.scheduler.transit_dropped,
@@ -261,7 +285,7 @@ async fn main() -> Result<()> {
     let quic = args[1] == "quic";
     match (args[0].as_str(), args.len()) {
         ("serve", 2) => serve(quic).await,
-        ("probe", 5) => probe(quic, &args[2..]).await,
+        ("probe", 5 | 6) => probe(quic, &args[2..]).await,
         _ => anyhow::bail!("run via relay_load_lab.py"),
     }
 }

@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Unix only. A crash can charge up to 64 KiB of unused transit credit per ledger.
+transit-reservations = []
+
 [dependencies]
 ipnet.workspace = true
 if-addrs = "0.15"

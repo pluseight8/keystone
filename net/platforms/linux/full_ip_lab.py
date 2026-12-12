@@ -263,7 +263,8 @@ def app_soak(directory, curl, soak):
     )
 
 
-def check_app(directory, http3, browser, soak, soak_only, udp_diagnose, dns_diagnose=False, performance=None):
+def check_app(directory, http3, browser, soak, soak_only, udp_diagnose, dns_diagnose=False,
+              performance=None, ledger_cost=False):
     # Only the isolated application uses this resolver. Operator overrides
     # for service startup can truncate DNS during a planned link outage.
     os.environ.pop("RES_OPTIONS", None)
@@ -286,6 +287,9 @@ def check_app(directory, http3, browser, soak, soak_only, udp_diagnose, dns_diag
         str(ca),
     ]
     wait_for(lambda: can_exchange(SERVICE4))
+    if ledger_cost:
+        publish(directory / "warm", True)
+        wait_signal(directory, "observing")
     measurements = {}
     for host, name in [(SERVICE4, NAME4), (SERVICE6, NAME6)]:
         results = socket.getaddrinfo(name, 443, 0, socket.SOCK_STREAM)
@@ -299,6 +303,10 @@ def check_app(directory, http3, browser, soak, soak_only, udp_diagnose, dns_diag
             "https_bytes": len(result.stdout),
             "seconds": round(elapsed, 6),
         }
+    if ledger_cost:
+        publish(directory / "ready", measurements)
+        wait_signal(directory, "observed")
+        return
     denied = subprocess.run(
         ["curl", "--silent", "--noproxy", "*", "--max-time", "8", f"https://{NAME4}/"],
         capture_output=True,
@@ -1008,6 +1016,8 @@ def verify(args, work, gateway, service, stack):
         launch.append("--dns-diagnose")
     if args.performance:
         launch.extend(["--performance", args.performance])
+    if args.ledger_cost:
+        launch.append("--ledger-cost")
     client = stack.enter_context(process(launch))
     client_details = read_connection(client)
     # Diagnostic startup details contain a bearer token. Do not copy the JSON to results.
@@ -1020,7 +1030,15 @@ def verify(args, work, gateway, service, stack):
             )
         return (work / "ready").exists()
 
-    wait_for(applications_ready, 105)
+    if args.ledger_cost:
+        from ledger_lab import observe
+        wait_signal(work, "warm")
+        with observe(work) as counts:
+            publish(work / "observing", True)
+            wait_for(applications_ready, 105)
+        summary["ledger_replacements"] = counts
+    else:
+        wait_for(applications_ready, 105)
     summary["traffic"] = json.loads((work / "ready").read_text())
     initial_status = control(client_details, "status")
     summary["status"]["initial"] = initial_status["connection_state"]["state"]
@@ -1031,6 +1049,18 @@ def verify(args, work, gateway, service, stack):
         assert initial_status["protection_scope"]["kind"] == "linux_application"
         summary["status"]["initial_external"] = reachability["external"]["state"]
 
+    if args.ledger_cost:
+        import hashlib
+        with binary.open("rb") as stream:
+            summary["worker_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        summary["filesystem"] = subprocess.check_output(["stat", "-f", "-c", "%T", work], text=True).strip()
+        assert summary["status"] == {"initial": "Connected", "initial_external": "observed"}
+        publish(work / "observed", True)
+        assert client.wait(10) == 0
+        report = finish_observation(summary, service_log, capture_stop, sniffer, capture,
+                                    direct_packets, False)
+        assert report["service_observations"]["https-bulk"] == 2
+        return report
     if args.performance:
         from interactive_lab import supervise
         summary["mixed"] = supervise(work, gateway, service, client,
@@ -1265,6 +1295,8 @@ def main():
     )
     parser.add_argument("--result", type=Path)
     parser.add_argument("--http3", action="store_true")
+    parser.add_argument("--ledger-cost", action="store_true",
+                        help="count usage ledger replacements around two private HTTPS downloads")
     parser.add_argument("--performance", choices=("light", "near", "heavy", "mobile"))
     parser.add_argument("--underlay-budget", nargs="?", const="both", choices=("both", "client"),
                         help="test static pacing with fq_codel on both private TUNs or only the client")
@@ -1285,6 +1317,9 @@ def main():
     parser.add_argument("--app", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.ledger_cost and any((args.soak, args.dns_diagnose, args.udp_diagnose,
+                                 args.performance, args.browser, args.http3)):
+        parser.error("--ledger-cost runs separately from other workloads")
     if not 0 <= args.soak <= 259200:
         parser.error("soak duration must be in [0,259200]")
     if args.soak_only and not args.soak:
@@ -1300,7 +1335,8 @@ def main():
     if args.performance and (args.soak or args.udp_diagnose or args.dns_diagnose):
         parser.error("--performance runs separately from other workloads")
     if args.app:
-        check_app(args.app, args.http3, args.browser, args.soak, args.soak_only, args.udp_diagnose, args.dns_diagnose, args.performance)
+        check_app(args.app, args.http3, args.browser, args.soak, args.soak_only, args.udp_diagnose,
+                  args.dns_diagnose, args.performance, args.ledger_cost)
         return
     if not args.isolated:
         os.execvp(

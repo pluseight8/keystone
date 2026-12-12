@@ -4,7 +4,7 @@ KNP is the experimental participant, relay and internet-exit protocol in this re
 
 Linux applications have exchanged TCP and DNS through an authenticated client, relay and consenting exit. A second relay has carried traffic after failure of the first. Linux and Android have a separate internet-exit mode that captures IPv4 and IPv6 default routes for their stated scope. Android retains its two-address participant mode. The Windows build has run under Wine. iOS and macOS have a shared packet provider and containing app. The verification record gives the exact scope of each result. [Stage-three checks](verification-stage-three.md) · [Stage-two checks](verification-stage-two.md) · [Historical baseline](verification-and-testbed.md) · [Platform matrix](platforms-and-ui.md)
 
-[Stage-eight journal](verification-stage-eight.md) · [Bazzite and Fedora](bazzite-stage-eight.md) · [Producer backlog](transport-stage-eight.md) · [UDP probe order](udp-stage-eight.md) · [Dedicated VM](linux-vm-stage-eight.md) · [Current audit packet](audit-stage-eight.md)
+[Stage-eight journal](verification-stage-eight.md) · [Bazzite and Fedora](bazzite-stage-eight.md) · [Producer backlog](transport-stage-eight.md) · [Voluntary relay budgets](relay-budget-stage-eight.md) · [Transit accounting](ledger-stage-eight.md) · [Android screen-off traffic](android-idle-stage-eight.md) · [UDP probe order](udp-stage-eight.md) · [Dedicated VM](linux-vm-stage-eight.md) · [Current audit packet](audit-stage-eight.md)
 
 [Stage-seven verification and build receipts](verification-stage-seven.md) · [Transport delays](latency-stage-seven.md) · [Application delays](applications-stage-seven.md) · [Independent test procedure](wan-stage-seven.md) · [Earlier audit packet](audit-stage-seven.md)
 

@@ -78,3 +78,5 @@ done
 ```
 
 Для Android используются JDK 17, SDK 35, build-tools 35.0.0, NDK 28.2.13676358, Kotlin из Gradle 8.13 и Rust targets aarch64-linux-android и x86_64-linux-android. [Сборка и правила обновления](../../net/platforms/android/README.md#build). Системная защита остаётся только в [выделенной VM](linux-vm-stage-eight.md). Проверка контейнера не подтверждает поведение сетевого стека хоста.
+
+Для [проверки GNOME Web](../../net/platforms/linux/gnome/README.md) запустите `python3 -IB net/platforms/linux/gnome/run.py --binary "$bin"`. При отдельной установке Xvfb добавьте `--xvfb-dir` с полным путём к каталогу исполняемых файлов. Браузер загружает локальные страницы HTTP и HTTPS по IPv4 и IPv6 в одноразовых профилях. Временный центр сертификации виден только двум процессам с проверкой доверенного HTTPS. Изоляция WebKit остаётся включённой.

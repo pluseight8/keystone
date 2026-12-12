@@ -46,6 +46,9 @@ jobs:
           done
           cargo clippy --locked --manifest-path net/Cargo.toml --workspace --all-targets
           cargo test --locked --manifest-path net/Cargo.toml -p keystone-transport --features benchmark-observer --example transport_observe
+          cargo test --locked --manifest-path net/Cargo.toml -p keystone-policy --features transit-reservations
+          cargo test --locked --manifest-path net/Cargo.toml -p keystone-node --features keystone-policy/transit-reservations \
+            --test e2e_verification -- e2e_quota_exhaustion_persists_across_restart e2e_wifi_to_cellular_to_wifi_and_metered_transit_firewall --exact
       - name: Check Android probe timing and handover
         if: runner.os == 'Linux'
         run: cargo test --locked --manifest-path net/platforms/android/native/Cargo.toml
@@ -95,6 +98,7 @@ jobs:
           python3 net/platforms/linux/test_udp_observation.py
           python3 net/platforms/linux/test_transport_lab.py
           python3 net/platforms/linux/test_system_routing.py
+          python3 net/platforms/android/idle_counters.py --check docs/network-protocol/evidence/android-idle-stage-eight.json
       - name: Check frozen wire vectors with the reference codec
         run: node net/conformance/check.mjs
 
@@ -209,6 +213,8 @@ jobs:
             --binary "$PWD/net/target/debug/keystone-node" --paced
           timeout --kill-after=10s 240s /usr/bin/python3 net/platforms/linux/full_ip_lab.py --saved-profile
           knp_worker="$PWD/net/target/debug/keystone-node"
+          TMPDIR=/dev/shm timeout --kill-after=10s 120s /usr/bin/python3 net/platforms/linux/full_ip_lab.py \
+            --binary "$knp_worker" --saved-profile --ledger-cost
           RES_OPTIONS='timeout:1 attempts:1' timeout --kill-after=10s 120s \
             /usr/bin/python3 net/platforms/linux/full_ip_lab.py --binary "$knp_worker" --dns-diagnose
           run_dir="$RUNNER_TEMP/knp-receipt"
