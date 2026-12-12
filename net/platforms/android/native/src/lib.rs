@@ -165,6 +165,39 @@ async fn changed_binding(receiver: &mut watch::Receiver<Binding>, active: Bindin
     }
 }
 
+#[derive(Default)]
+struct ExitHealth {
+    inactive_checks: u8,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ExitAction {
+    Wait,
+    Repair,
+    NextContact,
+}
+
+impl ExitHealth {
+    fn observe(&mut self, active: bool, has_alternative: bool) -> ExitAction {
+        if active {
+            self.inactive_checks = 0;
+            return ExitAction::Wait;
+        }
+        if !has_alternative {
+            return ExitAction::Repair;
+        }
+        // A live TLS neighbor can lose its onward route. Allow the node's
+        // maintenance loop two more 3 s intervals to recover the pinned exit.
+        // Do not block this timer on another discovery through the same hop.
+        self.inactive_checks = self.inactive_checks.saturating_add(1);
+        if self.inactive_checks >= 3 {
+            ExitAction::NextContact
+        } else {
+            ExitAction::Wait
+        }
+    }
+}
+
 // A billing change can leave the authenticated peer socket in place. Rebase
 // the deadline on the last completed probe, even across repeated changes.
 async fn wait_for_peer_probe(interval: &mut watch::Receiver<u64>) -> bool {
@@ -364,6 +397,7 @@ fn start(
                     } else {
                         "Authenticated peer route"
                     };
+                    let mut exit_health = ExitHealth::default();
                     loop {
                         let health = async {
                             if let Some(path) = path.as_ref() {
@@ -381,8 +415,14 @@ fn start(
                                 tokio::time::sleep(Duration::from_secs(3)).await;
                                 if !worker.has_neighbor(first_hop).await {
                                     return false;
-                                } else if !worker.ip_exit_active().await {
-                                    let _ = worker.prepare_ip_exit().await;
+                                }
+                                let active = worker.ip_exit_active().await;
+                                match exit_health.observe(active, contacts.len() > 1) {
+                                    ExitAction::Wait => {}
+                                    ExitAction::Repair => {
+                                        let _ = worker.prepare_ip_exit().await;
+                                    }
+                                    ExitAction::NextContact => return false,
                                 }
                             }
                             true
@@ -633,6 +673,27 @@ pub extern "system" fn Java_org_keystone_net_Bridge_stop(_: JNIEnv, _: JObject) 
 mod tests {
     use super::*;
     use tokio::time::{timeout, Instant};
+
+    #[test]
+    fn a_live_neighbor_without_a_route_retires_only_after_three_inactive_checks() {
+        let mut health = ExitHealth::default();
+        assert_eq!(health.observe(false, true), ExitAction::Wait);
+        assert_eq!(health.observe(false, true), ExitAction::Wait);
+        assert_eq!(health.observe(true, true), ExitAction::Wait);
+        assert_eq!(health.observe(false, true), ExitAction::Wait);
+        assert_eq!(health.observe(false, true), ExitAction::Wait);
+        assert_eq!(health.observe(false, true), ExitAction::NextContact);
+    }
+
+    #[test]
+    fn an_only_contact_keeps_its_socket_during_extended_route_loss() {
+        let mut health = ExitHealth::default();
+        for _ in 0..300 {
+            assert_eq!(health.observe(false, false), ExitAction::Repair);
+        }
+        assert_eq!(health.observe(true, false), ExitAction::Wait);
+        assert_eq!(health.observe(false, true), ExitAction::Wait);
+    }
 
     #[tokio::test(start_paused = true)]
     async fn policy_stop_cancels_the_pending_probe() {

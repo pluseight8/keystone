@@ -19,7 +19,7 @@
     "arm64-v8a and x86_64 JNI ELF",
     "Android API 29 minimum and 35 target"
   ],
-  "device": "Isolated AOSP API 35 x86_64 AE3A.240806.019, emulator 37.3.10, KVM, GPU off, 2 virtual cores, 1536 MiB",
+  "device": "Isolated AOSP API 35 x86_64 AE3A.240806.019, emulator 37.3.10, KVM, GPU off, 2 virtual cores, 1536 MB requested and 2560 MB reported by emulator",
   "first_peer": [
     "public device NodeId copied and pasted",
     "DocumentsUI signed local peer invitation",

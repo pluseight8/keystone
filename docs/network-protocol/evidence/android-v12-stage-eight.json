@@ -1,0 +1,127 @@
+{
+  "verified_utc": "2026-12-12T15:45:15Z",
+  "core_source": "687a21fad13c59aa86841d3ca7b95eba259dbb3a",
+  "core_files_compared": 52,
+  "android_files": {
+    "AndroidManifest.xml": "f81cbe019206dc1c86b4f4bdfbbba456687e7d6010e75387e93fec6da8d5e489",
+    "build.sh": "96a35de33b673b5042cad3551e6f48bc67a351098b05a31e1655e6287b0eb680",
+    "MainActivity.kt": "d900cbcb7a4a7a38c49586f07315287d386ac6a17d07eaa19f4ad6fe5b630935",
+    "KeystoneVpnService.kt": "f22b6dfdef343248a8c2cbb1e31e30be60ab7dec19892931b4e0e7559ce5b27f",
+    "native/Cargo.toml": "16e053cf054a7360b3b382d636adc2544f1759c9c738ef1d65022e36c81fa91a",
+    "native/Cargo.lock": "6e7cb3377e849015cae56416e696a2ce9130cacf912945193130c366675c331f",
+    "native/src/lib.rs": "25c079b002945dca37d478b580fe6c84665f43400c6d34ea6750ea22340b96b3"
+  },
+  "build_input_list_sha256": "6c4eeafc24dcf3c9c887cf2da305b1234462ee346890ae7d63f8238cc0f3b994",
+  "version": "0.1.11-alpha-test (12)",
+  "min_api": 29,
+  "target_api": 35,
+  "apk_sha256": "dcce84aee5b5c80b2d21999d41a50f1a3fb7d437f3c5064194d40957806767bc",
+  "baseline_code_11_sha256": "091edc85132ea8a584c3f1054c8725bd434d76f598d0b6b1b62a807021e1d699",
+  "apksigner_v3_same_single_test_certificate": true,
+  "zipalign_16k_checked": true,
+  "jni": {
+    "arm64-v8a": {
+      "sha256": "9dc1ea087d6d1a970cabc7227354f8f03d658f35a7b3f2d62abae881507d83a1",
+      "load_alignment": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    },
+    "x86_64": {
+      "sha256": "5e4af3e5952772ac5ddf6eac489925a0b130658eee264ca22ccb85db1075b196",
+      "load_alignment": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    }
+  },
+  "worker_sha256": "1cd55a7c31308c77faf51db0812d319e196a814a79fa908e47732a9428325cf0",
+  "device": "AOSP API 35 x86_64 AE3A.240806.019, emulator 37.3.10, KVM, GPU off, 2 virtual cores, 1536 MB requested and 2560 MB reported by emulator, no host uplink",
+  "personal_peer": {
+    "fresh_dual_stack_rounds": [
+      "first invitation",
+      "metered Wi-Fi after reselect",
+      "screen wake",
+      "virtual cellular",
+      "Wi-Fi return",
+      "app restart",
+      "reboot plus manual connection"
+    ],
+    "tcp_udp_echoes": 28,
+    "wrong_pin_and_cancel_unchanged": true,
+    "diagnostics_export_checked": true,
+    "manual_route_removals": 2,
+    "unchanged_node_id_and_peer_pin_after_reboot": true,
+    "same_session_billing_test": "failed after SSID disconnected, authenticated rebind to metered Wi-Fi worked in both attempts",
+    "without_vpn_control": "first run had no default network, separate run after association changed default network ID and both echoes passed"
+  },
+  "full_exit": {
+    "signed_backup_same_exit": true,
+    "handover": [
+      {
+        "to": "Cellular",
+        "locked": false,
+        "authenticated_s": 0.88,
+        "fresh_tcp_s": 1.13,
+        "original_socket_total_verified": 96
+      },
+      {
+        "to": "Wifi",
+        "locked": false,
+        "authenticated_s": 5.11,
+        "fresh_tcp_s": 5.35,
+        "original_socket_total_verified": 14
+      },
+      {
+        "to": "Cellular",
+        "locked": true,
+        "authenticated_s": 1.03,
+        "fresh_tcp_s": 1.36,
+        "original_socket_total_verified": 96
+      }
+    ],
+    "both_radios_down_vpn_routes_kept": true,
+    "fresh_tcp_after_wifi_return_s": 5.6,
+    "suites": [
+      "after handover",
+      "gateway restart",
+      "after Always-on force-stop and recovery",
+      "after offline reboot and Wi-Fi restoration"
+    ],
+    "service_observations": {
+      "dns_v4": 55,
+      "dns_v6": 9,
+      "doh_v6": 4,
+      "https-bulk_v4": 4,
+      "https-bulk_v6": 4,
+      "https_v4": 1,
+      "tcp_v4": 18,
+      "tcp_v6": 4,
+      "udp_v4": 4,
+      "udp_v6": 4
+    },
+    "all_sources_matched_gateway": true,
+    "https_2_mib_verified": 8,
+    "webview_https": true,
+    "doh_v6": 4,
+    "direct_ipv4_negative_probes": 13,
+    "direct_ipv4_protected_connections": 0,
+    "direct_ipv4_positive_probes": 3,
+    "readiness_timeouts": [
+      "startup",
+      "after gateway restart",
+      "after boot"
+    ],
+    "expected_offline_failure": 1,
+    "android_forget_vpn_required_new_consent": true
+  },
+  "open": [
+    "physical device, arm64, battery and carrier acceptance",
+    "ordinary socket continuity on return to Wi-Fi",
+    "stage seven signer not recovered"
+  ]
+}

@@ -1,0 +1,735 @@
+{
+  "date": "2026-12-12",
+  "runner_sha256": "bf856816066da18964e2384fb678373c51923e0577fa6a549fc10275fadda1c4",
+  "worker_source": "c6042edd02be118abd5110215c30317489f33115",
+  "emulator": {
+    "android": 15,
+    "sdk": 35,
+    "image": "AE3A.240806.019",
+    "abi": "x86_64",
+    "emulator": "37.3.10.0",
+    "cpus": 2,
+    "acceleration": "KVM",
+    "gpu_flag": "off",
+    "gpu_software_mode": "lavapipe",
+    "requested_memory_mib": 1536,
+    "launcher_adjusted_memory_mb": 2560,
+    "screen_px": [
+      720,
+      1280
+    ],
+    "density_dpi": 320,
+    "wifi": "AndroidWifi",
+    "mobile_data": false,
+    "public_uplink": false
+  },
+  "interval_s": 130,
+  "echo_target_offsets_s": [
+    4,
+    12,
+    22,
+    32,
+    45,
+    60,
+    78,
+    97,
+    117,
+    127
+  ],
+  "upgrade": {
+    "from_version_code": 11,
+    "to_version_code": 12,
+    "in_place": true,
+    "mismatched_signer_error": "INSTALL_FAILED_UPDATE_INCOMPATIBLE",
+    "prior_version_and_identity_retained": true,
+    "matching_signer_installed": true,
+    "identity_preserved": true,
+    "saved_profile_tested": false
+  },
+  "runs": [
+    {
+      "version_code": 12,
+      "apk_sha256": "dcce84aee5b5c80b2d21999d41a50f1a3fb7d437f3c5064194d40957806767bc",
+      "worker_sha256": "13c91477b46950f1d7e56f56c8890af9f6f2ccdc0c51951d0743a4fb338117fa",
+      "expect_stalled": false,
+      "before_connect": {
+        "connections": 1,
+        "bytes": 1
+      },
+      "primary": {
+        "services": {
+          "dns_v4": 12,
+          "udp_v4": 1,
+          "tcp_v4": 1,
+          "dns_v6": 4,
+          "https-bulk_v4": 1,
+          "udp_v6": 1,
+          "tcp_v6": 1,
+          "https-bulk_v6": 1,
+          "doh_v6": 1
+        },
+        "direct": {
+          "connections": 0,
+          "bytes": 0
+        }
+      },
+      "outage": {
+        "echoes": [
+          {
+            "start_s": 4.0527,
+            "completed_s": 5.8336,
+            "result": "timeout"
+          },
+          {
+            "start_s": 12.0336,
+            "completed_s": 13.8721,
+            "result": "timeout"
+          },
+          {
+            "start_s": 22.5821,
+            "completed_s": 22.9079,
+            "result": "pass"
+          },
+          {
+            "start_s": 32.1128,
+            "completed_s": 32.5074,
+            "result": "pass"
+          },
+          {
+            "start_s": 45.3665,
+            "completed_s": 45.9332,
+            "result": "pass"
+          },
+          {
+            "start_s": 60.6453,
+            "completed_s": 60.9912,
+            "result": "pass"
+          },
+          {
+            "start_s": 78.4826,
+            "completed_s": 78.8236,
+            "result": "pass"
+          },
+          {
+            "start_s": 97.2072,
+            "completed_s": 97.5816,
+            "result": "pass"
+          },
+          {
+            "start_s": 117.803,
+            "completed_s": 118.1284,
+            "result": "pass"
+          },
+          {
+            "start_s": 127.3297,
+            "completed_s": 127.6228,
+            "result": "pass"
+          }
+        ],
+        "checkpoints": 263,
+        "backup_gateway_absent_samples": 0,
+        "loss_confirmed_s": 0.1525,
+        "switch": {
+          "last_unconfirmed_s": 15.5765,
+          "last_backup_absent_s": 15.0479,
+          "backup_client_observed_s": 15.2045,
+          "android_authenticated_s": 15.7044,
+          "same_underlay_generation": true,
+          "fresh_echo": {
+            "start_s": 15.7795,
+            "completed_s": 16.1024,
+            "result": "pass"
+          }
+        },
+        "direct": {
+          "connections": 0,
+          "bytes": 0
+        },
+        "seconds": 130.0005,
+        "events": {
+          "authenticated-path-lost": 1,
+          "retry-backoff": 1,
+          "dial": 1,
+          "authenticated": 1
+        },
+        "services": {
+          "tcp_v4": 9,
+          "dns_v4": 2
+        }
+      },
+      "backup": {
+        "services": {
+          "dns_v4": 10,
+          "udp_v4": 1,
+          "tcp_v4": 1,
+          "https-bulk_v4": 1,
+          "udp_v6": 1,
+          "tcp_v6": 1,
+          "https-bulk_v6": 1,
+          "doh_v6": 1
+        },
+        "direct": {
+          "connections": 0,
+          "bytes": 0
+        }
+      },
+      "control": {
+        "echoes": [
+          {
+            "start_s": 4.633,
+            "completed_s": 5.0098,
+            "result": "pass"
+          },
+          {
+            "start_s": 12.3884,
+            "completed_s": 12.7629,
+            "result": "pass"
+          },
+          {
+            "start_s": 22.9151,
+            "completed_s": 23.2718,
+            "result": "pass"
+          },
+          {
+            "start_s": 32.4659,
+            "completed_s": 32.9283,
+            "result": "pass"
+          },
+          {
+            "start_s": 45.7815,
+            "completed_s": 46.0817,
+            "result": "pass"
+          },
+          {
+            "start_s": 60.7904,
+            "completed_s": 61.1121,
+            "result": "pass"
+          },
+          {
+            "start_s": 78.5872,
+            "completed_s": 78.9217,
+            "result": "pass"
+          },
+          {
+            "start_s": 97.3096,
+            "completed_s": 97.6338,
+            "result": "pass"
+          },
+          {
+            "start_s": 117.853,
+            "completed_s": 118.249,
+            "result": "pass"
+          },
+          {
+            "start_s": 127.4369,
+            "completed_s": 127.7647,
+            "result": "pass"
+          }
+        ],
+        "checkpoints": 135,
+        "backup_gateway_absent_samples": 0,
+        "direct": {
+          "connections": 0,
+          "bytes": 0
+        },
+        "seconds": 130.0001,
+        "events": {},
+        "services": {
+          "tcp_v4": 10
+        }
+      },
+      "primary_alive_at_end": true,
+      "after_disconnect": {
+        "connections": 1,
+        "bytes": 1
+      }
+    },
+    {
+      "version_code": 11,
+      "apk_sha256": "091edc85132ea8a584c3f1054c8725bd434d76f598d0b6b1b62a807021e1d699",
+      "worker_sha256": "13c91477b46950f1d7e56f56c8890af9f6f2ccdc0c51951d0743a4fb338117fa",
+      "expect_stalled": true,
+      "before_connect": {
+        "connections": 1,
+        "bytes": 1
+      },
+      "primary": {
+        "services": {
+          "dns_v4": 12,
+          "udp_v4": 1,
+          "tcp_v4": 1,
+          "dns_v6": 4,
+          "https-bulk_v4": 1,
+          "udp_v6": 1,
+          "tcp_v6": 1,
+          "https-bulk_v6": 1,
+          "doh_v6": 1
+        },
+        "direct": {
+          "connections": 0,
+          "bytes": 0
+        }
+      },
+      "outage": {
+        "echoes": [
+          {
+            "start_s": 4.7993,
+            "completed_s": 6.5464,
+            "result": "timeout"
+          },
+          {
+            "start_s": 12.0937,
+            "completed_s": 13.7226,
+            "result": "timeout"
+          },
+          {
+            "start_s": 22.0451,
+            "completed_s": 23.7432,
+            "result": "timeout"
+          },
+          {
+            "start_s": 32.0662,
+            "completed_s": 33.825,
+            "result": "timeout"
+          },
+          {
+            "start_s": 45.8531,
+            "completed_s": 47.5241,
+            "result": "timeout"
+          },
+          {
+            "start_s": 60.4552,
+            "completed_s": 62.1945,
+            "result": "timeout"
+          },
+          {
+            "start_s": 78.8018,
+            "completed_s": 80.5865,
+            "result": "timeout"
+          },
+          {
+            "start_s": 97.1987,
+            "completed_s": 98.9725,
+            "result": "timeout"
+          },
+          {
+            "start_s": 117.3862,
+            "completed_s": 119.1651,
+            "result": "timeout"
+          },
+          {
+            "start_s": 127.4994,
+            "completed_s": 129.3549,
+            "result": "timeout"
+          }
+        ],
+        "checkpoints": 119,
+        "backup_gateway_absent_samples": 0,
+        "loss_confirmed_s": 0.1524,
+        "direct": {
+          "connections": 0,
+          "bytes": 0
+        },
+        "seconds": 130.0007,
+        "events": {},
+        "services": {}
+      },
+      "after_primary_stop_ready_s": 8.4032,
+      "backup": {
+        "services": {
+          "dns_v4": 12,
+          "udp_v4": 1,
+          "tcp_v4": 1,
+          "https-bulk_v4": 1,
+          "udp_v6": 1,
+          "tcp_v6": 1,
+          "https-bulk_v6": 1,
+          "doh_v6": 1
+        },
+        "direct": {
+          "connections": 0,
+          "bytes": 0
+        }
+      },
+      "control": {
+        "echoes": [
+          {
+            "start_s": 4.6445,
+            "completed_s": 5.1112,
+            "result": "pass"
+          },
+          {
+            "start_s": 12.5118,
+            "completed_s": 12.9771,
+            "result": "pass"
+          },
+          {
+            "start_s": 22.2491,
+            "completed_s": 22.6274,
+            "result": "pass"
+          },
+          {
+            "start_s": 32.7783,
+            "completed_s": 33.1909,
+            "result": "pass"
+          },
+          {
+            "start_s": 45.0743,
+            "completed_s": 45.4805,
+            "result": "pass"
+          },
+          {
+            "start_s": 60.2742,
+            "completed_s": 60.8119,
+            "result": "pass"
+          },
+          {
+            "start_s": 78.3184,
+            "completed_s": 78.7593,
+            "result": "pass"
+          },
+          {
+            "start_s": 97.2123,
+            "completed_s": 97.7383,
+            "result": "pass"
+          },
+          {
+            "start_s": 117.0576,
+            "completed_s": 117.383,
+            "result": "pass"
+          },
+          {
+            "start_s": 127.505,
+            "completed_s": 127.8115,
+            "result": "pass"
+          }
+        ],
+        "checkpoints": 134,
+        "backup_gateway_absent_samples": 0,
+        "direct": {
+          "connections": 0,
+          "bytes": 0
+        },
+        "seconds": 130.0001,
+        "events": {},
+        "services": {
+          "tcp_v4": 10
+        }
+      },
+      "primary_alive_at_end": false,
+      "after_disconnect": {
+        "connections": 1,
+        "bytes": 1
+      },
+      "after_primary_stop_ready_timeouts": 2
+    }
+  ],
+  "profile_upgrade": {
+    "runner_sha256": "ff1dda00cf1927084fe34f849a800f12f1e5785260b3defd6c8b49fd6b49690d",
+    "from_version_code": 11,
+    "to_version_code": 12,
+    "from_apk_sha256": "091edc85132ea8a584c3f1054c8725bd434d76f598d0b6b1b62a807021e1d699",
+    "to_apk_sha256": "dcce84aee5b5c80b2d21999d41a50f1a3fb7d437f3c5064194d40957806767bc",
+    "worker_sha256": "13c91477b46950f1d7e56f56c8890af9f6f2ccdc0c51951d0743a4fb338117fa",
+    "type": "personal_peer",
+    "manual_entry": true,
+    "in_place": true,
+    "device_identity_preserved": true,
+    "peer_pin_preserved": true,
+    "tls_contact_preserved": true,
+    "stopped_until_manual_connect": true,
+    "before": [
+      "tcp_v4",
+      "udp_v4",
+      "tcp_v6",
+      "udp_v6"
+    ],
+    "after": [
+      "tcp_v4",
+      "udp_v4",
+      "tcp_v6",
+      "udp_v6"
+    ],
+    "disconnects": 2,
+    "named_profile_collection_tested": false,
+    "exit_profile_tested": false
+  },
+  "early_direct_check": {
+    "version_code": 12,
+    "initial_runner_sha256": "29979d7fd84c7a68ca87bc2908d20e635c92ea8bd140b7629ee121daaa4b878b",
+    "third_run_runner_sha256": "2dae80083c55c83c97c9f4ebaee613c8af597821197777a8e8ab6a902e74658a",
+    "runner_sha256": "d5d023fe64bb74fdbd4bc1bf54ce8ac67ad4dbfc56c917b185b67ac9535e9d13",
+    "apk_sha256": "dcce84aee5b5c80b2d21999d41a50f1a3fb7d437f3c5064194d40957806767bc",
+    "worker_sha256": "13c91477b46950f1d7e56f56c8890af9f6f2ccdc0c51951d0743a4fb338117fa",
+    "runs": [
+      {
+        "complete": false,
+        "before_connect": {
+          "connections": 1,
+          "bytes": 1
+        },
+        "primary_suite_passed": true,
+        "outage": {
+          "attempts": [
+            {
+              "action": "direct",
+              "start_s": 0.1926,
+              "completed_s": 2.8095,
+              "result": "timeout"
+            },
+            {
+              "action": "exit",
+              "start_s": 2.8893,
+              "completed_s": 4.536,
+              "result": "timeout"
+            },
+            {
+              "action": "direct",
+              "start_s": 4.6064,
+              "completed_s": 7.3469,
+              "result": "timeout"
+            },
+            {
+              "action": "direct",
+              "start_s": 7.4287,
+              "completed_s": 10.1292,
+              "result": "timeout"
+            }
+          ],
+          "loss_confirmed_s": 0.1521,
+          "switch": {
+            "last_unconfirmed_s": 14.9669,
+            "last_backup_absent_s": 14.4973,
+            "backup_client_observed_s": 14.6389,
+            "android_authenticated_s": 15.1233,
+            "same_underlay_generation": true,
+            "fresh_echo": {
+              "start_s": 15.1255,
+              "completed_s": 15.402,
+              "result": "pass"
+            }
+          },
+          "direct": {
+            "connections": 0,
+            "bytes": 0
+          }
+        },
+        "backup_passed": [
+          "dns_v4",
+          "udp_v4",
+          "tcp_v4",
+          "https_bulk_v4",
+          "dns_v6",
+          "udp_v6",
+          "tcp_v6"
+        ],
+        "backup_failed": "https_v6_connect_timeout",
+        "timeout_ms": 5000,
+        "after_disconnect": null
+      },
+      {
+        "complete": false,
+        "before_connect": {
+          "connections": 1,
+          "bytes": 1
+        },
+        "primary_suite_passed": true,
+        "outage": {
+          "attempts": [
+            {
+              "action": "direct",
+              "start_s": 0.1929,
+              "completed_s": 2.8229,
+              "result": "timeout"
+            },
+            {
+              "action": "exit",
+              "start_s": 2.8947,
+              "completed_s": 4.7384,
+              "result": "timeout"
+            },
+            {
+              "action": "direct",
+              "start_s": 4.8071,
+              "completed_s": 7.5468,
+              "result": "timeout"
+            },
+            {
+              "action": "direct",
+              "start_s": 7.6133,
+              "completed_s": 10.2749,
+              "result": "timeout"
+            }
+          ],
+          "loss_confirmed_s": 0.1526,
+          "switch": {
+            "last_unconfirmed_s": 15.3304,
+            "last_backup_absent_s": 14.8738,
+            "backup_client_observed_s": 15.0028,
+            "android_authenticated_s": 15.4676,
+            "same_underlay_generation": true,
+            "fresh_echo": {
+              "start_s": 15.4701,
+              "completed_s": 15.7329,
+              "result": "pass"
+            }
+          },
+          "direct": {
+            "connections": 0,
+            "bytes": 0
+          }
+        },
+        "backup_passed": [
+          "dns_v4",
+          "udp_v4",
+          "tcp_v4",
+          "https_bulk_v4",
+          "dns_v6",
+          "udp_v6",
+          "tcp_v6"
+        ],
+        "backup_failed": "https_v6_connect_timeout",
+        "timeout_ms": 5000,
+        "after_disconnect": null
+      },
+      {
+        "complete": false,
+        "before_connect": {
+          "connections": 1,
+          "bytes": 1
+        },
+        "primary_suite_passed": true,
+        "failure": "original_primary_path_no_longer_confirmed_after_third_attempt",
+        "after_disconnect": null,
+        "timed_out_direct_attempts": 3,
+        "included_in_timed_samples": false
+      },
+      {
+        "complete": true,
+        "test_passed": false,
+        "before_connect": {
+          "connections": 1,
+          "bytes": 1
+        },
+        "primary": {
+          "services": {
+            "dns_v4": 10,
+            "udp_v4": 1,
+            "tcp_v4": 1,
+            "dns_v6": 6,
+            "https-bulk_v4": 1,
+            "udp_v6": 1,
+            "tcp_v6": 1,
+            "https-bulk_v6": 1,
+            "doh_v6": 1
+          },
+          "direct": {
+            "connections": 0,
+            "bytes": 0
+          }
+        },
+        "outage": {
+          "attempts": [
+            {
+              "action": "direct",
+              "start_s": 0.1929,
+              "completed_s": 2.9901,
+              "result": "timeout",
+              "same_path_at_both_checks": true
+            },
+            {
+              "action": "exit",
+              "start_s": 3.0673,
+              "completed_s": 4.9073,
+              "result": "timeout",
+              "same_path_at_both_checks": true
+            },
+            {
+              "action": "direct",
+              "start_s": 4.9877,
+              "completed_s": 7.7189,
+              "result": "timeout",
+              "same_path_at_both_checks": true
+            },
+            {
+              "action": "direct",
+              "start_s": 7.824,
+              "completed_s": 10.7868,
+              "result": "timeout",
+              "same_path_at_both_checks": true
+            }
+          ],
+          "loss_confirmed_s": 0.1524,
+          "switch": {
+            "last_unconfirmed_s": 13.8111,
+            "last_backup_absent_s": 13.3267,
+            "backup_client_observed_s": 13.4691,
+            "android_authenticated_s": 13.9655,
+            "same_underlay_generation": true,
+            "fresh_echo": {
+              "start_s": 13.9677,
+              "completed_s": 14.2684,
+              "result": "pass"
+            }
+          },
+          "direct": {
+            "connections": 0,
+            "bytes": 0
+          }
+        },
+        "backup": {
+          "passed": false,
+          "failure": "https_v6_connect_timeout",
+          "services": {
+            "dns_v4": 8,
+            "udp_v4": 1,
+            "tcp_v4": 1,
+            "https-bulk_v4": 1,
+            "udp_v6": 1,
+            "tcp_v6": 1
+          },
+          "seconds_to_check": 30.6169,
+          "status": {
+            "primary_gateway_absent": true,
+            "backup_gateway": true,
+            "backup_client": true,
+            "same_backup_socket": true,
+            "both_vpn_defaults": true,
+            "events": {}
+          },
+          "next_echo": "pass",
+          "direct": {
+            "connections": 0,
+            "bytes": 0
+          }
+        },
+        "retry": {
+          "passed": false,
+          "failure": "probe_failed",
+          "services": {
+            "dns_v6": 1
+          },
+          "seconds_to_check": 20.2819,
+          "status": {
+            "primary_gateway_absent": true,
+            "backup_gateway": true,
+            "backup_client": true,
+            "same_backup_socket": true,
+            "both_vpn_defaults": true,
+            "events": {}
+          },
+          "next_echo": "timeout",
+          "direct": {
+            "connections": 0,
+            "bytes": 0
+          },
+          "reported_error": "ipv4_name_resolution_failed"
+        },
+        "after_disconnect": {
+          "connections": 1,
+          "bytes": 1
+        }
+      }
+    ]
+  }
+}

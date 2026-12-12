@@ -7,7 +7,7 @@ Linux applications have exchanged TCP and DNS through an authenticated client, r
 [Stage-eight journal](verification-stage-eight.md) · [Bazzite and Fedora](bazzite-stage-eight.md) · [Dedicated VM](linux-vm-stage-eight.md) · [Current audit packet](audit-stage-eight.md)
 
 - [Producer backlog](transport-stage-eight.md) · [Voluntary relay budgets](relay-budget-stage-eight.md) · [Transit scheduling](relay-pacing-stage-eight.md) · [Wi-Fi consent](relay-consent-stage-eight.md) · [Transit accounting](ledger-stage-eight.md)
-- [Android screen-off traffic](android-idle-stage-eight.md) · [Forced Doze](android-doze-stage-eight.md) · [UDP probe order](udp-stage-eight.md) · [UDP recovery](udp-recovery-stage-eight.md)
+- [Android device guide](phone-stage-eight.ru.md) · [Relay recovery](android-relay-stage-eight.md) · [Android screen-off traffic](android-idle-stage-eight.md) · [Forced Doze](android-doze-stage-eight.md) · [UDP probe order](udp-stage-eight.md) · [UDP recovery](udp-recovery-stage-eight.md)
 
 [Stage-seven verification and build receipts](verification-stage-seven.md) · [Transport delays](latency-stage-seven.md) · [Application delays](applications-stage-seven.md) · [Independent test procedure](wan-stage-seven.md) · [Earlier audit packet](audit-stage-seven.md)
 
