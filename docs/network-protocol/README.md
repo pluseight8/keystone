@@ -31,13 +31,11 @@ Linux applications have exchanged TCP and DNS through an authenticated client, r
 
 Read the [wire specification and conformance vectors](specification.md), [threat model](threat-model.md), [OS support and interface](platforms-and-ui.md), and [research on network interference and Russian law](censorship-and-legal.md). The research distinguishes measurements in Russia, foreign evidence, technical hypotheses and role-specific legal questions.
 
-## Repository audit and migration
-
-The working checkout was on `main` at `face91f`. It already contained an untracked Rust workspace and network-protocol drafts. This implementation extends that work. The root package defines Node 22, pnpm 9 and the TypeScript product workspaces. The core uses Hyperswarm, HyperDHT and libsodium for application objects. The object gateway has an explicit, different contract. The Tauri desktop host already uses Rust and separates identity storage from application state. The original build workflow covers product artifacts. The additional network workflow exercises the Rust workspace, independent encoding, Linux namespace tests and unsigned Apple target builds when run on CI. [Product manifest](../../package.json) · [Connectivity](../connectivity.md) · [Product CI](../../.github/workflows/build.yml) · [Protocol CI](../../.github/workflows/network-protocol.yml)
+## Reference implementation
 
 Rust keeps one authenticated packet parser, policy engine and session implementation across OS boundaries. The native extension process can link the C ABI without embedding a JavaScript runtime. Tokio, ring, rustls and Quinn provide established implementations of scheduling, cryptography and protected transport. Their use still leaves the KNP handshake composition, trust decisions and routing policy to review. [Workspace and versions](../../net/Cargo.toml) · [Pinned dependencies](../../net/Cargo.lock)
 
-The existing TypeScript application keeps its object identity, authorization and delivery contract. The next integration step is an opt-in product host that pairs a device, explicitly selects the destinations to capture and reports OS-confirmed routes. An application losing its KNP path must surface that loss. A migration to KNP-backed object transport should negotiate the feature, maintain object signatures and ACLs, and be tested between two independently upgraded clients. Test a five-platform rollout in stages starting with physical Android and native Windows, then provision and exercise the signed Apple extensions. Evaluate independently operated WAN paths after the endpoint, resource and platform boundaries pass local tests.
+The [protocol workflow](../../.github/workflows/network-protocol.yml) exercises the Rust workspace, independent encoding, Linux namespace tests and platform builds. Test a five-platform rollout in stages starting with physical Android and native Windows, then provision and exercise the signed Apple extensions. Evaluate independently operated WAN paths after the endpoint, resource and platform boundaries pass local tests.
 
 ## Rights and independent implementations
 

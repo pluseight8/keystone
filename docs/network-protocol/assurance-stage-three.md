@@ -17,23 +17,6 @@ Read the [Linux fixture prerequisites](../../net/platforms/linux/README.md#repro
 
 Run the [mixed workload](../../net/platforms/linux/README.md#mixed-workload-and-progress) in a fresh output directory with uninterrupted host uptime. While it runs, report the actual duration recorded in `mixed.status.json` with its sample time. After it exits, check `lifecycle.json` for the controller outcome. Require a completed `mixed.json` with the full interval before reporting a 24-hour pass. To publish evidence, copy aggregate counters, UTC times, tool versions, fixture boundaries and public artifact digests. Keep local profiles, packet payloads, private keys, dashboard tokens and host-specific paths in the test environment. [Stage-three report](verification-stage-three.md) · [Public evidence summary](evidence/stage-three.json)
 
-## Legacy TypeScript network checks
-
-Stage two stopped the combined legacy run after 210 seconds while Vitest still showed its startup banner. The first large test in that run explicitly allows 300 seconds. A traced repeat of that first test alone passed after 217.120 seconds, explaining why a 210-second stop can occur during healthy execution. Stage three's first bounded combined run reached test verdicts after 244.95 seconds. Three cases passed and Personal AI host discovery timed out for the tablet in the large test. The successful trace shows the tablet starting a new connection during inference after host restore, while the phone reused its established connection. The stopped stage-two log has no per-command trace to establish which phase it reached.
-
-A deterministic regression delayed transport dispatch beyond the reply timeout. The original implementation failed discovery and produced an unhandled rejection while the transport was still working. The default reply window is five seconds and a disconnected Hyperswarm peer can spend eight seconds on direct connection establishment. The runtime now registers the request before dispatch and starts its reply timer after dispatch succeeds. It accepts a signed reply arriving before dispatch completes and removes pending requests on dispatch failure or close. A combined repeat on the original code passed all four cases in 233.57 seconds, so the baseline tablet failure was intermittent. The deterministic regression establishes one failure mechanism at the affected phase. Exact transport timing for the failed request remains unknown. [Discovery code](../../packages/core/src/ai/personal-mesh.ts) · [Discovery regression](../../packages/core/src/ai/personal-mesh.test.ts) · [Legacy real-network cases](../../packages/core/src/testing/real-network.test.ts)
-
-After the fix, the combined run passed all four cases in 259.62 seconds. The first large test took 211.183 seconds by itself within that run. All eight Personal AI Mesh cases and the core TypeScript type check passed.
-
-From the repository root, run the two legacy files in an isolated loopback network. This command assumes the TypeScript dependencies are installed. Set `KEYSTONE_NETWORK_TIMELINE=1` on `unshare` to record fixture timings during diagnosis. The 490-second process deadline leaves time beyond the longest case's limit for subsequent cases and cleanup.
-
-```sh
-cd packages/core
-timeout --kill-after=15s 490s unshare -Urn sh -c 'ip link set lo up && exec node_modules/.bin/vitest run src/testing/gateway-real-network.test.ts src/testing/real-network.test.ts --reporter=verbose --testTimeout=180000 --hookTimeout=180000 --pool=threads --maxWorkers=1 --minWorkers=1'
-node_modules/.bin/vitest run src/ai/personal-mesh.test.ts --pool=threads --maxWorkers=1 --minWorkers=1
-node_modules/.bin/tsc --noEmit -p tsconfig.json
-```
-
 ## Linux IPv6 path MTU
 
 The fixture exercises a Linux client TUN, a pinned KNP exit, the exit's IPv6 SNAT and a routed UDP and TCP service. A private 1280-byte outer veth carries either TLS over TCP over IPv6 or QUIC over UDP over IPv6. The inner TUN MTU is 1280 bytes. The outer path cannot carry an entire inner packet and the extra transport framing in one IP packet. TCP segmentation and TLS stream framing allow delivery at the inner MTU. QUIC sends frames that exceed its datagram limit through a bounded ordered stream queue. [Linux fixture](../../net/platforms/linux/ipv6_pmtu_lab.py) · [QUIC framing](../../net/crates/keystone-transport/src/quic.rs) · [RFC 8200 §5](https://www.rfc-editor.org/rfc/rfc8200.html#section-5)

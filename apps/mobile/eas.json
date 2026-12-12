@@ -1,1 +1,0 @@
-{"cli":{"version":">= 12.0.0"},"build":{"ci-android":{"distribution":"internal","channel":"production","android":{"buildType":"app-bundle"}},"ci-ios":{"distribution":"internal","channel":"production","ios":{"simulator":true}},"production":{"distribution":"store","channel":"production"}}}

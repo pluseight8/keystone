@@ -3,9 +3,7 @@ name: Network protocol
 
 on:
   push:
-    paths: ['net/**', 'docs/network-protocol/**', '.github/workflows/network-protocol.yml']
   pull_request:
-    paths: ['net/**', 'docs/network-protocol/**', '.github/workflows/network-protocol.yml']
   workflow_dispatch:
 
 permissions:
@@ -150,7 +148,7 @@ jobs:
             | sha256sum --check
           tar -xzf "$archive" gitleaks
           mkdir knp-snapshot
-          git -C "$GITHUB_WORKSPACE" ls-files -z -- net docs/network-protocol .github/workflows/network-protocol.yml \
+          git -C "$GITHUB_WORKSPACE" ls-files -z \
             | tar -C "$GITHUB_WORKSPACE" -cf - --null -T - \
             | tar -xf - -C knp-snapshot
           ./gitleaks dir --config "$GITHUB_WORKSPACE/net/gitleaks.toml" --redact=100 --no-banner \

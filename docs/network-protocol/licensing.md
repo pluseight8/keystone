@@ -9,12 +9,11 @@ Keystone-owned prose and diagrams in this directory are licensed under Creative 
 | Component | Current grant | Scope |
 | --- | --- | --- |
 | Keystone-owned KNP code, reference clients, platform adapters, build scripts and test harnesses | `Apache-2.0 OR MIT` | `net/` code and the KNP workflow. This includes the Android service, Kotlin and JNI client code, Linux adapters, Apple extension and Windows broker sources under `net/`. |
-| Existing Keystone product code | Keystone Source-Available License | The application packages and other Keystone materials covered by the root license. A package that uses KNP retains the license covering its own source. |
 | KNP specification | CC BY 4.0 | Keystone-owned prose and diagrams in this directory. |
 | Canonical test vectors | CC0 1.0 | Bytes and data in `net/conformance/v1.json`. The generator and checker use the KNP code grant. |
 | Third-party components | Their respective terms | Identify material and notices from actual build and distribution inputs. Cargo metadata alone is an inventory. |
 
-The scope reflects the rights indicated by the checked-out material. The KNP files were untracked in the base checkout and build independently from the existing product packages. The root carve-out governs a mixed checkout. The main Cargo workspace and the separate Android native and fuzz crates carry matching SPDX expressions. [Code grant](../../net/LICENSE.md) · [Existing product terms](../../LICENSE.md) · [Contributor agreement](../../CONTRIBUTING.md)
+The [repository license](../../LICENSE.md) explicitly gives the KNP grants priority in their stated scope. The main Cargo workspace and the separate Android native and fuzz crates carry matching SPDX expressions. [Code grant](../../net/LICENSE.md) · [Contributor agreement](../../CONTRIBUTING.md)
 
 Target-filtered Cargo metadata recorded 139 third-party package entries for Linux x86_64, 138 for Windows x86_64 GNU, 148 for Android arm64 and 149 for Android x86_64. This is a package inventory, including builder and workspace resolution dependencies. Cargo metadata found permissive expressions with specific additional clauses, including ring's `Apache-2.0 AND ISC` and unicode-ident's `(MIT OR Apache-2.0) AND Unicode-3.0`. Use the union of applicable license texts and notices across actual linked or bundled components. Android also incorporates Kotlin standard library. The Windows worker and broker are Keystone code. Distributing the real Wintun runtime separately requires following the driver publisher's terms. Apple provisioning and SDK access follow Apple's applicable terms. The test tools Chromium, curl, TAYGA, aioquic and platform emulators are external tools. They are outside the protocol source grant. [Pinned Rust dependencies](../../net/Cargo.lock) · [Android packages](../../net/platforms/android/native/Cargo.lock) · [Wintun publisher](https://www.wintun.net/)
 
@@ -23,7 +22,7 @@ cargo metadata --locked --format-version 1 --manifest-path net/Cargo.toml --filt
 cargo metadata --locked --format-version 1 --manifest-path net/platforms/android/native/Cargo.toml --filter-platform aarch64-linux-android
 ```
 
-Apache-2.0 section 3 grants a defined patent license from contributors for covered contributions. CC0 and CC BY do not establish an industry-wide patent commitment. A separate royalty-free promise on essential claims for independent reimplementations requires an actual commitment from each relevant rights holder. Protocol conformance is available for independent code without access to proprietary product objects. The checked-in grant creates no public release, platform signing or independent conformity certification. [Apache-2.0 section 3](https://www.apache.org/licenses/LICENSE-2.0#patent) · [Conformance fixtures](../../net/conformance/v1.json)
+Apache-2.0 section 3 grants a defined patent license from contributors for covered contributions. CC0 and CC BY do not establish an industry-wide patent commitment. A separate royalty-free promise on essential claims for independent reimplementations requires an actual commitment from each relevant rights holder. Independent implementations can check conformance against the published vectors. The checked-in grant creates no public release, platform signing or independent conformity certification. [Apache-2.0 section 3](https://www.apache.org/licenses/LICENSE-2.0#patent) · [Conformance fixtures](../../net/conformance/v1.json)
 
 
 ## Permissive choice and a proposed reciprocal alternative

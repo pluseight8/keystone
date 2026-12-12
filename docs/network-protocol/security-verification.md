@@ -1,6 +1,6 @@
 # Endpoint trust and control-plane verification
 
-This review describes the continuation of the KNP workspace checked out at `face91f39aad869c42a43e549712f3b4a484e94b` on 1 December 2026. The new implementation and verification files were worktree changes. Existing desktop and mobile product traffic continues to use the appropriate product transport unless a platform adapter explicitly installs a KNP route. [Protocol](specification.md) · [Threat model](threat-model.md) · [Testbed](verification-and-testbed.md)
+This review describes the continuation of the KNP workspace checked out at `face91f39aad869c42a43e549712f3b4a484e94b` on 1 December 2026. The new implementation and verification files were worktree changes. [Protocol](specification.md) · [Threat model](threat-model.md) · [Testbed](verification-and-testbed.md)
 
 ## Protected channels and available keys
 

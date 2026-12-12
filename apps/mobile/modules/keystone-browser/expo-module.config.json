@@ -1,1 +1,0 @@
-{"platforms":["android","ios"],"android":{"modules":["org.keystone.browser.KeystoneBrowserModule","org.keystone.browser.KeystoneAccessibilityModule","org.keystone.browser.KeystoneAssistantModule"]},"ios":{"modules":["KeystoneBrowserModule"]}}

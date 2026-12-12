@@ -125,11 +125,7 @@
   },
   "automated_checks": {
     "rust_tests_passed": 68,
-    "independent_frozen_vectors_matched": true,
-    "legacy_combined_tests_passed": 4,
-    "legacy_combined_seconds": 259.62,
-    "focused_mesh_tests_passed": 8,
-    "typescript_core_typecheck_passed": true
+    "independent_frozen_vectors_matched": true
   },
   "mixed_linux_workload": {
     "status_at_sample": "running",

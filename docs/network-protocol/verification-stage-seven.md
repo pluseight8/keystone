@@ -1,10 +1,10 @@
 # Stage seven verification
 
-The reference is [b46f4c5](https://github.com/pluseight8/keystone/commit/b46f4c5d499745e381eb5822e0c7447096219e1e). Both the [protocol workflow](https://github.com/pluseight8/keystone/actions/runs/47103526397) and [product workflow](https://github.com/pluseight8/keystone/actions/runs/47103526421) succeeded. KNP 1.0 remains the common wire format.
+The reference is [b46f4c5](https://github.com/pluseight8/keystone/commit/b46f4c5d499745e381eb5822e0c7447096219e1e). The [protocol workflow](https://github.com/pluseight8/keystone/actions/runs/47103526397) succeeded. KNP 1.0 remains the common wire format.
 
 ## What is ready to test
 
-**Controlled Alpha only.** The Android package and Linux worker share [30425004def089b5afa2915cb132dbb41ca6161e](https://github.com/pluseight8/keystone/commit/30425004def089b5afa2915cb132dbb41ca6161e). All eight [protocol jobs](https://github.com/pluseight8/keystone/actions/runs/47157821043) passed there. A subsequent push superseded that commit's product workflow. Local testing passed 112 Rust workspace tests and one JNI test. The ignored workspace case generates disposable update inputs for a VM. Two clean Linux release builds were byte-identical with Rust 1.99.1. [SHA-256 and per-role measurements](evidence/clients-stage-seven.json)
+**Controlled Alpha only.** The Android package and Linux worker share [30425004def089b5afa2915cb132dbb41ca6161e](https://github.com/pluseight8/keystone/commit/30425004def089b5afa2915cb132dbb41ca6161e). All eight [protocol jobs](https://github.com/pluseight8/keystone/actions/runs/47157821043) passed there. Local testing passed 112 Rust workspace tests and one JNI test. The ignored workspace case generates disposable update inputs for a VM. Two clean Linux release builds were byte-identical with Rust 1.99.1. [SHA-256 and per-role measurements](evidence/clients-stage-seven.json)
 
 | Item | Tested scope | Limit |
 |---|---|---|
@@ -20,7 +20,7 @@ The reference is [b46f4c5](https://github.com/pluseight8/keystone/commit/b46f4c5
 
 The older and newer workers exchanged 32 KiB requests and 48 KiB verified replies via a relay with TLS and QUIC in both version assignments. The glibc instrument counted allocations separately from latency testing. In a separate private experiment the new Linux Eco example returned 277,504 own application bytes on a simulated cellular link and 280,576 on metered Wi-Fi. Both recorded zero transit bytes and zero foreign application bytes. Transit resumed on voluntarily approved unmetered Wi-Fi. This establishes policy behavior under that simulated cost signal. The Android client offers neither forwarding nor exit service.
 
-The source and review tree through [0c9e582](https://github.com/pluseight8/keystone/commit/0c9e582c8473f0e78011f6df22b4f8e2abd3e649) passed [eight protocol jobs](https://github.com/pluseight8/keystone/actions/runs/47161883830) and [three enabled product jobs](https://github.com/pluseight8/keystone/actions/runs/47161883680). Testing the extracted review archive with `cargo test --locked --manifest-path net/Cargo.toml --workspace --all-targets` passed 114 tests including the new WAN example, with the same ignored VM fixture generator. Workspace Clippy still reported warnings.
+The source and review tree through [0c9e582](https://github.com/pluseight8/keystone/commit/0c9e582c8473f0e78011f6df22b4f8e2abd3e649) passed [eight protocol jobs](https://github.com/pluseight8/keystone/actions/runs/47161883830). Testing the extracted review archive with `cargo test --locked --manifest-path net/Cargo.toml --workspace --all-targets` passed 114 tests including the new WAN example, with the same ignored VM fixture generator. Workspace Clippy still reported warnings.
 
 ## Completed workloads and a failed day trial
 

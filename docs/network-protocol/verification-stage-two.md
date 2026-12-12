@@ -4,7 +4,7 @@ This stage adds the full internet-exit profile to Keystone Network Protocol 1.0.
 
 ## Source and build scope
 
-The base Git commit was `face91f39aad869c42a43e549712f3b4a484e94b`. The workspace already contained the untracked `net/` code, the protocol documents and the network workflow, plus modifications to `README.md`, `docs/protocol.md` and `docs/ru/README.md`. A pre-stage digest of 83 network files was `df50c9d51dcac8dc1d6455545537d491eb6d3d44c4ce8436d34fddaee8962ffc` using sorted per-file SHA-256 lines. New results were produced locally on 1 December 2026 on Linux 7.2.15 x86_64 with Rust 1.99.1. The accompanying artifact folders include build and acceptance logs, raw measurement JSON and file digests. Tests and binaries have separate scope where their source snapshots differ.
+The base Git commit was `face91f39aad869c42a43e549712f3b4a484e94b`. The workspace already contained the untracked `net/` code, the protocol documents and the network workflow, plus modifications to `README.md` and `docs/ru/README.md`. A pre-stage digest of 83 network files was `df50c9d51dcac8dc1d6455545537d491eb6d3d44c4ce8436d34fddaee8962ffc` using sorted per-file SHA-256 lines. New results were produced locally on 1 December 2026 on Linux 7.2.15 x86_64 with Rust 1.99.1. The accompanying artifact folders include build and acceptance logs, raw measurement JSON and file digests. Tests and binaries have separate scope where their source snapshots differ.
 
 The historical base reran the locked Rust workspace, demo, separate CLI process scenario, and real TUN traffic with an IPv6-only KNP underlay. The stage-two acceptance below exercises a different IP profile through the actual Linux client launcher and separate gateway and relay processes.
 
@@ -74,7 +74,7 @@ For a matched transport comparison, the earlier assigned-TUN fixture ran five ti
 
 The measured faults combine delay and loss. TCP's ordered fallback can delay later packets under retransmission. The comparison cannot attribute the outcome to a single layer. It does not predict WAN or gaming latency. [Paired fixture](../../net/platforms/linux/netns_lab.py)
 
-The latest locked workspace passed 64 Rust tests, including the first-hop refresh and same-port recovery paths, sealed record negotiation, proxy compatibility, route limits, accounting and exit policies. A separate 1.5 million input run exercised the frame and envelope parsers without a registered crash. This is coverage-guided parser evidence, alongside targeted encrypted relay and kernel tests. The existing TypeScript gateway network test passed on its own. A separate combined run with the broader legacy network test was stopped after 3.5 minutes without a verdict. The object network code is outside the KNP workspace.
+The latest locked workspace passed 64 Rust tests, including the first-hop refresh and same-port recovery paths, sealed record negotiation, proxy compatibility, route limits, accounting and exit policies. A separate 1.5 million input run exercised the frame and envelope parsers without a registered crash. This is coverage-guided parser evidence, alongside targeted encrypted relay and kernel tests.
 
 On a long run the rate of 2 MiB bursts drops to one every five minutes to stay within the default relay quota. Day rollover is included in the sampling arithmetic. Queue and RSS reports are sampled observations. The daily stress fixture is prepared and 24 hours was not completed on this host.
 

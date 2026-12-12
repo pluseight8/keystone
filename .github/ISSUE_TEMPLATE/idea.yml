@@ -1,70 +1,60 @@
-name: "💡 Idea / Feature Request"
-description: Propose a product, security, addon, platform, or developer-experience improvement.
+name: "Idea / Feature Request"
+description: Suggest an improvement to Keystone Network Protocol, its reference implementations or its documentation.
 title: "[Idea]: "
 labels: ["idea", "needs-triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping improve Keystone. Please describe the problem before prescribing an implementation. Ideas do not transfer ownership; contributor terms apply only when you submit code or other copyrightable material.
+        Describe the problem and expected behavior. Use [private reporting](https://github.com/pluseight8/keystone/security/advisories/new) for suspected vulnerabilities.
+        See [CONTRIBUTING.md](https://github.com/pluseight8/keystone/blob/main/CONTRIBUTING.md) before submitting code or other copyrightable material.
 
   - type: checkboxes
     id: checks
     attributes:
       label: Before submitting
       options:
-        - label: I searched existing issues and did not find the same proposal.
+        - label: I checked existing issues for this proposal.
           required: true
-        - label: This request does not contain secrets, personal data, or private security details.
+        - label: I excluded secrets, personal data, live addresses, device IDs, raw logs and captures.
           required: true
-
-  - type: textarea
-    id: problem
-    attributes:
-      label: Problem or opportunity
-      description: What user problem should Keystone solve, and who experiences it?
-      placeholder: Today, a user cannot…
-    validations:
-      required: true
-
-  - type: textarea
-    id: proposal
-    attributes:
-      label: Proposed outcome
-      description: Describe the desired behavior. Include alternatives if useful.
-    validations:
-      required: true
 
   - type: dropdown
     id: area
     attributes:
       label: Area
       options:
-        - Core / protocol
-        - Addons / sandbox
-        - AI tools
-        - Life Map
-        - UI / accessibility
-        - Desktop / Tauri
-        - Mobile / Expo
-        - P2P / relay
-        - Documentation / developer experience
+        - Wire format and interoperability
+        - Peer identity and sessions
+        - Discovery, transport and routing
+        - Relays, exits and traffic limits
+        - Platform clients and permissions
+        - Packaging and updates
+        - Documentation and testing
         - Other
     validations:
       required: true
 
   - type: textarea
-    id: security
+    id: problem
     attributes:
-      label: Security, privacy, and permission impact
-      description: Which data, capabilities, native APIs, network paths, or confirmations would be affected? Write “None known” if not applicable.
+      label: Current behavior
+      description: Who encounters this problem? Include the affected platform or protocol version if known.
     validations:
       required: true
 
   - type: textarea
-    id: context
+    id: proposal
     attributes:
-      label: Additional context
-      description: Mockups, examples, constraints, or links. Do not post exploitable vulnerability details here.
+      label: Desired behavior
+      description: What should change? How could someone verify the result in an isolated test?
     validations:
-      required: false
+      required: true
+
+  - type: textarea
+    id: impact
+    attributes:
+      label: Compatibility, privacy and consent
+      description: How might this affect older peers, user permissions, network paths or resource use? Write “Unknown” if unsure.
+    validations:
+      required: true
