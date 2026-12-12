@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "source_base": "3fce737a946e72c23e5dfa5fd8db4ef436dc8e90",
+  "test_sha256": "3180c06ba1a7fd0ddb05752353dd85edcc6b095fcc220481b1e310f2569cb5ed",
+  "lock_sha256": "ca52a620d6809811b0aaf9620aded97b33b1e398048a5a46497a38041ebfe42b",
+  "toolchain": "1.99.1",
+  "profile": "release",
+  "scope": "one process, five loopback nodes, explicit pins and peer ACL, per-node fixture transit consent",
+  "nearby": false,
+  "exit": false,
+  "ring_nodes": 5,
+  "neighbors_per_node": 2,
+  "receive_timeout_s": 2,
+  "test_timeout_s": 25,
+  "fresh_identities_per_run": true,
+  "runs": [
+    {
+      "direct": 10,
+      "via_one_relay": 10,
+      "verified_payload_bytes": 5120,
+      "elapsed_s": 4.99,
+      "binary_sha256": "70b412d0084eb05d65879b1d6218c182d180b748aaf2176acb04f6ac290f6280"
+    },
+    {
+      "direct": 10,
+      "via_one_relay": 10,
+      "verified_payload_bytes": 5120,
+      "elapsed_s": 4.99,
+      "binary_sha256": "70b412d0084eb05d65879b1d6218c182d180b748aaf2176acb04f6ac290f6280"
+    },
+    {
+      "direct": 10,
+      "via_one_relay": 10,
+      "verified_payload_bytes": 5120,
+      "elapsed_s": 4.99,
+      "binary_sha256": "70b412d0084eb05d65879b1d6218c182d180b748aaf2176acb04f6ac290f6280"
+    },
+    {
+      "direct": 10,
+      "via_one_relay": 10,
+      "verified_payload_bytes": 5120,
+      "elapsed_s": 4.99,
+      "binary_sha256": "70b412d0084eb05d65879b1d6218c182d180b748aaf2176acb04f6ac290f6280"
+    },
+    {
+      "direct": 10,
+      "via_one_relay": 10,
+      "verified_payload_bytes": 5120,
+      "elapsed_s": 4.99,
+      "binary_sha256": "70b412d0084eb05d65879b1d6218c182d180b748aaf2176acb04f6ac290f6280"
+    }
+  ]
+}

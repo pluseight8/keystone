@@ -12,6 +12,12 @@ Open Keystone and press **Connect**. On a fresh Linux or Android installation ev
 
 For internet access through an operator, import a [device-specific setup code](docs/network-protocol/nearby-stage-eight.md#optional-direct-internet-exit) in **Settings**. Verify the complete exit ID independently and approve the profile. Subsequent launches use the saved selection.
 
+## How participants reach one another
+
+Each device maintains a small set of direct connections. In a [nine-device experiment](docs/network-protocol/nearby-stage-eight.md#three-private-networks), three pairs linked three private networks. The eight remaining devices stayed connected at every sampled point when one of those six participants left. A [separate five-device ring](docs/network-protocol/nearby-stage-eight.md#delivery-to-every-other-participant-with-consent) delivered test data in all 20 directions using two neighbors per device, explicit recipient permissions and voluntary relaying.
+
+## Clients
+
 | Client | Current scope |
 | --- | --- |
 | [Linux](net/platforms/linux/README.md) | Launch a protected application on [Bazzite GNOME or Fedora](docs/network-protocol/bazzite-stage-eight.md). An [Arch package](docs/network-protocol/linux-stage-seven.md) is also available. The [system guard](docs/network-protocol/linux-vm-stage-eight.md) is restricted to dedicated VMs. |

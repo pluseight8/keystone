@@ -1,7 +1,10 @@
 """Check synthetic producer accounting without requiring network namespaces."""
 
+import json
 import unittest
+from pathlib import Path
 
+from relay_load_lab import validate_inflight
 from transport_lab import parse_report
 
 
@@ -35,6 +38,37 @@ class ProducerTest(unittest.TestCase):
                 parse_report(WITH_BUDGET.replace(before, after), max_build_lag_ms=5)
         with self.assertRaises(ValueError):
             parse_report(WITH_BUDGET.replace("PRODUCER 5", "PRODUCER 0"))
+
+
+class InflightTest(unittest.TestCase):
+    def setUp(self):
+        evidence = Path(__file__).resolve().parents[3] / "docs/network-protocol/evidence"
+        self.trials = [json.loads(row) for row in
+                       (evidence / "relay-inflight-stage-eight.jsonl").read_text().splitlines()]
+
+    def test_strict_bounds_for_each_origin(self):
+        self.assertEqual(len(self.trials), 24)
+        for row in self.trials:
+            rate, cap = row["rate_per_transit_client"], row["transit_inflight"]
+            validate_inflight(row, 16, rate, cap)
+            for flow in [row["own"], *row["transit"]]:
+                for key, bad in (("peak_inflight", 97), ("offered", False), ("timed_out", -1),
+                                 ("attempted", 1.0), ("verified", None), ("inflight_limit", 8),
+                                 ("by_due_plus_150ms", flow["verified"] + 1),
+                                 ("returned_bytes_in_window", 33)):
+                    with self.subTest(key=key, cap=cap, rate=rate):
+                        value = flow[key]
+                        flow[key] = bad
+                        with self.assertRaises(ValueError):
+                            validate_inflight(row, 16, rate, cap)
+                        flow[key] = value
+
+    def test_limit_has_to_be_explicit_on_both_sides(self):
+        validate_inflight({}, 16, 120, None)
+        with self.assertRaises(ValueError):
+            validate_inflight({}, 16, 120, 32)
+        with self.assertRaises(ValueError):
+            validate_inflight(self.trials[0], 16, 300, None)
 
 
 if __name__ == "__main__":

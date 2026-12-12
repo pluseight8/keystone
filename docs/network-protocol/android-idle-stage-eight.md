@@ -117,3 +117,7 @@ python3 net/platforms/android/idle_counters.py --sample "$port" > "$output"
 3. Before sending traffic, wait two seconds and read the counters again. Check for new connection events in the guest's `KeystonePath` log. Follow the [peer smoke test](../../net/platforms/android/emulator_smoke.py) to send `ks-verify` to port 9000 on `192.0.2.2` and `2001:db8:1::2` with Android's `nc` and `nc -u`. Require the exact replies `TCP peer: ks-verify` and `UDP peer: ks-verify`. Disconnect, verify that `ip route show table all` in the guest contains no `dev tun0`, then begin the next mode.
 
 After the final row, stop the test emulator with `"${guest[@]}" emu kill`, stop its private ADB server with `adb -P 5187 kill-server` and exit the disposable PID and network namespaces. Retain only aggregate measurements for publication.
+
+## Code 17 repeat
+
+[The next run](evidence/android-idle-v17-stage-eight.json) recorded 3,169, 5,117 and 7,831 IP bytes over 23, 37 and 54 packets, respectively. All three 135-second windows had zero UI transit bytes. The counter changes in the longer UI interval were 1, 7 and 14 RTT samples. Each wake was followed by successful TCP and UDP echoes on both address families. These short virtual Wi-Fi observations cannot predict phone battery use.

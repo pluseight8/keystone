@@ -1,0 +1,162 @@
+{
+  "verified_utc": "2026-12-12T22:39:12Z",
+  "core_base": "3fce737a946e72c23e5dfa5fd8db4ef436dc8e90",
+  "core_changes": {},
+  "core_files_compared": 55,
+  "android_files": [
+    {
+      "path": "LocalParticipant.kt",
+      "sha256": "dfdfc9b54fbad9eba49ca111b51021d1b108932939bcf0ff26b8689ad40073b6"
+    },
+    {
+      "path": "AndroidManifest.xml",
+      "sha256": "dfd9b86db05f40aca74e04916cd7b5229fcb48540cb1288cbbda9b048c1ba9d9"
+    },
+    {
+      "path": "build.sh",
+      "sha256": "db9443ca419edf90c37b94ce83255526faadb3e8f18845d4faf54ecbb24a2e6a"
+    },
+    {
+      "path": "MainActivity.kt",
+      "sha256": "1605f6cdfbda2e4806960d228f22753db801854a6e353fc002fadd4531757fc8"
+    },
+    {
+      "path": "DeviceKey.kt",
+      "sha256": "19028966cbd87cc34b435d9ae9ad7dd71dec34f8469fb76d461e2f1947af026a"
+    },
+    {
+      "path": "KeystoneVpnService.kt",
+      "sha256": "78e55659f8ddc3f4e28922e872f524c09c8b1672ca19c63ba542e2b865442ff4"
+    },
+    {
+      "path": "native/Cargo.toml",
+      "sha256": "16e053cf054a7360b3b382d636adc2544f1759c9c738ef1d65022e36c81fa91a"
+    },
+    {
+      "path": "native/Cargo.lock",
+      "sha256": "1becfd2a1371c5ff6a67d43f82e159e1a291c2ac647f683465152072bdb9b625"
+    },
+    {
+      "path": "native/src/lib.rs",
+      "sha256": "9f1068321f0e5d91c02e196a38593019cec9359b291a566fbce7a00db38c0a38"
+    }
+  ],
+  "build_input_list_sha256": "edc73df3d28aba1d38904a5845b508d7b4a034a039adcc071308ceb188d95330",
+  "version": "0.1.16-alpha-test (17)",
+  "min_api": 29,
+  "target_api": 35,
+  "apk_sha256": "88fcd1bc714c1092a81fd0eeb633ff6825aaac30432b1a2ee8027f375f2e0cf1",
+  "baseline_code_16_sha256": "3119e39ebb592f5cbd8b7bd45149239a9cc83346e80d8579dab75ef5549f77d9",
+  "apksigner_v3_same_single_test_certificate": true,
+  "zipalign_16k_checked": true,
+  "jni": {
+    "arm64-v8a": {
+      "sha256": "1e684bb85b15cec8c6dcfa2adc9a42167a8f0038a59cf97ae3eaf3f4f991f999",
+      "load_alignment": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    },
+    "x86_64": {
+      "sha256": "f8ef07b690bb9ad5b608a1c97b73f93997d34c766332dd3f3f063df1603e204d",
+      "load_alignment": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    }
+  },
+  "worker_sha256": "05ed51cb3d3fd63d4395a17c40654b3e63d9c5e5891ea903223c62103c1b518a",
+  "device": "isolated AOSP API 35 x86_64 AE3A.240806.019, KVM",
+  "in_place_upgrade": {
+    "previous_code": 16,
+    "retained_public_id": true,
+    "retained_peer_and_contact": true,
+    "dual_stack_echoes": 12,
+    "reboot_requires_manual_reconnect": true
+  },
+  "setup_code": {
+    "https_html_resets": 0,
+    "system_dns_a_responses": 4,
+    "system_dns_aaaa_responses": 4,
+    "suites": 4,
+    "webview_https": true,
+    "offline_boot_lockdown": true,
+    "manual_disconnect": true,
+    "consent_after_revoke": true,
+    "services": {
+      "tcp_v4": 12,
+      "dns_v4": 56,
+      "udp_v4": 4,
+      "https-bulk_v4": 4,
+      "udp_v6": 4,
+      "tcp_v6": 4,
+      "https-bulk_v6": 4,
+      "doh_v6": 4,
+      "https_v4": 1
+    },
+    "other_source_observations": 0,
+    "negative_probe_lines": 10,
+    "device_binding": true,
+    "cancel_checked": true
+  },
+  "backup": {
+    "https_html_resets": 0,
+    "system_dns_a_responses": 4,
+    "system_dns_aaaa_responses": 4,
+    "suites": 4,
+    "webview_https": true,
+    "offline_boot_lockdown": true,
+    "manual_disconnect": true,
+    "consent_after_revoke": true,
+    "services": {
+      "tcp_v4": 19,
+      "dns_v4": 58,
+      "udp_v4": 4,
+      "https-bulk_v4": 4,
+      "udp_v6": 4,
+      "tcp_v6": 4,
+      "https-bulk_v6": 4,
+      "doh_v6": 4,
+      "https_v4": 2,
+      "dns_v6": 4
+    },
+    "other_source_observations": 0,
+    "negative_probe_lines": 18,
+    "handover": [
+      {
+        "to": "Cellular",
+        "locked": false,
+        "authenticated_s": 0.8,
+        "fresh_tcp_s": 0.95,
+        "original_socket_total_verified": 96,
+        "original_completed": true
+      },
+      {
+        "to": "Wifi",
+        "locked": false,
+        "authenticated_s": 5.09,
+        "fresh_tcp_s": 5.27,
+        "original_socket_total_verified": 14,
+        "original_completed": false
+      },
+      {
+        "to": "Cellular",
+        "locked": true,
+        "authenticated_s": 0.76,
+        "fresh_tcp_s": 0.96,
+        "original_socket_total_verified": 96,
+        "original_completed": true
+      }
+    ],
+    "wifi_return_fresh_tcp_s": 5.37
+  },
+  "open": [
+    "physical device, arm64, battery and carrier acceptance",
+    "ordinary socket continuity on return to Wi-Fi",
+    "stage seven signer not recovered"
+  ]
+}

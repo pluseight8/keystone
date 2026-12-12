@@ -65,5 +65,18 @@
       }
     }
   },
-  "physical_phone": false
+  "physical_phone": false,
+  "code17_personal_peer": {
+    "guest_wifi_disconnected": true,
+    "authenticated_rebind": true,
+    "metered_mode": "Economy",
+    "automatic_return_to_wifi": true,
+    "screen_sleep_and_wake": true,
+    "invitation_pin_and_cancel": true,
+    "diagnostics_preview_allowlist_export": true,
+    "verified_echoes_after_explicit_connect": 28,
+    "echoes_per_family_and_protocol": 7,
+    "manual_reconnect_after_reboot": true,
+    "strict_generation_test": "not run on code 17"
+  }
 }

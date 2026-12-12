@@ -1,5 +1,7 @@
 # Producer backlog and voluntary relay measurements
 
+Follow-up tests compared [transit schedules](relay-pacing-stage-eight.md) and [per-client limits on outstanding requests](relay-inflight-stage-eight.md). Neither experiment justified changing the shipping policy.
+
 The [reliable sender](../../net/crates/keystone-transport/src/queue.rs) now admits one encoder per neighboring link at a time. In a blocked-writer test, 64 concurrent calls each supplied 16 KiB. Stage seven retained 64 additional encodings waiting for admission, totaling 1 MiB. The same test now retains one, totaling 16 KiB. These counts exclude caller-owned input frames, allocator overhead and the active write. A larger legal frame can still occupy the byte budget exclusively.
 
 The encoder takes a FIFO turn before allocating its output. Canceling a waiter releases its turn. A QUIC datagram that fits still bypasses this queue. Oversized datagrams can reuse the encoding when uncontended and must encode again after waiting. The wire format, authentication, 16-slot queue, 16 KiB writer budget and reliable ordering are unchanged. Sender applications still need their own bounds on pending work.

@@ -56,3 +56,7 @@ python3 "$lab/net/platforms/android/emulator_internet.py" \
 ```
 
 The [internet runner](../../net/platforms/android/emulator_internet.py) saves and reloads an exit profile with an unreachable primary and imports a signed backup contact for the same gateway. Repeat with `--compare-bound second` on a fresh guest using a new evidence directory each time. Retain failed attempts separately. Keep raw logs private and discard the test guests and private ADB servers.
+
+## Code 17 repeat
+
+[The signed-backup run](evidence/android-v17-stage-eight.json) on an isolated Android 15 emulator used the ordinary probe. Each move to emulated cellular completed the original 96 replies. Fresh TCP worked in 0.95 and 0.96 seconds, including the second move with lockdown. The return to Wi-Fi closed the old socket after 14 replies. The path authenticated in 5.09 seconds and fresh TCP worked in 5.27 seconds. Both VPN default routes remained while both radios were disabled. Restoring Wi-Fi then allowed a fresh TCP exchange after 5.37 seconds. Applications must still handle interrupted connections. No claim is made for physical radios.

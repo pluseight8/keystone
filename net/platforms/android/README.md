@@ -107,6 +107,10 @@ python3 net/platforms/android/emulator_russian.py \
   --adb-port "$ADB_PORT" --serial "$SERIAL" --apk "$APK" --layout-shot "$WORK/$NIGHT.png"
 ```
 
+### Code 17 network checks
+
+The [same-signer upgrade and two exit tests](../../../docs/network-protocol/evidence/android-v17-stage-eight.json) retained the public ID and pinned peer through reboot, exercised setup and signed backup, and checked offline startup with lockdown. On return from cellular to Wi-Fi the original TCP connection ended after 14 replies. A new one worked in 5.27 seconds. See [handover](../../../docs/network-protocol/android-handover-stage-eight.md) and [idle traffic](../../../docs/network-protocol/android-idle-stage-eight.md).
+
 ## Stage eight · tests on codes 15 and 16
 
 Code 16 balances which end of each local connection initiates. An [Android 15 emulator joined the Linux worker twice](../../../docs/network-protocol/evidence/nearby-android-v16-stage-eight.json). Disconnect and Home each cleared the connection. Android uses only the local discovery mode. The optional routed link requires two Linux endpoints. An update from 15 to 16 retained the ID, peer pin and TLS address. Both IP families worked before and after the update and after a reboot with manual reconnection.

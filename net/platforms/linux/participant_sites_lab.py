@@ -42,13 +42,15 @@ def forward(router, enabled):
 
 
 @contextlib.contextmanager
-def sites():
+def sites(site_count=2):
+    if not 2 <= site_count <= 3:
+        raise ValueError("expected two or three isolated sites")
     with contextlib.ExitStack() as stack:
         router = make_namespace()
         stack.callback(os.close, router)
         hosts = []
         with inside(router):
-            for site in (0, 1):
+            for site in range(site_count):
                 lan = f"lan{site}"
                 gateway = f"10.77.{31 + site}.254"
                 run("ip", "link", "add", lan, "type", "bridge", "mcast_snooping", "0")
@@ -66,15 +68,16 @@ def sites():
                         run("ip", "addr", "add", address(index) + "/24", "dev", "eth0")
                         run("ip", "link", "set", "eth0", "up")
                         run("ip", "route", "add", "224.0.0.0/4", "dev", "eth0", "scope", "link")
-                        run("ip", "route", "add", f"10.77.{32 - site}.0/24", "via", gateway)
+                        for other in range(site_count):
+                            if other != site:
+                                run("ip", "route", "add", f"10.77.{31 + other}.0/24", "via", gateway)
         forward(router, True)
         yield router, hosts
 
 
-def tcp_matches(hosts, addresses, expected, forbid_cross, retain_local):
-    # Inspect only the isolated fixture. Count both ends of each established
-    # socket and reject unexpected destinations even during convergence.
-    edges = []
+def tcp_endpoints(hosts, addresses):
+    """Read only the fixture. Return both TCP ports to allow exact reverse matching."""
+    endpoints = []
     for index, ns in enumerate(hosts):
         with inside(ns):
             for name in ("tcp", "tcp6"):
@@ -87,38 +90,60 @@ def tcp_matches(hosts, addresses, expected, forbid_cross, retain_local):
                         continue
                     src, sport = (int(value, 16) for value in local.split(":"))
                     dst, dport = (int(value, 16) for value in remote.split(":"))
-                    edge = (index, addresses.get(dst))
-                    if (name != "tcp" or addresses.get(src) != index or 45718 not in (sport, dport)
-                            or (edge not in LOCAL and (forbid_cross or edge not in LINK.items()))):
+                    peer = addresses.get(dst)
+                    if (name != "tcp" or addresses.get(src) != index or peer is None or
+                            45718 not in (sport, dport)):
                         raise RuntimeError("unexpected TCP connection in fixture")
-                    edges.append(edge)
+                    endpoints.append((index, sport, peer, dport))
+    return endpoints
+
+
+def tcp_matches(hosts, addresses, expected, forbid_cross, retain_local):
+    edges = [(i, j) for i, _, j, _ in tcp_endpoints(hosts, addresses)]
+    if any(edge not in LOCAL and (forbid_cross or edge not in LINK.items()) for edge in edges):
+        raise RuntimeError("unexpected TCP connection in fixture")
     if retain_local and not LOCAL.issubset(edges):
         raise RuntimeError("local TCP connection lost during router change")
     return len(edges) == len(expected) and set(edges) == expected
 
 
-def exercise(binary, root, router, hosts, phases, local_only):
-    addresses = host_addresses(hosts)
-    states = [root / f"host{i}" for i in HOSTS]
-    pins = [participant._device(binary, "keygen", state) for state in states]
-    if len(set(pins)) != len(HOSTS):
-        raise RuntimeError("expected six distinct fixture identities")
-    active = {}
+class Fleet(contextlib.ExitStack):
+    """One disposable identity per namespace, reused across worker restarts."""
 
-    def start(index, linked=False):
-        cmd = [binary, "join", "--state-dir", states[index]]
+    def __init__(self, binary, root, hosts, links):
+        super().__init__()
+        self.binary, self.hosts, self.links = binary, hosts, links
+        self.states = [root / f"host{i}" for i in range(len(hosts))]
+        self.pins = [participant._device(binary, "keygen", state) for state in self.states]
+        if len(set(self.pins)) != len(hosts):
+            raise RuntimeError("expected distinct fixture identities")
+        self.active = {}
+        self.selector = self.enter_context(selectors.DefaultSelector())
+        for index in range(len(hosts)):
+            self.callback(self.stop, index)
+
+    def verify_identities(self):
+        if self.pins != [participant._device(self.binary, "device-id", state) for state in self.states]:
+            raise RuntimeError("fixture identity changed")
+
+    def start(self, index, linked=False):
+        if index in self.active:
+            raise RuntimeError("participant already running")
+        cmd = [self.binary, "join", "--state-dir", self.states[index]]
         if linked:
-            remote = LINK[index]
-            cmd += ["--link-peer", f"{pins[remote]}@{address(remote)}:45718"]
-        with inside(hosts[index]):
+            remote = self.links[index]
+            cmd += ["--link-peer", f"{self.pins[remote]}@{address(remote)}:45718"]
+        with inside(self.hosts[index]):
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, bufsize=0, start_new_session=True)
-        active[index] = proc
-        selector.register(proc.stdout, selectors.EVENT_READ, index)
+        self.active[index] = proc
+        self.selector.register(proc.stdout, selectors.EVENT_READ, index)
 
-    def stop(index):
-        proc = active.pop(index)
-        selector.unregister(proc.stdout)
+    def stop(self, index):
+        proc = self.active.pop(index, None)
+        if proc is None:
+            return
+        self.selector.unregister(proc.stdout)
         with proc:
             proc.send_signal(signal.SIGINT)
             try:
@@ -128,6 +153,17 @@ def exercise(binary, root, router, hosts, phases, local_only):
                 raise RuntimeError("participant stop timed out") from None
         if code != 0:
             raise RuntimeError(f"participant {index} exited with status {code}")
+
+    def updates(self, timeout=0.25):
+        for key, _ in self.selector.select(timeout):
+            line = key.fileobj.readline(1024)
+            if not line:
+                raise RuntimeError(f"participant {key.data} stopped")
+            yield key.data, participant._status(line)[1]
+
+
+def exercise(binary, root, router, hosts, phases, local_only):
+    addresses = host_addresses(hosts)
 
     def measure(event, linked, started, hold=HOLD):
         retain_local = event in ("partition", "restored")
@@ -141,12 +177,7 @@ def exercise(binary, root, router, hosts, phases, local_only):
         since = None
         checked = 0.0
         while time.monotonic() - started < TIMEOUT:
-            for key, _ in selector.select(0.25):
-                index = key.data
-                line = key.fileobj.readline(1024)
-                if not line:
-                    raise RuntimeError(f"participant {index} stopped during {event}")
-                _, count = participant._status(line)
+            for index, count in fleet.updates():
                 if retain_local and count < 2:
                     raise RuntimeError("missing local neighbor during router change")
                 if count > 2 and (forbid_cross or index not in LINK or count > 3):
@@ -175,14 +206,10 @@ def exercise(binary, root, router, hosts, phases, local_only):
                 return
         raise TimeoutError(f"{event} failed to converge, last degrees {counts}")
 
-    with selectors.DefaultSelector() as selector, contextlib.ExitStack() as stack:
-        def cleanup(index):
-            if index in active:
-                stop(index)
-
+    with Fleet(binary, root, hosts, LINK) as fleet:
+        start, stop = fleet.start, fleet.stop
         started = time.monotonic()
         for index in HOSTS:
-            stack.callback(cleanup, index)
             start(index)
         measure("no_contacts", False, started)
         if not local_only:
@@ -209,8 +236,7 @@ def exercise(binary, root, router, hosts, phases, local_only):
             started = time.monotonic()
             forward(router, True)
             measure("restored", True, started)
-    if pins != [participant._device(binary, "device-id", state) for state in states]:
-        raise RuntimeError("fixture identity changed")
+    fleet.verify_identities()
 
 
 def main():

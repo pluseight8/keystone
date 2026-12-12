@@ -1,5 +1,7 @@
 # Does smoothing transit clients protect the relay’s own UDP?
 
+The [next comparison](relay-inflight-stage-eight.md) holds the schedule constant and varies the number of outstanding requests per transit client.
+
 **Neither schedule consistently improved own UDP while maintaining transit throughput.** At 300 requests/s per client, pacing yielded 12 extra timely replies out of 4,800 offers while the clients received 5.03% less payload within the window. At 120/s both experimental schedules returned fewer timely replies and less transit payload overall. Keep the existing default.
 
 [Per-flow results](evidence/relay-pacing-stage-eight.jsonl) cover six loss seeds at each load, with one trial per combination. Each 16-second trial offered 800 own requests and 9,600 or 3,840 transit requests from two clients combined. A timely reply passed payload verification within 150 ms of the original offer time. Skipped offers remain in the denominator.

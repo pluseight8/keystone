@@ -70,6 +70,7 @@ struct Run {
     port: u16,
     seconds: u32,
     start: Instant,
+    transit_inflight: Option<usize>,
     schedule: Option<Schedule>,
 }
 
@@ -98,8 +99,38 @@ fn dispatch_at(
     }
 }
 
+fn take_transit_inflight(args: &[String]) -> Result<(&[String], Option<usize>)> {
+    match args {
+        [rest @ .., flag, choice] if flag == "--transit-inflight" => {
+            ensure!(
+                matches!(choice.as_str(), "32" | "64" | "96"),
+                "expected 32, 64 or 96 outstanding requests per transit client"
+            );
+            Ok((rest, Some(choice.parse()?)))
+        }
+        _ => Ok((args, None)),
+    }
+}
+
+fn inflight_limit(flow: u8, transit_inflight: Option<usize>) -> usize {
+    if flow == 0 {
+        96
+    } else {
+        transit_inflight.unwrap_or(96)
+    }
+}
+
+enum Observation {
+    Verified(u128, bool, bool),
+    TimedOut,
+    Failed,
+}
+
 async fn load(node: &KeystoneNode, run: Run, flow: u8, rate: u32) -> Result<Value> {
     let len = if flow == 0 { 96 } else { 768 };
+    // This JoinSet belongs to just one origin. Keep the relay's own limit.
+    let limit = inflight_limit(flow, run.transit_inflight);
+    let mut peak = 0;
     let count = run.seconds * rate;
     let end = run.start + Duration::from_secs(u64::from(run.seconds));
     let mut pending = JoinSet::new();
@@ -123,7 +154,7 @@ async fn load(node: &KeystoneNode, run: Run, flow: u8, rate: u32) -> Result<Valu
             after_end += 1;
             continue;
         }
-        if pending.len() >= 96 {
+        if pending.len() >= limit {
             continue;
         }
         if flow != 0 && run.schedule.is_some() {
@@ -134,23 +165,26 @@ async fn load(node: &KeystoneNode, run: Run, flow: u8, rate: u32) -> Result<Valu
         }
         late = late.max(due.elapsed().as_micros());
         attempted += 1;
+        peak = peak.max(pending.len() + 1);
         let node = node.clone();
         pending.spawn(async move {
             let mut payload = vec![flow; len];
             payload[..4].copy_from_slice(&i.to_be_bytes());
             let start = Instant::now();
             let request = node.send_exit_udp(run.exit, "127.0.0.1", run.port, &payload);
-            let Ok(Ok(body)) = timeout(Duration::from_secs(4), request).await else {
-                return Ok(None);
+            let body = match timeout(Duration::from_secs(4), request).await {
+                Ok(Ok(body)) => body,
+                Ok(Err(_)) => return Ok(Observation::Failed),
+                Err(_) => return Ok(Observation::TimedOut),
             };
             ensure!(body == payload, "corrupt or misdirected reply");
             let verified = Instant::now();
             // Count scheduling lag against the deadline, unlike the request RTT.
-            Ok::<_, anyhow::Error>(Some((
+            Ok::<_, anyhow::Error>(Observation::Verified(
                 (verified - start).as_micros(),
                 verified <= end,
                 verified <= due + Duration::from_millis(150),
-            )))
+            ))
         });
     }
     while let Some(result) = pending.join_next().await {
@@ -159,17 +193,24 @@ async fn load(node: &KeystoneNode, run: Run, flow: u8, rate: u32) -> Result<Valu
     let mut times = Vec::new();
     let mut bytes = 0;
     let mut by_deadline = 0;
+    let mut timed_out = 0;
+    let mut failed = 0;
     for reply in replies {
-        if let Some((us, in_window, timely)) = reply? {
-            times.push(us);
-            if timely {
-                by_deadline += 1;
-            }
-            if in_window {
-                bytes += len;
+        match reply? {
+            Observation::TimedOut => timed_out += 1,
+            Observation::Failed => failed += 1,
+            Observation::Verified(us, in_window, timely) => {
+                times.push(us);
+                if timely {
+                    by_deadline += 1;
+                }
+                if in_window {
+                    bytes += len;
+                }
             }
         }
     }
+    ensure!(times.len() + timed_out + failed == attempted as usize);
     ensure!(count == 0 || !times.is_empty(), "flow received no replies");
     times.sort_unstable();
     let q = |pc: usize| times.get((times.len() * pc).div_ceil(100).saturating_sub(1));
@@ -179,6 +220,14 @@ async fn load(node: &KeystoneNode, run: Run, flow: u8, rate: u32) -> Result<Valu
         "rtt_us":{"p50":q(50),"p95":q(95),"p99":q(99),"max":times.last()}});
     if flow != 0 && run.schedule.is_some() {
         result["launch_gaps_below_half_period"] = json!(short_gaps);
+    }
+    if run.transit_inflight.is_some() {
+        result["inflight_limit"] = json!(limit);
+        result["peak_inflight"] = json!(peak);
+        result["timed_out"] = json!(timed_out);
+        result["request_failed"] = json!(failed);
+    }
+    if run.transit_inflight.is_some() || (flow != 0 && run.schedule.is_some()) {
         result["skipped_after_end"] = json!(after_end);
         result["skipped_at_capacity"] = json!(count - attempted - after_end);
     }
@@ -186,6 +235,7 @@ async fn load(node: &KeystoneNode, run: Run, flow: u8, rate: u32) -> Result<Valu
 }
 
 async fn probe(quic: bool, args: &[String]) -> Result<()> {
+    let (args, transit_inflight) = take_transit_inflight(args)?;
     let (args, schedule) = match args {
         [rest @ .., flag, choice] if flag == "--transit-schedule" => {
             let mode = match choice.as_str() {
@@ -289,6 +339,7 @@ async fn probe(quic: bool, args: &[String]) -> Result<()> {
     );
     ensure!(before.active_exit_first_hop == Some(exit.to_hex()));
     let run = Run {
+        transit_inflight,
         exit,
         port,
         seconds,
@@ -336,6 +387,9 @@ async fn probe(quic: bool, args: &[String]) -> Result<()> {
     if let Some(schedule) = schedule {
         result["transit_schedule"] = json!(schedule);
     }
+    if let Some(limit) = transit_inflight {
+        result["transit_inflight"] = json!(limit);
+    }
     println!("{result}");
     Ok(())
 }
@@ -347,7 +401,7 @@ async fn main() -> Result<()> {
     let quic = args[1] == "quic";
     match (args[0].as_str(), args.len()) {
         ("serve", 2) => serve(quic).await,
-        ("probe", 5..=8) => probe(quic, &args[2..]).await,
+        ("probe", 5..=10) => probe(quic, &args[2..]).await,
         _ => anyhow::bail!("run via relay_load_lab.py"),
     }
 }
@@ -380,4 +434,35 @@ fn transit_timing_preserves_own_and_bounds_only_paced_catchup() {
         dispatch_at(due, 2, Some(Schedule::Paced), half, previous),
         due + half * 4
     );
+}
+
+#[test]
+fn transit_limit_is_per_client_and_leaves_own_window_at_96() {
+    let args = [
+        "16",
+        "300",
+        "1",
+        "10485760",
+        "--transit-schedule",
+        "aligned",
+    ]
+    .map(str::to_owned);
+    assert_eq!(take_transit_inflight(&args).unwrap(), (&args[..], None));
+    for flow in 0..=2 {
+        assert_eq!(inflight_limit(flow, None), 96);
+    }
+    for limit in [32, 64, 96] {
+        let mut full = args.to_vec();
+        full.extend(["--transit-inflight".to_owned(), limit.to_string()]);
+        let (rest, selected) = take_transit_inflight(&full).unwrap();
+        assert_eq!(rest, &args);
+        assert_eq!(selected, Some(limit));
+        assert_eq!(inflight_limit(0, selected), 96);
+        assert_eq!(inflight_limit(1, selected), limit);
+        assert_eq!(inflight_limit(2, selected), limit);
+    }
+    for invalid in ["", "0", "33", "97", "-1", "096"] {
+        let invalid = ["--transit-inflight", invalid].map(str::to_owned);
+        assert!(take_transit_inflight(&invalid).is_err());
+    }
 }

@@ -59,6 +59,49 @@ TMPDIR=/dev/shm unshare -Urn python3 -B net/platforms/linux/participant_sites_la
     --binary "$PWD/net/target/release/keystone-node" --output /tmp/knp-sites-new.json
 ```
 
+## Three private networks
+
+The [triangle test](../../net/platforms/linux/participant_triangle_lab.py) connects three private LANs with three hosts each. Three pairs explicitly approve one remote participant per endpoint. The remaining device at each site uses ordinary local discovery. The network has no designated central host.
+
+```text
+ Site A           Site B
+   2                5
+  / \              / \
+ 1---0------------3---4
+  \                  /
+   \                /
+    7--------------6
+     \            /
+      \----------8
+          Site C
+```
+
+The [recorded trial](evidence/participant-triangle-stage-eight.json) checked both ends of each TCP socket and the neighbor counts from the KNP workers. All nine devices reached the expected twelve links in 6.294 s. The test stopped one of the six endpoints with a remote contact at a time, then restarted it using the same identity. The surviving eight devices retained all nine of their links in all 316 samples during departures and returns. There was still a path through the third site. The returning device took time to rejoin.
+
+| Event | Devices connected in sampled graph | Time to first stable match |
+| --- | ---: | ---: |
+| Cold start | 9 in 21 of 25 samples | 6.294 s |
+| Six departures | 8 in 101 of 101 samples | 1.588–2.133 s |
+| Six returns | 9 in 145 of 215 samples | 7.878–13.584 s |
+
+Each stable match held for at least six seconds and required counts no older than five seconds. The 172.126-second run used two logical CPUs. Peak sampled RSS was 10,728 KiB per worker and 93,712 KiB summed across workers. The sum can count shared pages more than once. Sampling cannot rule out events between checks. [The two-site control](evidence/participant-sites-repeat-stage-eight.json) passed again after sharing the test helpers. These measurements cover peer links. No application data crossed the links in these tests.
+
+```sh
+out=$(mktemp -d)
+unshare -Urn python3 -B net/platforms/linux/participant_triangle_lab.py \
+    --binary "$PWD/net/target/release/keystone-node" --output "$out/triangle.json"
+```
+
+## Delivery to every other participant with consent
+
+A [separate test](../../net/crates/keystone-node/tests/peer_ring.rs) uses five explicitly paired devices in a ring. Each accepts application messages from the other four test identities. Each maintains only two TLS neighbors. With forwarding disabled the ten directed exchanges between adjacent peers work. A request to prepare a path from device 0 to device 2 fails. After all five authorize transit on the test interface, the ten other directions use one consenting relay each. The test checks the sender ID, channel and all 256 payload bytes for each distinct direction. It also checks the actual intermediate node, forwarding counters and absence of exit traffic.
+
+Each of [five consecutive runs](evidence/peer-ring-stage-eight.json) verified 5,120 bytes in these 20 exchanges, with fresh identities in a single process on isolated loopback. Nearby discovery never grants these permissions. Arbitrary host counts, NAT traversal and internet-wide delivery remain open.
+
+```sh
+cargo test --locked --manifest-path net/Cargo.toml -p keystone-node --test peer_ring -- --nocapture
+```
+
 ## Reproduction
 
 Run in a disposable Linux network namespace. The fixture creates a private switch and three isolated hosts, with no default route. It checks a solitary host, all three connections, departure of two hosts and restoration. The Rust suite checks the selection rule with complete views of one through 97 members and checks the signed record boundaries.
