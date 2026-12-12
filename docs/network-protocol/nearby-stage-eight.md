@@ -40,9 +40,21 @@ With identical views, each ID is adjacent to its successor, so the resulting gra
 
 ## Joining two private networks
 
-Two devices running the Linux CLI can hold one extra link between their local groups. Other participants on each LAN can continue to use **Connect**. Any two participants with the necessary connectivity and permission can form a pair. This is a link between ordinary hosts. Neither participant acquires a transit role.
+Two Linux participants can hold one extra link between their local groups. Other participants on each LAN can continue to use **Connect**. Any two participants with the necessary connectivity and permission can form a pair. This is a link between ordinary hosts. Neither participant acquires a transit role.
 
-Choose a private routed path on which both owners permit direct UDP and TCP on port 45718. Each address must belong to a different LAN, be a unicast host address in RFC 1918 space and match the actual source on the other side. The reference parser also excludes last octets 0 and 255. No address translation is supported here. The owners independently verify full public IDs. Each runs the following command using their own existing device directory and the other participant's ID and address. Stop the GUI session on that device first. The CLI uses the same listener.
+Choose a private routed path on which both owners permit direct UDP and TCP on port 45718. Each address must belong to a different LAN, be a unicast host address in RFC 1918 space and match the actual source on the other side. The reference parser also excludes last octets 0 and 255. No address translation is supported here. The owners independently verify full public IDs.
+
+### Exchange contacts in GNOME
+
+1. On both Linux devices, use **Connect** once on the intended private network. Restore the original key first if the device was previously enrolled. Disconnect and leave Keystone open.
+2. Open **Settings → Participants nearby → Link two networks…**. Each owner chooses **Copy my ID and address**. Exchange the contacts privately. The copied line contains the public device ID and local IPv4 endpoint. Clipboard history may retain this information.
+3. Paste the other contact in **Their contact**. Verify the two lines of the ID and the address through an independent channel. Both owners choose **Allow**. The app keeps the selection only in this window. Approval does not start the connection.
+4. Choose **Connect**. Local discovery continues alongside announcements to the selected address, even while the remote peer is unavailable. The counter includes all authenticated neighbors. It cannot confirm which network they belong to. **Disconnect** stops both activities and keeps the selected contact available for the next press.
+5. While disconnected, **Settings → Review linked contact… → Remove** clears the selection. Closing Keystone clears it as well. If the local address changes, review the new contact on both devices before trying again. An address alone does not identify a network. Close Keystone before moving to another network.
+
+### Command line
+
+Each owner can also run the following command using their own existing device directory and the other participant's ID and address. Stop the GUI session on that device first. The CLI uses the same listener.
 
 ```sh
 keystone-node join --state-dir "$DEVICE_DIR" --link-peer "$OTHER_NODE_ID@$OTHER_PRIVATE_IPV4:45718"
@@ -162,4 +174,18 @@ Use the Linux binary from commit `208561051842d412a6ba1775212c62ee9e3e0c68` for 
 ```sh
 TMPDIR=/dev/shm unshare -Urn python3 -B net/platforms/linux/participant_compare_lab.py \
     --baseline "$BASELINE" --candidate "$CANDIDATE" --output /tmp/knp-comparison-new.json
+```
+
+## Idle participation
+
+The [idle fixture](../../net/platforms/linux/participant_idle_lab.py) starts three isolated hosts and waits for all three authenticated links. It then samples both ends of each TCP socket, participant heartbeats, process resource counters and transmitted interface bytes. A missed link, a late heartbeat or an excessive sample gap fails the test. The totals cover operating system traffic on the private interfaces. They exclude initial discovery and do not estimate phone battery consumption.
+
+In the [60-second control](evidence/nearby-idle-short-stage-eight.json), all 61 graph checks succeeded and each host transmitted 910 bytes in seven packets. Each worker delivered 30 status reports. The maximum sample gap was 1.004 seconds.
+
+```sh
+worker="$PWD/net/target/release/keystone-node"
+out=$(mktemp -d)
+TMPDIR=/dev/shm unshare -Urn python3 -B net/platforms/linux/participant_idle_lab.py \
+  --binary "$worker" --sha256 "$(sha256sum "$worker" | cut -d' ' -f1)" \
+  --seconds 60 --output "$out/idle.json"
 ```

@@ -497,6 +497,73 @@ def observe(proc, read_fd, deliver, preference):
     GLib.idle_add(deliver, proc, None)
 
 
+class PrivateLink(Adw.AlertDialog):
+    """Review a reciprocal, window-only link between two private networks."""
+
+    def __init__(self, ours, selected):
+        super().__init__(heading=tr("Linked contact", "Выбранный контакт") if selected else
+                         tr("Link two networks", "Связать две сети"),
+                         body=tr("Connect also sends your ID and address to this contact until you close Keystone.",
+                                 "До закрытия Keystone при подключении этот участник также получит ваш ID и адрес.")
+                         if selected else tr("Both participants must verify IDs and allow address sharing. "
+                                             "Permission lasts until you close Keystone.",
+                                             "Оба участника должны сверить ID и разрешить обмен адресами. "
+                                             "Выбор действует до закрытия Keystone."))
+        self.ours = ours
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        if ours:
+            self.copy_button = Gtk.Button(label=tr("Copy my ID and address", "Скопировать мой ID и адрес"))
+            self.copy_button.connect("clicked", self.copy_contact)
+            panel.append(self.copy_button)
+        self.preview = Gtk.Label(wrap=True, xalign=0, wrap_mode=Pango.WrapMode.CHAR,
+                                 selectable=True, accessible_role=Gtk.AccessibleRole.STATUS)
+        self.preview.add_css_class("monospace")
+        if selected:
+            self.preview.set_text(self.format_link(selected))
+        else:
+            self.remote = Gtk.Entry(placeholder_text="ID@IPv4:45718")
+            label = Gtk.Label(xalign=0, label=tr("Their _contact", "_Контакт участника"), use_underline=True)
+            label.set_mnemonic_widget(self.remote)
+            panel.append(label)
+            panel.append(self.remote)
+            self.remote.connect("changed", self.validate)
+        panel.append(self.preview)
+        self.set_extra_child(panel)
+        self.add_response("cancel", tr("Cancel", "Отмена"))
+        if selected:
+            self.add_response("remove", tr("Remove", "Убрать"))
+            self.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
+        else:
+            self.add_response("approve", tr("Allow", "Разрешить"))
+            self.set_response_appearance("approve", Adw.ResponseAppearance.SUGGESTED)
+            self.validate()
+        self.set_default_response("cancel")
+        self.set_close_response("cancel")
+
+    def copy_contact(self, button):
+        button.get_clipboard().set(self.ours)
+        button.set_label(tr("Contact copied", "Контакт скопирован"))
+
+    @staticmethod
+    def format_link(link):
+        return link[:32] + "\n" + link[32:64] + "\n" + link[65:]
+
+    def validate(self, *_):
+        contact = self.remote.get_text()
+        try:
+            address = participant.link_address(contact)
+            valid = address != participant.link_address(self.ours) and contact[:64] != self.ours[:64]
+        except ValueError:
+            valid = False
+        if valid:
+            self.preview.set_text(self.format_link(contact))
+        else:
+            self.preview.set_text(tr("Check the ID and private address.", "Проверьте ID и частный адрес.")
+                                  if contact else "")
+        self.set_response_enabled("approve", valid)
+        return valid
+
+
 class Client(Adw.Application):
     def __init__(self, binary, profile=None, command=""):
         super().__init__(application_id="org.keystone.Network.Scope", flags=Gio.ApplicationFlags.NON_UNIQUE)
@@ -518,6 +585,8 @@ class Client(Adw.Application):
         self.preference = (0, None)
         self.snapshot = None
         self.nearby_stop = None
+        self.link_peer = None
+        self.link_local = None
 
     def selected_command(self):
         if self.selected_app == "gnome-web":
@@ -531,7 +600,11 @@ class Client(Adw.Application):
 
     def summary_changed(self, *_):
         if self.nearby():
-            self.summary.set_label(tr("Participants nearby", "Участники рядом"))
+            if self.link_peer:
+                address = participant.link_address(self.link_peer)
+                self.summary.set_label(tr("Nearby and one contact · ", "Участники рядом и контакт · ") + address)
+            else:
+                self.summary.set_label(tr("Participants nearby", "Участники рядом"))
             return
         path = self.profile.get_text()
         command = self.command.get_text()
@@ -588,6 +661,37 @@ class Client(Adw.Application):
         dialog.connect("response", selected)
         dialog.show()
 
+    def edit_link(self, *_):
+        if self.nearby_stop or self.proc is not None or not self.nearby():
+            return
+        try:
+            ours = participant.local_link(nearby_state())
+        except (participant.IdentityError, ValueError, OSError):
+            if not self.link_peer:
+                self.show_error(tr("Connect once on a private network, then disconnect to exchange contacts.",
+                                   "Сначала подключитесь в частной сети, затем отключитесь для обмена контактами."))
+                return
+            ours = None
+        if self.link_peer and ours != self.link_local:
+            # Do not offer a new address for an approval tied to the previous one.
+            ours = None
+        dialog = PrivateLink(ours, self.link_peer)
+
+        def respond(d, response):
+            if response == "remove":
+                self.link_peer = self.link_local = None
+            elif response == "approve" and not self.link_peer and d.ours and d.validate():
+                self.link_peer, self.link_local = d.remote.get_text(), d.ours
+            else:
+                return
+            self.link_button.set_label(tr("Review linked contact…", "Проверить контакт…") if self.link_peer
+                                       else tr("Link two networks…", "Связать две сети…"))
+            self.notice.set_visible(False)
+            self.summary_changed()
+
+        dialog.connect("response", respond)
+        dialog.present(self.window)
+
     def first_connection(self):
         state = nearby_state()
         folder = self.local_folder.get_text().strip()
@@ -630,6 +734,7 @@ class Client(Adw.Application):
         stop = self.nearby_stop = threading.Event()
         state = nearby_state()
         binary = Path(self.binary).absolute()
+        link, local = self.link_peer, self.link_local
         self.begin_connection()
         self.show_state(tr("Searching nearby…", "Поиск участников…"), "network-transmit-receive-symbolic")
 
@@ -639,10 +744,14 @@ class Client(Adw.Application):
         def run():
             error = None
             try:
-                participant.run(binary, state, None, stop, deliver, existing_device=device)
+                participant.run(binary, state, None, stop, deliver, existing_device=device,
+                                link_peer=link, expected_link=local)
             except participant.IdentityError:
                 error = tr("Check your original key folder and its permissions.",
                            "Проверьте исходный каталог ключа и права доступа к нему.")
+            except (ValueError, OSError):
+                error = tr("Review your local address and linked contact before reconnecting.",
+                           "Перед подключением проверьте локальный адрес и контакт в настройках.")
             except Exception:
                 error = tr("Nearby mode stopped. Check Keystone and your local network.",
                            "Поиск остановлен. Проверьте установку Keystone и локальную сеть.")
@@ -829,6 +938,9 @@ class Client(Adw.Application):
         select_device = Gtk.Button(label=tr("Choose key folder…", "Выбрать каталог ключа…"))
         select_device.connect("clicked", self.choose_device)
         self.local_options.append(select_device)
+        self.link_button = Gtk.Button(label=tr("Link two networks…", "Связать две сети…"))
+        self.link_button.connect("clicked", self.edit_link)
+        self.local_options.append(self.link_button)
         options.append(self.local_options)
         self.exit_options = body
         options.append(self.exit_options)

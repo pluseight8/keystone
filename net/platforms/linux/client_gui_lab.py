@@ -291,6 +291,114 @@ def nearby_session(client, binary, work, device):
     print("GTK verified nearby enrollment, authenticated peer, loss, recovery and stop", flush=True)
 
 
+def linked_session(client, binary, work):
+    """Exchange one temporary cross-LAN contact, then remove it while the remote still opts in."""
+    from concurrent.futures import ThreadPoolExecutor
+    import participant
+    from client_gui import nearby_state, tr
+    from netns_lab import inside
+    from participant_graph_lab import host_addresses
+    from participant_sites_lab import ONE_SIDED_HOLD, address, sites, tcp_endpoints
+
+    state, other = nearby_state(), work / "linked-participant"
+    original = participant._registered(state)
+    participant._enroll(binary, other, None, None, None)
+    local_code = f"{original['node']}@{address(0)}:45718"
+    remote_code = f"{participant._registered(other)['node']}@{address(3)}:45718"
+    stop, reports = threading.Event(), []
+
+    def peer():
+        with inside(hosts[3]):
+            participant.run(binary, other, None, stop,
+                            lambda status, count: reports.append((status, count)), link_peer=local_code)
+
+    def edit(response, text=None):
+        assert client.nearby_stop is None and client.proc is None
+        client.settings.set_expanded(True)
+        wait_for(lambda: client.link_button.get_mapped() and client.link_button.is_sensitive())
+        with inside(hosts[0]):
+            client.link_button.emit("clicked")
+        wait_for(lambda: client.window.get_visible_dialog() is not None)
+        dialog = client.window.get_visible_dialog()
+        assert dialog.ours == local_code
+        assert dialog.get_default_response() == dialog.get_close_response() == "cancel"
+        copied = []
+        dialog.copy_button.emit("clicked")
+        dialog.get_clipboard().read_text_async(
+            None, lambda cb, result: copied.append(cb.read_text_finish(result) == local_code))
+        wait_for(lambda: copied)
+        assert copied == [True]
+        if client.link_peer:
+            assert not dialog.has_response("approve") and dialog.has_response("remove")
+            assert dialog.preview.get_text().replace("\n", "", 1).replace("\n", "@") == client.link_peer
+        else:
+            assert dialog.has_response("approve") and not dialog.has_response("remove")
+            assert not dialog.remote.get_text()
+        if text is not None:
+            dialog.remote.set_text(local_code)
+            assert not dialog.get_response_enabled("approve")
+            dialog.remote.set_text(text)
+            assert dialog.get_response_enabled("approve") == bool(text)
+        answer_dialog(client.window, dialog, response)
+        assert client.nearby_stop is None and client.proc is None
+
+    def connect():
+        with inside(hosts[0]):
+            client.action.emit("clicked")
+        assert client.nearby_stop and not client.link_button.is_sensitive()
+
+    def disconnect():
+        client.action.emit("clicked")
+        wait_for(lambda: client.nearby_stop is None)
+        assert client.headline.get_text() == tr("Disconnected", "Не подключено")
+        assert client.link_button.is_sensitive() and not client.notice.get_visible()
+
+    with sites() as (_, hosts), ThreadPoolExecutor(max_workers=1) as pool:
+        addresses = host_addresses(hosts)
+        assert client.nearby() and not client.link_peer
+        edit("cancel", remote_code)
+        assert not client.link_peer
+        edit("approve", remote_code)
+        assert client.link_peer == remote_code and client.link_local == local_code
+        edit("cancel")
+        assert client.link_peer == remote_code and not type(client)(binary).link_peer
+        task = pool.submit(peer)
+        try:
+            wait_for(lambda: reports or task.done())
+            assert reports and not task.done()
+            connect()
+            wait_for(lambda: reports[-1] == ("connected", 1) and client.summary.get_text() ==
+                     tr("Verified neighbors · 1", "Подтверждённые соседи · 1"), timeout=30)
+            assert client.headline.get_text() == tr("Connected", "Подключено")
+            left, right = tcp_endpoints(hosts, addresses)
+            assert (left[0], left[2]) == (0, 3) and left == right[2:] + right[:2]
+            disconnect()
+            assert client.link_peer == remote_code and not client.choice_path.exists()
+            assert participant._registered(state) == original
+            edit("remove")
+            assert not client.link_peer and not client.link_local
+            wait_for(lambda: reports[-1] == ("reconnecting", 0))
+            mark = len(reports)
+            connect()
+            # Keep the one-sided control up for a full steady announcement interval.
+            for _ in range(ONE_SIDED_HOLD):
+                deadline = time.monotonic() + 1
+                wait_for(lambda: time.monotonic() >= deadline)
+                assert client.nearby_stop and not task.done() and not tcp_endpoints(hosts, addresses)
+                assert client.headline.get_text() == tr("Searching nearby…", "Поиск участников…")
+            assert not any(count for _, count in reports[mark:])
+            disconnect()
+        finally:
+            stop.set()
+            if client.nearby_stop:
+                client.nearby_stop.set()
+                wait_for(lambda: client.nearby_stop is None)
+            task.result(timeout=12)
+    assert participant._registered(state) == original and not client.choice_path.exists()
+    assert participant._device(binary, "device-id", state) == original["node"]
+    print("GTK verified temporary LAN link, both endpoints, cancellation, removal and unchanged ID", flush=True)
+
+
 def drive(binary, work, device, node_id, endpoint, worker, paced):
     from gi.repository import GLib
     import app_profile
@@ -348,6 +456,7 @@ def drive(binary, work, device, node_id, endpoint, worker, paced):
             assert client.headline.get_text() == tr("Disconnected", "Не подключено")
             assert client.action.get_label() == tr("Connect", "Подключиться")
             nearby_session(client, binary, work, device)
+            linked_session(client, binary, work)
             client.settings.set_expanded(True)
             client.connection_mode.set_selected(1)
             assert not client.nearby() and client.exit_options.get_visible()
@@ -498,7 +607,7 @@ def drive(binary, work, device, node_id, endpoint, worker, paced):
             phases.append("stopped")
             client.window.close()
             return False
-        if time.monotonic() - started > 70:
+        if time.monotonic() - started > 100:
             client.window.close()
             return False
         return True
@@ -598,7 +707,7 @@ def main():
             env.update(GDK_BACKEND="wayland", WLR_BACKENDS="headless", WLR_RENDERER="pixman",
                        WLR_HEADLESS_OUTPUTS="1")
             subprocess.run([*bus, "cage", "--", *command],
-                           check=True, env=env, timeout=90)
+                           check=True, env=env, timeout=110)
             return
         with subprocess.Popen([args.xvfb, "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "800x600x24"],
                               stdout=subprocess.PIPE, text=True, env=env) as display:
@@ -607,7 +716,7 @@ def main():
                 assert number.isdecimal(), "Xvfb could not start"
                 env["DISPLAY"] = f":{number}"
                 subprocess.run([*bus, *command],
-                               check=True, env=env, timeout=90)
+                               check=True, env=env, timeout=110)
             finally:
                 display.send_signal(signal.SIGTERM)
 

@@ -1,0 +1,53 @@
+{
+  "worker_sha256": "05ed51cb3d3fd63d4395a17c40654b3e63d9c5e5891ea903223c62103c1b518a",
+  "source_sha256": {
+    "client_gui.py": "83a80145a6b5010fd9b559a22475f34623b093d658786776994c96cc4eddcd19",
+    "client_gui_lab.py": "fff6f9f6f67d3d1a1d59da264880c2215c8611a26f3f91ea8562ee088684c553",
+    "participant.py": "662c9468deab856213373d1f7b8b642630fee7d72430df9db4adedfc946fc177",
+    "participant_sites_lab.py": "b359bc5a7513167631d89070b49ff57e9312e15ba8164cd54513b21b3bbc86b5",
+    "test_participant.py": "19f4722e1d675af668554174c35ebdc899c2b6a27f2f9f663bd69b6d3d85bbf8"
+  },
+  "platform": "Bazzite isolated displays, routed network namespaces",
+  "runs": [
+    {
+      "language": "ru",
+      "display": "Wayland",
+      "pass_local": true,
+      "pass_link": true,
+      "pass_scoped_app": true
+    },
+    {
+      "language": "en",
+      "display": "X11",
+      "pass_local": true,
+      "pass_link": true,
+      "pass_scoped_app": true
+    },
+    {
+      "language": "ru",
+      "display": "X11",
+      "pass_local": true,
+      "pass_link": true,
+      "pass_scoped_app": true
+    },
+    {
+      "language": "en",
+      "display": "Wayland",
+      "pass_local": true,
+      "pass_link": true,
+      "pass_scoped_app": true
+    }
+  ],
+  "saved_remote_contact": false,
+  "authenticated_neighbors_each": 1,
+  "control_after_removal_s": 14,
+  "controls": [
+    "copy full public endpoint",
+    "reject own endpoint",
+    "cancel before approval",
+    "cancel after approval",
+    "compare both TCP endpoints",
+    "remove and reconnect while the other endpoint still opts in",
+    "retain original device and enrollment"
+  ]
+}

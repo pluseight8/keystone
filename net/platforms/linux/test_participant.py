@@ -14,9 +14,23 @@ import participant
 PEER = "a" * 64
 CONTACT = f"KNPPEER1|{PEER}|192.0.2.3|443"
 OTHER = f"KNPPEER1|{'b' * 64}|2001:db8::2|65535"
+LINK = f"{PEER}@10.4.0.3:45718"
+LOCAL = "1" * 64 + "@192.168.3.8:45718"
 
 
 class ContactTest(unittest.TestCase):
+    def test_only_exact_private_link_addresses(self):
+        for ip in ("10.0.0.2", "172.16.0.9", "172.31.0.1", "192.168.1.1"):
+            self.assertEqual(participant.link_address(f"{PEER}@{ip}:45718"), ip)
+        for ip in ("::1", "localhost", "172.15.0.1", "172.32.0.2", "192.0.2.1",
+                   "127.0.0.1", "10.0.0.255", "10.0.0.0", "10.0.00.8", "10.0.2.1%3"):
+            with self.subTest(ip=ip), self.assertRaises(ValueError):
+                participant.link_address(f"{PEER}@{ip}:45718")
+        for invalid in (None, 42, LINK.upper(), LINK + "\n", LINK[1:], " " + LINK, LINK[:-1],
+                        LINK.replace("45718", "443"), CONTACT):
+            with self.subTest(value=invalid), self.assertRaises(ValueError):
+                participant.link_address(invalid)
+
     def test_numeric_endpoint(self):
         self.assertEqual(participant.parse_contact(CONTACT + "\n"), (PEER, "192.0.2.3", 443))
         self.assertEqual(participant.parse_contact(OTHER), ("b" * 64, "2001:db8::2", 65535))
@@ -82,6 +96,30 @@ else:
         participant.run(self.binary, self.state, contact, stop, deliver, **options)
         self.assertEqual(observed, [("connecting", 0), ("connected", 1),
                                     ("connected", 2), ("reconnecting", 0)])
+
+    def test_link_requires_enrollment_and_never_replaces_a_contact(self):
+        with self.assertRaises(participant.IdentityError):
+            self.connect(link_peer=LINK)
+        self.assertFalse(self.calls.exists())
+        self.connect(CONTACT)
+        with mock.patch.object(participant, "_local_address", return_value="192.168.3.8"):
+            self.assertEqual(participant.local_link(self.state), LOCAL)
+            self.connect(link_peer=LINK, expected_link=LOCAL)
+            self.assertEqual(self.commands()[-1], ["join", str(self.state), "--link-peer", LINK])
+            self.assertEqual(participant.registered_peer(self.state), PEER)
+            before = self.commands()
+            for other in (LOCAL, LINK.replace("10.4.0.3", "192.168.3.8"),
+                          LINK.replace(PEER, "1" * 64), CONTACT):
+                with self.assertRaises(ValueError):
+                    self.connect(link_peer=other)
+            with self.assertRaises(ValueError):
+                self.connect(CONTACT, link_peer=LINK)
+            with self.assertRaises(ValueError):
+                self.connect(link_peer=LINK, expected_link=LOCAL.replace(".8:", ".9:"))
+            self.assertEqual(self.commands(), before)
+        self.connect()
+        self.assertEqual(self.commands()[-1], ["join", str(self.state)])
+        self.assertNotIn("10.4.0.3", self.state.with_suffix(".enrollment").read_text())
 
     def test_first_click_local_then_pin_then_local(self):
         self.assertIsNone(participant.registered_peer(self.state))

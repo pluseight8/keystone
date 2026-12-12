@@ -49,7 +49,9 @@ The initial mode uses a local Wi-Fi or Ethernet segment with a private IPv4 addr
 
 On a new device, **Connect** creates a dedicated identity in `$XDG_STATE_HOME/keystone/participant` and a private sibling enrollment record. After reinstalling the OS, first restore your original state and record or select the original private key folder in **Settings** before enrolling. If earlier profiles or a device folder remain, Keystone asks before creating a separate identity. Keep both the device folder and enrollment record when backing up. [Participant lifecycle](participant.py)
 
-On two separate, mutually reachable private subnets, one Linux participant per site may opt into a [reciprocal CLI link](../../../docs/network-protocol/nearby-stage-eight.md#joining-two-private-networks). All other participants can use the normal button. A paired connection leaves application routes, transit and exit permissions unchanged.
+On two separate, mutually reachable private subnets, one Linux participant per site may opt into a [reciprocal link](../../../docs/network-protocol/nearby-stage-eight.md#joining-two-private-networks). All other participants can use the normal button. A paired connection leaves application routes, transit and exit permissions unchanged.
+
+On the two Linux devices chosen to link the networks, connect locally once and disconnect. Open **Settings → Link two networks…**. Exchange **Copy my ID and address** contacts privately and compare both full device IDs independently. Both sides choose **Allow**, then **Connect**. The selection only lasts while this window is open. To clear it earlier, disconnect and choose **Review linked contact… → Remove**. A local neighbor can keep the counter positive even when the remote contact is offline. See [address requirements](../../../docs/network-protocol/nearby-stage-eight.md#joining-two-private-networks).
 
 ### Application via exit
 

@@ -6,6 +6,7 @@ import os
 import re
 import selectors
 import signal
+import socket
 import stat
 import subprocess
 import tempfile
@@ -23,6 +24,34 @@ class WorkerError(Exception):
 
 _PIN = re.compile("[0-9a-f]{64}")
 _HEARTBEAT_TIMEOUT = 12
+_LAN = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+
+
+def link_address(link):
+    """Validate the same fixed-port private endpoint as the Linux --link-peer option."""
+    if not isinstance(link, str) or not re.fullmatch(r"[a-f0-9]{64}@[0-9.]{7,15}:45718", link):
+        raise ValueError("expected ID@IPv4:45718")
+    address = ipaddress.IPv4Address(link[65:-6])
+    if not any(address in net for net in _LAN) or address.packed[-1] in (0, 255):
+        raise ValueError("private host required")
+    return str(address)
+
+
+def _local_address():
+    # Match the worker's route selection without sending a datagram.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.connect(("239.255.75.78", 1))
+        return sock.getsockname()[0]
+
+
+def local_link(state_dir):
+    """Read the public ID from a previous enrollment. Never provision a key here."""
+    record = _registered(state_dir)
+    if not record:
+        raise IdentityError()
+    link = f"{record['node']}@{_local_address()}:45718"
+    link_address(link)
+    return link
 
 
 def parse_contact(text):
@@ -201,12 +230,15 @@ def _observe(proc, stop, deliver):
                 raise WorkerError("oversized participant status")
 
 
-def run(binary, state_dir, contact, stop, deliver, *, replace_peer=None, existing_device=None):
+def run(binary, state_dir, contact, stop, deliver, *, replace_peer=None, existing_device=None,
+        link_peer=None, expected_link=None):
     """Run on a background thread until stop.set(). Deliver (state, count) changes.
 
     Pass the old peer as replace_peer only after confirming a new pin. Local
     discovery (None or "") preserves the last pin. An external device directory
     must be explicitly selected at enrollment and is never provisioned here.
+    A reciprocal private link applies to this invocation only. Pass expected_link
+    to check the local contact the user reviewed before starting the worker.
     """
     binary = Path(binary)
     state = Path(state_dir)
@@ -219,6 +251,18 @@ def run(binary, state_dir, contact, stop, deliver, *, replace_peer=None, existin
         args = ["--contact", f"{peer}@-,{endpoint}"]
     if stop.is_set():
         return
+    if link_peer is not None:
+        if args or replace_peer is not None:
+            raise ValueError("a private link requires local discovery")
+        remote = link_address(link_peer)
+        local = local_link(state)
+        if expected_link is not None and local != expected_link:
+            raise ValueError("local contact changed")
+        if remote == link_address(local) or local[:64] == link_peer[:64]:
+            raise ValueError("a different device is required")
+        args = ["--link-peer", link_peer]
+    elif expected_link is not None:
+        raise ValueError("missing private link")
     try:
         source = _enroll(binary, state, peer, replace_peer, existing_device)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RecursionError):
