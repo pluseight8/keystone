@@ -55,6 +55,33 @@ def read_node(proc):
     raise RuntimeError(f"node startup failed ({proc.wait()})")
 
 
+def check_public_id(binary, root):
+    folder = root / "restored"
+    seed = folder / "identity.seed"
+    command = [binary, "device-id", "--state-dir", folder]
+
+    def refused():
+        result = subprocess.run(command, capture_output=True, timeout=5)
+        assert result.returncode != 0 and not result.stdout
+
+    refused()
+    assert not folder.exists()
+    created = json.loads(subprocess.check_output([binary, "keygen", "--state-dir", folder], timeout=5))
+    original = seed.stat()
+    for _ in range(2):
+        output = subprocess.check_output(command, timeout=5)
+        assert json.loads(output) == {"node_id": created["node_id"]}
+    assert (seed.stat().st_ino, seed.stat().st_mtime_ns) == (original.st_ino, original.st_mtime_ns)
+    seed.rename(root / "backup")
+    refused()
+    assert not list(folder.iterdir())
+    seed.symlink_to(root / "backup")
+    refused()
+    seed.unlink()
+    (root / "backup").rename(seed)
+    assert json.loads(subprocess.check_output(command, timeout=5)) == {"node_id": created["node_id"]}
+
+
 def cli_lab(binary):
     os.unshare(os.CLONE_NEWNET)
     run("ip", "link", "set", "lo", "up")
@@ -79,6 +106,7 @@ def cli_lab(binary):
         tempfile.TemporaryDirectory() as work,
         contextlib.ExitStack() as stack,
     ):
+        check_public_id(binary, Path(work))
         port = listener.getsockname()[1]
         policy = {
             "allow_tcp": True,

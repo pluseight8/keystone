@@ -45,14 +45,25 @@ def create_device_key(binary, folder):
     # keygen can reopen existing keys. Reserve a fresh directory exclusively,
     # even if a different process created an empty one during confirmation.
     folder.mkdir(mode=0o700, parents=True, exist_ok=False)
-    result = subprocess.run([binary, "keygen", "--state-dir", folder], check=True,
+    return _worker_id(binary, "keygen", folder)
+
+
+def read_device_id(binary, folder):
+    """Ask the read-only worker command. Never retry with keygen on old workers."""
+    if not folder.is_absolute():
+        raise ValueError("choose an absolute device folder")
+    return _worker_id(binary, "device-id", folder)
+
+
+def _worker_id(binary, command, folder):
+    result = subprocess.run([binary, command, "--state-dir", folder], check=True,
                             timeout=10, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL)
     payload = json.loads(result.stdout)
     node_id = payload.get("node_id") if isinstance(payload, dict) else None
     if not (isinstance(node_id, str) and app_profile.PIN.fullmatch(node_id)
             and app_profile.has_device_key(folder)):
-        raise ValueError("could not verify new device")
+        raise ValueError("could not verify device")
     return node_id
 
 
@@ -145,6 +156,10 @@ class DirectProfile(Adw.Window):
         self.create_key = Gtk.Button(label=tr("Create a new device key…", "Создать новый ключ устройства…"))
         self.create_key.connect("clicked", self.confirm_key)
         device.add(self.create_key)
+        self.show_id = Gtk.Button(label=tr("Show public device ID", "Показать публичный ID устройства"),
+                                  visible=False)
+        self.show_id.connect("clicked", self.lookup_key)
+        device.add(self.show_id)
         self.public = Adw.PreferencesGroup(visible=False, description=tr(
             "Give the exit operator only this public ID. Keep a private backup of the key folder.",
             "Передайте оператору выхода только публичный ID. Сохраните закрытую резервную копию каталога ключа."))
@@ -181,7 +196,16 @@ class DirectProfile(Adw.Window):
 
     def device_changed(self, row):
         self.create_key.set_visible(not row.get_text().strip())
-        self.public.set_visible(bool(self.node_id.get_text()) and row.get_text() == str(self.device_folder))
+        self.show_id.set_visible(bool(row.get_text().strip()))
+        self.node_id.set_text("")
+        self.public.set_visible(False)
+
+    def lookup_key(self, _button):
+        try:
+            folder = Path(self.fields["device"].get_text().strip()).expanduser()
+        except RuntimeError:
+            folder = Path()
+        self.run_key_action(folder, create=False)
 
     def confirm_key(self, _button):
         if self.fields["device"].get_text().strip():
@@ -203,32 +227,44 @@ class DirectProfile(Adw.Window):
     def key_response(self, _dialog, response):
         if response != "create" or self.fields["device"].get_text().strip():
             return
+        self.run_key_action(self.device_folder, create=True)
+
+    def run_key_action(self, folder, *, create):
         self.error.set_visible(False)
+        self.public.set_visible(False)
+        self.node_id.set_text("")
         self.set_sensitive(False)
         self.set_deletable(False)
 
-        def generate():
+        def run():
             try:
-                node_id = create_device_key(self.binary, self.device_folder)
+                action = create_device_key if create else read_device_id
+                node_id = action(self.binary, folder)
             except FileExistsError:
                 message = tr("That path already exists. Choose your original private key folder.",
                              "Путь уже существует. Выберите исходный закрытый каталог ключа.")
             except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
-                message = tr("Could not confirm key creation. Check the folder before trying again.",
-                             "Не удалось подтвердить создание ключа. Перед повтором проверьте каталог.")
+                if create:
+                    message = tr("Could not confirm key creation. Check the folder before trying again.",
+                                 "Не удалось подтвердить создание ключа. Перед повтором проверьте каталог.")
+                else:
+                    message = tr("Could not read the public ID. Check the original folder and its permissions.",
+                                 "Не удалось прочитать публичный ID. Проверьте исходный каталог и права доступа.")
             else:
-                GLib.idle_add(self.key_ready, node_id, None)
+                GLib.idle_add(self.key_ready, folder, node_id, None)
                 return
-            GLib.idle_add(self.key_ready, None, message)
+            GLib.idle_add(self.key_ready, folder, None, message)
 
-        threading.Thread(target=generate, daemon=True).start()
+        threading.Thread(target=run, daemon=True).start()
 
-    def key_ready(self, node_id, message):
+    def key_ready(self, folder, node_id, message):
         self.set_sensitive(True)
         self.set_deletable(True)
         if node_id:
+            self.fields["device"].set_text(str(folder))
             self.node_id.set_text(node_id)
-            self.fields["device"].set_text(str(self.device_folder))
+            self.public.set_visible(True)
+            self.show_id.set_visible(False)
             self.copy_id.grab_focus()
         else:
             self.error.set_label(message)

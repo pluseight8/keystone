@@ -1,8 +1,46 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 import copy
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
 import day_evidence as evidence
+import day_run
+
+
+class InterruptedTests(unittest.TestCase):
+    def test_reboot_with_empty_or_partial_checkpoint_preserves_nonzero_status(self):
+        digest = "a" * 64
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            lifecycle = dict(schema=day_run.SCHEMA, status="running", planned_seconds=9000,
+                             run_id="anonymous", boot_fingerprint="prior", binary_sha256=digest)
+            (path / "lifecycle.json").write_text(json.dumps(lifecycle))
+            for body in ("", '{"last_sample_at_utc":', '{"planned_seconds": 9000}'):
+                (path / "mixed.status.json").write_text(body)
+                result, code = evidence.report(path, digest)
+                self.assertEqual((code, result["status"]), (1, "interrupted"))
+                self.assertEqual(result["interruption"], "boot_changed")
+                self.assertEqual(result["checkpoint"], "unreadable")
+                for field in ("verified_workload", "last_workload_sample", "journal_sha256"):
+                    self.assertNotIn(field, result)
+            with self.assertRaises(ValueError):
+                evidence.report(path, "b" * 64)
+
+    def test_failed_or_interrupted_receipts_cannot_export_arbitrary_reasons(self):
+        digest = "b" * 64
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            for status in ("interrupted", "failed"):
+                lifecycle = dict(schema=day_run.SCHEMA, status=status, planned_seconds=9000,
+                                 binary_sha256=digest, reason="PRIVATE", exit_code=143)
+                (path / "lifecycle.json").write_text(json.dumps(lifecycle))
+                (path / "mixed.status.json").write_text("PRIVATE")
+                result, code = evidence.report(path, digest)
+                self.assertEqual((code, result["status"]), (143, status))
+                self.assertNotIn("PRIVATE", json.dumps(result))
+                self.assertNotIn("interruption", result)
 
 
 class TimingTests(unittest.TestCase):

@@ -27,6 +27,19 @@ Each of the [eight runs](evidence/ledger-stage-eight.jsonl) used separate Linux 
 
 Both Btrfs pairs improved. The second tmpfs pair got slower despite fewer replacements. The runs establish no universal speedup or public-network throughput. All 16 payload hashes matched. The capture reported zero dropped packets and zero direct fixture packets in each run. This short workload ends after the downloads and UDP checks. Use the regular full IP fixture for failure recovery.
 
+## Recovery after a guest power cut
+
+Two builds of the [test probe](../../net/crates/keystone-policy/examples/ledger_cut.rs) opened separate ledgers in one sandboxed Debian 13 guest without a network adapter. Each called `reserve_transit` twice at the same fixed UTC second, first for 10 received and 4 sent bytes, then for 150 received and 300 sent bytes. Both reported **464 bytes** in memory. The host killed QEMU with SIGKILL on receipt of the serial acknowledgement while both ledgers were open. The guest had no extra sync step after the debits.
+
+The [recorded run](evidence/ledger-cut-stage-eight.json) used a 66,000-byte cap for each period. Daily and monthly counters agreed in both directions after restarting from the same virtual disk.
+
+| Build | Recovered RX | Recovered TX | Total | Bytes left |
+|---|---:|---:|---:|---:|
+| Default | 160 | 304 | 464 | 65,536 |
+| Reserved | 32,778 | 32,772 | 65,550 | 450 |
+
+Both builds rejected a send one byte over the remaining allowance with each cap applied independently. Each then accepted the exact remaining allowance, refused another byte and reported 66,000 bytes after a clean close and reopen. The optional build charged **65,086 extra bytes** of unused credit in this run. This test exercises synthetic debits on a virtual disk. It cannot establish how a physical storage device behaves during a power failure.
+
 ## Reproduce
 
 Use the [Bazzite lab prerequisites](bazzite-stage-eight.md) with a cached Rust 1.99.1 toolchain. Choose fresh private scratch directories on the two intended filesystems. The reported filesystem and binary digest are checked against the selected pair when assembling the table. These commands produce both binaries and one trial per combination. Run the combinations in reverse order with new result filenames for the second pass.
@@ -53,4 +66,27 @@ for build in default reservations; do
 done
 cargo test --offline --locked --release --manifest-path net/Cargo.toml \
   -p keystone-policy --features transit-reservations
+```
+
+### Reproduce a guest power cut
+
+Use an ordinary Linux account with KVM access, Python 3.11+ with pycdlib, and a trusted standalone Debian 13 amd64 genericcloud qcow2 image. Set `BASE` to that image. Set `QEMU`, `BIOS` and `FIRMWARE` to the QEMU x86_64 executable, SeaBIOS binary and QEMU firmware directory. Use a private scratch directory on a filesystem that supports direct I/O. The [adapter](../../net/platforms/linux/vm_ledger_cut.py) checks the base and its disposable copy against the pinned digest, boots only the copy, and removes that copy after the run. It handles the stop and restart automatically.
+
+```bash
+set -euo pipefail
+umask 077
+mkdir -p "$HOME/.local/state/keystone-lab"
+out=$(mktemp -d "$HOME/.local/state/keystone-lab/cut-XXXXXXXX")
+export RUSTUP_TOOLCHAIN=1.99.1 CARGO_TARGET_DIR="$out/target"
+for build in exact reserved; do
+  flags=()
+  if [[ $build == reserved ]]; then flags=(--features transit-reservations); fi
+  cargo build --offline --locked --release -j1 --manifest-path net/Cargo.toml \
+    -p keystone-policy --example ledger_cut "${flags[@]}"
+  install -m 500 "$CARGO_TARGET_DIR/release/examples/ledger_cut" "$out/$build"
+done
+python3 -IB net/platforms/linux/vm_ledger_cut.py --scratch "$out" \
+  --base "$BASE" --base-sha256 003af4aaabaa9d85652a235b56ee2a15c8cfc2eb8f2c933d4d4223358e7e0bf0 \
+  --exact "$out/exact" --reserved "$out/reserved" \
+  --qemu "$QEMU" --bios "$BIOS" --firmware "$FIRMWARE"
 ```

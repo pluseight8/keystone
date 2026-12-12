@@ -15,6 +15,24 @@ import client_gui as gui
 
 class Modes(unittest.TestCase):
     @patch.object(gui.subprocess, "run")
+    def test_reading_a_public_id_never_requests_creation(self, run):
+        with tempfile.TemporaryDirectory() as work:
+            device = Path(work)
+            for value in (None, {}, {"node_id": "invalid"}, {"node_id": 1}, {"node_id": "ab" * 32}):
+                run.return_value.stdout = json.dumps(value).encode()
+                with self.assertRaises(ValueError):
+                    gui.read_device_id(sys.executable, device)
+            self.assertFalse(list(device.iterdir()))
+            seed = device / "identity.seed"
+            seed.write_bytes(b"x" * 32)
+            seed.chmod(0o600)
+            self.assertEqual(gui.read_device_id(sys.executable, device), "ab" * 32)
+            for call in run.call_args_list:
+                self.assertEqual(call.args[0], [sys.executable, "device-id", "--state-dir", device])
+                self.assertTrue(call.kwargs["check"])
+            self.assertEqual(run.call_count, 6)
+
+    @patch.object(gui.subprocess, "run")
     def test_device_creation_refuses_every_existing_destination(self, run):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)

@@ -1,0 +1,57 @@
+{
+  "finished_utc": "2026-12-12T15:25:49+00:00",
+  "sha256": {
+    "vm_ledger_cut.py": "c115ebafba2bc616b3f4508b85940cbbe9e83c29f4433e037ec6ef21db0b68f6",
+    "Cargo.lock": "0b7e2c9a6f66bdb1a056f6c891c7bba00dd121327c3e8f4c27a7d9f186dd6b62",
+    "Cargo.toml": "080c7785a34c4895e14baf343582fc71716913b464bfdeb6257a5a6ff6f7f7a7",
+    "ledger_cut.rs": "c4e97eb4fc6c31738c5e6dde7386dbc54c7e2d7e8df4c96994818b1274e8e86f",
+    "accounting.rs": "f91586fc9c25a2973fc48855e329ba998b7c984fb431991ce0688b6229b1d324",
+    "reservations.rs": "fe94200a9679f0e23aa8cad89e7fdc4397559d641de618aff88cbbf4b7be119d",
+    "base": "003af4aaabaa9d85652a235b56ee2a15c8cfc2eb8f2c933d4d4223358e7e0bf0",
+    "exact": "0bb61b1a349a3f42d56c096e0cab64b0d7a95b2b14481091b77db8e830613b1e",
+    "reserved": "c438b4f2b2deb931622f1c0e47388819d4e89196fbc5a9e61ed09894aad734d6",
+    "qemu": "b3daaa0a3ff17a70357dc5ad51a0f045e93212f603383ab85681f152b488a1ad",
+    "bios": "54b82a3188d542bb97f2623d2e947a41e5f5cd32c84bddb67c6819301975b7d4"
+  },
+  "guest": "Debian amd64, KVM, q35, 768 MiB, 1 vCPU, no NIC, sandbox on",
+  "power_cuts": 1,
+  "live": [
+    {
+      "live": [
+        160,
+        304
+      ],
+      "mode": "exact"
+    },
+    {
+      "live": [
+        160,
+        304
+      ],
+      "mode": "reserved"
+    }
+  ],
+  "reopened": [
+    {
+      "daily_and_monthly_rejected_over_limit": true,
+      "limit": 66000,
+      "mode": "exact",
+      "recovered": [
+        160,
+        304
+      ],
+      "remaining": 65536
+    },
+    {
+      "daily_and_monthly_rejected_over_limit": true,
+      "limit": 66000,
+      "mode": "reserved",
+      "recovered": [
+        32778,
+        32772
+      ],
+      "remaining": 450
+    }
+  ],
+  "unused_credit_charged_bytes": 65086
+}

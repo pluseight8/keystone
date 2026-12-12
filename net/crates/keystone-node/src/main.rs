@@ -46,6 +46,12 @@ enum Cmd {
         #[arg(long)]
         state_dir: Option<PathBuf>,
     },
+    /// Print only the public NodeId of an existing device. Never provision a key.
+    #[cfg(target_os = "linux")]
+    DeviceId {
+        #[arg(long)]
+        state_dir: PathBuf,
+    },
     /// Sign a five-minute invitation for an operator-supplied (possibly NAT-mapped) TLS address.
     Invite {
         #[arg(long)]
@@ -166,6 +172,14 @@ async fn main() -> Result<()> {
                     "public_key_hex": hex::encode(id.public_key()),
                     "note": "Private seed was generated locally via OS CSPRNG and intentionally omitted from stdout."
                 }))?
+            );
+        }
+        #[cfg(target_os = "linux")]
+        Cmd::DeviceId { state_dir } => {
+            let id = cli_state::existing_identity(&state_dir)?;
+            println!(
+                "{}",
+                serde_json::json!({ "node_id": id.node_id().to_hex() })
             );
         }
         Cmd::Invite {

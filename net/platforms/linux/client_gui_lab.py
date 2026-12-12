@@ -81,8 +81,29 @@ def enroll(binary, work):
         form.get_clipboard().read_text_async(None, lambda cb, result: copied.append(cb.read_text_finish(result) == node_id))
         wait_for(lambda: copied)
         assert copied == [True]
-        form.fields["device"].set_text("")
-        assert not form.public.get_visible()
+        form.close()
+        form = DirectProfile(parent, target, binary)
+        form.present()
+        wait_for(lambda: form.get_mapped() and form.get_width() > 0)
+        assert form.show_id.get_visible() and not form.public.get_visible()
+        form.show_id.emit("clicked")
+        wait_for(form.get_sensitive)
+        assert form.public.get_visible() and form.node_id.get_text() == node_id
+        missing = work / "missing"
+        form.fields["device"].set_text(str(missing))
+        assert not form.public.get_visible() and not form.node_id.get_text()
+        form.show_id.emit("clicked")
+        wait_for(form.get_sensitive)
+        assert form.error.get_visible() and not os.path.lexists(missing)
+        assert not form.public.get_visible() and not form.node_id.get_text()
+        restored = work / "restored"
+        device.rename(restored)
+        form.fields["device"].set_text(str(restored))
+        form.show_id.emit("clicked")
+        wait_for(form.get_sensitive)
+        assert form.public.get_visible() and form.node_id.get_text() == node_id
+        assert form.fields["device"].get_text() == str(restored) and not form.error.get_visible()
+        restored.rename(device)
         return device, node_id
     finally:
         form.close()

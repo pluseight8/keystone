@@ -46,6 +46,8 @@ def public_status(directory, expected):
         if field in receipt:
             output[field] = utc(receipt[field])
     output.update(counters(receipt, ("exit_code", "fixture_exit_code")))
+    if state == "interrupted" and receipt.get("reason") == "boot changed":
+        output["interruption"] = "boot_changed"
     if "elapsed_seconds" in receipt:
         output["controller_elapsed_seconds"] = day_run.number(receipt, "elapsed_seconds", integer=False)
     if state == "completed":
@@ -67,15 +69,24 @@ def public_status(directory, expected):
             "tcp", "udp", "dns", "doh", "https", "https-bulk",
         ))
     elif (directory / "mixed.status.json").is_file():
-        sample = day_run.read_json(directory / "mixed.status.json")
-        if sample["planned_seconds"] != receipt["planned_seconds"]:
-            raise ValueError("checkpoint duration mismatch")
+        # A reboot may leave an empty or torn progress file next to a durable
+        # nonzero receipt. Preserve that failure without claiming any progress.
+        try:
+            sample = day_run.read_json(directory / "mixed.status.json")
+            if day_run.number(sample, "planned_seconds", 1) != receipt["planned_seconds"]:
+                raise ValueError("checkpoint duration mismatch")
+            sampled_at = utc(sample["last_sample_at_utc"])
+        except (OSError, KeyError, TypeError, ValueError, AttributeError, OverflowError):
+            if state not in ("interrupted", "failed") or not code:
+                raise
+            output["checkpoint"] = "unreadable"
+            return output, code
         output["last_workload_sample"] = counters(sample, (
             "elapsed_seconds", "observed_epoch_steps", "outer_loss_periods", "recovered_loss_periods",
             "transit_policy_cycles", "relay_failovers", "worker_restarts", "peak_rss_kib",
             "peak_worker_fds", "peak_worker_sockets", "worker_cpu_ms", "host_suspended_seconds",
         ))
-        output["last_workload_sample"]["at_utc"] = utc(sample["last_sample_at_utc"])
+        output["last_workload_sample"]["at_utc"] = sampled_at
     return output, code
 
 

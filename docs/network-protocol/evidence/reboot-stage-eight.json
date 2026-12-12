@@ -1,0 +1,12 @@
+{
+  "status": "interrupted",
+  "planned_seconds": 9000,
+  "binary_sha256": "52a524232707d0f56170ae9cd10f718d6af3cdc7f97bfc71d1cbf3c6402c1790",
+  "fixture_manifest_sha256": "b7092a836f1758f85c2d9256c9ea47eebe61a127c853f503e88726aac5694804",
+  "started_at_utc": "2026-12-12T14:55:27.108225+00:00",
+  "last_heartbeat_utc": "2026-12-12T15:19:49.421861+00:00",
+  "reconciled_at_utc": "2026-12-12T15:22:20.362365+00:00",
+  "exit_code": 1,
+  "interruption": "boot_changed",
+  "checkpoint": "unreadable"
+}

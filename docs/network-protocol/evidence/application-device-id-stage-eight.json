@@ -1,0 +1,73 @@
+{
+  "worker_sha256": "1cd55a7c31308c77faf51db0812d319e196a814a79fa908e47732a9428325cf0",
+  "launcher_sha256": "8c39fa8e7b31ac817cae6617119dce03363d55e705359dcebf3978e256fa4bff",
+  "checks": {
+    "untrusted": {
+      "title": "Security Violation",
+      "web_process_sandbox": true,
+      "fixture_ca_visible": false
+    },
+    "v4": {
+      "title": "KNP v4 DOM verified",
+      "web_process_sandbox": true,
+      "fixture_ca_visible": false
+    },
+    "v6": {
+      "title": "KNP v6 DOM verified",
+      "web_process_sandbox": true,
+      "fixture_ca_visible": false
+    },
+    "tls-v4": {
+      "title": "KNP HTTPS v4 DOM verified",
+      "web_process_sandbox": true,
+      "fixture_ca_visible": true
+    },
+    "tls-v6": {
+      "title": "KNP HTTPS v6 DOM verified",
+      "web_process_sandbox": true,
+      "fixture_ca_visible": true
+    },
+    "untrusted-again": {
+      "title": "Security Violation",
+      "web_process_sandbox": true,
+      "fixture_ca_visible": false
+    }
+  },
+  "service_counts": {
+    "browser-dom-v4": 1,
+    "browser-dom-v6": 1,
+    "browser-page-v4": 1,
+    "browser-page-v6": 1,
+    "browser-tls-dom-v4": 1,
+    "browser-tls-dom-v6": 1,
+    "browser-tls-page-v4": 1,
+    "browser-tls-page-v6": 1
+  },
+  "scope_capture": {
+    "underlay_capture_packets": 9945,
+    "capture_dropped_packets": 0,
+    "plain_outer_service_packets": 0
+  },
+  "ipv6_pmtu": [
+    {
+      "inner_mtu": 1280,
+      "icmpv6_error_mtu": 1280,
+      "udp_payload_bytes": 1232,
+      "tcp_uploaded_bytes": 1048576,
+      "tcp_downloaded_bytes": 1048576,
+      "kernel_router_ptb_verified": true,
+      "outer_transport": "TLS/TCP/IPv6",
+      "outer_veth_mtu": 1280
+    },
+    {
+      "inner_mtu": 1280,
+      "icmpv6_error_mtu": 1280,
+      "udp_payload_bytes": 1232,
+      "tcp_uploaded_bytes": 1048576,
+      "tcp_downloaded_bytes": 1048576,
+      "kernel_router_ptb_verified": true,
+      "outer_transport": "QUIC/UDP/IPv6",
+      "outer_veth_mtu": 1280
+    }
+  ]
+}
