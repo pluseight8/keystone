@@ -1,4 +1,5 @@
-//! Optional, single-link KNP discovery. No discovery message grants application,
+//! Local KNP discovery with an optional mutually pinned private link.
+//! No discovery message grants application,
 //! DNS, IP, relay or exit access. Only the dedicated participant installs Admission.
 use super::{
     KeystoneNode, NodeConfig, NodeId, NodeIdentity, ServiceAdmission, SocketClass, TrafficBucket,
@@ -22,6 +23,10 @@ const SIZE: usize = 112;
 const MAX_VISIBLE: usize = 96;
 const LEASE: Duration = Duration::from_secs(48);
 const MAX_CHECKS_PER_SECOND: usize = 32;
+
+#[path = "link_peer.rs"]
+mod link_peer;
+pub use link_peer::LinkPeer;
 
 fn interface(text: &str) -> Result<Ipv4Net> {
     let net: Ipv4Net = text.parse()?;
@@ -86,7 +91,9 @@ struct Seen {
 
 // Each member chooses the same two successors and predecessors and the
 // opposite side of the sorted ring. This stays symmetric as the group grows.
-fn adjacent(ours: NodeId, visible: &BTreeMap<NodeId, Seen>) -> Vec<NodeId> {
+// The value is true when we should initiate the connection. Walk forward
+// around the ring, with the smaller ID initiating on an exact diameter.
+fn adjacent(ours: NodeId, visible: &BTreeMap<NodeId, Seen>) -> BTreeMap<NodeId, bool> {
     let mut ids: Vec<_> = visible.keys().copied().collect();
     let index = ids.partition_point(|id| *id < ours);
     ids.insert(index, ours);
@@ -94,11 +101,24 @@ fn adjacent(ours: NodeId, visible: &BTreeMap<NodeId, Seen>) -> Vec<NodeId> {
     ids.into_iter()
         .enumerate()
         .filter_map(|(i, id)| {
-            let d = i.abs_diff(index);
-            let distance = d.min(n - d);
-            (d > 0 && (distance <= 2 || distance == n / 2)).then_some(id)
+            let forward = (i + n - index) % n;
+            let backward = n - forward;
+            let distance = forward.min(backward);
+            let initiate = forward < backward || (forward == backward && ours < id);
+            (distance > 0 && (distance <= 2 || distance == n / 2)).then_some((id, initiate))
         })
         .collect()
+}
+
+// A peer using the old lower-ID rule can wait for us too. Allow a reverse
+// dial after one ordinary retry, then at most once per beacon interval.
+fn reverse_due(after: &mut HashMap<NodeId, Instant>, peer: NodeId, now: Instant) -> bool {
+    let next = after.entry(peer).or_insert(now + Duration::from_secs(6));
+    if now < *next {
+        return false;
+    }
+    *next = now + Duration::from_secs(12);
+    true
 }
 
 #[derive(Default)]
@@ -122,7 +142,18 @@ pub struct Nearby {
 
 impl Nearby {
     pub async fn start(identity: NodeIdentity, address: &str) -> Result<Self> {
+        Self::start_with_link(identity, address, None).await
+    }
+
+    pub async fn start_with_link(
+        identity: NodeIdentity,
+        address: &str,
+        link: Option<LinkPeer>,
+    ) -> Result<Self> {
         let net = interface(address)?;
+        if let Some(peer) = link {
+            peer.validate(net, identity.node_id())?;
+        }
         let sender = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
         sender.bind(&SocketAddrV4::new(net.addr(), PORT).into())?;
         sender.set_multicast_if_v4(&net.addr())?;
@@ -135,10 +166,10 @@ impl Nearby {
         let mut cfg = NodeConfig::test_participant("Keystone");
         cfg.initial_underlay = UnderlayState::unknown();
         cfg.bind_tls_tcp = SocketAddr::from((net.addr(), PORT));
-        cfg.router.max_neighbors = 6;
+        cfg.router.max_neighbors = 6 + usize::from(link.is_some());
         let node = KeystoneNode::start(identity, cfg).await?;
         node.inner.nearby.get_or_init(Admission::default);
-        let worker = tokio::spawn(discover(node.clone(), net, sender, receiver));
+        let worker = tokio::spawn(discover(node.clone(), net, sender, receiver, link));
         Ok(Self { node, worker })
     }
 
@@ -159,15 +190,20 @@ async fn discover(
     net: Ipv4Net,
     sender: UdpSocket,
     receiver: UdpSocket,
+    link: Option<LinkPeer>,
 ) -> Result<()> {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut seen = BTreeMap::<NodeId, Seen>::new();
+    let mut linked: Option<Seen> = None;
+    let mut unicast = [0; SIZE + 1];
+    let mut link_checks = 0;
     let mut buffer = [0; SIZE + 1];
     let mut checks = 0;
     let mut rounds = 0u64;
     let mut attempts = tokio::task::JoinSet::new();
     let mut pending = HashMap::<NodeId, Instant>::new();
+    let mut reverse = HashMap::new();
     let ours = node.node_id();
     let admission = node.inner.nearby.get().unwrap();
     loop {
@@ -176,27 +212,46 @@ async fn discover(
             _ = tick.tick() => {
                 let now=node.inner.clock.utc()?;
                 checks=0;
-                if (rounds<12 && rounds%2==0 || rounds%12==0) &&
+                link_checks=0;
+                let announce=(rounds<12 && rounds.is_multiple_of(2)) || rounds.is_multiple_of(12);
+                if announce &&
                     node.take_service_credit(ServiceAdmission::Background,SIZE as u64).await {
                     let bytes=encode(&node.inner.identity,net.addr(),now);
                     let count=sender.send_to(&bytes,(GROUP,PORT)).await?;
                     node.record_bytes(TrafficBucket::PathMaintenance,0,count as u64).await;
                 }
+                if let Some(peer)=link.filter(|_|announce) {
+                    if node.take_service_credit(ServiceAdmission::Background,SIZE as u64).await {
+                        let bytes=peer.encode(&node.inner.identity,net.addr(),now);
+                        // A missing private route must not take down local participation.
+                        if let Ok(count)=sender.send_to(&bytes,(peer.ip,PORT)).await {
+                            node.record_bytes(TrafficBucket::PathMaintenance,0,count as u64).await;
+                        }
+                    }
+                }
                 rounds=rounds.saturating_add(1);
                 seen.retain(|_,entry|entry.heard.elapsed()<LEASE);
                 pending.retain(|_,time|time.elapsed()<Duration::from_secs(4));
-                let selected=adjacent(ours,&seen);
-                *admission.0.lock().unwrap()=selected.iter().map(|id|(*id,seen[id])).collect();
-                let active:Vec<_>=node.inner.neighbors.lock().await.keys().copied().collect();
-                for peer in active {
-                    if !selected.contains(&peer) {node.disconnect_neighbor(peer).await;}
+                let mut selected=adjacent(ours,&seen);
+                let mut permitted:HashMap<_,_>=selected.keys().map(|id|(*id,seen[id])).collect();
+                // A contact never changes the ordering of the local ring.
+                if let (Some(peer),Some(entry))=(link,linked.filter(|seen|seen.heard.elapsed()<LEASE)) {
+                    permitted.insert(peer.id,entry);
+                    selected.insert(peer.id,ours<peer.id);
                 }
-                // Independent limits on handles, dial concurrency and work per second.
-                // Only one end dials. Both ends are hosts.
-                for peer in selected {
+                *admission.0.lock().unwrap()=permitted.clone();
+                let active:Vec<_>=node.inner.neighbors.lock().await.keys().copied().collect();
+                reverse.retain(|id, _| selected.get(id) == Some(&false));
+                for peer in active {
+                    reverse.remove(&peer);
+                    if !selected.contains_key(&peer) {node.disconnect_neighbor(peer).await;}
+                }
+                // Both directions use the same concurrency and retry budgets.
+                for (peer, initiate) in selected {
                     if attempts.len()>=2 {break}
-                    if ours>=peer || pending.contains_key(&peer) || node.has_neighbor(peer).await {continue}
-                    let remote=SocketAddr::from((seen[&peer].ip,PORT));
+                    if pending.contains_key(&peer) || node.has_neighbor(peer).await {continue}
+                    if !initiate && !reverse_due(&mut reverse, peer, Instant::now()) {continue}
+                    let remote=SocketAddr::from((permitted[&peer].ip,PORT));
                     let participant=node.clone();
                     pending.insert(peer,Instant::now());
                     attempts.spawn(async move {
@@ -212,12 +267,20 @@ async fn discover(
                 }
             },
             _=attempts.join_next(),if !attempts.is_empty()=>{},
+            received=sender.recv_from(&mut unicast), if link.is_some() && link_checks<4=>{
+                link_checks+=1;
+                let Ok((size,source))=received else {continue};
+                node.record_bytes(TrafficBucket::PathMaintenance,size as u64,0).await;
+                if let Some(peer)=link {
+                    peer.receive(&mut linked,&unicast[..size],source,ours,node.inner.clock.utc()?);
+                }
+            },
             received=receiver.recv_from(&mut buffer), if checks<MAX_CHECKS_PER_SECOND=>{
                 let (size,source)=received?;
                 checks+=1;
                 node.record_bytes(TrafficBucket::PathMaintenance,size as u64,0).await;
                 if let Some((id,ip,stamp))=decode(&buffer[..size],source,net,node.inner.clock.utc()?) {
-                    if id!=ours && seen.get(&id).map_or(seen.len()<MAX_VISIBLE,|old|stamp>old.stamp) {
+                    if id!=ours && link.is_none_or(|peer|peer.id!=id) && seen.get(&id).map_or(seen.len()<MAX_VISIBLE,|old|stamp>old.stamp) {
                         seen.insert(id,Seen{ip,stamp,heard:Instant::now()});
                     }
                 }
@@ -269,6 +332,19 @@ mod tests {
     }
 
     #[test]
+    fn reverse_dials_wait_for_a_missing_link_and_remain_spaced() {
+        let peer = NodeId([1; 32]);
+        let mut after = HashMap::new();
+        let now = Instant::now();
+        for (second, due) in [(0, false), (5, false), (6, true), (17, false), (18, true)] {
+            assert_eq!(
+                reverse_due(&mut after, peer, now + Duration::from_secs(second)),
+                due
+            );
+        }
+    }
+
+    #[test]
     fn complete_views_form_one_connected_graph_without_quadratic_links() {
         for size in 1..=MAX_VISIBLE + 1 {
             let ids: Vec<_> = (0..size).map(|i| NodeId([i as u8; 32])).collect();
@@ -298,10 +374,14 @@ mod tests {
                     adjacent.len(),
                     (size - 1).min(if size % 2 == 0 { 5 } else { 6 })
                 );
-                assert!(!adjacent.contains(id));
-                assert!(adjacent.iter().all(|other| edges[other].contains(id)));
+                assert!(!adjacent.contains_key(id));
+                for (peer, &initiate) in adjacent {
+                    assert_eq!(edges[peer].get(id), Some(&!initiate));
+                }
+                let outgoing = adjacent.values().filter(|&&start| start).count();
+                assert!(outgoing.abs_diff(adjacent.len() - outgoing) <= 1);
                 if size > 1 {
-                    assert!(adjacent.contains(&ids[(i + 1) % size]));
+                    assert!(adjacent.contains_key(&ids[(i + 1) % size]));
                 }
             }
         }

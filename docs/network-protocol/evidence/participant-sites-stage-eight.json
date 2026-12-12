@@ -1,0 +1,168 @@
+{
+  "version": 1,
+  "worker_sha256": "05ed51cb3d3fd63d4395a17c40654b3e63d9c5e5891ea903223c62103c1b518a",
+  "script_sha256": "6183222da6365d9011860b5fe8dd653845dc5b8c79d7b91ca6d952baa376d5e9",
+  "module_sha256": {
+    "participant.py": "2abda08f1be9a17187894e549cff3fbb7e464a27754ed881fb49c38a54dec98c",
+    "participant_graph_lab.py": "82293389499bad0b6288a6326a45f9be3a26e72a7feee40edc19a72efb1026dc",
+    "participant_lab.py": "d292f94ffbb72ff9937bcc3dbdbd35424a1ac094a7c06599f847feeca93f1308",
+    "netns_lab.py": "97e4bb8403daae61766d332bd15e442967922b39d1b71739b9bcf3dd38832556"
+  },
+  "local_only": false,
+  "hold_s": 6,
+  "timeout_s": 100,
+  "one_sided_hold_s": 14,
+  "phases": [
+    {
+      "event": "no_contacts",
+      "expected": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "observed": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "checks": 12,
+      "passed": true,
+      "converged_ms": 6259,
+      "stable_ms": 6250,
+      "local_edges": 6,
+      "cross_edges": 0
+    },
+    {
+      "event": "left_only",
+      "expected": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "observed": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "checks": 26,
+      "passed": true,
+      "converged_ms": 16506,
+      "stable_ms": 14256,
+      "local_edges": 6,
+      "cross_edges": 0
+    },
+    {
+      "event": "right_only",
+      "expected": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "observed": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "checks": 26,
+      "passed": true,
+      "converged_ms": 10968,
+      "stable_ms": 14251,
+      "local_edges": 6,
+      "cross_edges": 0
+    },
+    {
+      "event": "paired",
+      "expected": [
+        2,
+        2,
+        3,
+        2,
+        2,
+        3
+      ],
+      "observed": [
+        2,
+        2,
+        3,
+        2,
+        2,
+        3
+      ],
+      "checks": 12,
+      "passed": true,
+      "converged_ms": 13033,
+      "stable_ms": 6250,
+      "local_edges": 6,
+      "cross_edges": 1
+    },
+    {
+      "event": "partition",
+      "expected": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "observed": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "checks": 12,
+      "passed": true,
+      "converged_ms": 41742,
+      "stable_ms": 6258,
+      "local_edges": 6,
+      "cross_edges": 0
+    },
+    {
+      "event": "restored",
+      "expected": [
+        2,
+        2,
+        3,
+        2,
+        2,
+        3
+      ],
+      "observed": [
+        2,
+        2,
+        3,
+        2,
+        2,
+        3
+      ],
+      "checks": 12,
+      "passed": true,
+      "converged_ms": 10949,
+      "stable_ms": 6250,
+      "local_edges": 6,
+      "cross_edges": 1
+    }
+  ],
+  "passed": true
+}

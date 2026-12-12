@@ -30,11 +30,34 @@ The reference sender announces at startup, at two-second intervals through the f
 
 ## How links are selected
 
-Sort the visible NodeIds including the local ID as unsigned byte strings, wrapping from the last ID to the first. Select up to two neighbors in each direction and the one or two nodes farthest around the ring. Remove duplicates and self. The lower ID initiates TLS and the higher accepts it. This rule limits each participant to six live neighbors and avoids keeping a separate socket to every other device. When the visible group changes, compute the selection again and retire links outside it.
+Sort the visible NodeIds including the local ID as unsigned byte strings, wrapping from the last ID to the first. Select up to two neighbors in each direction and the one or two nodes farthest around the ring. Remove duplicates and self. Initiate TLS toward an ID when the forward distance around the ring is shorter than the backward distance. On an exact tie the smaller ID initiates. If a selected peer has not connected after six seconds, allow the other end to try, then wait at least twelve seconds between reverse attempts. Both directions share the same two dial slots. This supports peers that still compare IDs alone.
+
+This rule limits each participant to six local neighbors and avoids keeping a separate socket to every other device. When the visible group changes, compute the selection again and retire links outside it.
 
 With identical views, each ID is adjacent to its successor, so the resulting graph is connected if all selected links work. The bounded set can differ across devices during loss, clock disagreement, churn or crowding. A signed ID gives no assurance that a person controls only one identity. The selection rule supplies neither consensus nor protection against a party creating many identities. A connected graph alone gives no forwarding rights.
 
 [Rayburst](https://github.com/AnInsomniacy/rayburst#features) separates limits for active work, streams and peer connections. Keystone applies that idea to candidate processing, dial concurrency and live neighbors. [BitTorrent local discovery](https://www.bittorrent.org/beps/bep_0014.html) illustrates multicast discovery using the actual sender address. [Peer exchange](https://www.bittorrent.org/beps/bep_0011.html) distinguishes current connections from stale contacts. KNP uses its own wire encoding, identity and authorization. It neither contacts torrent trackers nor joins a BitTorrent swarm.
+
+## Joining two private networks
+
+Two devices running the Linux CLI can hold one extra link between their local groups. Other participants on each LAN can continue to use **Connect**. Any two participants with the necessary connectivity and permission can form a pair. This is a link between ordinary hosts. Neither participant acquires a transit role.
+
+Choose a private routed path on which both owners permit direct UDP and TCP on port 45718. Each address must belong to a different LAN, be a unicast host address in RFC 1918 space and match the actual source on the other side. The reference parser also excludes last octets 0 and 255. No address translation is supported here. The owners independently verify full public IDs. Each runs the following command using their own existing device directory and the other participant's ID and address. Stop the GUI session on that device first. The CLI uses the same listener.
+
+```sh
+keystone-node join --state-dir "$DEVICE_DIR" --link-peer "$OTHER_NODE_ID@$OTHER_PRIVATE_IPV4:45718"
+```
+
+The other participant and observers along the path can see your IP and public ID. The command keeps sending announcements until stopped, even if the other party is offline. Stop with Ctrl+C. A missing contact does not stop local discovery. The counter reports the sum of local and explicitly paired neighbors. A positive count alone does not confirm that both networks are connected.
+
+The optional unicast record has the same field widths as the local record, with magic `4b 4e 42 01` and signature domain `keystone:private-link:v1`. Sign bytes 0 through 47 followed by the **recipient's** 32 raw NodeId bytes. Only the 112-byte record goes on the wire. On receipt require the configured sender address, port and public key hash, a valid signature for this recipient, a strictly increasing timestamp and the same 20-second clock tolerance. This record never enters the multicast candidate list. A configured peer has one reserved slot outside the local ring and expires after 48 seconds without a newer valid record. Process at most four unicast records per second. Charging, announcement cadence, TLS identity checks, KNP Hello and dial limits also apply to this link.
+
+The [six-host test](evidence/participant-sites-stage-eight.json) used two three-host LANs and an isolated router. With no contact or either one-sided setting it observed six local TCP connections, two per participant. With mutual approval it observed a seventh connection. The first matching sample occurred after 13.033 seconds. After a routing interruption the extra link disappeared in 41.742 seconds. It returned 10.949 seconds after restoring the route. All six local links were present at each check during that interruption. This measures adjacency. End-to-end user traffic between the two sites requires separately authorized routing.
+
+```sh
+TMPDIR=/dev/shm unshare -Urn python3 -B net/platforms/linux/participant_sites_lab.py \
+    --binary "$PWD/net/target/release/keystone-node" --output /tmp/knp-sites-new.json
+```
 
 ## Reproduction
 
@@ -62,7 +85,7 @@ python3 net/platforms/linux/connection_code.py \
 
 This produces `KNP1|client_id|exit_id|host|port|ipv4|ipv6|dns` with two distinct lowercase 64-digit hexadecimal IDs, unbracketed numeric addresses, a decimal port and one resolver. Use **Settings** to import it. A saved, approved profile needs one tap on later launches. Android still controls its VPN consent. On Linux the selected application runs in its own protected network namespace.
 
-## Observed topology
+## Observed topology before balancing dials
 
 The [eight-host fixture](../../net/platforms/linux/participant_graph_lab.py) verifies the endpoints of every established TCP link on each isolated host. In the [recorded run](evidence/nearby-graph-stage-eight.json) all 33 samples during the stable intervals matched the expected graph. Each interval lasted at least ten seconds. The returning device reused its original identity.
 
@@ -77,4 +100,23 @@ These times include discovery, expiry of stale candidates and handshake budgets.
 ```sh
 TMPDIR=/dev/shm unshare -Urn python3 -B net/platforms/linux/participant_graph_lab.py \
     --binary "$PWD/net/target/release/keystone-node" --output /tmp/knp-nearby-new.json
+```
+
+## Balanced initiators in a mixed group
+
+The [paired comparison](evidence/nearby-comparison-stage-eight.json) used the same eight disposable device IDs in three sequential runs. The participant of rank 3 in ascending ID order, starting at rank 0, left and rejoined each time. In the mixed run, the four lowest IDs used the new worker. The script compares both ends of all live TCP connections and the neighbor counts over a hold of at least ten seconds. All 99 checks during those holds matched.
+
+| Group in test order | Eight devices start | One leaves | Same ID returns | TX bytes over whole trial | Mean TX bytes/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Four old and four new | 44.069 s | 49.947 s | 12.022 s | 174,080 | 1,275.8 |
+| Balanced initiators | 16.027 s | 53.923 s | 14.029 s | 167,393 | 1,464.1 |
+| Earlier lower-ID rule | 34.059 s | 45.960 s | 11.928 s | 171,504 | 1,402.7 |
+
+The balanced group connected sooner at cold start. Its departure and rejoin phases took longer than with the earlier rule. The mixed group took longest to form. These are elapsed times to the start of the final stable interval. Reports are normally two seconds apart. A different departure rank, announcement phase or machine load may change the result. Traffic counts include all packets transmitted by the isolated host interfaces over trials of different lengths. Fewer total bytes in the balanced trial coincided with a higher mean byte rate.
+
+Use the Linux binary from commit `208561051842d412a6ba1775212c62ee9e3e0c68` for `BASELINE` and the current Linux release worker for `CANDIDATE`. Run with a fresh output path.
+
+```sh
+TMPDIR=/dev/shm unshare -Urn python3 -B net/platforms/linux/participant_compare_lab.py \
+    --baseline "$BASELINE" --candidate "$CANDIDATE" --output /tmp/knp-comparison-new.json
 ```

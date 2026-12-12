@@ -43,6 +43,9 @@ enum Cmd {
         state_dir: PathBuf,
         #[arg(long, value_parser = contact)]
         contact: Option<StaticContact>,
+        /// Also join one mutually pinned participant across private routed LANs (ID@IPv4:45718).
+        #[arg(long, conflicts_with = "contact")]
+        link_peer: Option<keystone_node::node::nearby::LinkPeer>,
     },
     /// Manage one owner-provisioned portable Linux release channel.
     #[cfg(target_os = "linux")]
@@ -172,7 +175,11 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
         #[cfg(target_os = "linux")]
-        Cmd::Join { state_dir, contact } => cli_join::run(&state_dir, contact).await?,
+        Cmd::Join {
+            state_dir,
+            contact,
+            link_peer,
+        } => cli_join::run(&state_dir, contact, link_peer).await?,
         #[cfg(target_os = "linux")]
         Cmd::Update { command } => cli_update::run(command)?,
         Cmd::Keygen { state_dir } => {

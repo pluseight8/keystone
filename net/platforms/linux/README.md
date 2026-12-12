@@ -49,6 +49,8 @@ The initial mode uses a local Wi-Fi or Ethernet segment with a private IPv4 addr
 
 On a new device, **Connect** creates a dedicated identity in `$XDG_STATE_HOME/keystone/participant` and a private sibling enrollment record. After reinstalling the OS, first restore your original state and record or select the original private key folder in **Settings** before enrolling. If earlier profiles or a device folder remain, Keystone asks before creating a separate identity. Keep both the device folder and enrollment record when backing up. [Participant lifecycle](participant.py)
 
+On two separate, mutually reachable private subnets, one Linux participant per site may opt into a [reciprocal CLI link](../../../docs/network-protocol/nearby-stage-eight.md#joining-two-private-networks). All other participants can use the normal button. A paired connection leaves application routes, transit and exit permissions unchanged.
+
 ### Application via exit
 
 1. Choose **Application via exit** and select a saved private profile, **Enter connection code…** or **Configure manually…**. You can also start the window with an explicit profile.

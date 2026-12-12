@@ -1,5 +1,15 @@
 # Windows x64 participant and Wintun adapter
 
+## Nearby window
+
+Keep `Keystone.exe` and `nearby_windows.exe` from the same build together. Run `Keystone.exe` as an ordinary user. This pair uses the [nearby participant](../../crates/keystone-node/src/nearby.rs) directly. It needs no Wintun driver, adapter changes, route configuration, elevated shell or firewall changes.
+
+**Connect** makes your public ID visible to other participants on one private Ethernet or Wi-Fi network. The window requires a single eligible RFC 1918 address on an active physical adapter that Windows classifies as Private. Search and an actual neighbor count are different states. Nearby mode grants no application, internet exit or transit access. **Disconnect** or closing the window ends the session. A change to the selected Windows network, adapter or address, or a suspend event requires an explicit reconnect.
+
+The [window](nearby.c) sends only the local address, prefix and periodic liveness signals to its [companion](../../crates/keystone-node/examples/nearby_windows.rs) through inherited pipes. The companion reports the neighbor count, stops on input closure and times out after five seconds without a signal. It uses the existing current-user DPAPI adapter for its own `%LOCALAPPDATA%\Keystone\Nearby\identity.dpapi`. A later start reuses that key. The window leaves unrelated CLI and IP profiles untouched. Preserve the file to keep this participant's identity.
+
+Native acceptance remains open. On two authorized Windows test hosts, confirm zero neighbors before joining the other host, a positive count on both, then loss of the neighbor after Disconnect and window close. Repeat on Wi-Fi and Ethernet. Check refusal on a Public network. Confirm that the policy already permits the test traffic. Stop if Windows policy blocks it. The shared discovery implementation binds its receive socket to the multicast group. A successful cross-build does not establish that Winsock accepts this binding or that multicast reaches the other machine.
+
 The CLI provides application-level TCP forwarding through a pinned exit and a loopback testbed. The separate IP participant transfers TCP and UDP for one configured IPv4 host route and an optional explicitly assigned IPv6 host route. The operator owns the adapter, routes and firewall.
 
 ## Build

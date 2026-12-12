@@ -1,0 +1,85 @@
+{
+  "gnome_web": {
+    "worker_sha256": "05ed51cb3d3fd63d4395a17c40654b3e63d9c5e5891ea903223c62103c1b518a",
+    "launcher_sha256": "8c39fa8e7b31ac817cae6617119dce03363d55e705359dcebf3978e256fa4bff",
+    "checks": {
+      "untrusted": {
+        "title": "Security Violation",
+        "web_process_sandbox": true,
+        "fixture_ca_visible": false
+      },
+      "v4": {
+        "title": "KNP v4 DOM verified",
+        "web_process_sandbox": true,
+        "fixture_ca_visible": false
+      },
+      "v6": {
+        "title": "KNP v6 DOM verified",
+        "web_process_sandbox": true,
+        "fixture_ca_visible": false
+      },
+      "tls-v4": {
+        "title": "KNP HTTPS v4 DOM verified",
+        "web_process_sandbox": true,
+        "fixture_ca_visible": true
+      },
+      "tls-v6": {
+        "title": "KNP HTTPS v6 DOM verified",
+        "web_process_sandbox": true,
+        "fixture_ca_visible": true
+      },
+      "untrusted-again": {
+        "title": "Security Violation",
+        "web_process_sandbox": true,
+        "fixture_ca_visible": false
+      }
+    },
+    "service_counts": {
+      "browser-dom-v4": 1,
+      "browser-dom-v6": 1,
+      "browser-page-v4": 1,
+      "browser-page-v6": 1,
+      "browser-tls-dom-v4": 1,
+      "browser-tls-dom-v6": 1,
+      "browser-tls-page-v4": 1,
+      "browser-tls-page-v6": 1
+    },
+    "scope_capture": {
+      "underlay_capture_packets": 10130,
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0
+    }
+  },
+  "ipv6_path_mtu": [
+    {
+      "inner_mtu": 1280,
+      "icmpv6_error_mtu": 1280,
+      "udp_payload_bytes": 1232,
+      "tcp_uploaded_bytes": 1048576,
+      "tcp_downloaded_bytes": 1048576,
+      "kernel_router_ptb_verified": true,
+      "outer_transport": "TLS/TCP/IPv6",
+      "outer_veth_mtu": 1280
+    },
+    {
+      "inner_mtu": 1280,
+      "icmpv6_error_mtu": 1280,
+      "udp_payload_bytes": 1232,
+      "tcp_uploaded_bytes": 1048576,
+      "tcp_downloaded_bytes": 1048576,
+      "kernel_router_ptb_verified": true,
+      "outer_transport": "QUIC/UDP/IPv6",
+      "outer_veth_mtu": 1280
+    }
+  ],
+  "windows_gnu_x64_cross_build_sha256": {
+    "Keystone.exe": "c60d977587b388cfb9d20109fa3273d58f130288fe43f3e6826b4adac812708f",
+    "nearby_windows.exe": "a6b6f7f956e6e17969dd03364cd39c95ac393dc9091f3342a405b0a118fd1826",
+    "keystone-node.exe": "bd64c8526bc5e0e2ab75bc0dee8be60d4d516bb14ace24bc8f9d40cdbc3031d0",
+    "keystone_ffi.dll": "a8be5aa4e7a0d314d5701229504d46c2bc86022de76501755a99466cdf1d5446",
+    "neighbor-cost.exe": "966e67b6d17ec699af05c9612f93dbda44b0e22b5cfe483cb9cfc58c67341679",
+    "wintun-broker.exe": "83bec23341370257ce0aab8e99d1aeb2f8cd97ae8c781ed4634d8f9774332681",
+    "ip-participant.exe": "424396449e849a00d234545294dbe5912b30267e550cf20bf39a41e8d9157f1b"
+  },
+  "windows_native_run": false
+}

@@ -219,6 +219,11 @@ jobs:
           timeout 30s /usr/bin/python3 net/platforms/linux/network_status_lab.py
           timeout --kill-after=5s 160s unshare --user --map-root-user --net \
             /usr/bin/python3 -B net/platforms/linux/participant_lab.py --binary "$PWD/net/target/debug/keystone-node"
+          sites=$(mktemp -d)
+          TMPDIR=/dev/shm timeout --kill-after=10s 640s unshare --user --map-root-user --net \
+            /usr/bin/python3 -B net/platforms/linux/participant_sites_lab.py \
+            --binary "$PWD/net/target/debug/keystone-node" --output "$sites/links.json"
+          cat "$sites/links.json"
           /usr/bin/python3 net/platforms/linux/fedora/test_modes.py
           timeout --kill-after=10s 120s /usr/bin/python3 net/platforms/linux/client_gui_lab.py \
             --binary "$PWD/net/target/debug/keystone-node" --paced
@@ -312,11 +317,11 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           rustup target add x86_64-pc-windows-gnu
-      - name: Build the Windows node, broker and participant
+      - name: Build the Windows node, broker, IP participant and nearby window
         run: |
           net/platforms/windows/build-gnu.sh
           output=net/target/x86_64-pc-windows-gnu/release
-          for binary in keystone-node.exe keystone_ffi.dll neighbor-cost.exe wintun-broker.exe ip-participant.exe; do
+          for binary in keystone-node.exe keystone_ffi.dll neighbor-cost.exe wintun-broker.exe ip-participant.exe Keystone.exe nearby_windows.exe; do
             test -s "$output/$binary"
           done
 

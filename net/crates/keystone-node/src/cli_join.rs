@@ -1,7 +1,7 @@
 //! Local participation never installs routes, starts an exit or creates a key.
 use anyhow::{ensure, Context, Result};
 use keystone_node::{
-    node::nearby::{Nearby, GROUP},
+    node::nearby::{LinkPeer, Nearby, GROUP},
     KeystoneNode, NodeConfig, StaticContact,
 };
 use keystone_policy::UnderlayState;
@@ -53,7 +53,11 @@ enum Host {
     Pinned(KeystoneNode, keystone_proto::identity::NodeId),
 }
 
-pub async fn run(state_dir: &Path, contact: Option<StaticContact>) -> Result<()> {
+pub async fn run(
+    state_dir: &Path,
+    contact: Option<StaticContact>,
+    link_peer: Option<LinkPeer>,
+) -> Result<()> {
     let identity = crate::cli_state::existing_identity(state_dir)?;
     // Subscribe before reading the initial state. No periodic ip subprocess.
     let mut observer = if contact.is_none() {
@@ -83,7 +87,10 @@ pub async fn run(state_dir: &Path, contact: Option<StaticContact>) -> Result<()>
         Host::Pinned(KeystoneNode::start(identity, cfg).await?, pin)
     } else {
         let network = primary_network().await?;
-        Host::Local(Nearby::start(identity, &network).await?, network)
+        Host::Local(
+            Nearby::start_with_link(identity, &network, link_peer).await?,
+            network,
+        )
     };
     let mut previous = false;
     let mut tick = tokio::time::interval(Duration::from_secs(2));
