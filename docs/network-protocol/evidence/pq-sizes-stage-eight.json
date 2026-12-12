@@ -1,0 +1,24 @@
+{
+  "raw_bytes": {
+    "ML-KEM-768": {
+      "encapsulation_key": 1184,
+      "ciphertext": 1088
+    },
+    "ML-KEM-1024": {
+      "encapsulation_key": 1568,
+      "ciphertext": 1568
+    },
+    "ML-DSA-44": {
+      "verification_key": 1312,
+      "signature": 2420
+    },
+    "ML-DSA-65": {
+      "verification_key": 1952,
+      "signature": 3309
+    },
+    "ML-DSA-87": {
+      "verification_key": 2592,
+      "signature": 4627
+    }
+  }
+}

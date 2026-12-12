@@ -9,6 +9,7 @@ if (( $# )); then
 fi
 cd /src
 git config --global --add safe.directory /src
+python3 -IB net/conformance/pq_sizing.py | diff -u docs/network-protocol/evidence/pq-sizes-stage-eight.json -
 export CARGO_TARGET_DIR=/tmp/knp-target
 cargo fetch --locked --target x86_64-unknown-linux-gnu --manifest-path net/Cargo.toml
 cargo build --locked --release --manifest-path net/Cargo.toml -p keystone-node --bin keystone-node

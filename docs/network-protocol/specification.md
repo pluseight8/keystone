@@ -39,6 +39,8 @@ A signed announcement is the body immediately followed by `signature:bytes`. The
 
 ## Identities, signatures and compatibility
 
+KNP v1 uses classical public-key algorithms. The [post-quantum migration inventory](cryptography-stage-eight.md) is informational and defines no wire changes or additional capability bits.
+
 Generate a 32-byte Ed25519 seed on the device. `NodeId = SHA256(ASCII("keystone:node-id:v1") || public_key_32)`. Use all 32 bytes for comparison and pinning. For all KNP application signatures, let `D(domain, body) = SHA256(u32be(len(domain)) || domain || u64be(len(body)) || body)` with byte counts. Ed25519 signs the 32-byte digest using ordinary Ed25519. The unsigned Hello fields in wire order use `keystone:neighbor-hello:v1`. The announcement body uses `keystone:announce:v1`. [Identity and signing](../../net/crates/keystone-proto/src/identity.rs)
 
 After mutual TLS the parties exchange Hello and compare its ID to the TLS identity. Hello freshness requires absolute wall-clock difference ≤120 seconds. Announcement times are Unix seconds. The receiver requires `0 < expires - issued ≤ 600`, `now < expires`, and `issued ≤ now + 120`. It accepts a strictly greater announcement sequence while a previous verified entry is retained and unexpired. The reference node starts the counter from wall-clock milliseconds ×65,536, advances it locally and periodically signs new announcements. Clock rollback or restart can make new announcements stale. Eviction or restart can remove the receiver's sequence history. [Announcement checks](../../net/crates/keystone-proto/src/wire.rs) · [Cache](../../net/crates/keystone-router/src/table.rs)

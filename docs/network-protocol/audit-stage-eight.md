@@ -5,6 +5,7 @@ Independent review remains outstanding. Use the [prior boundary map](audit-stage
 | Boundary | What to reproduce |
 |---|---|
 | Session and parser | Run the confirmation-loss model, locked protocol tests, frozen vectors and all three CI dependency checks. Keep idle-key expiry, replay, clock rollback and update trust separate from throughput. |
+| [Cryptographic inventory](cryptography-stage-eight.md) | Check device pins, neighbor TLS, end-to-end key agreement and the release trust policy independently. Reproduce the offline object sizes. No post-quantum protection is negotiated in KNP v1. |
 | [Admission](transport-stage-eight.md) | Cancel a blocked sender, confirm FIFO order and inspect ownership through partial writes. Reproduce the ordered stream fallback and compare producer expiry with the default workload. Caller-owned waiting buffers remain outside the writer bound. |
 | [TCP receive queue](tcp-drain-stage-eight.md) | Confirm sequence checks, successful completion and the reset on a still-full queue. Check that callers release both flow maps before awaiting space. Measure delay to unrelated traffic over the same neighbor. |
 | [DNS flow lifetime](android-capacity-stage-eight.md) | Repeat the [four-slot TLS fixture](../../net/crates/keystone-node/tests/internet_tun.rs). Confirm that only one answered, single-request grant can retire under pressure after five seconds. Check both IP families, a pending reply, tuple reuse, session change and a reduced limit. Matching DNS header fields give no proof of application receipt. |
