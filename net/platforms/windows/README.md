@@ -123,7 +123,7 @@ The portable broker classifier was exercised on Linux under AddressSanitizer and
 
 The broker starts its Wintun session only after a local client attaches. When authentication fails before attachment or the participant exits early, the broker stops waiting after 120 seconds. It requests cancellation and joins its worker before closing the pipe and adapter. A connection that finishes during cancellation cannot start the packet pumps. Cancellation and cleanup can take additional time. The deadline only applies to initial attachment. [ConnectNamedPipe](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-connectnamedpipe) · [CancelSynchronousIo](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelsynchronousio)
 
-Run the check from a Visual Studio x64 developer prompt. It uses a short test timeout, immediately reopens a fresh pipe with the same test name, verifies an early client can exchange a marker, and checks failure propagation in both pump directions. It needs no adapter or elevation.
+Run the check from a Visual Studio x64 developer prompt. It uses a short attachment timeout and checks failure propagation in both pump directions. After a marker reaches an early client, the test keeps that client connected and silent. Failure in the opposite pump must signal shutdown, interrupt once and cancel the pending read before either pipe handle closes. A new pipe with the same test name then repeats the marker and shutdown checks. The test needs no adapter or elevation.
 
 ```bat
 cl /std:c17 /W4 /Fe:pumps.exe net\platforms\windows\tests\pumps.c

@@ -96,6 +96,18 @@ def drive(binary, work, endpoint, worker, paced):
         if not seen or seen[-1] != state:
             seen.append(state)
         if not phases:
+            # A restored profile can outlive its device directory. It must not
+            # start the application or provision a replacement behind the UI.
+            device, backup = work / "device", work / "backup"
+            device.rename(backup)
+            try:
+                client.action.emit("clicked")
+                if (client.proc is not None or device.exists()
+                        or tr("Restore", "Восстановите") not in client.label.get_label()):
+                    client.window.close()
+                    return False
+            finally:
+                backup.rename(device)
             if paced:
                 client.rate.set_value(2600)
             client.action.emit("clicked")

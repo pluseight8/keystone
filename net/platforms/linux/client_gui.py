@@ -273,13 +273,22 @@ class Client(Adw.Application):
             return
         try:
             path = Path(self.profile.get_text()).expanduser()
-            app_profile.load(path)
+            settings = app_profile.load(path)
+        except (ValueError, OSError, RuntimeError):
+            self.label.set_label(tr("Choose a valid private connection profile.",
+                                    "Выберите корректный приватный профиль подключения."))
+            return
+        if not app_profile.has_device_key(Path(settings["state_dir"])):
+            self.label.set_label(tr(
+                "Restore the original device key and its private permissions before launching.",
+                "Восстановите исходный ключ устройства и доступ к нему только для владельца."))
+            return
+        try:
             cmd = shlex.split(self.command.get_text())
             if not cmd or not shutil.which(cmd[0]):
                 raise ValueError()
-        except (ValueError, OSError):
-            self.label.set_label(tr("Check the private profile and application command.",
-                                    "Проверьте приватный профиль и команду приложения."))
+        except ValueError:
+            self.label.set_label(tr("Check the application command.", "Проверьте команду приложения."))
             return
         self.rate.update()
         rate = self.rate.get_value_as_int()

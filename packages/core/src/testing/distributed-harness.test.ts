@@ -116,15 +116,54 @@ describe('distributed harness: production protocol services over a controlled tr
   it('replicates Shared Space CRDT edits, encrypted epochs, agent grants, and durable restart state', async () => {
     const network = await harness(['alice', 'bob', 'charlie', 'mallory']); const alice = network.node('alice'), bob = network.node('bob'), charlie = network.node('charlie'), mallory = network.node('mallory');
     const space = await alice.spaces.createSpace({ title: 'Trip', description: 'Collaborative plan', members: [{ identityId: bob.keys.nodeId, role: 'editor' }, { identityId: charlie.keys.nodeId, role: 'editor' }] });
-    const document = await alice.spaces.createDocument(space.id, { title: 'Plan', body: 'start' }); await alice.spaces.publish(space.id); await settle();
-    expect(bob.spaces.getSpace(space.id)?.id).toBe(space.id); expect(charlie.spaces.listDocuments(space.id)[0]?.body).toBe('start');
-    const fileReference = await alice.spaces.attachFileReference(space.id, { fileId: 'file-object-1', contentUri: 'keystone://content/sha256-example', filename: 'plan.txt', mimeType: 'text/plain', size: 12, visibility: 'public' }); await settle(); await alice.spaces.publish(space.id); await settle(); expect(bob.spaces.listFileReferences(space.id).map(value => value.fileId)).toContain(fileReference.fileId);
-    network.network.partition(bob.keys.nodeId, charlie.keys.nodeId, true); await bob.spaces.updateDocument(space.id, document.id, { body: 'Bob edit' }); await charlie.spaces.updateDocument(space.id, document.id, { title: 'Charlie edit' }); await settle(); await alice.spaces.publish(space.id); await settle();
-    expect(bob.spaces.listDocuments(space.id)[0]).toMatchObject({ body: 'Bob edit', title: 'Charlie edit' }); expect(charlie.spaces.listDocuments(space.id)[0]).toMatchObject({ body: 'Bob edit', title: 'Charlie edit' });
-    const restartedBob = await network.restart('bob'); expect(restartedBob.spaces.listDocuments(space.id)[0]).toMatchObject({ body: 'Bob edit', title: 'Charlie edit' });
-    const privateSpace = await alice.spaces.createSpace({ title: 'Private Trip', description: 'encrypted', visibility: 'private', members: [{ identityId: bob.keys.nodeId, role: 'editor' }] }); await alice.spaces.publish(privateSpace.id); await settle(); const privateDoc = await alice.spaces.createDocument(privateSpace.id, { title: 'Secret', body: 'only members' }); await settle(); expect(restartedBob.spaces.listDocuments(privateSpace.id)[0]?.body).toBe('only members');
-    await alice.spaces.removeMember(privateSpace.id, bob.keys.nodeId); await settle(); expect(() => restartedBob.spaces.listDocuments(privateSpace.id)).toThrow(); await expect(restartedBob.spaces.updateDocument(privateSpace.id, privateDoc.id, { body: 'spoof' })).rejects.toThrow();
-    const forged = { version: 1 as const, type: 'social.shared_space', id: crypto.randomUUID(), sender: mallory.keys.nodeId, recipient: alice.keys.nodeId, nonce: crypto.randomUUID(), expiresAt: new Date(Date.now() + 60_000).toISOString(), body: { kind: 'space', space }, signature: 'invalid' } as never; network.network.inject(alice.keys.nodeId, forged); await settle(); expect(alice.spaces.rejectionCount()).toBeGreaterThan(0); await network.close();
+    const document = await alice.spaces.createDocument(space.id, { title: 'Plan', body: 'start' });
+    const replication = { timeout: 2_000 };
+    // Transport delivery queues metadata and document state separately on each editor.
+    await alice.spaces.publish(space.id);
+    await vi.waitFor(() => {
+      expect(bob.spaces.getSpace(space.id)?.id).toBe(space.id);
+      for (const editor of [bob, charlie]) {
+        expect(editor.spaces.listDocuments(space.id)[0]).toMatchObject({ id: document.id, body: 'start' });
+      }
+    }, replication);
+    const fileReference = await alice.spaces.attachFileReference(space.id, { fileId: 'file-object-1', contentUri: 'keystone://content/sha256-example', filename: 'plan.txt', mimeType: 'text/plain', size: 12, visibility: 'public' });
+    await alice.spaces.publish(space.id);
+    await vi.waitFor(() => {
+      expect(bob.spaces.listFileReferences(space.id).map(value => value.fileId)).toContain(fileReference.fileId);
+    }, replication);
+
+    network.network.partition(bob.keys.nodeId, charlie.keys.nodeId, true);
+    await bob.spaces.updateDocument(space.id, document.id, { body: 'Bob edit' });
+    await charlie.spaces.updateDocument(space.id, document.id, { title: 'Charlie edit' });
+    const merged = { id: document.id, body: 'Bob edit', title: 'Charlie edit' };
+    await vi.waitFor(() => expect(alice.spaces.listDocuments(space.id)[0]).toMatchObject(merged), replication);
+    await alice.spaces.publish(space.id);
+    await vi.waitFor(() => {
+      expect(bob.spaces.listDocuments(space.id)[0]).toMatchObject(merged);
+      expect(charlie.spaces.listDocuments(space.id)[0]).toMatchObject(merged);
+      // The merged document becomes visible before its file write finishes.
+      // Drain Bob's inbound handlers before replacing the process.
+      const delivered = network.network.history().filter(({ to, envelope }) => to === bob.keys.nodeId && envelope.type === 'social.shared_space');
+      const { accepted, rejected } = bob.spaces.stats();
+      expect(accepted + rejected).toBe(delivered.length);
+    }, replication);
+    const restartedBob = await network.restart('bob');
+    expect(restartedBob.spaces.listDocuments(space.id)[0]).toMatchObject(merged);
+
+    const privateSpace = await alice.spaces.createSpace({ title: 'Private Trip', description: 'encrypted', visibility: 'private', members: [{ identityId: bob.keys.nodeId, role: 'editor' }] });
+    await alice.spaces.publish(privateSpace.id);
+    await vi.waitFor(() => expect(restartedBob.spaces.getSpace(privateSpace.id)?.id).toBe(privateSpace.id), replication);
+    const privateDoc = await alice.spaces.createDocument(privateSpace.id, { title: 'Secret', body: 'only members' });
+    await vi.waitFor(() => expect(restartedBob.spaces.listDocuments(privateSpace.id)[0]).toMatchObject({ id: privateDoc.id, body: 'only members' }), replication);
+    await alice.spaces.removeMember(privateSpace.id, bob.keys.nodeId);
+    await vi.waitFor(() => expect(restartedBob.spaces.getSpace(privateSpace.id)?.members.find(member => member.identityId === bob.keys.nodeId)?.removedAt).toBeDefined(), replication);
+    expect(() => restartedBob.spaces.listDocuments(privateSpace.id)).toThrow();
+    await expect(restartedBob.spaces.updateDocument(privateSpace.id, privateDoc.id, { body: 'spoof' })).rejects.toThrow();
+    const forged = { version: 1 as const, type: 'social.shared_space', id: crypto.randomUUID(), sender: mallory.keys.nodeId, recipient: alice.keys.nodeId, nonce: crypto.randomUUID(), expiresAt: new Date(Date.now() + 60_000).toISOString(), body: { kind: 'space', space }, signature: 'invalid' } as never;
+    const rejectedBefore = alice.spaces.rejectionCount();
+    network.network.inject(alice.keys.nodeId, forged);
+    await vi.waitFor(() => expect(alice.spaces.rejectionCount()).toBeGreaterThan(rejectedBefore), replication);
+    await network.close();
   });
 
   it('queues exact offline delivery, tolerates duplicate/reordered envelopes, and persists replay protection', async () => {

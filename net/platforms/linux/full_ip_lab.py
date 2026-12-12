@@ -212,7 +212,7 @@ def app_soak(directory, curl, soak):
             count += 1
             trial = time.monotonic()
             udp_verified_ns, udp_ms, failures = retry_udp(SERVICE6, failure_log, start, count)
-            _, udp4_ms, failures4 = retry_udp(SERVICE4, failure_log, start, count)
+            udp4_verified_ns, udp4_ms, failures4 = retry_udp(SERVICE4, failure_log, start, count)
             payload_exchange(stream, count, 2048)
             name = NAME4 if count % 2 else NAME6
             # Keep the day-scale volume below the relay's default 2 GiB/day
@@ -236,6 +236,7 @@ def app_soak(directory, curl, soak):
                         "udp_verified_monotonic_ns": udp_verified_ns,
                         "udp_timeouts": failures,
                         "udp_ipv4_ms_including_retries": udp4_ms,
+                        "udp_ipv4_verified_monotonic_ns": udp4_verified_ns,
                         "udp_ipv4_timeouts": failures4,
                         "set_verified_monotonic_ns": time.monotonic_ns(),
                         "bytes": len(payload),
@@ -243,8 +244,7 @@ def app_soak(directory, curl, soak):
                 )
                 + "\n"
             )
-            # Mostly idle, with a larger download once a minute and occasional
-            # brief underlay loss injected by the supervisor.
+            # Larger downloads every minute on short runs, every five on long ones.
             schedule += 10
             now = time.monotonic()
             quiet = min(schedule, start + soak) - now
@@ -727,6 +727,7 @@ def sample_soak(
                             "peak_rss_kib": rss_peak,
                             "worker_cpu_ms": round(worker_cpu_ms),
                             "worker_samples": samples,
+                            "worker": {k: data[k] for k in ("rss_kib", "threads", "fds", "sockets")},
                             **{f"peak_worker_{k}": v for k, v in worker_peaks.items()},
                             **scenario_counts,
                             "current_neighbors": neighbors,

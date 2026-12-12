@@ -18,6 +18,30 @@ static DWORD WINAPI wait_stop(void *ctx)
     return WaitForSingleObject(bridge->stop, 5000) == WAIT_OBJECT_0 ? 0 : 1;
 }
 
+typedef struct {
+    Bridge bridge;
+    DWORD read_error;
+    int interrupts;
+} PendingRead;
+
+static DWORD WINAPI read_silent_pipe(void *ctx)
+{
+    PendingRead *test = ctx;
+    BYTE packet[IP_MTU];
+    DWORD size;
+    // Cover a read entering the kernel even if its sibling has already failed.
+    if (!ReadFile(test->bridge.pipe, packet, sizeof(packet), &size, NULL))
+        test->read_error = GetLastError();
+    return 0;
+}
+
+static void record_interrupt(void *ctx)
+{
+    PendingRead *test = ctx;
+    if (WaitForSingleObject(test->bridge.stop, 0) == WAIT_OBJECT_0)
+        test->interrupts++;
+}
+
 static int attachment(int early_client)
 {
     char name[100];
@@ -35,8 +59,13 @@ static int attachment(int early_client)
     if (early_client) {
         BYTE sent = 42, received = 0;
         DWORD length;
+        PendingRead test = {0};
+        test.bridge.pipe = pipe;
         ok = ok && write_packet(pipe, &sent, 1) &&
             ReadFile(client, &received, 1, &length, NULL) && length == 1 && received == sent;
+        // Keep the client open. Only the pump supervisor can unblock this read.
+        ok = ok && run_pumps(&test.bridge, read_silent_pipe, lost, &test, record_interrupt) == 1 &&
+            test.read_error == ERROR_OPERATION_ABORTED && test.interrupts == 1;
     }
     if (client != INVALID_HANDLE_VALUE) CloseHandle(client);
     CloseHandle(pipe);
@@ -46,7 +75,8 @@ static int attachment(int early_client)
 static DWORD WINAPI test_attachment(void *ctx)
 {
     (void)ctx;
-    return attachment(0) && attachment(1) ? 0 : 1;
+    // Reuse the same name to verify cleanup and communication after failure.
+    return attachment(0) && attachment(1) && attachment(1) ? 0 : 1;
 }
 
 int main(void)

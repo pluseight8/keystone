@@ -110,3 +110,18 @@ def load(path):
         return validate(json.loads(data, object_pairs_hook=json_object))
     except RecursionError:
         raise ValueError("profile nesting is too deep") from None
+
+
+def has_device_key(state_dir):
+    """Preflight metadata only. The worker opens and validates the seed on every start."""
+    try:
+        directory = state_dir.lstat()
+        if (not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.getuid()
+                or directory.st_mode & 0o077):
+            return False
+        key = (state_dir / "identity.seed").lstat()
+        return (stat.S_ISREG(key.st_mode) and key.st_uid == os.getuid()
+                and not key.st_mode & 0o077 and bool(key.st_mode & stat.S_IRUSR)
+                and key.st_size == 32)
+    except OSError:
+        return False

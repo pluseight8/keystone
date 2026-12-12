@@ -96,7 +96,7 @@ pub async fn client(args: Client) -> Result<()> {
     let fd = tunnel_descriptor()?;
     let pin = NodeId::from_hex(&args.exit_id)?;
     let (link, rx) = IpLink::internet_client(pin, args.assigned)?;
-    let id = crate::cli_state::identity(&args.state_dir)?;
+    let id = crate::cli_state::existing_identity(&args.state_dir)?;
     let mut cfg = NodeConfig::test_participant("internet-client");
     cfg.initial_underlay = UnderlayState::unknown();
     cfg.ip_link = Some(link);

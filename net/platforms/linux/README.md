@@ -10,6 +10,8 @@ The namespace covers processes launched inside it. A browser or desktop app that
 
 Build the binary and create a private profile. Provide the client's public pin to the exit operator and get its exit pin, source address assignments, supported ports, numeric DNS server addresses and one or more trusted first-hop contacts. The first hop may be the exit or a permitted relay.
 
+Use the `keygen` line below only to provision a new device. After an OS reinstall, restore the original state directory from a trusted private backup. The directory must belong to the current account and its `identity.seed` must remain a private regular file (normally modes 0700 and 0600 respectively). The launcher checks file metadata before starting the application. The Linux IP client reads an existing identity at every start and refuses to generate one, including during automatic recovery. If the original is gone, a new identity needs separate enrollment and a matching exit assignment.
+
 ```sh
 cargo build --locked --manifest-path net/Cargo.toml -p keystone-node
 net/target/debug/keystone-node keygen --state-dir /path/to/private/client

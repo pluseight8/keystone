@@ -28,6 +28,10 @@ def profile_checks(work):
     assert path.stat().st_mode & 0o777 == 0o600
     profile = app_profile.load(path)
     assert profile["exit_id"] == pin and profile["contact"] == [pin + "@-,192.0.2.1:99"]
+    missing = subprocess.run([sys.executable, HERE / "ip_client.py", "--profile", path, "--", "true"],
+                             stderr=subprocess.PIPE, text=True, timeout=5)
+    assert missing.returncode == 2 and "restore the provisioned device key" in missing.stderr
+    assert not (work / "identity.seed").exists()
     assert subprocess.run(args, stderr=subprocess.DEVNULL).returncode
     previous = path.read_bytes()
     for payload in (previous.replace(b'"schema": 1', b'"schema": 1, "schema": 1'),

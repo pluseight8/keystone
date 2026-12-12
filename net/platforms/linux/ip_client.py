@@ -287,6 +287,9 @@ def main():
             parser.error(f"cannot save profile: {error}")
         return 0
 
+    if not app_profile.has_device_key(args.state_dir):
+        parser.error("restore the provisioned device key and its private permissions before launch")
+
     def terminate(_signal, _frame):
         raise SystemExit(143)
 
