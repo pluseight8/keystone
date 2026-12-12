@@ -1,0 +1,33 @@
+{
+  "source": "5596d2bb941ae49f5a10fe7ee36262bd73d3ffdd",
+  "device": "API 35 x86_64 AE3A.240806.019, emulator 37.3.10, KVM, no public uplink",
+  "apk_sha256": "d365dcc06ca3018f94f2598fe46d9e9fc227b6e0f4aee693c9fdc8e52c77c52c",
+  "worker_sha256": "ad5e582379775b9a185489ead5f8b2a52b5a09397829fe1aef4510107a93ab8e",
+  "runner_sha256": "ff1dda00cf1927084fe34f849a800f12f1e5785260b3defd6c8b49fd6b49690d",
+  "runner_options": "--check-first-invitation --check-metered-wifi --cost-settle-seconds 35 --check-reboot --check-emulated-cellular --check-sleep --check-diagnostics",
+  "signed_peer_invitation": {
+    "wrong_pin_rejected": true,
+    "cancel_left_blank": true,
+    "no_dial_before_consent": true
+  },
+  "diagnostics_preview_matched_export": true,
+  "transit_bytes_at_export": 0,
+  "mode_after_wifi_billing_override": "Economy",
+  "billing_override_required_reselection": true,
+  "authenticated_generation_changed": true,
+  "emulated_cellular_profile": "Economy",
+  "restored_wifi_profile": "Normal",
+  "dual_stack_tcp_udp_echoes_per_set": 4,
+  "verified_sets": [
+    "initial",
+    "metered Wi-Fi after reselection",
+    "screen sleep and wake",
+    "emulated cellular",
+    "restored Wi-Fi",
+    "process restart and manual reconnect",
+    "reboot and manual reconnect"
+  ],
+  "additional_fresh_tcp_first_attempts": 4,
+  "disconnects_with_tun_removed": 2,
+  "identity_and_peer_retained": true
+}

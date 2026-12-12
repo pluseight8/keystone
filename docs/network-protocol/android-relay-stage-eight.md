@@ -39,7 +39,7 @@ All 9 timed direct attempts timed out. The listener saw zero connections and zer
 
 Runs 1 and 2 stopped before Disconnect. IPv4 passed. IPv6 DNS, UDP and five-second TCP passed, then the IPv6 HTTPS connection timed out after five seconds both times.
 
-Run 3 stopped earlier because it could no longer confirm the original path after probe three. Its timings were unavailable. For run 4 the runner recorded the path at both boundaries of each probe, requiring at least two direct attempts before the transition. The same IPv6 HTTPS timeout recurred. The next IPv4 echo succeeded. A repeat of the suite failed during resolution of the IPv4 test name. The following numeric IPv4 echo timed out. Both status checks found the same incoming client socket at B, the gateway still connected to B, both VPN defaults and no new path events. The runner exited with an error after checking Disconnect. The cause of the timeout remains open.
+Run 3 stopped earlier because it could no longer confirm the original path after probe three. Its timings were unavailable. For run 4 the runner recorded the path at both boundaries of each probe, requiring at least two direct attempts before the transition. The same IPv6 HTTPS timeout recurred. The next IPv4 echo succeeded. A repeat of the suite failed during resolution of the IPv4 test name. The following numeric IPv4 echo timed out. Both status checks found the same incoming client socket at B, the gateway still connected to B, both VPN defaults and no new path events. The runner exited with an error after checking Disconnect. The [later diagnostic runs](android-capacity-stage-eight.md) recorded new-flow denials at the gateway during these symptoms.
 
 ## In-place update
 
@@ -60,7 +60,9 @@ CARGO_TARGET_DIR="$lab/target" cargo build --locked --release --manifest-path "$
 mkdir "$lab/old"
 git archive 967680076ab9ee499d6670d16d666117f374ac80 net | tar -xf - -C "$lab/old"
 "$lab/old/net/platforms/android/build.sh" "$lab/code11.apk"
-net/platforms/android/build.sh "$lab/code12.apk"
+mkdir "$lab/code12"
+git archive c28b138a061680093f53c947b6d7f239d65193bc net | tar -xf - -C "$lab/code12"
+"$lab/code12/net/platforms/android/build.sh" "$lab/code12.apk"
 unshare --user --map-root-user --net --pid --fork --mount-proc bash
 ```
 

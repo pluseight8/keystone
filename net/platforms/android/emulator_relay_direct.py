@@ -126,7 +126,10 @@ def backup_suite(guest, fixture, primary, backup):
 
 def run(args, guest, node):
     with tempfile.TemporaryDirectory() as work, contextlib.ExitStack() as stack:
-        fixture = stack.enter_context(lab.ExitFixture(args.binary.resolve(), node, Path(work), Path(work, "events")))
+        fixture = stack.enter_context(lab.ExitFixture(
+            args.binary.resolve(), node, Path(work), Path(work, "events"),
+            gateway_binary=(args.gateway_binary or args.binary).resolve(),
+        ))
         leg = relay.bridge(stack, fixture)
         standby = relay.bridge(stack, fixture)
         primary = relay.Relay(stack, fixture, "A", leg.server_address[1])
@@ -137,6 +140,7 @@ def run(args, guest, node):
         guest.run("install", str(probe))
         result = dict(apk_sha256=hashlib.sha256(args.apk.read_bytes()).hexdigest(),
                       worker_sha256=hashlib.sha256(args.binary.read_bytes()).hexdigest(),
+                      gateway_sha256=hashlib.sha256(fixture.gateway_binary.read_bytes()).hexdigest(),
                       before_connect=relay.direct(guest, fixture, True))
         relay.pair(guest, fixture, primary, backup)
         result["primary"] = relay.suite(guest, fixture)
@@ -160,7 +164,8 @@ def main():
     parser.add_argument("--adb-port", type=int, required=True)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--apk", type=Path, required=True)
-    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--binary", type=Path, required=True, help="relay worker and default gateway")
+    parser.add_argument("--gateway-binary", type=Path, help="override only the gateway for mixed-version checks")
     parser.add_argument("--evidence", type=Path, required=True, help="new directory for aggregate results")
     args = parser.parse_args()
     if not __debug__:

@@ -14,12 +14,34 @@ Up means Android to peer. The Linux namespace's loopback output counters selecte
 
 The [client's counters](../../net/platforms/android/MainActivity.kt) span the slightly longer interval from before backgrounding to after waking. Own application and transit byte deltas were zero. There were no observed redials, path losses or reauthentications. Each wake delivered four fresh echoes over IPv4 and IPv6 using TCP and UDP. Each Disconnect removed the guest TUN routes. These checks cover fresh transactions. They leave continuity of an existing application socket untested.
 
+## Automated comparison on code 14
+
+A [second comparison](evidence/android-idle-v14-stage-eight.json) used the test APK and Linux worker from [5596d2b](https://github.com/pluseight8/keystone/commit/5596d2bb941ae49f5a10fe7ee36262bd73d3ffdd) on 12 December. The guest ran Android 15/API 35 x86_64 AE3A.240806.019 on emulator 37.3.10 with KVM, two cores and GPU off. The emulator raised the requested 1,536 MB of RAM to 2,560 MB. A fresh AVD had no public uplink. The runner disabled mobile data, used unmetered AndroidWifi and checked the mode selector and effective resource profile separately.
+
+| Mode | Screen-off seconds | IP bytes up / down | Total IP bytes | Packets | TCP payload bytes | UI seconds | New RTT observations |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Economy | 135.0000 | 1,611 / 1,558 | 3,169 | 23 | 1,973 | 140.38 | 1 |
+| Normal | 135.0007 | 2,639 / 2,478 | 5,117 | 37 | 3,193 | 140.28 | 7 |
+| Low Latency | 135.0012 | 4,694 / 4,163 | 8,857 | 62 | 5,633 | 140.21 | 14 |
+
+Each interval started on its own authenticated connection. All 84 socket checks were consistent within their interval. Both screen state checks per interval returned Asleep. Own and transit counters did not increase. The runner observed no new path events and verified all 12 wake echoes and all three TUN removals. The two comparisons used the same mode order. Background traffic timing and guest configuration can affect the byte totals. These data cannot measure battery life or establish a change in energy consumption between releases.
+
+To repeat, use a fresh English guest with the isolated setup below, stopping before APK installation. Use the current runner, a matching peer binary and the APK under test. Set `KNP_OUTER_NETNS` before entering the namespace. Keep the emulator, ADB and peer there. The automated comparison runs after the ordinary peer smoke checks and requires a new output file. The result contains aggregates only.
+
+```bash
+python3 net/platforms/android/emulator_smoke.py \
+  --serial emulator-5578 --adb-port 5187 --binary "$WORKER" --apk "$APK" \
+  --compare-idle "$lab/idle.json"
+python3 net/platforms/android/idle_counters.py --check "$lab/idle.json"
+```
+
 ## Check the published numbers
 
 From the repository root, run the [counter helper](../../net/platforms/android/idle_counters.py) offline. It recomputes directional sums and checks the recorded timing, connection state and wake results. The aggregate contains no raw time series.
 
 ```bash
 python3 net/platforms/android/idle_counters.py --check docs/network-protocol/evidence/android-idle-stage-eight.json
+python3 net/platforms/android/idle_counters.py --check docs/network-protocol/evidence/android-idle-v14-stage-eight.json
 ```
 
 ## Repeat the measurement

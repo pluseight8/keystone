@@ -13,6 +13,8 @@ import time
 
 MODES = ("Economy", "Normal", "Low Latency")
 DIRECTIONS = ("client_to_peer", "peer_to_client")
+PATH_EVENTS = ("authenticated", "authenticated-path-lost", "retired-for-network-change",
+               "dial", "retry-backoff")
 
 
 def require(condition, message):
@@ -37,15 +39,17 @@ def checked_totals(row):
 
 
 def check(path):
-    rows = json.loads(path.read_text())["modes"]
+    check_rows(json.loads(path.read_text())["modes"])
+
+
+def check_rows(rows):
     require(len(rows) == len(MODES), "expected three runs")
     for i, (mode, row) in enumerate(zip(MODES, rows), 1):
         require((row["position"], row["mode"]) == (i, mode), "unexpected run order")
         require(row["screen_start"] == row["screen_end"] == "Asleep", "screen state")
         require(row["android_underlay"] == "Wi-Fi unmetered", "unexpected underlay")
         events = row["path_event_deltas"]
-        for event in ("authenticated", "authenticated-path-lost", "retired-for-network-change",
-                      "dial", "retry-backoff"):
+        for event in PATH_EVENTS:
             require(events[event] == 0, "path event during sample")
         ui = row["ui_deltas"]
         require(ui["own"] == ui["transit"] == 0, "non-idle accounting")
@@ -77,8 +81,7 @@ def totals(table, port):
     return stamp, ip, tcp, stats["ino"]
 
 
-def sample(port):
-    require(0 < port < 65536, "invalid peer port")
+def require_isolation():
     outer = os.environ.get("KNP_OUTER_NETNS")
     require(outer and outer != os.readlink("/proc/self/ns/net"), "use a fresh network namespace")
     links = json.loads(subprocess.check_output(["ip", "-j", "link"]))
@@ -86,6 +89,11 @@ def sample(port):
     for family in ("-4", "-6"):
         require(not subprocess.check_output(["ip", family, "route", "show", "default"]),
                 "expected no default routes")
+
+
+def measure(port):
+    require(0 < port < 65536, "invalid peer port")
+    require_isolation()
     table = f"knp_idle_{os.getpid()}"
     rules = f"""create table inet {table}
 add chain inet {table} idle {{ type filter hook output priority 0; policy accept; }}
@@ -110,7 +118,11 @@ add rule inet {table} idle oifname lo ip saddr 127.0.0.1 tcp sport {port} counte
                total_ip_bytes=sum(ip[d + "_bytes"] for d in DIRECTIONS),
                total_tcp_payload_bytes=sum(tcp.values()))
     checked_totals(row)
-    print(json.dumps(row, indent=2))
+    return row
+
+
+def sample(port):
+    print(json.dumps(measure(port), indent=2))
 
 
 if __name__ == "__main__":

@@ -73,3 +73,51 @@ Each run passed the same checks through A before the cut and B immediately after
 All 15 early direct IPv4 probes and the 10 direct checks after the suites timed out. The listener saw zero connections and zero bytes from them. It received one connection and one byte before VPN setup and again after Disconnect in each run. Fourteen early probes confirmed the original client path through A at both boundaries. The last probe in run 5, from 8.0568 to 10.8813 seconds, confirmed it only at the start. In all five runs a separate echo to the unavailable exit timed out while the original path was confirmed at both ends. These checks cover discrete samples at one direct listener.
 
 In the [earlier code 12 comparison](android-relay-stage-eight.md#separate-checks-during-the-first-16-seconds), all three runs that reached the immediate backup suite timed out on IPv6 HTTPS. The same code 12 APK passed here with each revised worker. The new runs changed the workers on both relays and the gateway together. They did not count reclaimed entries or isolate the effect of one code change. This small emulator series cannot establish a recovery deadline or physical handset reliability.
+
+## Isolating the gateway change
+
+The [early relay fixture](../../net/platforms/android/emulator_relay_direct.py) accepts a separate `--gateway-binary`. The two relays and the invitation command always use `--binary`. Omitting the override also uses it for the gateway. The aggregate records the two worker hashes separately. Use the same APK and relay executables for the whole comparison, a fresh English API 35 x86_64 emulator for each trial, and isolated namespaces without a default route as in the [previous experiment](android-relay-stage-eight.md#repeat-from-the-checkout).
+
+Prepare the code 12 APK from c28b138 and both Linux workers before entering the private namespace. Keep the two worker build directories separate.
+
+```bash
+export RUSTUP_TOOLCHAIN=1.99.1
+build_fixture_worker() {
+    local commit=$1 dir=$2
+    mkdir "$dir"
+    git archive "$commit" net | tar -xf - -C "$dir"
+    CARGO_TARGET_DIR="$dir/target" cargo build --locked --release --manifest-path "$dir/net/Cargo.toml" \
+        -p keystone-node --bin keystone-node
+}
+build_fixture_worker 6b84fa9a2347944235d65cb056f59881715fe640 "$lab/previous"
+build_fixture_worker 5596d2bb941ae49f5a10fe7ee36262bd73d3ffdd "$lab/updated"
+```
+
+On each fresh guest, change `trial` in order through `previous1`, `updated1`, `updated2`, `previous2`. Preserve the first failure if a repeat succeeds. Treat a missing summary as an incomplete trial.
+
+```bash
+trial=previous1
+gateway=()
+if [[ $trial == updated* ]]; then
+    gateway=(--gateway-binary "$lab/updated/target/release/keystone-node")
+fi
+python3 net/platforms/android/emulator_relay_direct.py \
+  --serial emulator-5578 --adb-port 5187 --apk "$lab/code12.apk" \
+  --binary "$lab/previous/target/release/keystone-node" "${gateway[@]}" \
+  --evidence "$lab/$trial"
+```
+
+### Paired results on 12 December
+
+[All four fresh guests](evidence/android-gateway-pairs-stage-eight.json) used the same code 12 APK and two 6b84fa9 relays. Each primary suite passed. We changed only the gateway build between conditions. The exit capacity remained 32. The two failed runs exited with status 1 and preserved both the first failure and the repeat.
+
+| Gateway | Exit authenticated | First fresh TCP echo | First backup suite | Repeat on B |
+|---|---:|---:|---|---|
+| 6b84fa9 | 13.7758 s | 14.1598 s | IPv6 HTTPS connect timeout | IPv4 name resolution failed |
+| 5596d2b | 15.4326 s | 15.8097 s | Passed | Unneeded |
+| 5596d2b | 15.6198 s | 15.9994 s | Passed | Unneeded |
+| 6b84fa9 | 14.0996 s | 14.3894 s | IPv6 HTTPS connect timeout | IPv4 DNS succeeded, UDP response timed out |
+
+Each status check on B confirmed an unchanged incoming socket, the expected gateway and client, no connection from A to the gateway and both VPN defaults. The application reported no new path events during the suite. Both original IPv6 timeouts occurred after the IPv4 HTTPS download and successful IPv6 DNS, UDP and five-second TCP exchange. An immediate numeric IPv4 TCP probe still worked in both cases. The later UDP timeout followed a successful IPv4 lookup and the destination saw no IPv4 UDP request for that repeat.
+
+We verified 14 downloads of 2 MiB each across the four runs. No protected probe reached the direct IPv4 listener in 22 attempts. Of 12 early direct probes, 11 confirmed the original path at both boundaries. The eight direct controls before and after the VPN succeeded. Both updated gateways restored the full tested service on the first attempt. The first fresh TCP echo was later on both updated runs. This small sample does not demonstrate a faster handover or establish a service deadline.

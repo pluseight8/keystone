@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the actual VPN consent UI, kernel TUN and peer sockets on a fresh disposable emulator."""
 import argparse
+import hashlib
 import json
 import os
 import signal
@@ -30,11 +31,18 @@ def main():
                        help="pair manually with the earlier APK, then update in place before reconnecting")
     parser.add_argument("--check-reboot", action="store_true")
     parser.add_argument("--check-sleep", action="store_true")
+    parser.add_argument("--compare-idle", type=Path, metavar="OUTPUT.json",
+                        help="after smoke checks, measure each mode for 135 s asleep in an isolated namespace")
     parser.add_argument("--check-emulated-cellular", action="store_true")
     parser.add_argument("--layout-shot", type=Path, help="save the pre-connect screen from the disposable emulator")
     args = parser.parse_args()
     if not 0 <= args.cost_settle_seconds <= 120:
         parser.error("--cost-settle-seconds must be between 0 and 120")
+    if args.compare_idle:
+        import idle_counters
+        idle_counters.require_isolation()
+        if os.path.lexists(args.compare_idle) or not args.compare_idle.parent.is_dir():
+            parser.error("--compare-idle requires a new file in an existing directory")
     adb = ["adb", "-P", str(args.adb_port), "-s", args.serial]
     app = "org.keystone.net"
     xml_path = "/data/local/tmp/keystone-peer-test.xml"
@@ -149,6 +157,7 @@ def main():
             raise RuntimeError(f"AndroidWifi policy update failed: {result.stdout} {result.stderr}")
 
     def check_data():
+        verified = {}
         for addr in ["192.0.2.2", "2001:db8:1::2"]:
             for proto, flags in [("TCP", ""), ("UDP", "-u")]:
                 # Toybox nc can keep the receiving datagram socket open after delivering the reply.
@@ -156,7 +165,9 @@ def main():
                 result = subprocess.run(adb+["shell", cmd], capture_output=True, text=True, timeout=6)
                 if result.stdout != proto + " peer: ks-verify":
                     raise RuntimeError(f"{proto} {addr}: {result.stdout!r} {result.stderr!r}")
+                verified[proto + ("_v6" if ":" in addr else "_v4")] = True
                 print(f"{proto} to {addr}: authenticated peer returned test payload", flush=True)
+        return verified
 
     def disconnect():
         tree = nodes()
@@ -170,6 +181,106 @@ def main():
                 return
             time.sleep(.15)
         raise RuntimeError("guest TUN routes survived manual disconnect")
+
+    def mobile_data_setting():
+        value = shell("settings", "get", "global", "mobile_data").strip()
+        if value not in ("0", "1"):
+            raise RuntimeError("could not identify the emulator's initial mobile-data setting")
+        return value
+
+    def compare_idle(port):
+        def ui_counters(mode):
+            text = find_visible(lambda n: "Peer RTT" in n.get("text", ""), True, "peer counters").get("text")
+            # Low Latency uses the Normal profile. Verify the spinner separately.
+            profile = "Economy" if mode == "Economy" else "Normal"
+            if (profile + " · Wifi · unmetered" not in text or
+                    'Wifi is connected to "AndroidWifi"' not in shell("cmd", "wifi", "status").splitlines()):
+                raise RuntimeError(f"{mode}: expected unmetered AndroidWifi and profile {profile}")
+            labels = dict(rtt_samples="Peer RTT · ms · n=", own="Own ", transit="Transit ",
+                          overhead="Overhead ", path_maintenance="including route checks ")
+            counters = {}
+            for name, label in labels.items():
+                match = re.search(re.escape(label) + r"(\d+)", text)
+                if not match:
+                    raise RuntimeError(f"{mode}: missing {name} counter")
+                counters[name] = int(match[1])
+            return counters
+
+        def events():
+            # Keep timestamped markers in memory so older smoke events may
+            # rotate out. A missing baseline makes the interval unverifiable.
+            log = run("logcat", "-v", "epoch", "-d", "-s", "KeystonePath:I")
+            return re.findall(r"^(.+\bstage=)([\w-]+)\b", log, re.MULTILINE)
+
+        def asleep():
+            if not re.search(r"\bmWakefulness=Asleep\b", shell("dumpsys", "power")):
+                raise RuntimeError("expected Asleep at measurement boundary")
+            return "Asleep"
+
+        def measure_mode(position, mode):
+            spinner = find_visible(lambda n: n.get("text") in idle_counters.MODES, True, "resource mode")
+            if spinner.get("text") != mode:
+                tap(spinner)
+                tap(text_node(nodes(), mode))
+            find_visible(lambda n: n.get("text") == mode, True, mode)
+            prior = set(events())
+            tap(text_node(nodes(), "Connect"))
+            wait_text("Authenticated peer route")
+            before = ui_counters(mode)
+            start = time.monotonic()
+            baseline = events()
+            if not baseline or baseline[-1] in prior or baseline[-1][1] != "authenticated":
+                raise RuntimeError(f"{mode}: missing fresh authentication in path log")
+            shell("input", "keyevent", "KEYCODE_HOME")
+            try:
+                shell("input", "keyevent", "KEYCODE_SLEEP")
+                time.sleep(1)
+                screen_start = asleep()
+                print(f"{mode}: sampling peer traffic for 135 s without ADB", flush=True)
+                row = idle_counters.measure(port)
+                screen_end = asleep()
+            finally:
+                shell("input", "keyevent", "KEYCODE_WAKEUP")
+                shell("wm", "dismiss-keyguard")
+                shell("am", "start", "-W", "-n", app+"/.MainActivity")
+            time.sleep(2)
+            after = ui_counters(mode)
+            elapsed = time.monotonic() - start
+            latest = events()
+            if baseline[-1] not in latest:
+                raise RuntimeError(f"{mode}: path log truncated")
+            delta = [stage for _, stage in latest[latest.index(baseline[-1]) + 1:]]
+            if set(delta) - set(idle_counters.PATH_EVENTS):
+                raise RuntimeError(f"{mode}: unexpected path event during sampling")
+            row.update(position=position, mode=mode, android_underlay="Wi-Fi unmetered",
+                       screen_start=screen_start, screen_end=screen_end,
+                       ui_observation_window_s=round(elapsed, 2),
+                       ui_deltas={k: after[k] - before[k] for k in before},
+                       path_event_deltas={k: delta.count(k) for k in idle_counters.PATH_EVENTS})
+            row["fresh_transactions_after_wake"] = check_data()
+            disconnect()
+            if "dev tun0" in shell("ip", "-6", "route", "show", "table", "all"):
+                raise RuntimeError("guest IPv6 TUN routes survived manual disconnect")
+            row["tun_gone"] = True
+            return row
+
+        data_setting = mobile_data_setting()
+        try:
+            if data_setting == "1":
+                shell("svc", "data", "disable")
+            select_fixture_wifi()
+            if mobile_data_setting() != "0":
+                raise RuntimeError("idle measurement requires mobile data off")
+            rows = [measure_mode(i, mode) for i, mode in enumerate(idle_counters.MODES, 1)]
+        finally:
+            if data_setting == "1":
+                shell("svc", "data", "enable")
+        idle_counters.check_rows(rows)
+        result = dict(apk_sha256=hashlib.sha256(args.apk.read_bytes()).hexdigest(),
+                      worker_sha256=hashlib.sha256(args.binary.read_bytes()).hexdigest(), modes=rows)
+        with args.compare_idle.open("x") as output:
+            json.dump(result, output, indent=2)
+            output.write("\n")
 
     if not args.serial.startswith("emulator-") or shell("getprop", "ro.kernel.qemu").strip() != "1":
         parser.error("requires a disposable emulator")
@@ -373,9 +484,7 @@ def main():
                 raise RuntimeError("cost test requires default AndroidWifi in the disposable AVD")
             # Keep the Wi-Fi network identity constant while changing only its cost.
             # With two eligible radios Android may prefer cellular when Wi-Fi becomes metered.
-            data_setting = shell("settings", "get", "global", "mobile_data").strip()
-            if data_setting not in ("0", "1"):
-                raise RuntimeError("could not identify the emulator's initial mobile-data setting")
+            data_setting = mobile_data_setting()
             try:
                 if data_setting == "1":
                     shell("svc", "data", "disable")
@@ -490,6 +599,8 @@ def main():
             check_data()
             print("Emulator reboot: retained identity and pin, stopped until manual reconnect", flush=True)
         disconnect()
+        if args.compare_idle:
+            compare_idle(int(cfg["tls"].rsplit(":", 1)[1]))
     finally:
         if peer.poll() is None:
             os.killpg(peer.pid, signal.SIGINT)

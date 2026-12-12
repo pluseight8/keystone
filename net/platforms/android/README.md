@@ -28,6 +28,10 @@ The [code 13 to 14 upgrade](../../../docs/network-protocol/evidence/android-v14-
 
 The [updated gateway](../../../docs/network-protocol/android-capacity-stage-eight.md) can retire an answered single-request DNS tuple under pressure. Repeat the early relay check with an updated gateway even when using a previous APK. The app alone cannot change a remote gateway's admission behavior. Use the [test phone guide](../../../docs/network-protocol/phone-stage-eight.ru.md) to check the APK and signing certificate before installation. Physical device and battery results remain outstanding.
 
+A [separate personal peer run](../../../docs/network-protocol/evidence/android-cost-v14-stage-eight.json) checked signed invitation review, diagnostics export and all 28 dual-stack TCP and UDP echoes. The billing override disconnected the test Wi-Fi. Economy took effect after reselecting it and establishing a new authenticated path. Cellular also selected Economy, with Normal restored on unmetered Wi-Fi. These observations cover the Android emulator only.
+
+The [automated screen-off trial](../../../docs/network-protocol/android-idle-stage-eight.md#automated-comparison-on-code-14) uses `--compare-idle OUTPUT.json` on a fresh isolated AVD. It measures the three modes and checks application traffic after waking. The counters measure packets and bytes on the peer path. Battery and carrier billing require separate device measurements.
+
 ## Stage eight · 0.1.12-alpha-test (13)
 
 Only the foreground Activity can enroll a clean installation. The VPN service opens an existing identity. If the file is absent but a Keystore alias, interrupted identity write, byte ledger or saved profile remains, the app stops enrollment. It also refuses an unreadable or damaged identity. Keep the application and its data. Restoration requires the original encrypted file and its matching key in Android Keystore. There is no recovery guarantee for a lost key. A fresh enrollment reads back its committed identity before displaying a NodeId.

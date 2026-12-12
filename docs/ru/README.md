@@ -7,8 +7,11 @@ API, схем, URI и фрагментов кода. Технические на
 
 ## Keystone Network Protocol
 
-В Alpha клиент проверяет подписанные разрешения выбранного выхода и ретрансляторов при допуске пакета. В отчёте шестого этапа доступны хеши сборок, результаты проверок Android и Linux и статус каждого длительного испытания.
+В Alpha клиент проверяет подписанные разрешения выбранного выхода и ретрансляторов при допуске пакета. На Bazzite клиент запускает отдельное приложение в изолированной сети. Системный режим доступен только в специально подготовленных виртуальных машинах. На Android можно выбрать подключение к одному устройству или отдельно разрешить интернет-выход. Перед установкой проверьте подпись APK и сохраните данные прежнего приложения.
 
+- [Установка и запуск на Bazzite GNOME](../network-protocol/bazzite-stage-eight.md) · [Проверка APK и подключение на Android](../network-protocol/phone-stage-eight.ru.md)
+- [Журнал восьмого этапа, сборки и длительные испытания](../network-protocol/verification-stage-eight.md) · [Материалы для независимой проверки](../network-protocol/audit-stage-eight.md)
+- [Результаты седьмого этапа](../network-protocol/verification-stage-seven.md)
 - [KNP и клиенты](../network-protocol/README.md) · [Спецификация](../network-protocol/specification.md)
 - [Шестой этап, проверенные сборки и границы испытаний](../network-protocol/verification-stage-six.md) · [Материалы для независимого аудита](../network-protocol/audit-stage-six.md)
 - [Сборки Android и Linux и результаты пятого этапа](../network-protocol/verification-stage-five.md) · [Замеры производительности](../network-protocol/performance-stage-five.md)

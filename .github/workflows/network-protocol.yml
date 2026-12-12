@@ -99,6 +99,7 @@ jobs:
           python3 net/platforms/linux/test_transport_lab.py
           python3 net/platforms/linux/test_system_routing.py
           python3 net/platforms/android/idle_counters.py --check docs/network-protocol/evidence/android-idle-stage-eight.json
+          python3 net/platforms/android/idle_counters.py --check docs/network-protocol/evidence/android-idle-v14-stage-eight.json
       - name: Check frozen wire vectors with the reference codec
         run: node net/conformance/check.mjs
 

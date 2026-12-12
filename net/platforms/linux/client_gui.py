@@ -20,7 +20,7 @@ from pathlib import Path
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk, Pango
 import app_profile
 
 try:
@@ -436,6 +436,59 @@ class Client(Adw.Application):
         self.preference = (self.mode.get_selected(), unmetered_link(self.manager))
         self.hint.set_visible(bool(self.preference[0] and not self.preference[1]))
 
+    def profile_changed(self, *_):
+        self.review.set_expanded(False)
+        self.review.set_sensitive(bool(self.profile.get_text()) and self.proc is None)
+
+    def review_profile(self, expander, _property):
+        # This is a local snapshot. Launch always reads the selected file again.
+        if not expander.get_expanded():
+            expander.set_child(None)
+            return
+        try:
+            profile = app_profile.load(Path(self.profile.get_text()).expanduser())
+        except (ValueError, OSError, RuntimeError):
+            error = Gtk.Label(xalign=0, wrap=True, margin_top=8, accessible_role=Gtk.AccessibleRole.ALERT,
+                              label=tr("Choose a valid private connection profile.",
+                                       "Выберите корректный приватный профиль подключения."))
+            error.add_css_class("error")
+            expander.set_child(error)
+            return
+        details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=8)
+        details.append(Gtk.Label(xalign=0, wrap=True, label=tr(
+            "Review is offline. Only the new application will use this exit. System routes stay unchanged.",
+            "Просмотр без подключения. Выход будет использовать только новое приложение. "
+            "Системные маршруты не изменятся.")))
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        card.add_css_class("card")
+        rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=12, margin_bottom=12,
+                       margin_start=14, margin_end=14)
+        # A visual hyphen at a soft line break would look like part of an ID or address.
+        attributes = Pango.AttrList()
+        attributes.insert(Pango.attr_insert_hyphens_new(False))
+        for title, value in (
+            (tr("Exit ID", "ID выхода"), profile["exit_id"]),
+            (tr("Assigned addresses", "Назначенные адреса"), "\n".join(profile["assigned"])),
+            (tr("DNS servers", "DNS-серверы"), "\n".join(profile["dns"])),
+        ):
+            row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            name = Gtk.Label(label=title, xalign=0)
+            name.add_css_class("caption")
+            name.add_css_class("dim-label")
+            text = Gtk.Label(label=value, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.CHAR,
+                             attributes=attributes, selectable=True)
+            text.add_css_class("monospace")
+            name.set_mnemonic_widget(text)
+            row.append(name)
+            row.append(text)
+            rows.append(row)
+        counts = tr("Pinned contacts · {}    Invitation files · {}", "Контакты · {}    Файлы приглашений · {}")
+        rows.append(Gtk.Label(label=counts.format(len(profile["contact"]), len(profile["invite"])),
+                              xalign=0, wrap=True, selectable=True))
+        card.append(rows)
+        details.append(card)
+        expander.set_child(details)
+
     def do_activate(self):
         if self.get_active_window():
             self.get_active_window().present()
@@ -480,12 +533,18 @@ class Client(Adw.Application):
         row = Gtk.Box(spacing=8)
         row.append(self.profile)
         row.append(chooser)
+        self.review = Gtk.Expander(label=tr("Re_view profile", "Прос_мотреть профиль"), use_underline=True)
+        self.review.connect("notify::expanded", self.review_profile)
+        self.profile.connect("changed", self.profile_changed)
+        self.profile_changed()
         for label, item, group in [(tr("_Connection profile", "_Профиль подключения"), self.profile, row),
                                    (tr("_Application command", "_Команда приложения"), self.command, command_row)]:
             field = Gtk.Label(label=label, use_underline=True, xalign=0)
             field.set_mnemonic_widget(item)
             body.append(field)
             body.append(group)
+            if item is self.profile:
+                body.append(self.review)
         self.modes = [tr("Economy", "Экономия"), tr("Normal", "Обычный"),
                       tr("Low Latency", "Низкая задержка")]
         self.mode = Gtk.DropDown.new_from_strings(self.modes)
@@ -592,6 +651,7 @@ class Client(Adw.Application):
             os.close(wr)
         for widget in (self.profile, self.command, self.web_button, self.choose_button, self.new_profile, self.rate):
             widget.set_sensitive(False)
+        self.profile_changed()
         self.action.set_label(tr("Stop connection", "Остановить подключение"))
         self.label.set_label(tr("Starting application scope…", "Запуск защиты приложения…"))
         threading.Thread(target=observe, args=(self.proc, rd, self.update, lambda: self.preference),
@@ -610,6 +670,7 @@ class Client(Adw.Application):
             self.action.set_sensitive(True)
             for widget in (self.profile, self.command, self.web_button, self.choose_button, self.new_profile, self.rate):
                 widget.set_sensitive(True)
+            self.profile_changed()
             if self.closing:
                 self.window.destroy()
         elif not self.stopping and not status:

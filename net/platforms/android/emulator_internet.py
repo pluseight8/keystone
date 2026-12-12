@@ -31,13 +31,14 @@ LOCAL4, LOCAL6 = "10.77.0.2", "fd42:77::2"
 
 
 class ExitFixture:
-    def __init__(self, binary, node_id, work, evidence):
+    def __init__(self, binary, node_id, work, evidence, *, gateway_binary=None):
         self.binary, self.node_id, self.work, self.evidence = (
             binary,
             node_id,
             work,
             evidence,
         )
+        self.gateway_binary = gateway_binary if gateway_binary is not None else binary
         self.stack = contextlib.ExitStack()
 
     def __enter__(self):
@@ -165,7 +166,7 @@ class ExitFixture:
     def start_gateway(self):
         with inside(self.gw):
             args = worker_command(
-                self.binary,
+                self.gateway_binary,
                 "ip-gateway",
                 "--state-dir",
                 self.work / "exit",

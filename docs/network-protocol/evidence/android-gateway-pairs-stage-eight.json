@@ -1,0 +1,203 @@
+{
+  "device": "Android 15 x86_64 API 35 AE3A.240806.019, emulator 37.3.10, KVM, no public uplink",
+  "apk_code": 12,
+  "apk_sha256": "dcce84aee5b5c80b2d21999d41a50f1a3fb7d437f3c5064194d40957806767bc",
+  "relay_a_and_b_sha256": "c2f226e88b9149a384f486b7e6526345e1a2155bf8d2649a5dd959b550b9f43f",
+  "gateway_sha256": {
+    "previous": "c2f226e88b9149a384f486b7e6526345e1a2155bf8d2649a5dd959b550b9f43f",
+    "updated": "ad5e582379775b9a185489ead5f8b2a52b5a09397829fe1aef4510107a93ab8e"
+  },
+  "scripts_sha256": {
+    "emulator_internet.py": "e50e03824f9a827589f3542acaa1b406faa1f48a973fc55fb68a5c302e09f681",
+    "emulator_relay_direct.py": "eecff72066ea7b6b7d30ebadb29ac730cf5b1fec5ced92d08086e64db2cc798c",
+    "emulator_live_relay.py": "bf856816066da18964e2384fb678373c51923e0577fa6a549fc10275fadda1c4"
+  },
+  "order": [
+    {
+      "gateway": "previous",
+      "early_direct_timeouts": 3,
+      "early_direct_confirmed_at_both_checks": 2,
+      "protected_direct_connections": 0,
+      "successful_direct_controls": 2,
+      "authenticated_s": 13.7758,
+      "fresh_tcp_s": 14.1598,
+      "primary": {
+        "passed": true,
+        "service_counts": {
+          "dns_v4": 10,
+          "udp_v4": 1,
+          "tcp_v4": 1,
+          "dns_v6": 6,
+          "https-bulk_v4": 1,
+          "udp_v6": 1,
+          "tcp_v6": 1,
+          "https-bulk_v6": 1,
+          "doh_v6": 1
+        }
+      },
+      "backup": {
+        "passed": false,
+        "service_counts": {
+          "dns_v4": 8,
+          "udp_v4": 1,
+          "tcp_v4": 1,
+          "https-bulk_v4": 1,
+          "udp_v6": 1,
+          "tcp_v6": 1
+        },
+        "unchanged_backup_socket_and_vpn_routes": true,
+        "path_events": 0,
+        "seconds_to_check": 30.8007,
+        "failure": "https_v6_connect_timeout",
+        "next_numeric_echo": "pass"
+      },
+      "retry": {
+        "passed": false,
+        "service_counts": {
+          "dns_v4": 1
+        },
+        "unchanged_backup_socket_and_vpn_routes": true,
+        "path_events": 0,
+        "seconds_to_check": 20.3391,
+        "failure": "ipv4_name_resolution",
+        "next_numeric_echo": "timeout"
+      },
+      "https_2_mib_verified": 3,
+      "protected_direct_probes": 6
+    },
+    {
+      "gateway": "updated",
+      "early_direct_timeouts": 3,
+      "early_direct_confirmed_at_both_checks": 3,
+      "protected_direct_connections": 0,
+      "successful_direct_controls": 2,
+      "authenticated_s": 15.4326,
+      "fresh_tcp_s": 15.8097,
+      "primary": {
+        "passed": true,
+        "service_counts": {
+          "dns_v4": 12,
+          "udp_v4": 1,
+          "tcp_v4": 1,
+          "dns_v6": 4,
+          "https-bulk_v4": 1,
+          "udp_v6": 1,
+          "tcp_v6": 1,
+          "https-bulk_v6": 1,
+          "doh_v6": 1
+        }
+      },
+      "backup": {
+        "passed": true,
+        "service_counts": {
+          "dns_v4": 10,
+          "udp_v4": 1,
+          "tcp_v4": 1,
+          "https-bulk_v4": 1,
+          "udp_v6": 1,
+          "tcp_v6": 1,
+          "https-bulk_v6": 1,
+          "doh_v6": 1
+        },
+        "unchanged_backup_socket_and_vpn_routes": true,
+        "path_events": 0,
+        "seconds_to_check": 43.1199
+      },
+      "https_2_mib_verified": 4,
+      "protected_direct_probes": 5
+    },
+    {
+      "gateway": "updated",
+      "early_direct_timeouts": 3,
+      "early_direct_confirmed_at_both_checks": 3,
+      "protected_direct_connections": 0,
+      "successful_direct_controls": 2,
+      "authenticated_s": 15.6198,
+      "fresh_tcp_s": 15.9994,
+      "primary": {
+        "passed": true,
+        "service_counts": {
+          "dns_v4": 12,
+          "udp_v4": 1,
+          "tcp_v4": 1,
+          "dns_v6": 4,
+          "https-bulk_v4": 1,
+          "udp_v6": 1,
+          "tcp_v6": 1,
+          "https-bulk_v6": 1,
+          "doh_v6": 1
+        }
+      },
+      "backup": {
+        "passed": true,
+        "service_counts": {
+          "dns_v4": 10,
+          "udp_v4": 1,
+          "tcp_v4": 1,
+          "https-bulk_v4": 1,
+          "udp_v6": 1,
+          "tcp_v6": 1,
+          "https-bulk_v6": 1,
+          "doh_v6": 1
+        },
+        "unchanged_backup_socket_and_vpn_routes": true,
+        "path_events": 0,
+        "seconds_to_check": 42.1244
+      },
+      "https_2_mib_verified": 4,
+      "protected_direct_probes": 5
+    },
+    {
+      "gateway": "previous",
+      "early_direct_timeouts": 3,
+      "early_direct_confirmed_at_both_checks": 3,
+      "protected_direct_connections": 0,
+      "successful_direct_controls": 2,
+      "authenticated_s": 14.0996,
+      "fresh_tcp_s": 14.3894,
+      "primary": {
+        "passed": true,
+        "service_counts": {
+          "dns_v4": 12,
+          "udp_v4": 1,
+          "tcp_v4": 1,
+          "dns_v6": 4,
+          "https-bulk_v4": 1,
+          "udp_v6": 1,
+          "tcp_v6": 1,
+          "https-bulk_v6": 1,
+          "doh_v6": 1
+        }
+      },
+      "backup": {
+        "passed": false,
+        "service_counts": {
+          "dns_v4": 8,
+          "udp_v4": 1,
+          "tcp_v4": 1,
+          "https-bulk_v4": 1,
+          "udp_v6": 1,
+          "tcp_v6": 1
+        },
+        "unchanged_backup_socket_and_vpn_routes": true,
+        "path_events": 0,
+        "seconds_to_check": 29.6803,
+        "failure": "https_v6_connect_timeout",
+        "next_numeric_echo": "pass"
+      },
+      "retry": {
+        "passed": false,
+        "service_counts": {
+          "dns_v6": 2
+        },
+        "unchanged_backup_socket_and_vpn_routes": true,
+        "path_events": 0,
+        "seconds_to_check": 25.3714,
+        "failure": "ipv4_udp_poll_timeout",
+        "next_numeric_echo": "pass"
+      },
+      "https_2_mib_verified": 3,
+      "protected_direct_probes": 6
+    }
+  ]
+}

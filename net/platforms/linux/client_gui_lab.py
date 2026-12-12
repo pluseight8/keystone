@@ -152,6 +152,61 @@ def network(binary, work, pin):
         yield details, worker
 
 
+def review_saved_profile(client, work, saved):
+    """Review private settings without opening a device, an invitation or a connection."""
+    import app_profile
+    from client_gui import Gtk, tr
+
+    review = client.review
+    original = app_profile.load(saved)
+    alternate = work / "alternate.json"
+    missing = work / "no-device"
+    invitation = work / "no-invitation"
+    settings = dict(original, exit_id="ab" * 32, state_dir=str(missing),
+                    dns=["2001:db8::53", "192.0.2.53", "192.0.2.54"],
+                    invite=["cd" * 32 + "@" + str(invitation)])
+    app_profile.save(alternate, settings)
+    before = [path.read_bytes() for path in (saved, alternate)]
+
+    def expand(expected):
+        assert review.get_sensitive() and not review.get_expanded() and review.get_child() is None
+        review.emit("activate")
+        panel = review.get_child()
+        assert review.get_expanded() and client.proc is None
+        assert tr("new application", "новое приложение") in panel.get_first_child().get_text()
+        card = panel.get_last_child()
+        assert card.measure(Gtk.Orientation.HORIZONTAL, -1)[0] <= 320
+        row = card.get_first_child().get_first_child()
+        assert row.get_first_child().get_text() == tr("Exit ID", "ID выхода")
+        for value in (expected["exit_id"], "\n".join(expected["assigned"]), "\n".join(expected["dns"])):
+            text = row.get_last_child()
+            assert row.get_first_child().get_mnemonic_widget() is text
+            assert text.get_selectable() and text.get_wrap() and text.get_text() == value
+            row = row.get_next_sibling()
+        assert tr("Pinned contacts · 1", "Контакты · 1") in row.get_text()
+        assert row.get_text().endswith("· " + str(len(expected["invite"])))
+
+    expand(original)
+    client.profile.set_text(str(alternate))
+    expand(settings)
+    review.emit("activate")
+    assert not review.get_expanded() and review.get_child() is None
+    assert not missing.exists() and not invitation.exists() and client.proc is None
+    assert before == [path.read_bytes() for path in (saved, alternate)]
+    invalid = work / "invalid.json"
+    invalid.write_text("{}")
+    invalid.chmod(0o600)
+    for path in (invalid, work / "absent.json"):
+        client.profile.set_text(str(path))
+        review.emit("activate")
+        assert review.get_child().get_accessible_role() == Gtk.AccessibleRole.ALERT
+        assert client.proc is None
+    client.profile.set_text("")
+    assert not review.get_sensitive() and review.get_child() is None
+    client.profile.set_text(str(saved))
+    expand(original)
+
+
 def drive(binary, work, device, endpoint, worker, paced):
     from gi.repository import GLib
     import app_profile
@@ -215,6 +270,7 @@ def drive(binary, work, device, endpoint, worker, paced):
             backup = work / "backup"
             device.rename(backup)
             try:
+                review_saved_profile(client, work, saved)
                 client.action.emit("clicked")
                 if (client.proc is not None or device.exists()
                         or tr("Restore", "Восстановите") not in client.label.get_label()):
@@ -225,6 +281,7 @@ def drive(binary, work, device, endpoint, worker, paced):
             if paced:
                 client.rate.set_value(2600)
             client.action.emit("clicked")
+            assert not client.review.get_sensitive() and client.review.get_child() is None
             phases.append("launched")
         elif (phases == ["launched"] and marker.exists() and client.current_state == "Connected"
               and tr("External reply observed", "Получен ответ внешнего узла") in client.label.get_label()
@@ -260,6 +317,7 @@ def drive(binary, work, device, endpoint, worker, paced):
             client.action.emit("clicked")
             phases.append("authenticated_blocked_status")
         elif len(phases) == 3 and client.proc is None:
+            assert client.review.get_sensitive() and not client.review.get_expanded()
             phases.append("stopped")
             client.window.close()
             return False
@@ -272,7 +330,7 @@ def drive(binary, work, device, endpoint, worker, paced):
     client.run([sys.argv[0]])
     assert phases == ["launched", "verified_dual_stack_payload_and_path", "authenticated_blocked_status", "stopped"], (phases, seen)
     assert checked_modes == [0, 1, 2, 0]
-    print("GTK verified enrollment, public ID copy, private profile, dual-stack UDP, modes, RTT, exit loss and Stop")
+    print("GTK verified enrollment, public ID copy, profile review, dual-stack UDP, modes, RTT, exit loss and Stop")
 
 
 def main():
