@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# Run in a disposable Fedora container on a read-only, full-history source checkout.
+set -euo pipefail
+test -f /run/.containerenv || test -f /.dockerenv
+cd /src
+git config --global --add safe.directory /src
+export CARGO_TARGET_DIR=/tmp/knp-target
+cargo fetch --locked --target x86_64-unknown-linux-gnu --manifest-path net/Cargo.toml
+cargo build --locked --release --manifest-path net/Cargo.toml -p keystone-node --bin keystone-node
+binary=$CARGO_TARGET_DIR/release/keystone-node
+worker=$(git rev-parse HEAD)
+digest=$(sha256sum "$binary" | cut -d' ' -f1)
+linux=net/platforms/linux
+python3 -B "$linux/fedora/test_modes.py"
+mkdir /tmp/packages
+for release in 1 2; do
+    for format in portable rpm-source; do
+        python3 "$linux/arch/build_package.py" --binary "$binary" --worker-commit "$worker" \
+            --worker-sha256 "$digest" --release "$release" --format "$format" --output /tmp/packages
+    done
+    "$linux/fedora/build_rpm.sh" /tmp/packages/*-"$release".rpm-source.tar /tmp/packages
+done
+python3 -B "$linux/fedora/test_portable.py" /tmp/packages/*-1.portable.tar /tmp/packages/*-2.portable.tar
+"$linux/fedora/test_rpm.sh" /tmp/packages/*-1.*rpm /tmp/packages/*-2.*rpm

@@ -1,5 +1,7 @@
 # Linux internet-exit application scope
 
+Start with [Bazzite GNOME installation, Fedora RPM and removal](../../../docs/network-protocol/bazzite-stage-eight.md). The [Arch package](../../../docs/network-protocol/linux-stage-seven.md) remains available. All three launch a single application. Install the separate system guard only in a dedicated VM.
+
 `ip_client.py` starts the supplied command as the current user in a separate network and mount namespace. That scope has only a loopback interface and the `ks0` tunnel, with IPv4 and IPv6 default routes and explicit DNS addresses. The launcher writes the resolver settings to private mount bindings and uses DNS plus the hosts file for libc name lookups. The unprivileged Keystone worker receives a TUN descriptor and opens its encrypted neighbor transport in the caller's network namespace. A second kernel output filter on the application side accepts only loopback and `ks0`. Neither the user's main network namespace nor its resolver file is rewritten.
 
 The namespace covers processes launched inside it. A browser or desktop app that hands a new window to a pre-existing process runs that window where the older process lives. Use a separate browser profile or a fresh instance when needed. Host services reachable over shared filesystem sockets, desktop portals and other IPC keep their own networking policy. The launcher doesn't isolate the application's filesystem. The Linux client does not install a system-wide or boot-persistent policy.
@@ -44,6 +46,8 @@ python3 net/platforms/linux/client_gui.py --binary "$KNP_NODE_BINARY" --profile 
 ```
 
 The desktop runtime needs Python with PyGObject, GTK 4 and libadwaita 1. CLI-only use has no GTK dependency. The protected scope covers processes launched through this connection. For desktop applications that forward requests to another instance, choose their new-instance option and a separate application profile. [GTK client](client_gui.py)
+
+The GTK selector starts in Economy. Normal and Low Latency need an active primary Wi-Fi or Ethernet connection with explicit unmetered status and full connectivity from NetworkManager. Guessed cost, unavailable libnm, captive portals and mobile links keep Economy active. The active mode comes from the authenticated worker. Low Latency changes path scoring and probe preferences. The optional upload limit requires `tc` and remains independent of the mode. No choice grants transit or exit service.
 
 ## Linux network status
 

@@ -1,0 +1,43 @@
+{
+  "date": "2026-12-12",
+  "android_source": "c6042edd02be118abd5110215c30317489f33115",
+  "linux_peer_source": "cf5a129c52bc6eb5af110ac629b981176fdaeda9",
+  "linux_worker_sha256": "7e10d94362a3a70c7c3d6b6d0892505450e97b109e4b9cbadc99cefd1a1103d7",
+  "apk_sha256": "a558b5600239953b0ca5e85b59618465c14c7a5d7d633ceb39e25ec3bee3c2be",
+  "version_code": 10,
+  "jni_abis": [
+    "arm64-v8a",
+    "x86_64"
+  ],
+  "jni_host_tests": 4,
+  "guest": "Android 15 API 35 x86_64 AE3A.240806.019",
+  "fixture": "Android emulator 37.3.10, KVM, GPU off, 720x1280, isolated network namespaces, no default route",
+  "upgrade": "Re-signed local v9 baseline. Foreign v10 rejected. Same test signer v10 retained NodeId.",
+  "legacy_signer_compatible": false,
+  "legacy_signer_pin_mismatch_rejected": true,
+  "peer_mode_fresh_echo_count": {
+    "TCP_v4": 7,
+    "TCP_v6": 7,
+    "UDP_v4": 7,
+    "UDP_v6": 7
+  },
+  "peer_observations": [
+    "Android VPN consent",
+    "pinned TLS and endpoint verification",
+    "diagnostics preview matched exported JSON with zero transit",
+    "metered Wi-Fi selected Economy after authenticated rebind",
+    "3-second screen sleep and wake",
+    "virtual cellular selected Economy",
+    "Wi-Fi restored Normal",
+    "manual disconnect removed TUN routes twice",
+    "identity retained after process restart and guest reboot"
+  ],
+  "open": [
+    "physical arm64",
+    "carrier billing",
+    "energy use",
+    "existing TCP flow continuity",
+    "real-device upgrades",
+    "see separate android-exit-stage-eight.json for later private exit tests"
+  ]
+}

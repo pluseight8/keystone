@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a local Arch/Omarchy package for the scoped launcher and a verified worker."""
+"""Build the scoped client for Arch or stage the same payload for Fedora/portable use."""
 
 import argparse
 import hashlib
@@ -143,10 +143,19 @@ def build(args):
             ("keystone-scope-profile", "ip_client"),
         ):
             launcher = binary.parent / command
-            launcher.write_text(
-                f"#!/bin/sh\nexec /usr/bin/python3 -EsB /usr/lib/keystone-scope/{module}.py "
-                '--binary /usr/bin/keystone-node "$@"\n'
-            )
+            # Resolve once so an upgrade cannot mix a running GUI with a newer worker.
+            if args.format == "portable":
+                launcher.write_text(
+                    '#!/bin/sh\nset -eu\nself=$(/usr/bin/readlink -f -- "$0")\n'
+                    'root=${self%/bin/*}\n'
+                    f'exec /usr/bin/python3 -EsB "$root/lib/keystone-scope/{module}.py" '
+                    '--binary "$root/bin/keystone-node" "$@"\n'
+                )
+            else:
+                launcher.write_text(
+                    f"#!/bin/sh\nexec /usr/bin/python3 -EsB /usr/lib/keystone-scope/{module}.py "
+                    '--binary /usr/bin/keystone-node "$@"\n'
+                )
             launcher.chmod(0o755)
         desktop = HERE / "org.keystone.Network.Scope.desktop"
         subprocess.run(["desktop-file-validate", desktop], check=True)
@@ -181,6 +190,8 @@ def build(args):
             json.dumps(
                 {
                     "package_commit": package_commit,
+                    "format": args.format,
+                    "release": args.release,
                     "worker_commit": args.worker_commit,
                     "worker_sha256": args.worker_sha256,
                     "scripts_sha256": {
@@ -215,12 +226,17 @@ def build(args):
             ],
             check=True,
         )
+        args.output.mkdir(parents=True, exist_ok=True)
+        out = args.output.resolve()
+        if args.format != "arch":
+            dest = out / f"keystone-scope-{version}-{args.release}.{args.format}.tar"
+            with archive.open("rb") as src, dest.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+            return dest
         recipe = (HERE / "PKGBUILD.in").read_text().replace("@DIGEST@", digest(archive))
         (work / "PKGBUILD").write_text(
             recipe.replace("@VERSION@", version).replace("@RELEASE@", str(args.release))
         )
-        args.output.mkdir(parents=True, exist_ok=True)
-        out = args.output.resolve()
         env = {
             **os.environ,
             "PACKAGER": "Keystone local build",
@@ -246,6 +262,7 @@ def build(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--format", choices=("arch", "portable", "rpm-source"), default="arch")
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--worker-commit", required=True)
     parser.add_argument(

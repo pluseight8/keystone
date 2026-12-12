@@ -1,0 +1,248 @@
+{
+  "fixture_sha256": {
+    "udp_pair_lab.py": "1eac80bde75d8e8f6d8d301311743a77de5c397e4589b6fb409ba1401f14e89c",
+    "full_ip_lab.py": "2c03fca7e894c47dd9a07e0169c95f8a478c07516626e7d7b711d56a2b10a737"
+  },
+  "runs": [
+    {
+      "worker_sha256": "13c91477b46950f1d7e56f56c8890af9f6f2ccdc0c51951d0743a4fb338117fa",
+      "underlay_capture_packets": 9158,
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0,
+      "udp_diagnosis": [
+        {
+          "case": "before",
+          "loss_ms": 0,
+          "ipv4": {
+            "start_ms": 21.698,
+            "verified_ms": 22.594,
+            "timeouts": 0
+          },
+          "ipv6": {
+            "start_ms": 21.657,
+            "verified_ms": 22.664,
+            "timeouts": 0
+          }
+        },
+        {
+          "case": "ipv6",
+          "loss_ms": 2000.136,
+          "ipv4": {
+            "start_ms": 3355.495,
+            "verified_ms": 3356.023,
+            "timeouts": 0
+          },
+          "ipv6": {
+            "start_ms": 20.618,
+            "verified_ms": 3355.442,
+            "timeouts": 4
+          }
+        },
+        {
+          "case": "ipv4",
+          "loss_ms": 2000.119,
+          "ipv4": {
+            "start_ms": 0.185,
+            "verified_ms": 3316.34,
+            "timeouts": 4
+          },
+          "ipv6": {
+            "start_ms": 3316.39,
+            "verified_ms": 3316.909,
+            "timeouts": 0
+          }
+        },
+        {
+          "case": "paired",
+          "loss_ms": 2000.125,
+          "ipv4": {
+            "start_ms": 36.36,
+            "verified_ms": 3160.988,
+            "timeouts": 4
+          },
+          "ipv6": {
+            "start_ms": 36.335,
+            "verified_ms": 3160.914,
+            "timeouts": 4
+          }
+        },
+        {
+          "case": "paired",
+          "loss_ms": 2000.19,
+          "ipv4": {
+            "start_ms": 31.086,
+            "verified_ms": 3155.486,
+            "timeouts": 4
+          },
+          "ipv6": {
+            "start_ms": 31.128,
+            "verified_ms": 3155.603,
+            "timeouts": 4
+          }
+        },
+        {
+          "case": "ipv4",
+          "loss_ms": 2000.166,
+          "ipv4": {
+            "start_ms": 23.987,
+            "verified_ms": 3340.083,
+            "timeouts": 4
+          },
+          "ipv6": {
+            "start_ms": 3340.182,
+            "verified_ms": 3341.112,
+            "timeouts": 0
+          }
+        },
+        {
+          "case": "ipv6",
+          "loss_ms": 2000.141,
+          "ipv4": {
+            "start_ms": 3375.146,
+            "verified_ms": 3375.734,
+            "timeouts": 0
+          },
+          "ipv6": {
+            "start_ms": 60.116,
+            "verified_ms": 3375.091,
+            "timeouts": 4
+          }
+        },
+        {
+          "case": "after",
+          "loss_ms": 0,
+          "ipv4": {
+            "start_ms": 21.497,
+            "verified_ms": 22.96,
+            "timeouts": 0
+          },
+          "ipv6": {
+            "start_ms": 21.52,
+            "verified_ms": 22.909,
+            "timeouts": 0
+          }
+        }
+      ]
+    },
+    {
+      "worker_sha256": "13c91477b46950f1d7e56f56c8890af9f6f2ccdc0c51951d0743a4fb338117fa",
+      "underlay_capture_packets": 9225,
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0,
+      "udp_diagnosis": [
+        {
+          "case": "before",
+          "loss_ms": 0,
+          "ipv4": {
+            "start_ms": 15.08,
+            "verified_ms": 16.124,
+            "timeouts": 0
+          },
+          "ipv6": {
+            "start_ms": 15.042,
+            "verified_ms": 16.088,
+            "timeouts": 0
+          }
+        },
+        {
+          "case": "ipv6",
+          "loss_ms": 2000.166,
+          "ipv4": {
+            "start_ms": 3365.763,
+            "verified_ms": 3366.636,
+            "timeouts": 0
+          },
+          "ipv6": {
+            "start_ms": 13.993,
+            "verified_ms": 3365.707,
+            "timeouts": 4
+          }
+        },
+        {
+          "case": "ipv4",
+          "loss_ms": 2000.145,
+          "ipv4": {
+            "start_ms": 10.486,
+            "verified_ms": 3326.268,
+            "timeouts": 4
+          },
+          "ipv6": {
+            "start_ms": 3326.315,
+            "verified_ms": 3327.233,
+            "timeouts": 0
+          }
+        },
+        {
+          "case": "paired",
+          "loss_ms": 2000.294,
+          "ipv4": {
+            "start_ms": 46.423,
+            "verified_ms": 3170.573,
+            "timeouts": 4
+          },
+          "ipv6": {
+            "start_ms": 46.406,
+            "verified_ms": 3170.664,
+            "timeouts": 4
+          }
+        },
+        {
+          "case": "paired",
+          "loss_ms": 2000.177,
+          "ipv4": {
+            "start_ms": 39.707,
+            "verified_ms": 3164.19,
+            "timeouts": 4
+          },
+          "ipv6": {
+            "start_ms": 39.686,
+            "verified_ms": 3164.114,
+            "timeouts": 4
+          }
+        },
+        {
+          "case": "ipv4",
+          "loss_ms": 2000.138,
+          "ipv4": {
+            "start_ms": 33.774,
+            "verified_ms": 3349.823,
+            "timeouts": 4
+          },
+          "ipv6": {
+            "start_ms": 3349.863,
+            "verified_ms": 3350.491,
+            "timeouts": 0
+          }
+        },
+        {
+          "case": "ipv6",
+          "loss_ms": 2000.157,
+          "ipv4": {
+            "start_ms": 3385.878,
+            "verified_ms": 3386.811,
+            "timeouts": 0
+          },
+          "ipv6": {
+            "start_ms": 68.87,
+            "verified_ms": 3385.826,
+            "timeouts": 4
+          }
+        },
+        {
+          "case": "after",
+          "loss_ms": 0,
+          "ipv4": {
+            "start_ms": 31.883,
+            "verified_ms": 33.146,
+            "timeouts": 0
+          },
+          "ipv6": {
+            "start_ms": 31.862,
+            "verified_ms": 33.102,
+            "timeouts": 0
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -16,6 +16,15 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+# The guard creates ks0. The worker only needs the TUN device to attach.
+PrivateDevices=yes
+BindPaths=/dev/net/tun
+DeviceAllow=/dev/net/tun rw
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+SystemCallFilter=~@mount
 MemoryMax=128M
 TasksMax=32
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

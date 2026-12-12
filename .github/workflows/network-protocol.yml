@@ -151,6 +151,22 @@ jobs:
           ./gitleaks dir --config "$GITHUB_WORKSPACE/net/gitleaks.toml" --redact=100 --no-banner \
             --ignore-gitleaks-allow knp-snapshot
 
+  fedora:
+    name: Fedora 45 RPM and portable client on a read-only checkout
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Build the pinned development image
+        run: docker build -f net/platforms/linux/fedora/Containerfile -t keystone-dev:45 net/platforms/linux/fedora
+      - name: Exercise local installation, update, rollback and removal
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" keystone-dev:45 \
+            net/platforms/linux/fedora/package_lab.sh
+
   linux-packets:
     name: Linux TUN and protocol parsing
     runs-on: ubuntu-24.04

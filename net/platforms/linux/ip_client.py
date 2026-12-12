@@ -140,6 +140,7 @@ def supervise(args, app):
         "--propagation",
         "private",
         sys.executable,
+        "-EsB",
         __file__,
         "--inner-kbit", str(args.inner_kbit),
         *(v for address in assigned for v in ("--assigned", address)),

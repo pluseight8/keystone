@@ -85,7 +85,7 @@ def snapshot(system_services=False):
         distro = platform.freedesktop_os_release().get("ID", "")
     except OSError:
         distro = ""
-    public["distribution"] = distro if distro in {"arch", "omarchy", "debian", "ubuntu", "fedora"} else "other"
+    public["distribution"] = distro if distro in {"arch", "omarchy", "debian", "ubuntu", "fedora", "bazzite"} else "other"
     for version in (4, 6):
         label = f"ipv{version}_default_routes"
         public[label], private[label] = routes(f"-{version}")

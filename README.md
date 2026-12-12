@@ -14,18 +14,21 @@ Each participant generates a local identity. Devices use the same KNP wire proto
 
 | Starting point | Verified scope |
 | --- | --- |
-| [Linux](net/platforms/linux/README.md) | GTK and CLI launch ordinary applications from private saved profiles. A separate GTK console and guard have been tested with a fixed NetworkManager profile inside a dedicated VM. |
+| [Linux](net/platforms/linux/README.md) | [Bazzite GNOME installation](docs/network-protocol/bazzite-stage-eight.md), local Fedora RPM and Arch package for a protected application. The system guard is restricted to dedicated VMs. |
 | [Android](net/platforms/android/README.md) | Test VPN client with saved profiles, signed contact import, backup recovery, Always-on and Lockdown on an Android 15 emulator. |
 | [Windows](net/platforms/windows/README.md) and [Apple](net/platforms/apple/README.md) | Native Rust and build checks. The platform runbooks specify installation, signing and runtime checks still required |
 | [Protocol and research](docs/network-protocol/README.md) | Threat model, conformance vectors, bounded discovery, platform measurements and release criteria |
 
 Initial contacts and trust in a device or internet exit are local choices. Signed introductions can supply current addresses for specific authorized neighbors. A prepared exit path can survive a relay change, and the scoped clients stop protected traffic when every authorized path fails. The stage-seven Alpha bounds reliable transport queues, retires idle keys, checks signed authority after clock changes and exposes route quality and traffic counters. Optional Linux IP pacing helped games and voice in an overloaded fixture while dropping much of the offered video. Forwarding other participants' traffic can still hurt local delivery. All clients share KNP 1.0.
 
-[Stage-seven results, builds and open gates](docs/network-protocol/verification-stage-seven.md) · [Transport measurements](docs/network-protocol/latency-stage-seven.md) · [Mixed application tests](docs/network-protocol/applications-stage-seven.md) · [Проверка Android 0.1.8-alpha-test](docs/network-protocol/phone-stage-seven.ru.md) · [Audit packet](docs/network-protocol/audit-stage-seven.md)
+[Stage-eight test journal](docs/network-protocol/verification-stage-eight.md) · [Transport measurements](docs/network-protocol/transport-stage-eight.md) · [UDP probe order](docs/network-protocol/udp-stage-eight.md) · [Stage-seven reference](docs/network-protocol/verification-stage-seven.md) · [Audit packet](docs/network-protocol/audit-stage-eight.md)
 
 ## Development
 
+Bazzite GNOME is the primary Linux development and test host for KNP. The [Fedora 45 workflow](docs/network-protocol/bazzite-stage-eight.md) keeps build dependencies in a rootless container. Run the protected application tests on the host. The Rust workspace pins 1.99.1 in `net/rust-toolchain.toml`. From the repository root, select the same toolchain explicitly.
+
 ```sh
+export RUSTUP_TOOLCHAIN=1.99.1
 cargo test --locked --manifest-path net/Cargo.toml --workspace
 node net/conformance/check.mjs
 ```
@@ -90,8 +93,8 @@ the network.
 
 ### Application development
 
-The validated development environment is **Omarchy (Arch Linux-based
-distribution)** with Node `v22.23.2`, pnpm `9.15.0` and package engine
+The earlier application checks used Omarchy (Arch Linux-based
+distribution) with Node `v22.23.2`, pnpm `9.15.0` and package engine
 `>=22 <23`. The project does not require Omarchy at runtime. Check the actual
 host before platform-specific work; do not assume GNOME, Flatpak, apt or dnf.
 

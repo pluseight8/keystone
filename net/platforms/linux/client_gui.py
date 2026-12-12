@@ -21,6 +21,12 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk
 import app_profile
 
+try:
+    gi.require_version("NM", "1.0")
+    from gi.repository import NM
+except (ValueError, ImportError):
+    NM = None
+
 HERE = Path(__file__).resolve().parent
 RU = (locale.getlocale()[0] or "").startswith("ru")
 
@@ -57,7 +63,50 @@ def read_status(details):
         conn.close()
 
 
-def observe(proc, read_fd, deliver):
+def unmetered_link(manager):
+    """Only explicit cost information on an active primary link permits faster probes."""
+    if (not manager or not manager.get_nm_running()
+            or manager.get_connectivity() != NM.ConnectivityState.FULL
+            or manager.get_metered() != NM.Metered.NO):
+        return None
+    active = manager.get_primary_connection()
+    if not active or active.get_state() != NM.ActiveConnectionState.ACTIVATED:
+        return None
+    return {"802-11-wireless": "Wifi", "802-3-ethernet": "Ethernet"}.get(active.get_connection_type())
+
+
+def apply_mode(details, status, preference):
+    # This launcher only owns an application participant. Never edit roles,
+    # advertise an interface name, or grant forwarding via a network cost signal.
+    if status["roles"] != {"participant": True, "relay": False, "exit": False}:
+        raise ValueError("unexpected worker roles")
+    mode, link = preference
+    faster = mode in (1, 2) and link in ("Wifi", "Ethernet")
+    profile = {"preferred_profile": "Normal" if faster else "Economy",
+               "low_latency_mode": faster and mode == 2}
+    underlay = {"metered": not faster, "link_type": link if faster else "Unknown",
+                "interface_id": "", "roaming": False, "captive_portal": False,
+                "os_data_saver": False, "battery_percent": 0, "charging": False,
+                "thermal": "Nominal", "own_app_active_load": False}
+    changes = []
+    if status["underlay"] != underlay:
+        changes.append(("/api/underlay", underlay))
+    if any(status[key] != value for key, value in profile.items()):
+        changes.append(("/api/profile", profile))
+    port, token = details
+    for path, body in changes:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+        try:
+            conn.request("POST", path, json.dumps(body), {
+                "Authorization": "Bearer " + token, "Content-Type": "application/json"})
+            if conn.getresponse().status != 204:
+                raise ValueError("worker rejected mode")
+        finally:
+            conn.close()
+    return read_status(details) if changes else status
+
+
+def observe(proc, read_fd, deliver, preference):
     details = None
     buffer = b""
     with os.fdopen(read_fd, "rb", buffering=0) as stream, selectors.DefaultSelector() as selector:
@@ -77,7 +126,7 @@ def observe(proc, read_fd, deliver):
                     except (ValueError, KeyError, TypeError):
                         details = None
             try:
-                status = read_status(details) if details else None
+                status = apply_mode(details, read_status(details), preference()) if details else None
             except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError):
                 status = None
             GLib.idle_add(deliver, proc, status)
@@ -99,6 +148,26 @@ class Client(Adw.Application):
         self.closing = False
         self.stopping = False
         self.current_state = None
+        self.manager = None
+        self.preference = (0, None)
+
+    def monitor_cost(self):
+        def ready(_source, result):
+            try:
+                self.manager = NM.Client.new_finish(result)
+                self.manager.connect("notify", self.select_mode)
+                self.select_mode()
+            except GLib.Error:
+                self.manager = None
+                self.select_mode()
+        if NM:
+            NM.Client.new_async(None, ready)
+
+    def select_mode(self, *_):
+        # GTK and NetworkManager stay on the main loop. Only the immutable
+        # choice crosses into the observer, including after a worker restart.
+        self.preference = (self.mode.get_selected(), unmetered_link(self.manager))
+        self.hint.set_visible(bool(self.preference[0] and not self.preference[1]))
 
     def do_activate(self):
         if self.get_active_window():
@@ -106,7 +175,7 @@ class Client(Adw.Application):
             return
         self.window = Adw.ApplicationWindow(application=self)
         self.window.set_title("Keystone")
-        self.window.set_default_size(490, 410)
+        self.window.set_default_size(510, 540)
         self.window.connect("close-request", self.close_request)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         body.set_margin_start(24)
@@ -138,8 +207,25 @@ class Client(Adw.Application):
             field.set_mnemonic_widget(item)
             body.append(field)
             body.append(group)
-        pacing = Gtk.Expander(label=tr("Low latency · optional upload limit",
-                                       "Низкая задержка · лимит отправки"))
+        self.modes = [tr("Economy", "Экономия"), tr("Normal", "Обычный"),
+                      tr("Low Latency", "Низкая задержка")]
+        self.mode = Gtk.DropDown.new_from_strings(self.modes)
+        mode_label = Gtk.Label(label=tr("Preferred _mode", "_Режим работы"),
+                               use_underline=True, xalign=0, hexpand=True)
+        mode_label.set_mnemonic_widget(self.mode)
+        mode_row = Gtk.Box(spacing=8)
+        mode_row.append(mode_label)
+        mode_row.append(self.mode)
+        body.append(mode_row)
+        self.hint = Gtk.Label(xalign=0, wrap=True, label=tr(
+            "Economy stays active until NetworkManager confirms unmetered Wi-Fi or Ethernet.",
+            "Пока NetworkManager не подтвердит безлимитное подключение Wi-Fi или Ethernet, действует экономия."))
+        self.hint.add_css_class("dim-label")
+        body.append(self.hint)
+        self.mode.connect("notify::selected", self.select_mode)
+        self.select_mode()
+        self.monitor_cost()
+        pacing = Gtk.Expander(label=tr("Optional upload limit", "Ограничение скорости отправки"))
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         note = Gtk.Label(xalign=0, wrap=True, use_underline=True, label=tr(
             "Inner IP rate in _kbit/s (128–50000, 0 disables). Set below your uplink speed. "
@@ -148,6 +234,11 @@ class Client(Adw.Application):
             "При нагрузке возможны потери пакетов. Для входящего трафика нужна настройка выхода."))
         self.rate = Gtk.SpinButton.new_with_range(0, 50000, 200)
         self.rate.set_numeric(True)
+        if not shutil.which("tc"):
+            note.set_label(tr(
+                "Upload limits need tc (iproute-tc on Fedora). You can launch without a limit.",
+                "Для ограничения скорости нужен tc (пакет iproute-tc в Fedora). Можно запустить без лимита."))
+            self.rate.set_visible(False)
         note.set_mnemonic_widget(self.rate)
         panel.append(note)
         panel.append(self.rate)
@@ -198,7 +289,7 @@ class Client(Adw.Application):
             return
         rd, wr = os.pipe()
         try:
-            self.proc = subprocess.Popen([sys.executable, HERE / "ip_client.py", "--profile", path,
+            self.proc = subprocess.Popen([sys.executable, "-EsB", HERE / "ip_client.py", "--profile", path,
                                           "--binary", self.binary, "--control-port", "0", "--worker-status-fd",
                                           str(wr), "--inner-kbit", str(rate), "--", *cmd], pass_fds=(wr,), stdin=subprocess.DEVNULL,
                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -212,7 +303,8 @@ class Client(Adw.Application):
             widget.set_sensitive(False)
         self.action.set_label(tr("Stop connection", "Остановить подключение"))
         self.label.set_label(tr("Starting application scope…", "Запуск защиты приложения…"))
-        threading.Thread(target=observe, args=(self.proc, rd, self.update), daemon=True).start()
+        threading.Thread(target=observe, args=(self.proc, rd, self.update, lambda: self.preference),
+                         daemon=True).start()
 
     def update(self, proc, status):
         if self.proc is not proc:
@@ -240,6 +332,8 @@ class Client(Adw.Application):
                       "ProtectedTrafficStopped": tr("Protected traffic stopped", "Защищённый трафик остановлен"),
                       "PartialNetwork": tr("Limited connectivity", "Связность ограничена")}
             fields = [labels.get(self.current_state, tr("Unknown state", "Состояние неизвестно"))]
+            active = 0 if status["active_profile"] == "Economy" else 1 + int(status["low_latency_mode"])
+            fields.append(tr("Active mode · ", "Активный режим · ") + self.modes[active])
             clock = {
                 "local_time_rollback": tr("Device clock stopped or moved back. Check automatic time.",
                                           "Часы остановились или переведены назад. Проверьте синхронизацию."),

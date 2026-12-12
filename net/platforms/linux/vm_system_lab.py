@@ -7,6 +7,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import pwd
 import selectors
 import signal
 import socket
@@ -239,6 +240,25 @@ def ordinary_application(expected):
     else:
         transport_checks()
         assert not can_exchange(SERVICE4) and not can_exchange(SERVICE6)
+
+
+def check_worker_isolation():
+    pid = int(sysout("systemctl", "show", "-p", "MainPID", "--value", "keystone-system-client"))
+    assert pid > 1
+    process_dir = Path(f"/proc/{pid}")
+    fields = dict(line.split(":", 1) for line in (process_dir / "status").read_text().splitlines())
+    uid = pwd.getpwnam("keystone-tunnel").pw_uid
+    assert uid != 0 and list(map(int, fields["Uid"].split())) == [uid] * 4
+    assert all(int(fields[key], 16) == 0 for key in ("CapEff", "CapPrm", "CapBnd", "CapAmb"))
+    assert int(fields["NoNewPrivs"]) == 1 and int(fields["Seccomp"]) == 2
+    # Inspect the running service's mount namespace from the guest fixture.
+    root = process_dir / "root"
+    assert not (root / "dev").samefile("/dev")
+    assert (root / "dev/net/tun").samefile("/dev/net/tun")
+    assert not any(node.is_block_device() for node in (root / "dev").iterdir())
+    for path in ("proc/sys", "sys/fs/cgroup"):
+        assert os.statvfs(root / path).f_flag & os.ST_RDONLY, path
+    return pid
 
 
 def node_pin(binary, state, user=None):
@@ -553,26 +573,7 @@ def exercise(work):
         snapshot = control(details, "status")
         assert snapshot["protection_scope"]["kind"] == "linux_system"
         assert snapshot["exit_connectivity"]["external"]["state"] == "observed"
-        pid = int(
-            sysout(
-                "systemctl",
-                "show",
-                "-p",
-                "MainPID",
-                "--value",
-                "keystone-system-client",
-            )
-        )
-        worker_status = Path(f"/proc/{pid}/status").read_text().splitlines()
-        assert all(
-            int(line.split()[1], 16) == 0
-            for line in worker_status
-            if line.startswith(("CapEff:", "CapBnd:"))
-        )
-        assert (
-            next(line for line in worker_status if line.startswith("Uid:")).split()[1]
-            != "0"
-        )
+        pid = check_worker_isolation()
         active_os, _ = network_snapshot(system_services=True)
         assert active_os["system_bus_services"]["keystone-system-client"] == "active"
         assert "keystone_system" in active_os["visible_keystone_tables"]
@@ -581,13 +582,14 @@ def exercise(work):
         with probe_during_restart():
             run("systemctl", "restart", GUARD_SERVICE)
             wait_for(lambda: can_exchange(SERVICE4) and can_exchange(SERVICE6), 27)
-        assert int(sysout("systemctl", "show", "-p", "MainPID", "--value",
-                          "keystone-system-client")) != pid
+        restarted_pid = check_worker_isolation()
+        assert restarted_pid != pid
         transport_checks(established)
         capture.set_phase("worker_killed")
         run("systemctl", "kill", "-s", "KILL", "keystone-system-client")
         transport_checks(established)
         wait_for(lambda: can_exchange(SERVICE4) and can_exchange(SERVICE6), 27)
+        assert check_worker_isolation() != restarted_pid
         capture.set_phase("physical_link_down")
         # Drop carrier at the peer end. The observed device stays administratively
         # up and retains its saved static routes while the external link is absent.
@@ -683,6 +685,7 @@ def exercise(work):
             "capture_socket_received": captured,
             "capture_socket_dropped": dropped,
             "unprivileged_worker": True,
+            "worker_isolation_checked": ["active", "guard_restart", "worker_restart"],
             "resolver_and_routes_restored": True,
             "network_status_observed": ["service_active", "guard_table", "tun", "carrier_loss",
                                         "service_stopped", "restored_routes_rules_resolver"],

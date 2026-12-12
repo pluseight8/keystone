@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+FROM registry.fedoraproject.org/fedora:45@sha256:ca742fa57dc370e20ea71d18b362d94fef383e25defe303612d5ce40ecb58160
+RUN dnf -y --setopt=install_weak_deps=False install \
+    gcc git-core tar gzip curl-minimal rustup rpm-build desktop-file-utils \
+    python3 python3-gobject-base gtk4 libadwaita iproute iproute-tc nftables \
+    util-linux diffutils findutils openssl && dnf clean all
+ENV RUSTUP_TOOLCHAIN=1.99.1 PATH=/root/.cargo/bin:$PATH
+RUN rustup-init -y --no-modify-path --default-toolchain "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+RUN dnf -y --setopt=install_weak_deps=False install rpm-sign gnupg2 gobject-introspection NetworkManager-libnm && dnf clean all
+WORKDIR /src

@@ -416,7 +416,7 @@ mod tests {
     }
 
     #[test]
-    fn skipped_offers_never_mask_missing_or_duplicate_echoes() {
+    fn submission_order_detects_missing_and_duplicate_echoes() {
         let slots = [Cell::new(1), Cell::new(0), Cell::new(2)];
         assert!(verify_submission(&slots, 1, false, 0).is_err());
         assert!(verify_submission(&slots, 3, true, 0).is_err());

@@ -75,10 +75,17 @@ def drive(binary, work, endpoint, worker, paced):
     program = [sys.executable, __file__, "--binary", binary, "--probe", marker]
     if paced:
         program.append("--paced")
-    client = Client(binary, profile, shlex.join(list(map(str, program))))
+    class TestClient(Client):
+        # Host D-Bus may be visible inside user namespaces. Never use its cost
+        # signal for the private fixture. Drive the real worker via its GUI.
+        def monitor_cost(self):
+            pass
+
+    client = TestClient(binary, profile, shlex.join(list(map(str, program))))
     started = time.monotonic()
     phases = []
     seen = []
+    checked_modes = []
 
     def step():
         if not client.get_active_window():
@@ -96,8 +103,23 @@ def drive(binary, work, endpoint, worker, paced):
         elif (phases == ["launched"] and marker.exists() and client.current_state == "Connected"
               and tr("External reply observed", "Получен ответ внешнего узла") in client.label.get_label()
               and tr("Median path RTT", "Медиана RTT пути") in client.label.get_label()):
-            phases.append("verified_dual_stack_payload_and_path")
-            worker.terminate()
+            label = client.label.get_label()
+            active = next((i for i, name in enumerate(client.modes)
+                           if tr("Active mode · ", "Активный режим · ") + name in label), None)
+            if tr("Transit disabled", "Транзит отключён") not in label:
+                client.window.close()
+                return False
+            expected = (0, 1, 2, 0)
+            if active != expected[len(checked_modes)]:
+                return True
+            checked_modes.append(active)
+            if len(checked_modes) < len(expected):
+                requested = min(len(checked_modes), 2)
+                client.mode.set_selected(requested)
+                client.preference = (requested, "Wifi" if len(checked_modes) < 3 else None)
+            else:
+                phases.append("verified_dual_stack_payload_and_path")
+                worker.terminate()
         elif len(phases) == 2 and client.current_state == "ProtectedTrafficStopped":
             blocked = client.label.get_label()
             if not all(text in blocked for text in (
@@ -122,13 +144,15 @@ def drive(binary, work, endpoint, worker, paced):
     GLib.timeout_add(100, step)
     client.run([sys.argv[0]])
     assert phases == ["launched", "verified_dual_stack_payload_and_path", "authenticated_blocked_status", "stopped"], (phases, seen)
-    print("GTK: scoped launch, dual-stack UDP verified, path RTT and external reply shown, exit loss blocked, Stop completed")
+    assert checked_modes == [0, 1, 2, 0]
+    print("GTK: dual-stack UDP, Economy/Normal/Low Latency/cost fallback, RTT, exit loss and Stop verified")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--paced", action="store_true")
     parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--installed", type=Path, help="test modules from an installed scope directory")
     parser.add_argument("--xvfb", type=Path, default=shutil.which("Xvfb"))
     parser.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--drive", type=Path, help=argparse.SUPPRESS)
@@ -154,6 +178,11 @@ def main():
         time.sleep(75)
         return
     if args.drive:
+        if args.installed:
+            sys.dont_write_bytecode = True
+            sys.path.insert(0, str(args.installed.resolve(strict=True)))
+            import client_gui
+            assert Path(client_gui.__file__).parent == args.installed.resolve()
         # Keep even direct invocation of this internal entry point away from
         # the caller's network. Xvfb remains reachable on its private file socket.
         os.unshare(os.CLONE_NEWNET | os.CLONE_NEWNS)
@@ -185,7 +214,9 @@ def main():
                 assert number.isdecimal(), "Xvfb could not start"
                 env["DISPLAY"] = f":{number}"
                 subprocess.run(["dbus-run-session", "--", sys.executable, __file__, "--binary",
-                                args.binary.resolve(), "--drive", work, *(["--paced"] if args.paced else [])], check=True, env=env, timeout=90)
+                                args.binary.resolve(), "--drive", work, *(["--paced"] if args.paced else []),
+                                *(["--installed", args.installed.resolve()] if args.installed else [])],
+                               check=True, env=env, timeout=90)
             finally:
                 display.send_signal(signal.SIGTERM)
 

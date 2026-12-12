@@ -1,0 +1,46 @@
+{
+  "date": "2026-12-12",
+  "source": "c6042edd02be118abd5110215c30317489f33115",
+  "local_apk_sha256": "a558b5600239953b0ca5e85b59618465c14c7a5d7d633ceb39e25ec3bee3c2be",
+  "local_worker_sha256": "13c91477b46950f1d7e56f56c8890af9f6f2ccdc0c51951d0743a4fb338117fa",
+  "fixture": "Android 15 API 35 x86_64 AE3A.240806.019, emulator 37.3.10, KVM, software rendering. No host default route in either family. Only private fixture services.",
+  "case": "Production UI selected Low Latency in two disposable AVDs. Temporary local wrappers drove the existing exit and peer runners. No client changes.",
+  "exit": {
+    "dual_stack_suites": [
+      "initial",
+      "after gateway restart",
+      "after app force-stop under lockdown",
+      "after reboot under lockdown"
+    ],
+    "verified_2_MiB_https_files": 8,
+    "verified_doh_requests": 4,
+    "webview_https": true,
+    "gateway_loss": "Both VPN default routes retained and direct TCP decoy blocked. One 1.5 s fixture readiness timeout on restart before recovery.",
+    "decoy_negative_attempts": 6,
+    "decoy_positive_controls": 3,
+    "decoy_protected_connections": 0,
+    "decoy_protected_bytes": 0,
+    "force_stop_under_lockdown": "EACCES",
+    "manual_stop_and_android_forget": "Routes removed and direct positive controls passed. Reconnect after Forget required fresh Android consent.",
+    "service_records": 96,
+    "service_sources": "All recorded gateway egress addresses matched the private IPv4 or IPv6 fixture addresses.",
+    "readiness_failures": 2
+  },
+  "peer": {
+    "unmetered_wifi": {
+      "interval_seconds": 25.02,
+      "new_rtt_samples": 2,
+      "binding_unchanged": true,
+      "transit_bytes_at_samples": 0
+    },
+    "metered_wifi": "Economy after authenticated rebind",
+    "fresh_echoes_v4_v6_tcp_udp": 12,
+    "identity_retained_after_restart": true
+  },
+  "limits": [
+    "Observed only the controlled TCP decoy and fixture services",
+    "No live internet or carrier network",
+    "No physical device or energy test",
+    "Functional mode test without comparative performance claims"
+  ]
+}
