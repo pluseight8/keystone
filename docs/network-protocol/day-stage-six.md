@@ -38,3 +38,14 @@ python3 net/platforms/linux/public_day_status.py --output "$RUN_DIR" --binary-sh
 ```
 
 For sequential acceptance, run the same frozen source and worker with durations 300, 9000 and 86400 seconds in three empty directories. For a fourth trial use 259200 seconds. Advance only after both the controller and its terminal status verifier return zero. A changed binary begins a new series.
+
+## Checking the stage-eight journals
+
+Use the [evidence checker](../../net/platforms/linux/day_evidence.py) on one private directory at a time. It preserves the supervisor's live status and return code. For a completed workload it also rehashes the original worker and fixture files, matches the count and payload totals of application transactions, checks retry sequence numbers against both family counters and pairs the loss events. It emits only aggregate data and digests. The hashes identify what was measured. They require a separate trusted build record.
+
+```sh
+python3 net/platforms/linux/test_day_evidence.py
+python3 net/platforms/linux/day_evidence.py --output "$RUN_DIR" --binary-sha256 "$EXPECTED_SHA256"
+```
+
+Median and nearest-rank p99 cover verified UDP transactions including retries. A retry overlaps induced loss when its measured transaction interval intersects at least one recorded loss interval. The test probes IPv6 first. Older logs with no IPv4 completion timestamps return null for IPv4 overlap. Worker windows compare the first and last 60 current samples, or half the available samples for a shorter run. A restart can shift a median. A sampled zero queue cannot exclude transient backlog. This check makes no inference about unsampled resources, packet loss outside the fixture or hardware power draw.

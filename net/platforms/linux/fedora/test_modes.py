@@ -3,6 +3,7 @@
 """NetworkManager classification and participant-only policy updates without live D-Bus."""
 
 import json
+import tempfile
 from pathlib import Path
 import sys
 import unittest
@@ -13,6 +14,30 @@ import client_gui as gui
 
 
 class Modes(unittest.TestCase):
+    def test_direct_profile_is_private_and_never_replaces_a_profile_or_key(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            data = dict(name="Дом", device=work, pin="ba" * 32, host="2001:db8::1", port="443",
+                        v4="10.77.0.2", v6="fd42::2", dns="192.0.2.53")
+            seed = root / "identity.seed"
+            with self.assertRaises(ValueError):
+                gui.save_direct_profile(root, data)
+            self.assertFalse(seed.exists())
+            seed.write_bytes(b"x" * 32)
+            seed.chmod(0o600)
+            for key, invalid in (("name", "../other"), ("port", "0"), ("port", "65536"),
+                                 ("pin", "abc"), ("host", "example.test"), ("host", "::"),
+                                 ("host", "fe80::a%lo"), ("dns", "127.0.0.1"), ("v4", "fd42::3")):
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    gui.save_direct_profile(root, {**data, key: invalid})
+            saved = gui.save_direct_profile(root, data)
+            self.assertEqual(saved, root / "Дом.json")
+            original = gui.app_profile.load(saved)
+            self.assertEqual(original["contact"], [data["pin"] + "@-,[2001:db8::1]:443"])
+            with self.assertRaises(FileExistsError):
+                gui.save_direct_profile(root, {**data, "host": "192.0.2.3"})
+            self.assertEqual(gui.app_profile.load(saved), original)
+
     def test_only_confirmed_unmetered_primary_link(self):
         nm = gui.NM
         self.assertIsNotNone(nm)

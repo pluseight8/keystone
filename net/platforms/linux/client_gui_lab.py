@@ -62,7 +62,8 @@ def network(binary, work):
 
 def drive(binary, work, endpoint, worker, paced):
     from gi.repository import GLib
-    from client_gui import Client, tr
+    import app_profile
+    from client_gui import Client, DirectProfile, Gtk, tr
     from full_ip_lab import ASSIGNED
     from internet_fixture import SERVICE4
     pin = endpoint["node_id"]
@@ -81,7 +82,7 @@ def drive(binary, work, endpoint, worker, paced):
         def monitor_cost(self):
             pass
 
-    client = TestClient(binary, profile, shlex.join(list(map(str, program))))
+    client = TestClient(binary, None, shlex.join(list(map(str, program))))
     started = time.monotonic()
     phases = []
     seen = []
@@ -96,6 +97,18 @@ def drive(binary, work, endpoint, worker, paced):
         if not seen or seen[-1] != state:
             seen.append(state)
         if not phases:
+            client.new_profile.emit("clicked")
+            form = next(w for w in Gtk.Window.get_toplevels() if isinstance(w, DirectProfile))
+            host, port = endpoint["tls_tcp_addr"].rsplit(":", 1)
+            for key, value in dict(name="Fixture", device=str(work / "device"), pin=pin, host=host,
+                                   port=port, v4=ASSIGNED[0], v6=ASSIGNED[1], dns=SERVICE4).items():
+                form.fields[key].set_text(value)
+            form.save.emit("clicked")
+            saved = Path(client.profile.get_text())
+            if (saved != work / "keystone/profiles/Fixture.json" or
+                    app_profile.load(saved) != app_profile.load(profile) or client.proc is not None):
+                client.window.close()
+                return False
             # A restored profile can outlive its device directory. It must not
             # start the application or provision a replacement behind the UI.
             device, backup = work / "device", work / "backup"
@@ -135,7 +148,8 @@ def drive(binary, work, endpoint, worker, paced):
         elif len(phases) == 2 and client.current_state == "ProtectedTrafficStopped":
             blocked = client.label.get_label()
             if not all(text in blocked for text in (
-                tr("Own traffic today", "Свой трафик за день"),
+                tr("Today · current worker only", "Сегодня · с запуска сетевого процесса"),
+                tr("Own traffic", "Свой трафик"),
                 tr("External reply unconfirmed", "Внешний ответ не подтверждён"),
                 tr("Exit awaiting verification", "Ожидание подтверждения выхода"),
                 tr("Scope · launched application", "Область защиты · запущенное приложение"),
@@ -157,7 +171,7 @@ def drive(binary, work, endpoint, worker, paced):
     client.run([sys.argv[0]])
     assert phases == ["launched", "verified_dual_stack_payload_and_path", "authenticated_blocked_status", "stopped"], (phases, seen)
     assert checked_modes == [0, 1, 2, 0]
-    print("GTK: dual-stack UDP, Economy/Normal/Low Latency/cost fallback, RTT, exit loss and Stop verified")
+    print("GTK: private profile, dual-stack UDP, Economy/Normal/Low Latency/cost fallback, RTT, exit loss and Stop verified")
 
 
 def main():

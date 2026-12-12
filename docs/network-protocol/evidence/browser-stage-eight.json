@@ -1,0 +1,51 @@
+{
+  "date": "2026-12-12",
+  "host": "Bazzite 45.20261207 x86_64",
+  "browser": "Epiphany 51.2 / WebKitGTK 2.54.3",
+  "worker_commit": "b5ad52480b148cb80d38fcfe6572199bd756b63c",
+  "worker_sha256": "52a524232707d0f56170ae9cd10f718d6af3cdc7f97bfc71d1cbf3c6402c1790",
+  "worker_package": "portable release 2",
+  "launcher_sha256": "8c39fa8e7b31ac817cae6617119dce03363d55e705359dcebf3978e256fa4bff",
+  "launcher_change": "Parent keeps private resolver sources linked until scoped application exits.",
+  "fixture": "Private copy of the isolated full_ip_lab with dedicated HTTP DOM probe on TCP 8127 and three fresh Xvfb/D-Bus profiles.",
+  "fixture_sha256": {
+    "full_ip_lab.py": "1e269ef200424fd620d39c57d7a28b06822702eaf1576438a8e5eef307899364",
+    "internet_fixture.py": "a6fc58d301c82bc71e9b5fb83cf93ce2717ef1436073661d6c3e447de9e1427e",
+    "epiphany_check.py": "cf9077143cc9604d0d76e2f4e3b342f0975598325a8ac984de9cfa365fa43eb8"
+  },
+  "checks": {
+    "untrusted": {
+      "title": "Security Violation",
+      "web_process_sandbox": true
+    },
+    "v4": {
+      "title": "KNP v4 DOM verified",
+      "web_process_sandbox": true
+    },
+    "v6": {
+      "title": "KNP v6 DOM verified",
+      "web_process_sandbox": true
+    }
+  },
+  "probe": "On DOMContentLoaded, read main #probe, check the .test hostname, fetch /proof/v4 or /proof/v6, then update the window title after the expected response.",
+  "observed_web_process": {
+    "separate_pid_namespace": true,
+    "NoNewPrivs": 1,
+    "Seccomp": 2,
+    "CapEff": 0
+  },
+  "service_counts": {
+    "browser-dom-v4": 1,
+    "browser-dom-v6": 1,
+    "browser-page-v4": 1,
+    "browser-page-v6": 1
+  },
+  "scope_capture": {
+    "underlay_capture_packets": 9869,
+    "capture_dropped_packets": 0,
+    "plain_outer_service_packets": 0
+  },
+  "profiles_removed": true,
+  "scope_exit_code": 0,
+  "limits": "HTTP on isolated test domains and rejection of an untrusted HTTPS certificate. No positive browser HTTPS, physical browser session or roaming claim."
+}

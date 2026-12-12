@@ -49,6 +49,10 @@ python3 net/platforms/linux/client_gui.py --binary "$KNP_NODE_BINARY" --profile 
 
 The desktop runtime needs Python with PyGObject, GTK 4 and libadwaita 1. CLI-only use has no GTK dependency. The protected scope covers processes launched through this connection. For desktop applications that forward requests to another instance, choose their new-instance option and a separate application profile. [GTK client](client_gui.py)
 
+**New profile** configures a single direct TLS exit on an already enrolled device. Enter the numeric exit address, TCP port, independently confirmed 64-digit hexadecimal exit ID, assigned IPv4 and IPv6 addresses and one DNS address. The key folder must already exist. Saving writes an owner-only file under `$XDG_CONFIG_HOME/keystone/profiles` and selects it without dialing. Existing names are never replaced. Use the CLI for multiple contacts, relays, QUIC or invitations. Application counters cover only the current worker and UTC day, and reset on a worker restart.
+
+The supervisor keeps the private resolver bindings linked through application exit. This allows sandboxed GNOME Web subprocesses to bind them again. A normal stop removes the temporary directory. If the supervisor is killed before cleanup, its private temporary files may survive until the OS removes them.
+
 The GTK selector starts in Economy. Normal and Low Latency need an active primary Wi-Fi or Ethernet connection with explicit unmetered status and full connectivity from NetworkManager. Guessed cost, unavailable libnm, captive portals and mobile links keep Economy active. The active mode comes from the authenticated worker. Low Latency changes path scoring and probe preferences. The optional upload limit requires `tc` and remains independent of the mode. No choice grants transit or exit service.
 
 ## Linux network status

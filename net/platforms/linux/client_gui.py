@@ -2,6 +2,7 @@
 """Launch one ordinary application in a saved Keystone scope and read its worker status."""
 import argparse
 import http.client
+import ipaddress
 import json
 import locale
 import os
@@ -10,6 +11,7 @@ import selectors
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -33,6 +35,134 @@ RU = (locale.getlocale()[0] or "").startswith("ru")
 
 def tr(en, ru):
     return ru if RU else en
+
+
+def save_direct_profile(folder, values):
+    """Create one private profile for an already provisioned device and a pinned TLS exit."""
+    name = values["name"]
+    if not re.fullmatch(r"[\w-][\w -]{0,62}", name):
+        raise ValueError(tr("Use letters, numbers, spaces, hyphens or underscores.",
+                            "Для имени используйте буквы, цифры, пробелы, дефис или _."))
+    try:
+        device = Path(values["device"]).expanduser()
+    except RuntimeError:
+        device = Path()
+    if not device.is_absolute() or not app_profile.has_device_key(device):
+        raise ValueError(tr("Choose the private folder with your original device key.",
+                            "Выберите закрытый каталог с исходным ключом устройства."))
+    pin = values["pin"]
+    if not app_profile.PIN.fullmatch(pin):
+        raise ValueError(tr("Check all 64 hexadecimal digits of the exit ID.",
+                            "Проверьте все 64 шестнадцатеричные цифры ID выхода."))
+    port = values["port"]
+    if not re.fullmatch("[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
+        raise ValueError(tr("The TLS port must be between 1 and 65535.",
+                            "Порт TLS должен быть от 1 до 65535."))
+    try:
+        host = ipaddress.ip_address(values["host"])
+        if host.is_multicast or host.is_unspecified or "%" in values["host"]:
+            raise ValueError()
+        endpoint = f"[{host}]" if host.version == 6 else str(host)
+        settings = app_profile.validate({
+            "schema": 1, "state_dir": str(device), "exit_id": pin,
+            "assigned": [str(ipaddress.IPv4Address(values["v4"])), str(ipaddress.IPv6Address(values["v6"]))],
+            "dns": [values["dns"]], "contact": [f"{pin}@-,{endpoint}:{int(port)}"],
+            "invite": [], "discovery_pin": [], "introduction": []})
+        if any("%" in values[key] for key in ("dns", "v6")):
+            raise ValueError()
+    except ValueError:
+        raise ValueError(tr("Check the exit IP, both assigned addresses and DNS.",
+                            "Проверьте IP выхода, оба назначенных адреса и DNS.")) from None
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    meta = folder.lstat()
+    if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+        raise ValueError(tr("The profiles folder must be private.",
+                            "Доступ к каталогу профилей должен быть только у владельца."))
+    path = folder / (name + ".json")
+    app_profile.save(path, settings)
+    return path
+
+
+class DirectProfile(Adw.Window):
+    def __init__(self, parent, target):
+        super().__init__(transient_for=parent, modal=True, destroy_with_parent=True,
+                         title=tr("New profile", "Новый профиль"), default_width=490, default_height=650)
+        self.target = target
+        layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        header = Adw.HeaderBar(show_start_title_buttons=False, show_end_title_buttons=False)
+        cancel = Gtk.Button(label=tr("Cancel", "Отмена"))
+        cancel.connect("clicked", lambda *_: self.close())
+        header.pack_start(cancel)
+        self.save = Gtk.Button(label=tr("Save", "Сохранить"))
+        self.save.add_css_class("suggested-action")
+        self.save.connect("clicked", self.submit)
+        header.pack_end(self.save)
+        layout.append(header)
+        page = Adw.PreferencesPage(vexpand=True)
+        layout.append(page)
+        self.fields = {}
+
+        def section(title, description, fields):
+            group = Adw.PreferencesGroup(title=title, description=description)
+            for key, label in fields:
+                row = Adw.EntryRow(title=label)
+                self.fields[key] = row
+                group.add(row)
+            page.add(group)
+
+        section(tr("This device", "Это устройство"),
+                tr("Use the existing key folder. Saving does not connect to the exit.",
+                   "Укажите каталог существующего ключа. Сохранение не запускает подключение."),
+                [("name", tr("Profile name", "Имя профиля")), ("device", tr("Key folder", "Каталог ключа"))])
+        browse = Gtk.Button(icon_name="folder-open-symbolic", valign=Gtk.Align.CENTER,
+                            tooltip_text=tr("Choose a folder", "Выбрать каталог"))
+        browse.add_css_class("flat")
+        browse.connect("clicked", self.browse)
+        self.fields["device"].add_suffix(browse)
+        section(tr("Direct exit", "Прямой выход"),
+                tr("Confirm the full exit ID with the operator through a separate trusted channel.",
+                   "Сверьте полный ID выхода с оператором по отдельному доверенному каналу."),
+                [("pin", tr("Exit ID", "ID выхода")), ("host", tr("Exit IP address", "IP-адрес выхода")),
+                 ("port", tr("TLS port", "Порт TLS"))])
+        section(tr("Address assignment", "Назначенные адреса"),
+                tr("Enter the addresses assigned to this device by the exit operator.",
+                   "Укажите адреса, выделенные оператором выхода для этого устройства."),
+                [("v4", "IPv4"), ("v6", "IPv6"), ("dns", tr("DNS server IP", "IP DNS-сервера"))])
+        self.error = Gtk.Label(wrap=True, visible=False, margin_start=20, margin_end=20, margin_bottom=12,
+                               accessible_role=Gtk.AccessibleRole.ALERT)
+        self.error.add_css_class("error")
+        layout.append(self.error)
+        self.set_content(layout)
+
+    def browse(self, _button):
+        chooser = Gtk.FileChooserNative.new(tr("Key folder", "Каталог ключа"), self,
+                                             Gtk.FileChooserAction.SELECT_FOLDER,
+                                             tr("Select", "Выбрать"), tr("Cancel", "Отмена"))
+        def selected(dialog, response):
+            file = dialog.get_file()
+            if response == Gtk.ResponseType.ACCEPT and file and file.get_path():
+                self.fields["device"].set_text(file.get_path())
+            dialog.destroy()
+        chooser.connect("response", selected)
+        chooser.show()
+
+    def submit(self, _button):
+        folder = Path(GLib.get_user_config_dir()) / "keystone" / "profiles"
+        try:
+            path = save_direct_profile(folder, {k: row.get_text().strip() for k, row in self.fields.items()})
+        except FileExistsError:
+            message = tr("This profile already exists. Choose another name.",
+                         "Такой профиль уже есть. Укажите другое имя.")
+        except ValueError as error:
+            message = str(error)
+        except OSError:
+            message = tr("Could not save a private profile.", "Не удалось сохранить приватный профиль.")
+        else:
+            self.target.set_text(str(path))
+            self.close()
+            return
+        self.error.set_label(message)
+        self.error.set_visible(True)
 
 
 def control_details(raw):
@@ -183,7 +313,11 @@ class Client(Adw.Application):
         body.set_margin_top(12)
         body.set_margin_bottom(20)
         layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        layout.append(Adw.HeaderBar())
+        header = Adw.HeaderBar()
+        self.new_profile = Gtk.Button(label=tr("New profile", "Новый профиль"))
+        self.new_profile.connect("clicked", lambda *_: DirectProfile(self.window, self.profile).present())
+        header.pack_start(self.new_profile)
+        layout.append(header)
         scroll = Gtk.ScrolledWindow(vexpand=True)
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.set_child(body)
@@ -256,6 +390,9 @@ class Client(Adw.Application):
     def choose(self, _button):
         dialog = Gtk.FileChooserNative.new(tr("Connection profile", "Профиль подключения"), self.window,
                                            Gtk.FileChooserAction.OPEN, tr("Open", "Открыть"), tr("Cancel", "Отмена"))
+        profiles = Path(GLib.get_user_config_dir()) / "keystone" / "profiles"
+        if profiles.is_dir():
+            dialog.set_current_folder(Gio.File.new_for_path(str(profiles)))
         def selected(d, result):
             if result == Gtk.ResponseType.ACCEPT and d.get_file() and d.get_file().get_path():
                 self.profile.set_text(d.get_file().get_path())
@@ -308,7 +445,7 @@ class Client(Adw.Application):
             return
         finally:
             os.close(wr)
-        for widget in (self.profile, self.command, self.choose_button, self.rate):
+        for widget in (self.profile, self.command, self.choose_button, self.new_profile, self.rate):
             widget.set_sensitive(False)
         self.action.set_label(tr("Stop connection", "Остановить подключение"))
         self.label.set_label(tr("Starting application scope…", "Запуск защиты приложения…"))
@@ -326,7 +463,7 @@ class Client(Adw.Application):
             self.stopping = False
             self.action.set_label(tr("Launch protected application", "Запустить с защитой"))
             self.action.set_sensitive(True)
-            for widget in (self.profile, self.command, self.choose_button, self.rate):
+            for widget in (self.profile, self.command, self.choose_button, self.new_profile, self.rate):
                 widget.set_sensitive(True)
             if self.closing:
                 self.window.destroy()
@@ -372,9 +509,10 @@ class Client(Adw.Application):
                 fields.append(tr("Median path RTT", "Медиана RTT пути") + f" {rtt['p50_ms']:.1f} ms")
                 fields.append(f"p95 {rtt['p95_ms']:.1f} · p99 {rtt['p99_ms']:.1f} ms · n={rtt['count']}")
                 fields.append(tr("Jitter", "Джиттер") + f" {rtt['jitter_ms']:.1f} ms")
-            for name, title in (("daily_own_app", tr("Own traffic today", "Свой трафик за день")),
-                                ("daily_transit", tr("Transit today", "Транзит за день")),
-                                ("daily_overhead", tr("KNP overhead today", "Служебный трафик KNP за день"))):
+            fields.append(tr("Today · current worker only", "Сегодня · с запуска сетевого процесса"))
+            for name, title in (("daily_own_app", tr("Own traffic", "Свой трафик")),
+                                ("daily_transit", tr("Transit", "Транзит")),
+                                ("daily_overhead", tr("KNP overhead", "Служебный трафик KNP"))):
                 counts = status["accounting"][name]
                 fields.append(title + f" · {(counts['rx_bytes'] + counts['tx_bytes']) / 1024:.1f} KiB")
             self.label.set_label("\n".join(fields))

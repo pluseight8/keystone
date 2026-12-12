@@ -112,6 +112,10 @@ def retry_udp(host, failure_log, elapsed_from, sequence):
 
 
 def protected_status():
+    # A nested desktop sandbox must be able to bind these files again. An
+    # unlinked mount remains readable here but has no live directory entry.
+    for path in ("/etc/resolv.conf", "/etc/nsswitch.conf"):
+        assert Path(path).stat().st_nlink > 0, "resolver source was unlinked"
     interfaces = json.loads(subprocess.check_output(["ip", "-j", "link", "show", "up"]))
     assert {interface.get("ifname") for interface in interfaces if interface} == {
         "lo",

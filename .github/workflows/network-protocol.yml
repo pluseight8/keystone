@@ -178,7 +178,8 @@ jobs:
       - name: Install system tools and Rust
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends nftables iproute2
+          sudo apt-get install -y --no-install-recommends nftables iproute2 \
+            xvfb xkb-data dbus-daemon python3-gi gir1.2-adw-1 gir1.2-nm-1.0
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - name: Build the node and kernel fixture
         run: cargo build --locked --manifest-path net/Cargo.toml -p keystone-node --bins --example tun_lab
@@ -198,10 +199,14 @@ jobs:
             fi
           fi
           timeout --kill-after=10s 60s /usr/bin/python3 net/platforms/linux/test_day_run.py
+          timeout 30s /usr/bin/python3 net/platforms/linux/test_day_evidence.py
           timeout 30s /usr/bin/python3 net/platforms/linux/test_interactive_lab.py
           timeout --kill-after=10s 120s /usr/bin/python3 net/platforms/linux/cli_lab.py
           timeout --kill-after=10s 180s /usr/bin/python3 net/platforms/linux/netns_lab.py --v6-underlay
           timeout 30s /usr/bin/python3 net/platforms/linux/network_status_lab.py
+          /usr/bin/python3 net/platforms/linux/fedora/test_modes.py
+          timeout --kill-after=10s 120s /usr/bin/python3 net/platforms/linux/client_gui_lab.py \
+            --binary "$PWD/net/target/debug/keystone-node" --paced
           timeout --kill-after=10s 240s /usr/bin/python3 net/platforms/linux/full_ip_lab.py --saved-profile
           knp_worker="$PWD/net/target/debug/keystone-node"
           RES_OPTIONS='timeout:1 attempts:1' timeout --kill-after=10s 120s \
@@ -211,6 +216,7 @@ jobs:
             --binary "$knp_worker" --output "$run_dir" --seconds 12
           digest=$(sha256sum "$knp_worker" | cut -d' ' -f1)
           /usr/bin/python3 net/platforms/linux/public_day_status.py --output "$run_dir" --binary-sha256 "$digest"
+          /usr/bin/python3 net/platforms/linux/day_evidence.py --output "$run_dir" --binary-sha256 "$digest"
           for outer in tls quic; do
             timeout --kill-after=10s 160s /usr/bin/python3 net/platforms/linux/ipv6_pmtu_lab.py --outer "$outer"
           done

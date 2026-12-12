@@ -63,11 +63,10 @@ def configure_client(assigned, inner_kbit=0):
         raise
 
 
-def client_child(transport, assigned, dns, app, inner_kbit=0):
-    with (
-        socket.socket(fileno=transport) as pair,
-        tempfile.TemporaryDirectory(prefix="knp-resolver-") as work,
-    ):
+def client_child(transport, resolver_root, assigned, dns, app, inner_kbit=0):
+    with socket.socket(fileno=transport) as pair:
+        work = Path(resolver_root, "bindings")
+        work.mkdir(mode=0o700)
         run("ip", "link", "set", "lo", "up")
         fd = configure_client(assigned, inner_kbit)
         try:
@@ -103,7 +102,6 @@ def client_child(transport, assigned, dns, app, inner_kbit=0):
         finally:
             os.close(fd)
         pair.close()
-    # Mounts remain after removing their temporary source files.
     command = [
         "setpriv",
         "--bounding-set=-all",
@@ -170,10 +168,12 @@ def supervise(args, app):
     worker = None
     scope = None
     pair, child = socket.socketpair()
-    with pair, child:
+    # Keep the source files linked until the scoped application exits. WebKit
+    # uses bubblewrap to bind them again in its own sandbox after exec.
+    with pair, child, tempfile.TemporaryDirectory(prefix="knp-resolver-") as work:
         try:
             scope = subprocess.Popen(
-                [*argv, "--child", str(child.fileno()), "--", *app],
+                [*argv, "--child", str(child.fileno()), "--resolver-root", work, "--", *app],
                 pass_fds=(child.fileno(),),
             )
             child.close()
@@ -236,7 +236,10 @@ def main():
     parser.add_argument("--restarts", type=int, default=2)
     parser.add_argument("--worker-status-fd", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--child", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--resolver-root", type=Path, help=argparse.SUPPRESS)
     args, app = parser.parse_known_args()
+    if (args.child is None) != (args.resolver_root is None):
+        parser.error("incomplete internal application scope")
     if args.worker_status_fd is not None:
         try:
             if (args.child is not None or args.worker_status_fd < 3 or
@@ -268,7 +271,7 @@ def main():
     if args.child is not None:
         if args.save_profile:
             parser.error("invalid child profile operation")
-        return client_child(args.child, args.assigned, args.dns, app[1:], args.inner_kbit)
+        return client_child(args.child, args.resolver_root, args.assigned, args.dns, app[1:], args.inner_kbit)
     if args.state_dir is None or not args.exit_id or not (args.contact or args.invite):
         parser.error(
             "--state-dir, --exit-id and at least one pinned contact are required"
