@@ -8,7 +8,6 @@ Only the aggregate summary.json belongs in CI artifacts.
 """
 
 import argparse
-import contextlib
 import hashlib
 import json
 import os
@@ -21,10 +20,9 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from emulator_nearby import AVD, IMAGE, command, make_avd, require, wait
+from emulator_existing_vpn import ADB_PORT, SERIAL, guest_device
+from emulator_nearby import IMAGE, command, require
 
-ADB_PORT, PORT = "5237", "5634"
-SERIAL = "emulator-" + PORT
 EXIT = ["--check-lockdown", "--check-revoke", "--offline-boot"]
 SCENARIOS = {
     "radio": ["--check-nearby", "--check-first-invitation", "--check-metered-wifi",
@@ -57,23 +55,7 @@ def run_guest(args):
     check_network(isolated)
 
     print("KNP:boot", flush=True)
-    make_avd()
-    adb = ["adb", "-P", ADB_PORT]
-    device = [*adb, "-s", SERIAL]
-    command(*adb, "--one-device", SERIAL, "start-server")
-    emulator = subprocess.Popen([
-        "nice", "-n", "10", args.sdk / "emulator/emulator", "-avd", AVD, "-port", PORT,
-        "-wipe-data", "-no-window", "-no-audio", "-no-snapshot", "-no-boot-anim",
-        "-no-metrics", "-gpu", "off", "-feature", "-Vulkan", "-no-skin",
-        "-cores", "2", "-memory", "1536", "-accel", "on",
-    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        command(*device, "wait-for-device", timeout=100)
-        wait(lambda: command(*device, "shell", "getprop", "sys.boot_completed") == "1",
-             "guest boot timeout", 140)
-        for key, value in (("ro.kernel.qemu", "1"), ("ro.build.version.sdk", "35"),
-                           ("ro.product.cpu.abi", "x86_64"), ("ro.hardware", "ranchu")):
-            require(command(*device, "shell", "getprop", key) == value, "wrong AVD")
+    with guest_device(args, install_fixture=False) as guest:
         # Allow Android's virtual Wi-Fi and cellular services to settle after first boot.
         time.sleep(3)
         check_network(isolated)
@@ -87,23 +69,13 @@ def run_guest(args):
         if status:
             return 1
         print("KNP:verify", flush=True)
-        installed = command(*device, "shell", "pm", "path", "org.keystone.net")
+        installed = guest.shell("pm", "path", "org.keystone.net").strip()
         require(installed.startswith("package:") and "\n" not in installed, "expected one installed APK")
-        actual = command(*device, "shell", "sha256sum", installed.removeprefix("package:")).split()[0]
+        actual = guest.shell("sha256sum", installed.removeprefix("package:")).split()[0]
         require(actual == digest(args.apk), "installed APK differs")
         check_network(isolated)
         print("KNP:passed", flush=True)
         return 0
-    finally:
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            subprocess.run([*device, "emu", "kill"], timeout=5)
-        try:
-            emulator.wait(10)
-        except subprocess.TimeoutExpired:
-            emulator.kill()
-            emulator.wait()
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            subprocess.run([*adb, "kill-server"], timeout=5)
 
 
 def digest(path):
@@ -183,23 +155,29 @@ def main():
                   binary_sha256=digest(args.binary), checks=SCENARIOS[args.scenario])
     start = time.monotonic()
     # Scratch space is separate from the artifact directory, even on timeout.
-    with tempfile.TemporaryDirectory(prefix="knp-avd-") as home:
+    with tempfile.TemporaryDirectory(prefix="avd-", dir=args.evidence.resolve().parent) as home:
         env = dict(PATH=f"{sdk}/platform-tools:{java}/bin:{os.environ['PATH']}", LANG="C.UTF-8",
                    HOME=home, TMPDIR=home, XDG_RUNTIME_DIR=home, PYTHONDONTWRITEBYTECODE="1",
                    JAVA_HOME=java, JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -Xmx512m",
                    ANDROID_HOME=sdk, ANDROID_SDK_ROOT=sdk, ANDROID_USER_HOME=f"{home}/.android",
                    ANDROID_EMULATOR_HOME=f"{home}/.android", ANDROID_AVD_HOME=f"{home}/.android/avd",
-                   ANDROID_ADB_SERVER_PORT=ADB_PORT, ADB_LOCAL_TRANSPORT_MAX_PORT=str(int(PORT) + 1),
+                   ANDROID_ADB_SERVER_PORT=ADB_PORT, ADB_LOCAL_TRANSPORT_MAX_PORT=str(int(SERIAL.split("-")[1]) + 1),
                    ADB_MDNS_AUTO_CONNECT="0", KNP_OUTER_NETNS=os.readlink("/proc/self/ns/net"))
         try:
             child = subprocess.run([
                 "unshare", "-Urnpf", "--kill-child", "--mount-proc", "--", sys.executable, "-IB",
                 Path(__file__).resolve(), "--inside", "--scenario", args.scenario, "--sdk", sdk,
                 "--apk", args.apk.resolve(), "--binary", args.binary.resolve(), "--evidence", args.evidence.resolve(),
-            ], cwd=home, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=17 * 60)
+            ], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=17 * 60)
             result.update(observations(child.stdout))
             if child.returncode or b"KNP:passed" not in child.stdout:
                 result["hint"] = failure_hint(child.stdout)
+                if b"KNP:scenario" not in child.stdout:
+                    boot = Path(home) / "boot.log"
+                    log = boot.read_bytes().lower() if boot.is_file() else b""
+                    issues = ("disk space", "no space left", "permission denied", "another emulator",
+                              "kvm is not installed", "failed to initialize", "invalid port", "unknown avd")
+                    result["boot_markers"] = [name for name in issues if name.encode() in log]
         except subprocess.TimeoutExpired as error:
             result.update(observations(error.stdout or b""))
             result["hint"] = "Time limit exceeded. " + failure_hint(error.stdout or b"")

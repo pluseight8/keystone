@@ -343,7 +343,7 @@ jobs:
           deep=1
           # A multi-commit push or absent base defaults to the full suite.
           if [[ "$GITHUB_EVENT_NAME" == push && "$PREVIOUS" == "$(git rev-parse HEAD^)" ]] &&
-             git diff --quiet "$PREVIOUS" HEAD -- net/platforms/android net/crates net/Cargo.lock \
+             git diff --quiet "$PREVIOUS" HEAD -- net/platforms/android net/crates net/Cargo.toml net/Cargo.lock \
                net/platforms/linux/internet_fixture.py net/platforms/linux/ip_gateway.py \
                net/platforms/linux/netns_lab.py .github/workflows/network-protocol.yml; then
             deep=0
@@ -354,6 +354,7 @@ jobs:
           fi
           verify_namespaces() {
             unshare -Urn true &&
+            { [[ "$deep" == 0 ]] || unshare -Urn -- unshare -Urn true; } &&
             unshare -Urnpf --kill-child --mount-proc -- /usr/bin/python3 -I -c 'import os; os.unshare(os.CLONE_NEWNET)'
           }
           # Ubuntu 24.04 restricts unprivileged user namespaces. Grant userns

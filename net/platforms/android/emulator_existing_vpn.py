@@ -65,7 +65,7 @@ def isolated():
 
 
 @contextlib.contextmanager
-def guest_device(args):
+def guest_device(args, *, install_fixture=True):
     make_avd()
     adb = [str(args.sdk / "platform-tools/adb"), "-P", ADB_PORT]
     guest = Emulator(adb + ["-s", SERIAL])
@@ -83,7 +83,10 @@ def guest_device(args):
                                    ("ro.product.cpu.abi", "x86_64"), ("ro.hardware", "ranchu")):
                 require(guest.shell("getprop", prop).strip() == expected, "expected API 35 x86_64 AVD")
             guest.shell("wm", "dismiss-keyguard")
-            for apk, package in ((args.apk, APP), (args.vpn_apk, VPN)):
+            # The radio and exit tests require a clean AVD and install their
+            # own APKs after checking that no client or probe is present.
+            installs = ((args.apk, APP), (args.vpn_apk, VPN)) if install_fixture else ()
+            for apk, package in installs:
                 guest.run("install", "-t", str(apk), timeout=55)
                 path = guest.shell("pm", "path", package).strip()
                 require(path.startswith("package:") and "\n" not in path, "expected one installed APK")
