@@ -1,0 +1,48 @@
+{
+  "source_commit": "a8d68101f9a432faeb2f4d8878daebe1686bbc92",
+  "ci_job": "https://github.com/pluseight8/keystone/actions/runs/49089493276/job/151006436939",
+  "environment": "GitHub-hosted AOSP API 35 x86_64 emulator, separate fixture VPN, disposable CI signing certificate",
+  "verified_connections": 4,
+  "limits": [
+    "One private peer address and one excluded address",
+    "Paced manual reconnects under Economy",
+    "No public endpoint, phone, carrier or provider acceptance",
+    "CI APK has a different signature from the local test APK"
+  ],
+  "summary": {
+    "off_route_refused": true,
+    "authenticated": true,
+    "reconnected": true,
+    "loss_observation_seconds": 10,
+    "disconnected": true,
+    "new_vpn_idle": true,
+    "new_vpn_observation_seconds": 5,
+    "mismatched_pin_rejected": true,
+    "one_time_approval_expired": true,
+    "reconnected_after_restart": true,
+    "idle_before_connect": true,
+    "vpn_required_after_restart": true,
+    "forgotten": true,
+    "device_id_unchanged": true,
+    "approved_contacts": 2,
+    "verified_position": 2,
+    "pending_cancelled": true,
+    "idle_before_reconnect_seconds": [
+      20,
+      10,
+      10
+    ],
+    "stop_observation_seconds": 15,
+    "attempts_after_cancel": 0,
+    "missing_route_skipped": true,
+    "mismatch_advanced": true,
+    "outbound_packets": 53,
+    "inbound_packets": 51,
+    "direct_controls": 4,
+    "unexpected_direct_connections": 0,
+    "android_api": 35,
+    "apk_sha256": "043bae0af84dddbf76feeb06f154ccc59c1e85f8c77ff1fae57fb0a1183445e7",
+    "vpn_apk_sha256": "ffa6459790a27849b9a444468167701a44c15be08c64f122422cb75b5280d5d0",
+    "binary_sha256": "bc45007b90c2953e2bef490b0874d11d2f19d1215bd4b96254b62fbb792e8c6f"
+  }
+}

@@ -276,11 +276,12 @@ jobs:
   android:
     name: Android debug package (arm64-v8a and x86_64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Install exact Android toolchain and Kotlin distribution
         shell: bash
         run: |
@@ -331,15 +332,34 @@ jobs:
             sudo setfacl -m "u:$(id -u):rw" /dev/kvm
           fi
           test -w /dev/kvm && test -w /dev/net/tun
-      - name: Verify the approved Android contacts through a separate test VPN
-        timeout-minutes: 13
+      - name: Verify Android VPN contacts and run fresh guest regressions for client changes
+        timeout-minutes: 73
+        env:
+          PREVIOUS: ${{ github.event.before }}
         shell: bash
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
+          deep=1
+          # A multi-commit push or absent base defaults to the full suite.
+          if [[ "$GITHUB_EVENT_NAME" == push && "$PREVIOUS" == "$(git rev-parse HEAD^)" ]] &&
+             git diff --quiet "$PREVIOUS" HEAD -- net/platforms/android net/crates net/Cargo.lock \
+               net/platforms/linux/internet_fixture.py net/platforms/linux/ip_gateway.py \
+               net/platforms/linux/netns_lab.py .github/workflows/network-protocol.yml; then
+            deep=0
+          fi
+          if [[ "$deep" == 1 ]] && ! command -v nft >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y nftables
+          fi
+          verify_namespaces() {
+            unshare -Urn true &&
+            unshare -Urnpf --kill-child --mount-proc -- /usr/bin/python3 -I -c 'import os; os.unshare(os.CLONE_NEWNET)'
+          }
           # Ubuntu 24.04 restricts unprivileged user namespaces. Grant userns
           # to this job's private copy of util-linux unshare only. Keep the
           # runner's AppArmor policy and global sysctl settings in place.
-          if ! unshare -Urn true 2>/dev/null; then
+          if ! verify_namespaces 2>/dev/null; then
             test "$RUNNER_ENVIRONMENT" = github-hosted
             if ! command -v apparmor_parser >/dev/null; then
               sudo apt-get update
@@ -359,13 +379,28 @@ jobs:
             trap 'sudo apparmor_parser -R "$profile" && sudo unlink /run/knp-android-ci/unshare && sudo rmdir /run/knp-android-ci' EXIT
             export PATH="/run/knp-android-ci:$PATH"
           fi
-          unshare -Urnpf --kill-child --mount-proc -- /usr/bin/python3 -I -c 'import os; os.unshare(os.CLONE_NEWNET)'
+          verify_namespaces
           bash net/platforms/android/vpn_fixture/build.sh "$RUNNER_TEMP/vpn-fixture"
           /usr/bin/python3 -B net/platforms/android/emulator_existing_vpn.py \
             --sdk "$ANDROID_HOME" --binary "$PWD/net/target/debug/keystone-node" \
             --apk "$RUNNER_TEMP/keystone-debug.apk" --vpn-apk "$RUNNER_TEMP/vpn-fixture/fixture.apk" \
             --remember --pool --evidence "$RUNNER_TEMP/vpn-result"
           cat "$RUNNER_TEMP/vpn-result/summary.json"
+          if [[ "$deep" == 1 ]]; then
+            failed=0
+            for scenario in radio setup backup; do
+              echo "::group::API 35 · $scenario"
+              evidence="$RUNNER_TEMP/knp-$scenario"
+              if ! timeout --kill-after=20s 1150s /usr/bin/python3 -IB net/platforms/android/emulator_regression.py \
+                --scenario "$scenario" --sdk "$ANDROID_HOME" --binary "$PWD/net/target/debug/keystone-node" \
+                --apk "$RUNNER_TEMP/keystone-debug.apk" --evidence "$evidence"; then
+                echo "::error::Failed isolated Android $scenario check"
+                failed=1
+              fi
+              echo "::endgroup::"
+            done
+            exit "$failed"
+          fi
 
   windows-gnu:
     name: Windows x64 GNU Rust and C adapters

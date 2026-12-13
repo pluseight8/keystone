@@ -2,6 +2,10 @@
 
 ## One-button connection · 0.1.19-alpha-test (20)
 
+[Local code 20 checks](../../../docs/network-protocol/evidence/android-v20-stage-eight.json) cover the same-signer upgrade and LAN participation. The [approved contacts run](../../../docs/network-protocol/evidence/android-v20-hosted-vpn-stage-eight.json) used a separate APK signed inside GitHub Actions.
+
+For Android client or shared core changes, the hosted workflow runs [radio, setup and backup scenarios](emulator_regression.py) serially after the VPN contact test. Each uses a fresh guest without a host internet route. The radio guest exercises Wi-Fi cost, sleep, emulated cellular, diagnostics and reboot. The exit guests exercise ordinary applications, gateway loss, lockdown and revocation. The backup guest also measures reconnection and records what happened to the original TCP socket. An interrupted original socket can coexist with a successful fresh connection. Only aggregate observations leave the private guest directory.
+
 The main screen shows the current state, the scope of the selected connection and one **Connect** or **Disconnect** button. Opening the app does not start a connection. A saved profile is ready for one tap. Android may still require VPN approval. A changed exit requires a separate trust decision.
 
 Open **Settings** for this device's public ID, setup codes, manual profiles, network details and diagnostics. **Done** returns to the main screen. The Russian controls are **Подключиться**, **Отключиться**, **Настройки** and **Готово**.

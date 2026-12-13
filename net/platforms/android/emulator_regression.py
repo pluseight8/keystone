@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+"""Run one Android regression on a fresh, disconnected AOSP API 35 x86_64 AVD.
+
+Use a Linux KVM runner with TUN, IPv6, user namespaces and Python 3.12+.
+Supply a regular client APK without a packaged contact and a Linux worker.
+Only the aggregate summary.json belongs in CI artifacts.
+"""
+
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from emulator_nearby import AVD, IMAGE, command, make_avd, require, wait
+
+ADB_PORT, PORT = "5237", "5634"
+SERIAL = "emulator-" + PORT
+EXIT = ["--check-lockdown", "--check-revoke", "--offline-boot"]
+SCENARIOS = {
+    "radio": ["--check-nearby", "--check-first-invitation", "--check-metered-wifi",
+              "--cost-settle-seconds", "35", "--check-diagnostics", "--check-sleep",
+              "--check-emulated-cellular", "--check-reboot"],
+    "setup": ["--check-setup-code", *EXIT],
+    "backup": ["--check-backup", "--check-handover", *EXIT],
+}
+
+
+def check_network(expected):
+    require({i["ifname"] for i in json.loads(command("ip", "-j", "link"))} == expected,
+            "unexpected interface")
+    for family in ("-4", "-6"):
+        require(not command("ip", family, "route", "show", "default"), "unexpected default route")
+
+
+def run_guest(args):
+    require(os.getpid() == 1 and os.geteuid() == 0 and
+            os.readlink("/proc/self/ns/net") != os.environ["KNP_OUTER_NETNS"],
+            "expected private user, PID and network namespaces")
+    check_network({"lo"})
+    print("KNP:modem", flush=True)
+    command("ip", "link", "set", "lo", "up")
+    command("ip", "link", "add", "modem-fixture", "type", "dummy")
+    command("ip", "link", "set", "modem-fixture", "up")
+    command("ip", "-6", "addr", "add", "fd73:1::1/128", "dev", "modem-fixture", "nodad")
+    command("getent", "ahosts", "::1")
+    isolated = {"lo", "modem-fixture"}
+    check_network(isolated)
+
+    print("KNP:boot", flush=True)
+    make_avd()
+    adb = ["adb", "-P", ADB_PORT]
+    device = [*adb, "-s", SERIAL]
+    command(*adb, "--one-device", SERIAL, "start-server")
+    emulator = subprocess.Popen([
+        "nice", "-n", "10", args.sdk / "emulator/emulator", "-avd", AVD, "-port", PORT,
+        "-wipe-data", "-no-window", "-no-audio", "-no-snapshot", "-no-boot-anim",
+        "-no-metrics", "-gpu", "off", "-feature", "-Vulkan", "-no-skin",
+        "-cores", "2", "-memory", "1536", "-accel", "on",
+    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        command(*device, "wait-for-device", timeout=100)
+        wait(lambda: command(*device, "shell", "getprop", "sys.boot_completed") == "1",
+             "guest boot timeout", 140)
+        for key, value in (("ro.kernel.qemu", "1"), ("ro.build.version.sdk", "35"),
+                           ("ro.product.cpu.abi", "x86_64"), ("ro.hardware", "ranchu")):
+            require(command(*device, "shell", "getprop", key) == value, "wrong AVD")
+        # Allow Android's virtual Wi-Fi and cellular services to settle after first boot.
+        time.sleep(3)
+        check_network(isolated)
+        script = "emulator_smoke.py" if args.scenario == "radio" else "emulator_internet.py"
+        checks = [sys.executable, "-Bu", HERE / script, "--serial", SERIAL, "--adb-port", ADB_PORT,
+                  "--apk", args.apk, "--binary", args.binary, *SCENARIOS[args.scenario]]
+        if args.scenario != "radio":
+            checks.extend(["--evidence", Path.home() / "private-exit"])
+        print("KNP:scenario", flush=True)
+        status = subprocess.call(checks)
+        if status:
+            return 1
+        print("KNP:verify", flush=True)
+        installed = command(*device, "shell", "pm", "path", "org.keystone.net")
+        require(installed.startswith("package:") and "\n" not in installed, "expected one installed APK")
+        actual = command(*device, "shell", "sha256sum", installed.removeprefix("package:")).split()[0]
+        require(actual == digest(args.apk), "installed APK differs")
+        check_network(isolated)
+        print("KNP:passed", flush=True)
+        return 0
+    finally:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            subprocess.run([*device, "emu", "kill"], timeout=5)
+        try:
+            emulator.wait(10)
+        except subprocess.TimeoutExpired:
+            emulator.kill()
+            emulator.wait()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            subprocess.run([*adb, "kill-server"], timeout=5)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def failure_hint(output):
+    # Never forward a command, exception, Android log or identity from the child.
+    if b"KNP:modem" not in output:
+        return "Check user, PID and network namespace support and the runner's unshare profile"
+    if b"KNP:boot" not in output:
+        return "Check dummy link support, IPv6 and getent in the isolated namespace"
+    if b"KNP:scenario" not in output:
+        return "Check KVM access, ADB, AOSP API 35 default x86_64 and emulator boot"
+    if b"KNP:verify" in output:
+        return "Check the installed APK digest and final network isolation"
+    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer)\.py)", line (\d{1,5})', output)
+    location = " at %s line %s" % tuple(v.decode() for v in frames[-1]) if frames else ""
+    if b"TUN handoff failed" in output:
+        return "Check nested user namespaces and TUN access" + location
+    if b"probe/build.sh" in output:
+        return "Check executable probe/build.sh, JDK 17, zip and Android build-tools 35.0.0" + location
+    if b"nft" in output or b"veth" in output:
+        return "Check nftables and veth support inside the private network namespace" + location
+    return "Scenario failed. Inspect the corresponding assertion or UI step" + location
+
+
+def observations(output):
+    """Return only counts and enumerated outcomes, even after a failed guest."""
+    markers = {
+        "diagnostics": b"Diagnostics preview, field allowlist and saved JSON verified",
+        "metered_economy": b"Same emulator Wi-Fi changed to metered: Economy active",
+        "screen_wake": b"Emulator screen sleep/wake: fresh TCP/UDP requests succeeded",
+        "cellular": b"Android default underlay moved to emulated cellular",
+        "restored_wifi": b"Restored emulator Wi-Fi: new requests succeeded",
+        "reboot": b"Emulator reboot: retained identity and pin",
+        "setup": b"Wrong-device and malformed setup codes rejected",
+        "webview_https": b"PASS WebView HTTPS",
+        "gateway_loss": b"Gateway loss kept both VPN default routes",
+        "offline_boot": b"Always-on VPN armed after offline boot",
+        "lockdown": b"Android Always-on restored the same gateway",
+        "manual_disconnect": b"Manual disconnect removed both VPN routes",
+        "permission_revocation": b"Android Forget VPN removed both default routes",
+    }
+    transitions = re.findall(
+        rb"Handover (\d): selected (Cellular|Wifi), generation \d+, locked=(True|False), "
+        rb"KNP verified in (\d+\.\d+)s, fresh TCP in (\d+\.\d+)s; HOLD (closed|interrupted|finished)", output)
+    return dict(observed=[key for key, pattern in markers.items() if pattern in output],
+                authenticated_echoes=output.count(b"authenticated peer returned test payload"),
+                exit_suites=output.count(b"PASS suite"),
+                handovers=[dict(index=int(i), radio=radio.decode(), locked=locked == b"True",
+                                verified_seconds=float(knp), fresh_tcp_seconds=float(tcp),
+                                original_tcp=outcome.decode())
+                           for i, radio, locked, knp, tcp, outcome in transitions])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scenario", required=True, choices=SCENARIOS)
+    for name in ("apk", "binary", "sdk", "evidence"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    os.umask(0o077)
+    if args.inside:
+        return run_guest(args)
+    if not (args.sdk / IMAGE / "system.img").is_file() or not (args.sdk / "platform-tools/adb").is_file():
+        parser.error("expected AOSP API 35 default x86_64 and platform-tools in --sdk")
+    if not args.apk.is_file() or not args.binary.is_file() or not os.access(args.binary, os.X_OK):
+        parser.error("supply a regular APK and executable Linux worker")
+    if not os.environ.get("JAVA_HOME"):
+        parser.error("set JAVA_HOME for JDK 17")
+    args.evidence.mkdir(mode=0o700, parents=True, exist_ok=False)
+    sdk, java = str(args.sdk.resolve()), os.environ["JAVA_HOME"]
+    result = dict(scenario=args.scenario, android_api=35, apk_sha256=digest(args.apk),
+                  binary_sha256=digest(args.binary), checks=SCENARIOS[args.scenario])
+    start = time.monotonic()
+    # Scratch space is separate from the artifact directory, even on timeout.
+    with tempfile.TemporaryDirectory(prefix="knp-avd-") as home:
+        env = dict(PATH=f"{sdk}/platform-tools:{java}/bin:{os.environ['PATH']}", LANG="C.UTF-8",
+                   HOME=home, TMPDIR=home, XDG_RUNTIME_DIR=home, PYTHONDONTWRITEBYTECODE="1",
+                   JAVA_HOME=java, JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -Xmx512m",
+                   ANDROID_HOME=sdk, ANDROID_SDK_ROOT=sdk, ANDROID_USER_HOME=f"{home}/.android",
+                   ANDROID_EMULATOR_HOME=f"{home}/.android", ANDROID_AVD_HOME=f"{home}/.android/avd",
+                   ANDROID_ADB_SERVER_PORT=ADB_PORT, ADB_LOCAL_TRANSPORT_MAX_PORT=str(int(PORT) + 1),
+                   ADB_MDNS_AUTO_CONNECT="0", KNP_OUTER_NETNS=os.readlink("/proc/self/ns/net"))
+        try:
+            child = subprocess.run([
+                "unshare", "-Urnpf", "--kill-child", "--mount-proc", "--", sys.executable, "-IB",
+                Path(__file__).resolve(), "--inside", "--scenario", args.scenario, "--sdk", sdk,
+                "--apk", args.apk.resolve(), "--binary", args.binary.resolve(), "--evidence", args.evidence.resolve(),
+            ], cwd=home, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=17 * 60)
+            result.update(observations(child.stdout))
+            if child.returncode or b"KNP:passed" not in child.stdout:
+                result["hint"] = failure_hint(child.stdout)
+        except subprocess.TimeoutExpired as error:
+            result.update(observations(error.stdout or b""))
+            result["hint"] = "Time limit exceeded. " + failure_hint(error.stdout or b"")
+        except OSError:
+            result["hint"] = "Check permissions and availability of unshare on the runner PATH"
+    result.update(passed="hint" not in result, elapsed_seconds=round(time.monotonic() - start, 1))
+    summary = json.dumps(result, indent=2) + "\n"
+    (args.evidence / "summary.json").write_text(summary)
+    print(summary, end="")
+    return 0 if result["passed"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

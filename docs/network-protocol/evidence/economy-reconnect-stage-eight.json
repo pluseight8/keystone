@@ -1,0 +1,36 @@
+{
+  "profile": "Economy",
+  "controlled_loopback": true,
+  "worker_sha256": "f41cf362835b0a7a1d55a168737309371d3c2e7f9bbc5d1e56a69fa83168f75d",
+  "test_sha256": "17a12e62c124d1b41a949cb6cb14918d1359a7a7ab5a3f62f1bf43d826a1ea5d",
+  "manual_attempts": [
+    {
+      "start_ms": 9,
+      "connected": true,
+      "admitted": 1,
+      "refused": 0,
+      "budget_denials": 0
+    },
+    {
+      "start_ms": 2001,
+      "connected": true,
+      "admitted": 1,
+      "refused": 0,
+      "budget_denials": 0
+    },
+    {
+      "start_ms": 4001,
+      "connected": false,
+      "admitted": 0,
+      "refused": 1,
+      "budget_denials": 1
+    },
+    {
+      "start_ms": 12001,
+      "connected": true,
+      "admitted": 1,
+      "refused": 0,
+      "budget_denials": 0
+    }
+  ]
+}
