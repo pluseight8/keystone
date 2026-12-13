@@ -26,4 +26,18 @@ All retried sets overlapped intentionally induced losses. The workload probes IP
 
 ## Runs of 86,400 active seconds
 
-In progress. Only a verified terminal record counts as a completed day.
+Each completed run below delivered all 8,640 sets, with a verified TCP echo and both UDP families per set. It recovered from all 480 induced losses and observed 23 hourly key epoch advances, one worker restart, one relay failover and 96 transit permission cycles. It verified 604,622,880 HTTPS bytes. No unprotected test-service packet or capture drop was observed. The verifier reported no host suspend time. These private test runs can overlap in wall time. Each starts from zero and uses a separately frozen worker and fixture.
+
+| Worker SHA-256 prefix | UDPv4 timeouts | UDPv6 timeouts | Retried sets, v4 / v6 | UDPv6 p99 with retries, ms | Longest recovery, ms | CPU, ms | Peak RSS, KiB | Captured packets |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [`1cd55a7c`](evidence/day-device-id-stage-eight.json) | 0 | 716 | 0 / 204 | 3,318.987 | 7,993.775 | 47,260 | 13,148 | 1,621,970 |
+
+Every set with a UDP retry overlapped an induced outage. The timing figures include the retries.
+
+| Worker | Worker samples | Median RSS after restart, first → last, KiB | Max FDs / sockets / threads | Sampled KNP overhead, bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `1cd55a7c` | 85,055 | 12,056 → 9,408 | 15 / 8 / 17 | 3,223,471 |
+
+The first and last 60-sample windows after the restart had the same median descriptor, socket and thread counts on each listed worker. Peak RSS and cumulative CPU cover the sampled worker. The scheduler was empty at the sample points. Its occupancy between samples remains unknown. Observed epoch advances use the current session mechanism. The workload does not test automatic fresh session replacement.
+
+The other workers, including the installed r147 binary, are still under observation. Each requires its own terminal verification.
