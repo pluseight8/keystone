@@ -207,16 +207,7 @@ jobs:
         run: |
           test -c /dev/net/tun || sudo modprobe tun
           test -c /dev/net/tun
-          # Ubuntu 24.04 can restrict nested user namespaces via AppArmor.
-          # Change only this disposable runner during the isolated fixture step.
-          knob=kernel.apparmor_restrict_unprivileged_userns
-          if [[ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
-            previous=$(sysctl -n "$knob")
-            if [[ "$previous" != 0 ]]; then
-              sudo sysctl -w "$knob=0"
-              trap 'sudo sysctl -w "$knob=$previous"' EXIT
-            fi
-          fi
+          source .github/scripts/isolated-network.sh
           timeout --kill-after=10s 60s /usr/bin/python3 net/platforms/linux/test_day_run.py
           timeout --kill-after=5s 45s unshare --user --map-root-user --net \
             bash -ec 'ip link set lo up && exec net/target/debug/examples/relay_consent'
@@ -345,49 +336,14 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == push && "$PREVIOUS" == "$(git rev-parse HEAD^)" ]] &&
              git diff --quiet "$PREVIOUS" HEAD -- net/platforms/android net/crates net/Cargo.toml net/Cargo.lock \
                net/platforms/linux/internet_fixture.py net/platforms/linux/ip_gateway.py \
-               net/platforms/linux/netns_lab.py .github/workflows/network-protocol.yml; then
+               net/platforms/linux/netns_lab.py .github/scripts/isolated-network.sh .github/workflows/network-protocol.yml; then
             deep=0
           fi
           if [[ "$deep" == 1 ]] && ! command -v nft >/dev/null; then
             sudo apt-get update
             sudo apt-get install --no-install-recommends -y nftables
           fi
-          verify_namespaces() {
-            unshare -Urn true &&
-            { [[ "$deep" == 0 ]] || unshare -Urn -- unshare -Urn true; } &&
-            unshare -Urnpf --kill-child --mount-proc -- /usr/bin/python3 -I -c 'import os; os.unshare(os.CLONE_NEWNET)'
-          }
-          # Ubuntu 24.04 restricts unprivileged user namespaces. Grant userns
-          # to this job's private copy of util-linux unshare only. Keep the
-          # runner's AppArmor policy and global sysctl settings in place.
-          if ! verify_namespaces 2>/dev/null; then
-            test "$RUNNER_ENVIRONMENT" = github-hosted
-            if ! command -v apparmor_parser >/dev/null; then
-              sudo apt-get update
-              sudo apt-get install --no-install-recommends -y apparmor
-            fi
-            profile="$RUNNER_TEMP/knp-android.apparmor"
-            cat > "$profile" <<'PROFILE'
-          abi <abi/4.0>,
-          include <tunables/global>
-          /run/knp-android-ci/unshare flags=(unconfined) {
-            userns,
-          }
-          PROFILE
-            sudo install -d -m 0750 -g "$(id -gn)" /run/knp-android-ci
-            sudo install -m 0750 -g "$(id -gn)" /usr/bin/unshare /run/knp-android-ci/unshare
-            sudo apparmor_parser -a "$profile"
-            trap 'sudo apparmor_parser -R "$profile" && sudo unlink /run/knp-android-ci/unshare && sudo rmdir /run/knp-android-ci' EXIT
-            export PATH="/run/knp-android-ci:$PATH"
-          fi
-          # Verify the runtime policy before starting any fixture. Retry
-          # namespace setup only. Never retry a failed acceptance assertion.
-          echo "Checking namespace support with $(command -v unshare) on $(uname -r)"
-          for attempt in 1 2 3; do
-            if verify_namespaces; then break; fi
-            if [[ "$attempt" == 3 ]]; then exit 1; fi
-            sleep 2
-          done
+          source .github/scripts/isolated-network.sh
           bash net/platforms/android/vpn_fixture/build.sh "$RUNNER_TEMP/vpn-fixture"
           failed=0
           if /usr/bin/python3 -B net/platforms/android/emulator_existing_vpn.py \
