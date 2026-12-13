@@ -91,7 +91,7 @@ public final class VpnProbe extends Activity {
         return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ? network : null;
     }
 
-    // Two snapshots of the probe UID's default VPN, not a continuity guarantee.
+    // Compare the default VPN at two points. It could have changed in between.
     private static String vpnChange(ConnectivityManager cm, Network initial) {
         Network current = activeVpn(cm);
         if (initial == null || current == null) return "absent";
@@ -174,9 +174,12 @@ public final class VpnProbe extends Activity {
     private void suite() throws Exception {
         byte[] text = "KNP connected UDP".getBytes(StandardCharsets.US_ASCII);
         for (String domain : new String[] {"v4.knp.test", "v6.knp.test"}) {
+            String family = domain.startsWith("v4") ? "v4" : "v6";
+            report("STEP dns-" + family);
             InetAddress address = InetAddress.getByName(domain);
             check(address.getAddress().length == (domain.startsWith("v4") ? 4 : 16), "wrong system DNS family");
             report("DNS " + address.getHostAddress());
+            report("STEP udp-" + family);
             try (DatagramSocket socket = new DatagramSocket()) {
                 socket.connect(address, 15000);
                 socket.setSoTimeout(5000);
@@ -186,6 +189,7 @@ public final class VpnProbe extends Activity {
                 check(Arrays.equals(text, Arrays.copyOf(response.getData(), response.getLength())), "wrong UDP reply");
             }
             report("UDP " + address.getHostAddress());
+            report("STEP tcp-" + family);
             try (Socket socket = new Socket()) {
                 socket.connect(new InetSocketAddress(address, 15000), 5000);
                 socket.setSoTimeout(5000);
@@ -201,6 +205,7 @@ public final class VpnProbe extends Activity {
                 }
             }
             report("TCP held 5 seconds " + address.getHostAddress());
+            report("STEP https-" + family);
             HttpsURLConnection file = open(domain, "/bulk");
             try (InputStream source = file.getInputStream()) {
                 MessageDigest hash = MessageDigest.getInstance("SHA-256");
@@ -220,6 +225,7 @@ public final class VpnProbe extends Activity {
         }
         byte[] query = {0, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
             2,'v','4',3,'k','n','p',4,'t','e','s','t',0,0,1,0,1};
+        report("STEP doh");
         HttpsURLConnection dns = open("v6.knp.test", "/dns-query");
         dns.setRequestProperty("Content-Type", "application/dns-message");
         dns.setRequestProperty("Accept", "application/dns-message");
@@ -227,14 +233,18 @@ public final class VpnProbe extends Activity {
         dns.setDoOutput(true);
         try {
             try (java.io.OutputStream out = dns.getOutputStream()) { out.write(query); }
-            try (InputStream in = dns.getInputStream()) {
-                byte[] response = new byte[128];
-                int size = in.read(response);
-                check(size >= query.length + 16 && response[0] == 0 && response[1] == 7 &&
-                    response[7] == 1, "wrong application DoH response");
+            try (DataInputStream in = new DataInputStream(dns.getInputStream())) {
+                // The controlled DNS fixture provides Content-Length. A single
+                // TLS read need not contain the entire response.
+                int size = dns.getContentLength();
+                check(size >= query.length + 16 && size <= 128, "invalid test DoH size");
+                byte[] response = new byte[size];
+                in.readFully(response);
+                check(response[0] == 0 && response[1] == 7 && response[7] == 1, "wrong application DoH response");
             }
         } finally { dns.disconnect(); }
         report("DoH with server certificate verification");
+        report("STEP ca-scope");
         HttpsURLConnection unrelated = open("11.77.0.10", "/");
         boolean rejected = false;
         try (InputStream ignored = unrelated.getInputStream()) {

@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+"""Offline checks for the Android regression summaries, using synthetic logs."""
+
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from emulator_regression import observations
+from emulator_handover import paired_timing
+
+
+class ObservationTests(unittest.TestCase):
+    def test_only_original_socket_in_handover_summary(self):
+        prefix = (b"Handover 2: selected Wifi, generation 7, locked=False, "
+                  b"KNP verified in 1.25s, fresh TCP in 2.50s; HOLD ")
+        original = (prefix + b"closed after 1 (IOException) op=read cause=reset vpn=changed, "
+                    b"original socket replies before/after trigger=1/1")
+        bound = (prefix + b"finished on original socket op=done cause=ok vpn=same, "
+                 b"bound socket replies before/after trigger=1/96")
+        for rows in [(original, bound), (bound, original)]:
+            with self.subTest(bound_first=rows[0] == bound):
+                result = observations(b"\n".join(rows))
+                self.assertEqual(result["handovers"], [dict(
+                    index=2, radio="Wifi", locked=False, verified_seconds=1.25,
+                    fresh_tcp_seconds=2.5, original_tcp="closed")])
+
+    def test_only_standalone_results_count(self):
+        trace = (b'Traceback (most recent call last):\n'
+                 b'    guest.probe("suite", "PASS suite", timeout=60)\n'
+                 b'    guest.probe("browser", "PASS WebView HTTPS")\n'
+                 b'    print("test: authenticated peer returned test payload")\n'
+                 b'AssertionError: expected PASS suite\n PASS suite\nPASS suite extra\n')
+        self.assertEqual(observations(trace), observations(b""))
+        result = observations(trace + b"PASS suite\nPASS WebView HTTPS\nPASS suite\r\n")
+        self.assertEqual(result["exit_suites"], 2)
+        self.assertEqual(result["observed"], ["webview_https"])
+
+    def test_direct_control_failure_is_outside_suite(self):
+        output = b"STEP dns-v4\nPASS suite\nFAIL java.net.ConnectException\n"
+        self.assertNotIn("suite_error", observations(output))
+        failure = observations(output + b"STEP udp-v6\nFAIL java.net.SocketTimeoutException\n")
+        self.assertEqual((failure["suite_step"], failure["suite_error"]), ("udp-v6", "SocketTimeoutException"))
+
+
+class PairedTimingTests(unittest.TestCase):
+    def setUp(self):
+        self.rows = [
+            "9.900 I KeystoneProbe: left HOLD exchange 1 peak_ms=5 late=0",
+            "9.950 I KeystoneProbe: right HOLD exchange 1 peak_ms=8 late=0",
+            "10.000 I KeystoneProbe: KnpSwitch2",
+            "10.010 I KeystonePath: gen=7 stage=underlay-Wifi",
+            "10.020 I KeystonePath: gen=7 stage=dial",
+            "10.090 I KeystonePath: gen=7 stage=authenticated",
+            "10.150 I KeystoneProbe: left HOLD closed after 1 (IOException) op=read cause=reset vpn=changed",
+            "10.180 I KeystoneProbe: fresh PASS exit ready",
+        ]
+        self.rows.extend(f"{9.7 + n * 0.25:.3f} I KeystoneProbe: right HOLD exchange {n} peak_ms=8 late=0"
+                         for n in range(2, 97))
+        self.rows.append("34.000 I KeystoneProbe: right HOLD finished on original socket op=done cause=ok vpn=same")
+
+    def parse(self, rows):
+        return paired_timing("\n".join(rows), 2, "Wifi", 7, "fresh", {"Original": "left", "Bound": "right"})
+
+    def test_offsets_and_terminal_categories(self):
+        self.assertEqual(self.parse(self.rows), dict(
+            index=2, selected_ms=10, first_dial_ms=20, authenticated_ms=90, fresh_echo_ms=180,
+            original=dict(outcome="closed", operation="read", reason="reset", vpn_snapshot="changed",
+                          replies=1, before_marker=1, last_reply_ms=-100, terminal_ms=150,
+                          peak_echo_ms=5, over_3500_ms=0),
+            bound=dict(outcome="finished", operation="done", reason="ok", vpn_snapshot="same",
+                       replies=96, before_marker=1, last_reply_ms=23700, terminal_ms=24000,
+                       peak_echo_ms=8, over_3500_ms=0)))
+
+    def test_reject_incomplete_or_inconsistent_logs(self):
+        rows = self.rows
+        for reason, invalid in {
+            "missing switch": rows[:2] + rows[3:],
+            "late dial": rows[:4] + [rows[4].replace("10.020", "10.120")] + rows[5:],
+            "reply gap": rows[:8] + rows[9:],
+            "only 95 replies": rows[:-2] + rows[-1:],
+            "missing terminal": rows[:-1],
+            "duplicate terminal": rows + rows[-1:],
+            "invalid cause": rows[:-1] + [rows[-1].replace("cause=ok", "cause=unknown")],
+        }.items():
+            with self.subTest(reason=reason), self.assertRaises(RuntimeError):
+                self.parse(invalid)
+
+
+if __name__ == "__main__":
+    unittest.main()

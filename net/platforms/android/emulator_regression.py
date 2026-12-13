@@ -110,6 +110,8 @@ def failure_hint(output):
                    b"code input did not settle", b"profile not observed: Economy", b"profile not observed: Normal"):
         if detail in output:
             return detail.decode() + location
+    if b"RuntimeError: probe missing 'PASS suite'" in output:
+        return "Application suite did not complete" + location
     if b"TUN handoff failed" in output:
         return "Check nested user namespaces and TUN access" + location
     if b"probe/build.sh" in output:
@@ -185,11 +187,30 @@ def observations(output):
         rb"Handover (\d): selected (Cellular|Wifi), generation \d+, locked=(True|False), "
         rb"KNP verified in (\d+\.\d+)s, fresh TCP in (\d+\.\d+)s; HOLD (closed|interrupted|finished)"
         rb"[^\n]*, original socket replies before/after trigger=", output)
-    profile = re.search(rb"last visible: ((?:Economy|Normal) \xc2\xb7 (?:Wifi|Cellular|Unknown|Ethernet) \xc2\xb7 (?:metered|unmetered))", output)
-    return dict(observed=[key for key, pattern in markers.items() if pattern in output],
+    profile = re.search(rb"last visible: ((?:Economy|Normal) \xc2\xb7 "
+                        rb"(?:Wifi|Cellular|Unknown|Ethernet) \xc2\xb7 (?:metered|unmetered))", output)
+    # A traceback includes the failing assertion and its expected text.
+    # Only a complete probe line counts. A negative decoy check can also
+    # produce FAIL, so only classify it while an application suite is open.
+    active = None
+    failure = {}
+    lines = output.splitlines()
+    for line in lines:
+        step = re.fullmatch(rb"STEP ((?:dns|udp|tcp|https)-v[46]|doh|ca-scope)", line)
+        if step:
+            active = step[1].decode()
+        elif line == b"PASS suite":
+            active = None
+        elif active and line.startswith(b"FAIL "):
+            category = re.match(rb"FAIL [a-z.]+\.(SocketTimeoutException|ConnectException|UnknownHostException|"
+                                rb"SocketException|SSLHandshakeException|SSLException|EOFException|"
+                                rb"IllegalStateException|IOException)\b", line)
+            failure = {"suite_step": active, "suite_error": category[1].decode() if category else "other"}
+            active = None
+    return dict(observed=[key for key, pattern in markers.items() if any(line.startswith(pattern) for line in lines)],
                 **({"last_profile": profile[1].decode()} if profile else {}),
-                authenticated_echoes=output.count(b"authenticated peer returned test payload"),
-                exit_suites=output.count(b"PASS suite"),
+                authenticated_echoes=sum(line.endswith(b": authenticated peer returned test payload") for line in lines),
+                exit_suites=lines.count(b"PASS suite"), **failure,
                 handovers=[dict(index=int(i), radio=radio.decode(), locked=locked == b"True",
                                 verified_seconds=float(knp), fresh_tcp_seconds=float(tcp),
                                 original_tcp=outcome.decode())
@@ -233,17 +254,6 @@ def main():
                 "--apk", args.apk.resolve(), "--binary", args.binary.resolve(), "--evidence", args.evidence.resolve(),
             ], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=17 * 60)
             result.update(observations(child.stdout))
-            if not child.returncode and b"KNP:passed" in child.stdout and args.scenario == "backup":
-                # Only the typed offsets and socket outcomes from paired_timing,
-                # never the ADB log or the service journal.
-                paired = json.loads((Path(home) / "private-exit/paired-timing.json").read_text())
-                if (len(paired) != 3 or len(result["handovers"]) != 3 or
-                        any(p["index"] != h["index"] or p["original"]["outcome"] != h["original_tcp"]
-                            for p, h in zip(paired, result["handovers"]))):
-                    result["hint"] = "Unexpected paired handover results"
-                else:
-                    for p, h in zip(paired, result["handovers"]):
-                        h["guest_timing"] = p
             if child.returncode or b"KNP:passed" not in child.stdout:
                 result["hint"] = failure_hint(child.stdout)
                 if b"KNP:scenario" not in child.stdout:
@@ -256,6 +266,26 @@ def main():
             result["hint"] = "Time limit exceeded. " + failure_hint(error.stdout or b"")
         except OSError:
             result["hint"] = "Check permissions and availability of unshare on the runner PATH"
+        # The paired measurement finishes before reboot and lockdown. Keep
+        # its typed offsets if a later check fails, preserving the failure.
+        if args.scenario == "backup":
+            path = Path(home) / "private-exit/paired-timing.json"
+            if path.is_file():
+                paired = json.loads(path.read_text())
+                transitions = result.get("handovers", [])
+                if (len(paired) == len(transitions) == 3 and
+                        all(p["index"] == h["index"] and p["original"]["outcome"] == h["original_tcp"]
+                            for p, h in zip(paired, transitions))):
+                    for p, h in zip(paired, transitions):
+                        h["guest_timing"] = p
+                else:
+                    result.setdefault("hint", "Unexpected paired handover results")
+            else:
+                result.setdefault("hint", "Missing paired handover results")
+        if args.scenario in ("setup", "backup") and result.get("exit_suites") != 4:
+            result.setdefault("hint", "Expected four complete application suites")
+        if args.scenario == "radio" and result.get("authenticated_echoes") != 28:
+            result.setdefault("hint", "Expected 28 authenticated radio exchanges")
     result.update(passed="hint" not in result, elapsed_seconds=round(time.monotonic() - start, 1))
     summary = json.dumps(result, indent=2) + "\n"
     (args.evidence / "summary.json").write_text(summary)

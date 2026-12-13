@@ -273,6 +273,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - name: Check Android evidence parsing without an emulator
+        run: /usr/bin/python3 -B net/platforms/android/test_emulator_regression.py
       - name: Install exact Android toolchain and Kotlin distribution
         shell: bash
         run: |
