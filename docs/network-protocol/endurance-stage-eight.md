@@ -31,12 +31,16 @@ Each completed run below delivered all 8,640 sets, with a verified TCP echo and 
 | Worker SHA-256 prefix | UDPv4 timeouts | UDPv6 timeouts | Retried sets, v4 / v6 | UDPv6 p99 with retries, ms | Longest recovery, ms | CPU, ms | Peak RSS, KiB | Captured packets |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | [`1cd55a7c`](evidence/day-device-id-stage-eight.json) | 0 | 716 | 0 / 204 | 3,318.987 | 7,993.775 | 47,260 | 13,148 | 1,621,970 |
+| [`c2f226e8`](evidence/day-flow-stage-eight.json) | 4 | 744 | 1 / 209 | 3,320.214 | 7,997.426 | 46,650 | 13,108 | 1,683,685 |
+| [`ad5e5823`](evidence/day-dns-stage-eight.json) | 0 | 760 | 0 / 215 | 3,305.372 | 7,996.033 | 47,990 | 12,848 | 1,689,590 |
 
 Every set with a UDP retry overlapped an induced outage. The timing figures include the retries.
 
 | Worker | Worker samples | Median RSS after restart, first → last, KiB | Max FDs / sockets / threads | Sampled KNP overhead, bytes |
 | --- | ---: | ---: | ---: | ---: |
 | `1cd55a7c` | 85,055 | 12,056 → 9,408 | 15 / 8 / 17 | 3,223,471 |
+| `c2f226e8` | 85,056 | 12,016 → 9,396 | 15 / 8 / 17 | 3,305,200 |
+| `ad5e5823` | 85,057 | 12,106 → 9,504 | 15 / 8 / 17 | 2,766,189 |
 
 The first and last 60-sample windows after the restart had the same median descriptor, socket and thread counts on each listed worker. Peak RSS and cumulative CPU cover the sampled worker. The scheduler was empty at the sample points. Its occupancy between samples remains unknown. Observed epoch advances use the current session mechanism. The workload does not test automatic fresh session replacement.
 
