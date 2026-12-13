@@ -22,7 +22,7 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from emulator_existing_vpn import ADB_PORT, SERIAL, guest_device
-from emulator_nearby import IMAGE, command, require
+from emulator_nearby import AVD, IMAGE, command, require
 
 EXIT = ["--check-lockdown", "--check-revoke", "--offline-boot"]
 SCENARIOS = {
@@ -60,7 +60,8 @@ def run_guest(args):
     print("KNP:modem", flush=True)
     command("ip", "link", "set", "lo", "up")
     isolated = {"lo", "modem-fixture"}
-    with guest_device(args, install_fixture=False, before_boot=prepare_modem) as guest:
+    avd = AVD + args.scenario.capitalize()
+    with guest_device(args, install_fixture=False, before_boot=prepare_modem, avd=avd) as guest:
         # Allow Android's virtual Wi-Fi and cellular services to settle after first boot.
         time.sleep(3)
         check_network(isolated)
@@ -109,6 +110,46 @@ def failure_hint(output):
     if b"nft" in output or b"veth" in output:
         return "Check nftables and veth support inside the private network namespace" + location
     return "Scenario failed. Inspect the corresponding assertion or UI step" + location
+
+
+def boot_diagnostics(log, output):
+    # Pre-boot output can contain paths, arguments or identities. Report only
+    # fixed names and numeric process status, including early SDK failures.
+    categories = {
+        "disk": ("not enough disk space", "insufficient disk space", "no space left"),
+        "permissions": ("permission denied", "operation not permitted"),
+        "busy": ("another emulator", "multiple emulators", "already running", "already in use", "lock file"),
+        "kvm": ("kvm is not installed", "no accelerator", "requires hardware acceleration"),
+        "init": ("failed to initialize", "invalid port", "unknown avd", "cannot bind", "failed to bind"),
+        "adb": ("failed to connect to adb", "unable to connect to adb"),
+        "modem": ("modem", "chardev", "could not resolve", "cannot resolve"),
+        "renderer": ("initializing gfxstream", "startopenglesrenderer"),
+        "system_check": ("system requirements to run avd",),
+        "booted": ("boot completed",),
+    }
+    log = log.lower()
+    result = {"boot_markers": [key for key, values in categories.items()
+                               if any(s.encode() in log for s in values)]}
+    # Restrict error details to a small vocabulary even on an unknown SDK.
+    vocabulary = set(b"""
+        failed error fatal panic cannot could not unable invalid no create open load
+        read write access file system path emulator avd multiple same name running
+        experimental feature enable use flag only lock snapshot port bind disk free
+        space size memory inode image sdcard data userdata partition internal config
+        network interface dns server address ipv4 ipv6 duplicate detected android adb
+        console token host graphics hardware acceleration cpu kvm gpu mode directory
+        permission denied required missing found support unsupported please qemu
+        initialization library incompatible format arguments environment instance
+    """.split())
+    errors = [line for line in log.splitlines() if re.search(rb"\b(error|fatal|panic)\b", line)]
+    result["boot_errors"] = [[s.decode() for s in re.findall(rb"[a-z]+", line) if s in vocabulary][:24]
+                             for line in errors[-3:]]
+    status = re.search(rb"KNP:emulator-exit=(-?\d{1,3})\b", output)
+    if status:
+        result["emulator_exit"] = int(status[1])
+    if b"KNP:emulator-running" in output:
+        result["emulator_running_at_timeout"] = True
+    return result
 
 
 def observations(output):
@@ -182,19 +223,8 @@ def main():
                 if b"KNP:scenario" not in child.stdout:
                     boot = Path(home) / "boot.log"
                     log = boot.read_bytes().lower() if boot.is_file() else b""
-                    issues = ("not enough disk space", "insufficient disk space", "no space left",
-                              "permission denied", "another emulator", "kvm is not installed",
-                              "failed to initialize", "invalid port", "unknown avd", "panic:", "fatal",
-                              "cannot bind", "address already in use", "failed to connect to adb",
-                              "unable to connect to adb", "failed to open", "boot completed",
-                              "qemu-system", "androidboot", "failed to bind", "ipv6", "crash",
-                              "could not resolve", "cannot resolve", "modem", "chardev", "segmentation fault")
-                    result["boot_markers"] = [name for name in issues if name.encode() in log]
+                    result.update(boot_diagnostics(log, child.stdout))
                     result["free_mib"] = shutil.disk_usage(home).free // 2**20
-                    result["emulator_running_at_timeout"] = b"KNP:emulator-running" in child.stdout
-                    status = re.search(rb"KNP:emulator-exit=(-?\d{1,3})\b", child.stdout)
-                    if status:
-                        result["emulator_exit"] = int(status[1])
         except subprocess.TimeoutExpired as error:
             result.update(observations(error.stdout or b""))
             result["hint"] = "Time limit exceeded. " + failure_hint(error.stdout or b"")

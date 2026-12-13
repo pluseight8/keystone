@@ -64,28 +64,42 @@ def isolated():
         require(not command("ip", family, "route", "show", "default"), "unexpected default route")
 
 
+def wait_for_device(guest, proc):
+    # A failed launcher has no ADB transport. Report its exit promptly
+    # instead of waiting for a boot that can no longer succeed.
+    deadline = time.monotonic() + 100
+    while True:
+        status = proc.poll()
+        if status is not None:
+            print(f"KNP:emulator-exit={status}", flush=True)
+            raise RuntimeError("emulator exited before attaching to ADB")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            print("KNP:emulator-running", flush=True)
+            raise TimeoutError("ADB transport unavailable")
+        try:
+            guest.run("wait-for-device", timeout=min(5, remaining))
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
 @contextlib.contextmanager
-def guest_device(args, *, install_fixture=True, before_boot=None):
-    make_avd()
+def guest_device(args, *, install_fixture=True, before_boot=None, avd=AVD):
+    make_avd(avd)
     adb = [str(args.sdk / "platform-tools/adb"), "-P", ADB_PORT]
     guest = Emulator(adb + ["-s", SERIAL])
     command(*adb, "--one-device", SERIAL, "start-server")
     if before_boot:
         before_boot()
     with (Path.home() / "boot.log").open("x") as log:
-        proc = subprocess.Popen(["nice", "-n", "10", args.sdk / "emulator/emulator", "-avd", AVD,
+        proc = subprocess.Popen(["nice", "-n", "10", args.sdk / "emulator/emulator", "-avd", avd,
                                  "-port", SERIAL.split("-")[1], "-no-window", "-no-audio",
                                  "-no-snapshot", "-no-boot-anim", "-no-metrics", "-gpu", "off",
                                  "-feature", "-Vulkan", "-no-skin", "-cores", "2", "-memory", "1536",
                                  "-accel", "on"], stdout=log, stderr=subprocess.STDOUT)
         try:
-            try:
-                guest.run("wait-for-device", timeout=100)
-            except subprocess.TimeoutExpired:
-                # The outer supervisor publishes only a fixed set of markers.
-                state = proc.poll()
-                print("KNP:emulator-running" if state is None else f"KNP:emulator-exit={state}", flush=True)
-                raise
+            wait_for_device(guest, proc)
             wait(lambda: guest.shell("getprop", "sys.boot_completed").strip() == "1", "boot incomplete", 140)
             for prop, expected in (("ro.kernel.qemu", "1"), ("ro.build.version.sdk", "35"),
                                    ("ro.product.cpu.abi", "x86_64"), ("ro.hardware", "ranchu")):
@@ -102,7 +116,8 @@ def guest_device(args, *, install_fixture=True, before_boot=None):
                         "installed APK differs from input")
             yield guest
         finally:
-            subprocess.run(guest.adb + ["emu", "kill"], capture_output=True, timeout=6)
+            if proc.poll() is None:
+                subprocess.run(guest.adb + ["emu", "kill"], capture_output=True, timeout=6)
             try:
                 proc.wait(12)
             except subprocess.TimeoutExpired:

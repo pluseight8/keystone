@@ -81,13 +81,13 @@ def check_isolation():
         require(not command("ip", family, "route", "show", "default"), "unexpected default route")
 
 
-def make_avd():
+def make_avd(name=AVD):
     avds = Path(os.environ["ANDROID_AVD_HOME"])
-    folder = avds / (AVD + ".avd")
+    folder = avds / (name + ".avd")
     folder.mkdir(parents=True)
-    (avds / (AVD + ".ini")).write_text(f"avd.ini.encoding=UTF-8\npath={folder}\ntarget=android-35\n")
-    (folder / "config.ini").write_text(f"""AvdId={AVD}
-avd.ini.displayname={AVD}
+    (avds / (name + ".ini")).write_text(f"avd.ini.encoding=UTF-8\npath={folder}\ntarget=android-35\n")
+    (folder / "config.ini").write_text(f"""AvdId={name}
+avd.ini.displayname={name}
 abi.type=x86_64
 hw.cpu.arch=x86_64
 hw.cpu.ncore=2
