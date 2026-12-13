@@ -314,15 +314,11 @@ jobs:
           cargo build --locked --manifest-path net/Cargo.toml -p keystone-node --bin keystone-node
           test -c /dev/net/tun || sudo modprobe tun
           test -c /dev/kvm
-          # Only the runner account needs KVM on this ephemeral test machine.
-          if [[ ! -w /dev/kvm ]]; then
-            if ! command -v setfacl >/dev/null; then
-              sudo apt-get update
-              sudo apt-get install -y --no-install-recommends acl
-            fi
-            sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+          test -w /dev/net/tun
+          if ! command -v setfacl >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends acl
           fi
-          test -w /dev/kvm && test -w /dev/net/tun
       - name: Verify Android VPN contacts and run fresh guest regressions for client changes
         timeout-minutes: 73
         env:
@@ -344,7 +340,19 @@ jobs:
             sudo apt-get install --no-install-recommends -y nftables
           fi
           source .github/scripts/isolated-network.sh
+          # Device permissions can change between guests. Limit any ACL to
+          # this ephemeral runner account, never the whole device group.
+          check_guest_acceleration() {
+            test -c /dev/kvm
+            if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+              echo "Granting KVM access to the disposable runner account"
+              sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+            fi
+            test -r /dev/kvm && test -w /dev/kvm
+            timeout 15s "$ANDROID_HOME/emulator/emulator" -accel-check
+          }
           bash net/platforms/android/vpn_fixture/build.sh "$RUNNER_TEMP/vpn-fixture"
+          check_guest_acceleration
           failed=0
           if /usr/bin/python3 -B net/platforms/android/emulator_existing_vpn.py \
             --sdk "$ANDROID_HOME" --binary "$PWD/net/target/debug/keystone-node" \
@@ -358,8 +366,9 @@ jobs:
           if [[ "$deep" == 1 ]]; then
             for scenario in radio setup backup; do
               echo "::group::API 35 · $scenario"
+              check_guest_acceleration
               evidence="$RUNNER_TEMP/knp-$scenario"
-              if ! timeout --kill-after=20s 1150s /usr/bin/python3 -IB net/platforms/android/emulator_regression.py \
+              if ! timeout --foreground --kill-after=20s 1150s /usr/bin/python3 -IB net/platforms/android/emulator_regression.py \
                 --scenario "$scenario" --sdk "$ANDROID_HOME" --binary "$PWD/net/target/debug/keystone-node" \
                 --apk "$RUNNER_TEMP/keystone-debug.apk" --evidence "$evidence"; then
                 echo "::error::Failed isolated Android $scenario check"

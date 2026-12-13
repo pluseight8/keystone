@@ -50,6 +50,8 @@ def prepare_modem():
     command("getent", "ahosts", "::1")
     check_network({"lo", "modem-fixture"})
     print("KNP:boot", flush=True)
+    if os.access("/dev/kvm", os.R_OK | os.W_OK):
+        print("KNP:kvm-access", flush=True)
 
 
 def run_guest(args):
@@ -120,6 +122,10 @@ def boot_diagnostics(log, output):
         "permissions": ("permission denied", "operation not permitted"),
         "busy": ("another emulator", "multiple emulators", "already running", "already in use", "lock file"),
         "kvm": ("kvm is not installed", "no accelerator", "requires hardware acceleration"),
+        "kvm_permissions": ("permissions to use kvm", "permission to use kvm", "access to /dev/kvm"),
+        "kvm_driver": ("could not open /dev/kvm", "kvm module", "kvm driver"),
+        "kvm_features": ("virtualization is disabled", "does not support required features",
+                         "does not support virtualization", "does not support vt", "nested virtualization"),
         "init": ("failed to initialize", "invalid port", "unknown avd", "cannot bind", "failed to bind"),
         "adb": ("failed to connect to adb", "unable to connect to adb"),
         "modem": ("modem", "chardev", "could not resolve", "cannot resolve"),
@@ -128,7 +134,8 @@ def boot_diagnostics(log, output):
         "booted": ("boot completed",),
     }
     log = log.lower()
-    result = {"boot_markers": [key for key, values in categories.items()
+    result = {"kvm_access": b"KNP:kvm-access" in output,
+              "boot_markers": [key for key, values in categories.items()
                                if any(s.encode() in log for s in values)]}
     # Restrict error details to a small vocabulary even on an unknown SDK.
     vocabulary = set(b"""
