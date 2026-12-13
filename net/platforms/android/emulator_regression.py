@@ -30,7 +30,7 @@ SCENARIOS = {
               "--cost-settle-seconds", "35", "--check-diagnostics", "--check-sleep",
               "--check-emulated-cellular", "--check-reboot"],
     "setup": ["--check-setup-code", *EXIT],
-    "backup": ["--check-backup", "--check-handover", "--compare-bound", "second", *EXIT],
+    "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
 }
 
 
@@ -110,6 +110,12 @@ def failure_hint(output):
                    b"code input did not settle", b"profile not observed: Economy", b"profile not observed: Normal"):
         if detail in output:
             return detail.decode() + location
+    if b"guest Wi-Fi was not selected before VPN setup" in output:
+        return "Guest did not select Wi-Fi before the direct control"
+    if b"RuntimeError: probe missing 'PASS direct socket'" in output:
+        if b"Direct control passed before VPN setup" not in output:
+            return "Direct TCP control failed before VPN setup"
+        return "Direct TCP control failed after VPN teardown"
     if b"RuntimeError: probe missing 'PASS suite'" in output:
         return "Application suite did not complete" + location
     if b"TUN handoff failed" in output:
@@ -175,6 +181,7 @@ def observations(output):
         "cellular": b"Android default underlay moved to emulated cellular",
         "restored_wifi": b"Restored emulator Wi-Fi: new requests succeeded",
         "reboot": b"Emulator reboot: retained identity and pin",
+        "initial_direct": b"Direct control passed before VPN setup",
         "setup": b"Wrong-device and malformed setup codes rejected",
         "webview_https": b"PASS WebView HTTPS",
         "gateway_loss": b"Gateway loss kept both VPN default routes",

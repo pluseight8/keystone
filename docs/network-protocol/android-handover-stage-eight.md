@@ -60,3 +60,19 @@ The [internet runner](../../net/platforms/android/emulator_internet.py) saves an
 ## Code 17 repeat
 
 [The signed-backup run](evidence/android-v17-stage-eight.json) on an isolated Android 15 emulator used the ordinary probe. Each move to emulated cellular completed the original 96 replies. Fresh TCP worked in 0.95 and 0.96 seconds, including the second move with lockdown. The return to Wi-Fi closed the old socket after 14 replies. The path authenticated in 5.09 seconds and fresh TCP worked in 5.27 seconds. Both VPN default routes remained while both radios were disabled. Restoring Wi-Fi then allowed a fresh TCP exchange after 5.37 seconds. Applications must still handle interrupted connections. No claim is made for physical radios.
+
+## Android code 20 · Timing within the guest
+
+In the [first paired run](evidence/android-v20-paired-first-stage-eight.json), the backup guest completed all three switches and four application suites. A separate setup guest failed its first direct TCP control, so the [Android job](https://github.com/pluseight8/keystone/actions/runs/49114283560/job/151080899427) failed. The runner used the same CI-signed debug APK in each fresh guest. This signature differs from the local test build.
+
+The ordinary socket opened first. A second socket used [Network.bindSocket](https://developer.android.com/reference/android/net/Network#bindSocket(java.net.Socket)) on the active VPN before connecting. Both sockets exchanged verified 8 KiB messages with the same service before the switch. No failed transaction was replayed. Each time below is in milliseconds relative to a [monotonic log marker](https://developer.android.com/tools/logcat) in the guest just before requesting the switch. The separate host timings in the receipt include command and observation delays.
+
+| Destination | Path selected | First dial | Authenticated | Fresh echo | Ordinary replies | Bound replies |
+|---|---:|---:|---:|---:|---:|---:|
+| Cellular | 271 | 272 | 1,001 | 1,183 | 96 | 96 |
+| Wi-Fi | 4,079 | 4,080 | 5,081 | 5,444 | 19 | 96 |
+| Cellular, screen asleep | 244 | 245 | 744 | 1,135 | 96 | 96 |
+
+On return to Wi-Fi, 4,079 of the observed 5,444 ms elapsed before Keystone selected that network. The original socket returned its last verified echo at 3,944 ms. A write failed at 4,196 ms with a socket exception, 117 ms after selection and 885 ms before authentication. The bound socket's longest verified exchange took 1,862 ms. The active VPN matched at the start and end of both socket observations. These samples cannot identify who closed the original stream or establish continuous availability in between.
+
+The [probe](../../net/platforms/android/probe/VpnProbe.java) reports the operation and a fixed error category. The [driver](../../net/platforms/android/emulator_handover.py) checks sequence numbers, complete terminal records and event order. A successful new connection is measured independently of either earlier socket.

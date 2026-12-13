@@ -1,0 +1,242 @@
+{
+  "source_commit": "7fc14ef2a3055d975536d14922d27f77926bee9a",
+  "ci_job": "https://github.com/pluseight8/keystone/actions/runs/49114283560/job/151080899427",
+  "ci_job_passed": false,
+  "environment": "GitHub-hosted AOSP API 35 x86_64, separate CI debug signature. All four fresh guests used the same APK.",
+  "limits": [
+    "The setup guest failed before the code dialog. Only the backup guest measured paired sockets.",
+    "The original socket opened first in each pair. The two VPN snapshots cannot establish continuity between sampling points.",
+    "Radio switching used guest services. Host elapsed seconds and Android monotonic offsets use separate clocks."
+  ],
+  "vpn": {
+    "off_route_refused": true,
+    "authenticated": true,
+    "reconnected": true,
+    "loss_observation_seconds": 10,
+    "disconnected": true,
+    "new_vpn_idle": true,
+    "new_vpn_observation_seconds": 5,
+    "mismatched_pin_rejected": true,
+    "one_time_approval_expired": true,
+    "reconnected_after_restart": true,
+    "idle_before_connect": true,
+    "vpn_required_after_restart": true,
+    "forgotten": true,
+    "device_id_unchanged": true,
+    "approved_contacts": 2,
+    "verified_position": 2,
+    "pending_cancelled": true,
+    "idle_before_reconnect_seconds": [
+      20,
+      10,
+      10
+    ],
+    "stop_observation_seconds": 15,
+    "attempts_after_cancel": 0,
+    "missing_route_skipped": true,
+    "mismatch_advanced": true,
+    "outbound_packets": 54,
+    "inbound_packets": 42,
+    "direct_controls": 4,
+    "unexpected_direct_connections": 0,
+    "android_api": 35,
+    "apk_sha256": "a7219a92a66f9648d24b1906ce5b9ee0a946d96d4abb316a18f0a3926537000f",
+    "vpn_apk_sha256": "9eb932aa0824c3544f0aa4901974d938b031301dbf0eae49544b665a8c480db3",
+    "binary_sha256": "bc45007b90c2953e2bef490b0874d11d2f19d1215bd4b96254b62fbb792e8c6f"
+  },
+  "radio": {
+    "scenario": "radio",
+    "android_api": 35,
+    "apk_sha256": "a7219a92a66f9648d24b1906ce5b9ee0a946d96d4abb316a18f0a3926537000f",
+    "binary_sha256": "bc45007b90c2953e2bef490b0874d11d2f19d1215bd4b96254b62fbb792e8c6f",
+    "checks": [
+      "--check-nearby",
+      "--check-first-invitation",
+      "--check-metered-wifi",
+      "--cost-settle-seconds",
+      "35",
+      "--check-diagnostics",
+      "--check-sleep",
+      "--check-emulated-cellular",
+      "--check-reboot"
+    ],
+    "observed": [
+      "diagnostics",
+      "metered_economy",
+      "screen_wake",
+      "cellular",
+      "restored_wifi",
+      "reboot"
+    ],
+    "authenticated_echoes": 28,
+    "exit_suites": 0,
+    "handovers": [],
+    "passed": true,
+    "elapsed_seconds": 500.7
+  },
+  "setup": {
+    "scenario": "setup",
+    "android_api": 35,
+    "apk_sha256": "a7219a92a66f9648d24b1906ce5b9ee0a946d96d4abb316a18f0a3926537000f",
+    "binary_sha256": "bc45007b90c2953e2bef490b0874d11d2f19d1215bd4b96254b62fbb792e8c6f",
+    "checks": [
+      "--check-setup-code",
+      "--check-lockdown",
+      "--check-revoke",
+      "--offline-boot"
+    ],
+    "observed": [],
+    "authenticated_echoes": 0,
+    "exit_suites": 0,
+    "handovers": [],
+    "hint": "Scenario failed. Inspect the corresponding assertion or UI step at emulator_internet.py line 448",
+    "passed": false,
+    "elapsed_seconds": 37.5
+  },
+  "backup": {
+    "scenario": "backup",
+    "android_api": 35,
+    "apk_sha256": "a7219a92a66f9648d24b1906ce5b9ee0a946d96d4abb316a18f0a3926537000f",
+    "binary_sha256": "bc45007b90c2953e2bef490b0874d11d2f19d1215bd4b96254b62fbb792e8c6f",
+    "checks": [
+      "--check-backup",
+      "--check-handover",
+      "--compare-bound",
+      "second",
+      "--check-lockdown",
+      "--check-revoke",
+      "--offline-boot"
+    ],
+    "observed": [
+      "webview_https",
+      "gateway_loss",
+      "offline_boot",
+      "lockdown",
+      "manual_disconnect",
+      "permission_revocation"
+    ],
+    "authenticated_echoes": 0,
+    "exit_suites": 4,
+    "handovers": [
+      {
+        "index": 1,
+        "radio": "Cellular",
+        "locked": false,
+        "verified_seconds": 1.11,
+        "fresh_tcp_seconds": 1.43,
+        "original_tcp": "finished",
+        "guest_timing": {
+          "index": 1,
+          "selected_ms": 271,
+          "first_dial_ms": 272,
+          "authenticated_ms": 1001,
+          "fresh_echo_ms": 1183,
+          "original": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 6,
+            "last_reply_ms": 27869,
+            "terminal_ms": 28121,
+            "peak_echo_ms": 1177,
+            "over_3500_ms": 0
+          },
+          "bound": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 4,
+            "last_reply_ms": 28554,
+            "terminal_ms": 28804,
+            "peak_echo_ms": 1148,
+            "over_3500_ms": 0
+          }
+        }
+      },
+      {
+        "index": 2,
+        "radio": "Wifi",
+        "locked": false,
+        "verified_seconds": 5.29,
+        "fresh_tcp_seconds": 5.73,
+        "original_tcp": "closed",
+        "guest_timing": {
+          "index": 2,
+          "selected_ms": 4079,
+          "first_dial_ms": 4080,
+          "authenticated_ms": 5081,
+          "fresh_echo_ms": 5444,
+          "original": {
+            "outcome": "closed",
+            "operation": "write",
+            "reason": "socket",
+            "vpn_snapshot": "same",
+            "replies": 19,
+            "before_marker": 5,
+            "last_reply_ms": 3944,
+            "terminal_ms": 4196,
+            "peak_echo_ms": 84,
+            "over_3500_ms": 0
+          },
+          "bound": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 4,
+            "last_reply_ms": 29740,
+            "terminal_ms": 29991,
+            "peak_echo_ms": 1862,
+            "over_3500_ms": 0
+          }
+        }
+      },
+      {
+        "index": 3,
+        "radio": "Cellular",
+        "locked": true,
+        "verified_seconds": 0.89,
+        "fresh_tcp_seconds": 1.33,
+        "original_tcp": "finished",
+        "guest_timing": {
+          "index": 3,
+          "selected_ms": 244,
+          "first_dial_ms": 245,
+          "authenticated_ms": 744,
+          "fresh_echo_ms": 1135,
+          "original": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 5,
+            "last_reply_ms": 27977,
+            "terminal_ms": 28228,
+            "peak_echo_ms": 1210,
+            "over_3500_ms": 0
+          },
+          "bound": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 4,
+            "last_reply_ms": 28184,
+            "terminal_ms": 28434,
+            "peak_echo_ms": 942,
+            "over_3500_ms": 0
+          }
+        }
+      }
+    ],
+    "passed": true,
+    "elapsed_seconds": 440.7
+  }
+}

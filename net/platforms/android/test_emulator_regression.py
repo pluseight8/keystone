@@ -4,9 +4,11 @@
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emulator_regression import observations
+from emulator_internet import Emulator
+from emulator_regression import failure_hint, observations
 from emulator_handover import paired_timing
 
 
@@ -41,6 +43,26 @@ class ObservationTests(unittest.TestCase):
         self.assertNotIn("suite_error", observations(output))
         failure = observations(output + b"STEP udp-v6\nFAIL java.net.SocketTimeoutException\n")
         self.assertEqual((failure["suite_step"], failure["suite_error"]), ("udp-v6", "SocketTimeoutException"))
+
+
+class DefaultNetworkTests(unittest.TestCase):
+    def test_require_the_fixture_wifi_as_default(self):
+        wifi = 'Wifi is connected to "AndroidWifi"'
+        networks = "\nnetwork{8} ni{WIFI CONNECTED}\nnetwork{18} ni{MOBILE CONNECTED}"
+        guest = Emulator([])
+        for status, active, expected in ((wifi, "8", "8"), (wifi, "18", None),
+                                         (wifi, "none", None), ("disconnected", "8", None)):
+            with self.subTest(status=status, active=active):
+                guest.shell = Mock(side_effect=[status, "Active default network: " + active + networks])
+                self.assertEqual(guest.default_wifi(), expected)
+
+    def test_distinguish_initial_and_final_direct_controls(self):
+        steps = b"KNP:modem KNP:boot KNP:scenario\n"
+        error = b"RuntimeError: probe missing 'PASS direct socket'\n"
+        self.assertIn("before VPN setup", failure_hint(steps + error))
+        done = b"Direct control passed before VPN setup\n"
+        self.assertIn("after VPN teardown", failure_hint(steps + done + error))
+        self.assertIn("initial_direct", observations(steps + done)["observed"])
 
 
 class PairedTimingTests(unittest.TestCase):
