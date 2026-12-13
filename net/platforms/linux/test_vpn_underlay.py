@@ -14,7 +14,7 @@ class UnderlayTest(unittest.TestCase):
     def test_selects_active_tunnel_without_name_guessing(self):
         ordinary = [link("veth", "tun0"), link("bridge", "wg0"), link(up=False)]
         self.assertIsNone(vpn.select(ordinary))
-        for kind in ("tun", "wireguard"):
+        for kind in ("tun", "wireguard", "amneziawg"):
             self.assertEqual(vpn.select(ordinary + [link(kind)]), "vpn0@9")
         self.assertIsNone(vpn.select([link(mode="tap")]))
 

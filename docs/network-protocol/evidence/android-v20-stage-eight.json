@@ -1,0 +1,115 @@
+{
+  "verified_utc": "2026-12-13T08:16:17Z",
+  "core_base": "ff15412fc2af19a9d382dfd1d961210d4648db9a",
+  "core_changes": {},
+  "core_files_compared": 56,
+  "android_files": [
+    {
+      "path": "LocalParticipant.kt",
+      "sha256": "7b30d418621938799c13aee04bef58db5f5772f2d5b667d2bde76bf045d789b8"
+    },
+    {
+      "path": "AndroidManifest.xml",
+      "sha256": "ae0b3448cdaf3ee83332c5adef82a9de494e05d7fc74ec122b292ba7760b417b"
+    },
+    {
+      "path": "build.sh",
+      "sha256": "db9443ca419edf90c37b94ce83255526faadb3e8f18845d4faf54ecbb24a2e6a"
+    },
+    {
+      "path": "MainActivity.kt",
+      "sha256": "f09d3c7fa72b8cc6847418cd7a4f021ed74bbd058b691c166bbac8d2de47d9c2"
+    },
+    {
+      "path": "DeviceKey.kt",
+      "sha256": "19028966cbd87cc34b435d9ae9ad7dd71dec34f8469fb76d461e2f1947af026a"
+    },
+    {
+      "path": "KeystoneVpnService.kt",
+      "sha256": "cf6351c855129183dcfe8806ea9fd4d09a902d373207e589864e054453e64df7"
+    },
+    {
+      "path": "native/Cargo.toml",
+      "sha256": "16e053cf054a7360b3b382d636adc2544f1759c9c738ef1d65022e36c81fa91a"
+    },
+    {
+      "path": "native/Cargo.lock",
+      "sha256": "1becfd2a1371c5ff6a67d43f82e159e1a291c2ac647f683465152072bdb9b625"
+    },
+    {
+      "path": "native/src/lib.rs",
+      "sha256": "370f3fd26d74044667f32782c3c7a77aa91288b47944dea3790c6ae5e418c04b"
+    }
+  ],
+  "build_input_list_sha256": "07d695698f06f5db0f2b4ee381c3559a4433ec317c0268721e1f12f0a385ac7c",
+  "version": "0.1.19-alpha-test (20)",
+  "min_api": 29,
+  "target_api": 35,
+  "apk_sha256": "02e1b1cd77ac1d4685d12dd509e486908925415d475cc174bb1f51339c63f1a2",
+  "baseline_code_19_sha256": "3f8e23e08ca75aa8f0bb79fa4294ebad79d2b408085189283776537bdad97f7f",
+  "apksigner_v3_same_single_test_certificate": true,
+  "zipalign_16k_checked": true,
+  "jni": {
+    "arm64-v8a": {
+      "sha256": "cb70a6e8eddfa227c88976c85500d3aea6126cc6469cc38f629302f886622705",
+      "load_alignment": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    },
+    "x86_64": {
+      "sha256": "5f1778ef04fff51afcc44285b8e099c021a4ca5603cf99148d0ee47044a75ce9",
+      "load_alignment": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    }
+  },
+  "worker_sha256": "f41cf362835b0a7a1d55a168737309371d3c2e7f9bbc5d1e56a69fa83168f75d",
+  "device": "isolated AOSP API 35 x86_64 AE3A.240806.019, KVM",
+  "in_place_upgrade": {
+    "previous_code": 19,
+    "retained_public_id": true,
+    "retained_peer_and_contact": true,
+    "dual_stack_echoes": 12,
+    "reboot_requires_manual_reconnect": true
+  },
+  "nearby": {
+    "android_api": 35,
+    "tap_backend": "netsim",
+    "vpn_routes_observed": false,
+    "vpn_dial_observed": false,
+    "linux_before": 0,
+    "trials": [
+      {
+        "stop": "disconnect",
+        "linux_connected": 1,
+        "android_connected": 1,
+        "linux_after": 0,
+        "android_stopped": true
+      },
+      {
+        "stop": "home",
+        "linux_connected": 1,
+        "android_connected": 1,
+        "linux_after": 0,
+        "android_stopped": true
+      }
+    ],
+    "apk_sha256": "02e1b1cd77ac1d4685d12dd509e486908925415d475cc174bb1f51339c63f1a2",
+    "worker_sha256": "f41cf362835b0a7a1d55a168737309371d3c2e7f9bbc5d1e56a69fa83168f75d"
+  },
+  "incomplete_local_runs": [
+    "external VPN contact pool UI",
+    "internet exit with lockdown",
+    "radio and power transitions"
+  ],
+  "unverified": [
+    "physical device, battery and roaming",
+    "VLESS REALITY and AmneziaWG 2 interoperability"
+  ]
+}

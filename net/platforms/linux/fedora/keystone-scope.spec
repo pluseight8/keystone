@@ -19,6 +19,7 @@ Requires: python3 >= 3.12
 Requires: python3-gobject-base, gobject-introspection, gtk4, libadwaita
 Requires: iproute, iproute-tc, nftables, util-linux, util-linux-core
 Recommends: NetworkManager-libnm
+Recommends: passt
 
 %description
 Join local Keystone participants or launch a new application in a private

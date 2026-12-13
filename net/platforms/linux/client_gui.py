@@ -100,10 +100,21 @@ def read_vpn(path):
     if set(choice) != {"required", "contact"} or type(choice["required"]) is not bool:
         raise ValueError("invalid VPN preference")
     if choice["contact"] is not None:
-        participant.parse_contact(choice["contact"])
+        participant.parse_contacts(choice["contact"])
         if not choice["required"]:
             raise ValueError("VPN contacts require a VPN")
     return choice
+
+
+def read_provider(path):
+    value = _read_private(path)
+    if value is None or value == {}:
+        return {}
+    app = value.get("application")
+    if (set(value) != {"application"} or not isinstance(app, str) or
+            any(ord(c) < 32 for c in app) or (app != "gnome-web" and not Path(app).is_absolute())):
+        raise ValueError("invalid application selection")
+    return value
 
 
 def remember_choice(path, choice, validator=read_choice):
@@ -591,25 +602,31 @@ class VpnContact(Adw.AlertDialog):
     """Review a pinned neighbor separately from an internet exit."""
 
     def __init__(self, contact, *, connect):
-        super().__init__(heading=tr("Contact via VPN", "Контакт через VPN"), body=tr(
-            "Check the full ID with the participant. They will see your public ID. Keystone saves the contact "
-            "after connecting. No internet exit or transit.",
-            "Сверьте полный ID с участником. Он увидит ваш публичный ID. Keystone запомнит контакт после "
-            "подключения. Транзит и интернет-выход выключены."))
+        super().__init__(heading=tr("Contacts via VPN", "Контакты через VPN"), body=tr(
+            "Check every ID. Keystone tries contacts in order until one connects. Each can see your public ID. "
+            "The list is saved after a verified connection.",
+            "Сверьте все ID. Keystone пробует контакты по порядку до первого подключения. Каждый может увидеть "
+            "ваш публичный ID. Список сохранится после успешной проверки."))
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.remote = Gtk.Entry(placeholder_text="KNPPEER1|…", text=contact or "")
-        label = Gtk.Label(xalign=0, label=tr("Participant _code", "_Код участника"), use_underline=True)
-        label.set_mnemonic_widget(self.remote)
+        editor = Gtk.TextView(wrap_mode=Gtk.WrapMode.CHAR, accepts_tab=False, top_margin=6, bottom_margin=6,
+                              left_margin=8, right_margin=8)
+        self.remote = editor.get_buffer()
+        self.remote.set_text(contact or "")
+        scroll = Gtk.ScrolledWindow(child=editor, min_content_height=62)
+        scroll.add_css_class("card")
+        label = Gtk.Label(xalign=0, label=tr("KNPPEER1 · one _code per line, up to 8",
+                                             "KNPPEER1 · до 8 _кодов, по одному в строке"), use_underline=True)
+        label.set_mnemonic_widget(editor)
         self.preview = Gtk.Label(wrap=True, xalign=0, wrap_mode=Pango.WrapMode.CHAR,
                                  selectable=True, accessible_role=Gtk.AccessibleRole.STATUS)
         self.preview.add_css_class("monospace")
-        for widget in (label, self.remote, self.preview):
+        for widget in (label, scroll, self.preview):
             box.append(widget)
         self.set_extra_child(box)
         self.add_response("cancel", tr("Cancel", "Отмена"))
         if contact:
             self.add_response("forget", tr("Forget", "Забыть"))
-        self.add_response("approve", tr("Connect via VPN", "Через VPN") if connect else tr("Use contact", "Выбрать"))
+        self.add_response("approve", tr("Connect", "Подключиться") if connect else tr("Use contacts", "Выбрать"))
         self.set_response_appearance("approve", Adw.ResponseAppearance.SUGGESTED)
         self.set_default_response("cancel")
         self.set_close_response("cancel")
@@ -617,11 +634,17 @@ class VpnContact(Adw.AlertDialog):
         self.validate()
 
     def validate(self, *_):
-        text = self.remote.get_text().strip()
+        if self.remote.get_char_count() > 1032:
+            self.preview.set_text(tr("Up to eight codes.", "Допускается до восьми кодов."))
+            self.set_response_enabled("approve", False)
+            return None
+        text = self.remote.get_text(*self.remote.get_bounds(), False).strip()
         try:
-            pin, host, port = participant.parse_contact(text)
-            addr = f"[{host}]" if ":" in host else host
-            self.preview.set_text(pin[:32] + "\n" + pin[32:] + f"\n{addr}:{port}")
+            entries = []
+            for pin, host, port in participant.parse_contacts(text):
+                addr = f"[{host}]" if ":" in host else host
+                entries.append(pin[:32] + "\n" + pin[32:] + f"\n{addr}:{port}")
+            self.preview.set_text("\n\n".join(entries))
         except ValueError:
             self.preview.set_text(tr("Check the KNPPEER1 code.", "Проверьте код KNPPEER1.") if text else "")
             text = None
@@ -640,7 +663,12 @@ class Client(Adw.Application):
             self.choice = {}
         self.prefer_nearby = self.choice.pop("nearby", False) and not profile
         self.initial_profile = str(profile or self.choice.get("profile", ""))
-        self.selected_app = self.choice.get("application", "gnome-web" if has_web() else "")
+        self.provider_path = self.choice_path.with_name("application-vpn.json")
+        try:
+            self.provider_choice = read_provider(self.provider_path) if not (profile or command) else {}
+        except (OSError, ValueError, RecursionError):
+            self.provider_choice = {}
+        self.selected_app = (self.provider_choice or self.choice).get("application", "gnome-web" if has_web() else "")
         self.initial_command = command or self.selected_command()
         self.proc = None
         self.closing = False
@@ -685,7 +713,7 @@ class Client(Adw.Application):
             return
         path = self.profile.get_text()
         command = self.command.get_text()
-        if not path:
+        if not path and not self.provider_only():
             self.summary.set_label(tr("Enter your operator’s code or choose a saved profile in settings.",
                                       "Введите код оператора или выберите сохранённый профиль в настройках."))
             return
@@ -697,7 +725,10 @@ class Client(Adw.Application):
             app = Path(self.selected_app).name
         else:
             app = tr("Manual command", "Своя команда")
-        self.summary.set_label(f"{Path(path).stem}  ·  {app}" + ("  ·  VPN" if self.vpn_required else ""))
+        if self.provider_only():
+            self.summary.set_label(tr("Existing VPN", "Действующий VPN") + "  ·  " + app)
+        else:
+            self.summary.set_label(f"{Path(path).stem}  ·  {app}" + ("  ·  VPN" if self.vpn_required else ""))
 
     def show_state(self, message, icon="network-offline-symbolic", verified=False):
         self.headline.set_label(message)
@@ -710,16 +741,31 @@ class Client(Adw.Application):
     def nearby(self):
         return self.connection_mode.get_selected() == 0
 
+    def provider_only(self):
+        return self.connection_mode.get_selected() == 2
+
     def switch_scope(self, *_):
         nearby = self.nearby()
         self.local_options.set_visible(nearby)
         self.link_button.set_visible(not self.vpn_required)
         self.vpn_button.set_visible(self.vpn_required)
         self.exit_options.set_visible(not nearby)
+        direct = self.provider_only()
+        for item in self.knp_only:
+            item.set_visible(not direct)
+        self.require_vpn.set_visible(not direct)
         self.notice.set_visible(False)
+        if self.proc is None and self.nearby_stop is None:
+            self.action.set_label(tr("Open via VPN", "Открыть через VPN") if direct
+                                  else tr("Connect", "Подключиться"))
+        if direct:
+            self.scope.set_label(tr("The new app uses your active VPN and its DNS. No Keystone exit is involved.",
+                                    "Новое приложение использует ваш VPN и его DNS. Выход Keystone не используется."))
+            self.summary_changed()
+            return
         if self.vpn_required:
-            self.scope.set_label(tr("Keystone uses your VPN. Local discovery stays off.",
-                                    "Keystone использует ваш VPN. Поиск в локальной сети выключен.")
+            self.scope.set_label(tr("VPN required. Local discovery stays off.",
+                                    "Для подключения нужен VPN. Поиск в локальной сети выключен.")
                                  if nearby else tr("Only the new app uses Keystone through your VPN.",
                                                    "Только новое приложение использует Keystone через ваш VPN."))
             self.summary_changed()
@@ -763,14 +809,29 @@ class Client(Adw.Application):
         if not self.save_vpn(desired, None):
             button.set_active(self.vpn_required)
 
+    def refresh_tunnels(self):
+        try:
+            self.tunnels = vpn_underlay.available(vpn_underlay.read_links())
+        except (vpn_underlay.Unavailable, ValueError, TypeError, AttributeError):
+            self.tunnels = []
+        names = [item.partition("@")[0] for item in self.tunnels]
+        self.vpn_picker.set_model(Gtk.StringList.new([tr("VPN · Automatic", "VPN · Автовыбор"), *names]))
+        self.vpn_picker.set_selected(0)
+        self.vpn_picker.set_visible(len(names) > 1)
+
     def check_vpn(self, expected=None):
         try:
-            key = vpn_underlay.detect(expected, required=self.vpn_required)
+            index = self.vpn_picker.get_selected()
+            if expected is None and 0 < index <= len(self.tunnels):
+                expected = self.tunnels[index - 1]
+            key = vpn_underlay.detect(expected, required=self.vpn_required or self.provider_only())
             if key and not vpn_underlay.alive(key):
                 raise vpn_underlay.Unavailable()
         except vpn_underlay.Unavailable:
-            self.show_error(tr("Check that exactly one VPN is active, then reconnect.",
-                               "Убедитесь, что включён один VPN, и подключитесь снова."))
+            self.refresh_tunnels()
+            self.settings.set_expanded(True)
+            self.show_error(tr("Check your VPN. If several are active, select one in settings.",
+                               "Проверьте VPN. Если их несколько, выберите один в настройках."))
             return False
         self.vpn_key = key
         if key and not self.vpn_required:
@@ -897,6 +958,7 @@ class Client(Adw.Application):
         vpn = self.vpn_key
         contact = (self.vpn_draft or self.vpn_contact) if vpn else None
         replace = self.vpn_replace if vpn else None
+        contacts = tuple(participant.parse_contacts(contact)) if contact else None
         if vpn and not contact:
             self.nearby_stop = None
             self.edit_vpn(connect=True)
@@ -913,7 +975,8 @@ class Client(Adw.Application):
             error = None
             try:
                 participant.run(binary, state, contact, stop, deliver, existing_device=device,
-                                link_peer=link, expected_link=local, vpn=vpn, replace_peer=replace)
+                                link_peer=link, expected_link=local, vpn=vpn, replace_peer=replace,
+                                approved_contacts=contacts)
             except vpn_underlay.Unavailable:
                 error = tr("Check your VPN and its route to the contact, then press Connect.",
                            "Проверьте VPN и маршрут к контакту, затем нажмите «Подключиться».")
@@ -935,6 +998,8 @@ class Client(Adw.Application):
     def nearby_status(self, stop, status, count):
         if self.nearby_stop is not stop or stop.is_set():
             return False
+        if not self.vpn_key or count > 0:
+            self.save_provider({})
         if self.choice and not self.prefer_nearby and (not self.vpn_key or count > 0):
             self.persist_selection(self.choice, nearby=True)
         self.summary_changed()
@@ -1099,18 +1164,24 @@ class Client(Adw.Application):
         main.append(self.settings)
         self.connection_mode = Gtk.DropDown.new_from_strings([
             tr("Participation", "Участие в сети"),
-            tr("Application via exit", "Приложение через выход")])
-        self.connection_mode.set_selected(0 if self.prefer_nearby or not self.initial_profile else 1)
+            tr("Keystone VPN for one app", "VPN Keystone для приложения"),
+            tr("App via existing VPN", "Приложение через мой VPN")])
+        self.connection_mode.set_selected(2 if self.provider_choice else
+                                          (0 if self.prefer_nearby or not self.initial_profile else 1))
         connection_label = Gtk.Label(label=tr("Connection _type", "_Тип подключения"),
                                      use_underline=True, xalign=0)
         connection_label.set_mnemonic_widget(self.connection_mode)
         options.append(connection_label)
         options.append(self.connection_mode)
         self.require_vpn = Gtk.CheckButton(label=tr("Require VPN", "Требовать VPN"), active=self.vpn_required)
-        self.require_vpn.set_tooltip_text(tr("Turning this off forgets the saved VPN contact.",
-                                            "При отключении Keystone забудет сохранённый контакт VPN."))
+        self.require_vpn.set_tooltip_text(tr("Turning this off forgets saved VPN contacts.",
+                                            "При отключении Keystone забудет сохранённые контакты VPN."))
         self.require_vpn.connect("toggled", self.require_changed)
         options.append(self.require_vpn)
+        self.vpn_picker = Gtk.DropDown()
+        self.vpn_picker.update_property([Gtk.AccessibleProperty.LABEL], [tr("VPN interface", "Интерфейс VPN")])
+        self.refresh_tunnels()
+        options.append(self.vpn_picker)
         self.local_options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.local_options.append(Gtk.Label(xalign=0, wrap=True, label=tr(
             "Nearby mode creates a local ID on first use. To keep an earlier ID, choose its private folder before "
@@ -1126,7 +1197,7 @@ class Client(Adw.Application):
         self.link_button = Gtk.Button(label=tr("Link two networks…", "Связать две сети…"))
         self.link_button.connect("clicked", self.edit_link)
         self.local_options.append(self.link_button)
-        self.vpn_button = Gtk.Button(label=tr("VPN contact…", "Контакт через VPN…"))
+        self.vpn_button = Gtk.Button(label=tr("VPN contacts…", "Контакты через VPN…"))
         self.vpn_button.connect("clicked", self.edit_vpn)
         self.local_options.append(self.vpn_button)
         options.append(self.local_options)
@@ -1167,6 +1238,7 @@ class Client(Adw.Application):
         body.append(field)
         body.append(row)
         body.append(self.review)
+        self.knp_only = [self.code_button, self.new_profile, field, row, self.review]
         body.append(command_row)
         field = Gtk.Label(label=tr("_Application command", "_Команда приложения"), use_underline=True, xalign=0)
         field.set_mnemonic_widget(self.command)
@@ -1216,6 +1288,7 @@ class Client(Adw.Application):
         panel.append(self.rate)
         pacing.set_child(panel)
         body.append(pacing)
+        self.knp_only.extend([mode_row, self.hint, pacing])
         self.connection_mode.connect("notify::selected", self.switch_scope)
         self.switch_scope()
         self.window.present()
@@ -1274,6 +1347,78 @@ class Client(Adw.Application):
         dialog.connect("response", respond)
         dialog.present(self.window)
 
+    def application_command(self):
+        command = self.command.get_text()
+        try:
+            cmd = shlex.split(command)
+            if not cmd or not shutil.which(cmd[0]) or (command == GNOME_WEB and not has_web()):
+                raise ValueError()
+            return cmd
+        except ValueError:
+            self.settings.set_expanded(True)
+            self.show_error(tr("Choose a locally installed application in settings.",
+                               "Выберите установленное приложение в настройках."))
+            return None
+
+    def save_provider(self, choice):
+        if self.provider_choice == choice:
+            return
+        try:
+            remember_choice(self.provider_path, choice, read_provider)
+            self.provider_choice = choice
+        except (OSError, ValueError, RecursionError):
+            self.show_error(tr("Could not save your app choice.", "Не удалось запомнить выбор приложения."))
+
+    def start_provider(self, cmd):
+        if not shutil.which("pasta"):
+            self.show_error(tr("This mode requires pasta from the passt package.",
+                               "Для этого режима требуется утилита pasta из пакета passt."))
+            return
+        rd, wr = os.pipe()
+        try:
+            self.proc = subprocess.Popen([sys.executable, "-EsB", HERE / "vpn_application.py",
+                                          "--vpn-interface", self.vpn_key, "--notify", str(wr), "--", *cmd],
+                                         pass_fds=(wr,), stdin=subprocess.DEVNULL,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            os.close(rd)
+            self.show_error(tr("Launcher could not start", "Ошибка запуска"))
+            return
+        finally:
+            os.close(wr)
+
+        def observe_provider(proc):
+            with os.fdopen(rd, "rb") as stream:
+                for event in stream:
+                    GLib.idle_add(self.provider_state, proc, event.strip())
+            proc.wait()
+            GLib.idle_add(self.provider_state, proc, None)
+
+        self.begin_connection()
+        self.show_state(tr("Starting app…", "Запуск приложения…"), "network-transmit-receive-symbolic")
+        threading.Thread(target=observe_provider, args=(self.proc,), daemon=True).start()
+
+    def provider_state(self, proc, event):
+        if self.proc is not proc:
+            return False
+        if event is None:
+            self.proc = None
+            if proc.returncode and not self.stopping:
+                self.show_error(tr("Check the application, VPN routes and VPN DNS.",
+                                   "Проверьте приложение, маршруты и DNS вашего VPN."))
+            self.end_connection()
+        elif not self.stopping and event in (b"4", b"6", b"46"):
+            if self.command.get_text() == self.selected_command():
+                self.save_provider({"application": self.selected_app})
+            families = " + ".join("IPv" + value for value in event.decode())
+            self.show_state(tr("App via VPN", "Приложение через VPN"), "network-vpn-symbolic")
+            self.summary.set_label(self.vpn_key.partition("@")[0] + "  ·  " + families)
+        elif not self.stopping:
+            self.show_state(tr("VPN disconnected", "VPN отключён"))
+            self.show_error(tr("Traffic stopped. Save your work and reopen the app after reconnecting.",
+                               "Трафик остановлен. Сохраните работу и заново откройте приложение после подключения."))
+        return False
+
     def toggle(self, _button, approved=None):
         if self.proc is not None or self.nearby_stop:
             self.stop()
@@ -1289,12 +1434,16 @@ class Client(Adw.Application):
                     self.show_error(tr("Restore your device registration.", "Восстановите регистрацию устройства."))
                     return
                 selected = self.vpn_draft or self.vpn_contact
-                if selected and current == participant.parse_contact(selected)[0]:
+                if selected and current in {pin for pin, _, _ in participant.parse_contacts(selected)}:
                     self.vpn_replace = None
                 elif not self.vpn_draft or current != self.vpn_replace:
                     self.edit_vpn(connect=True)
                     return
             self.first_connection()
+            return
+        if self.provider_only():
+            if cmd := self.application_command():
+                self.start_provider(cmd)
             return
         if not self.profile.get_text():
             self.open_code()
@@ -1314,22 +1463,15 @@ class Client(Adw.Application):
                 "Restore the original device key and its private permissions before launching.",
                 "Восстановите исходный ключ устройства и доступ к нему только для владельца."))
             return
-        command = self.command.get_text()
-        try:
-            cmd = shlex.split(command)
-            if not cmd or not shutil.which(cmd[0]) or (command == GNOME_WEB and not has_web()):
-                raise ValueError()
-        except ValueError:
-            self.settings.set_expanded(True)
-            self.show_error(tr("Choose a locally installed application in settings.",
-                               "Выберите установленное приложение в настройках."))
+        cmd = self.application_command()
+        if not cmd:
             return
         self.rate.update()
         rate = self.rate.get_value_as_int()
         if 0 < rate < 128:
             self.show_error(tr("Choose 0 or at least 128 kbit/s.", "Выберите 0 или не менее 128 кбит/с."))
             return
-        app = self.selected_app if command == self.selected_command() else ""
+        app = self.selected_app if self.command.get_text() == self.selected_command() else ""
         digest = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
         choice = {"profile": str(path), "digest": digest, "application": app}
         if choice != self.choice and choice != approved:
@@ -1368,6 +1510,7 @@ class Client(Adw.Application):
             return
         finally:
             os.close(wr)
+        self.save_provider({})
         if choice != self.choice or self.prefer_nearby:
             self.persist_selection(choice, nearby=False)
         self.begin_connection()
@@ -1401,7 +1544,9 @@ class Client(Adw.Application):
     def end_connection(self):
         self.stopping = False
         self.show_state(tr("Disconnected", "Не подключено"))
-        self.action.set_label(tr("Connect", "Подключиться"))
+        self.action.set_label(tr("Open via VPN", "Открыть через VPN") if self.provider_only()
+                              else tr("Connect", "Подключиться"))
+        self.summary_changed()
         self.action.remove_css_class("destructive-action")
         self.action.add_css_class("suggested-action")
         self.action.set_sensitive(True)
@@ -1412,7 +1557,7 @@ class Client(Adw.Application):
     def set_editable(self, editable):
         for widget in (self.profile, self.command, self.web_button, self.app_button, self.code_button,
                        self.choose_button, self.new_profile, self.rate, self.connection_mode, self.local_options,
-                       self.require_vpn):
+                       self.require_vpn, self.vpn_picker):
             widget.set_sensitive(editable)
         self.profile_changed()
 

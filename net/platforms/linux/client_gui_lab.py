@@ -633,9 +633,10 @@ def drive(binary, work, device, node_id, endpoint, worker, paced):
 
 
 def drive_vpn(binary, work, device, node_id):
-    from client_gui import Client, GLib, VpnContact, nearby_state, read_vpn, tr
-    from full_ip_lab import ASSIGNED
+    from client_gui import Client, GLib, VpnContact, nearby_state, read_provider, read_vpn, tr
+    from full_ip_lab import ASSIGNED, UNDERLAY
     from internet_fixture import SERVICE4
+    from unittest.mock import patch
     import participant
     import vpn_underlay_lab
 
@@ -646,7 +647,37 @@ def drive_vpn(binary, work, device, node_id):
     def exercise(client, vpn):
         assert client.vpn_required and client.require_vpn.get_active()
         assert client.nearby() and not client.link_button.get_visible()
+        if shutil.which("pasta") and os.environ.get("KEYSTONE_TEST_PASTA") == "1":
+            # The disposable namespace has no system resolver service.
+            subprocess.run(["ip", "route", "add", "default", "dev", vpn_underlay_lab.DEVICE], check=True)
+            resolver = work / "resolvectl"
+            resolver.write_text(f'#!/bin/sh\ntest "$*" = "dns {vpn_underlay_lab.DEVICE}" && echo "Link: {UNDERLAY}"\n')
+            resolver.chmod(0o700)
+            app = work / "provider-test"
+            app.write_text("#!/bin/sh\nexec sleep 60\n")
+            app.chmod(0o700)
+            client.connection_mode.set_selected(2)
+            assert client.provider_only() and not any(w.get_visible() for w in client.knp_only)
+            assert not client.require_vpn.get_visible()
+            client.select_application(str(app))
+            with patch.dict(os.environ, PATH=f"{work}:{os.environ['PATH']}"):
+                client.action.emit("clicked")
+            wait_for(lambda: client.headline.get_text() == tr("App via VPN", "Приложение через VPN"))
+            assert read_provider(client.provider_path) == {"application": str(app)}
+            assert not client.choice_path.exists() and not client.vpn_path.exists()
+            assert type(client)(binary).provider_choice == {"application": str(app)}
+            vpn.drop()
+            wait_for(lambda: client.headline.get_text() == tr("VPN disconnected", "VPN отключён"))
+            assert client.proc and client.proc.poll() is None
+            client.action.emit("clicked")
+            wait_for(lambda: client.proc is None)
+            client.action.emit("clicked")
+            assert client.proc is None and client.notice.get_visible()
+            vpn.reconnect()
+            client.connection_mode.set_selected(0)
+            print("GTK verified app-only launch via provider, saved selection and isolation on loss")
         client.local_folder.set_text(str(device))
+        contacts = "KNPPEER1|" + "ac" * 32 + "|2001:db8::8|443\n" + vpn.contact
         for response in ("cancel", "approve"):
             client.action.emit("clicked")
             dialog = client.window.get_visible_dialog()
@@ -657,6 +688,12 @@ def drive_vpn(binary, work, device, node_id):
             dialog.remote.set_text(vpn.contact)
             assert dialog.get_response_enabled("approve")
             assert dialog.preview.get_text().replace("\n", "").startswith(vpn.details["node_id"])
+            dialog.remote.set_text(vpn.contact + "\n" + vpn.contact)
+            assert not dialog.get_response_enabled("approve")
+            dialog.remote.set_text(contacts)
+            assert dialog.get_response_enabled("approve")
+            assert all(pin in dialog.preview.get_text().replace("\n", "")
+                       for pin, _, _ in participant.parse_contacts(contacts))
             answer_dialog(client.window, dialog, response)
             if response == "cancel":
                 assert not client.nearby_stop and not client.vpn_path.exists()
@@ -664,10 +701,11 @@ def drive_vpn(binary, work, device, node_id):
         wait_for(lambda: client.summary.get_text() == connected)
         assert not client.require_vpn.is_sensitive()
         assert participant.registered_device(nearby_state()) == device
-        assert read_vpn(client.vpn_path) == {"required": True, "contact": vpn.contact}
+        assert read_vpn(client.vpn_path) == {"required": True, "contact": contacts}
+        assert not read_provider(client.provider_path)
         client.action.emit("clicked")
         wait_for(lambda: not client.nearby_stop)
-        assert type(client)(binary).vpn_contact == vpn.contact
+        assert type(client)(binary).vpn_contact == contacts
         client.action.emit("clicked")
         wait_for(lambda: client.summary.get_text() == connected)
         assert not client.window.get_visible_dialog()

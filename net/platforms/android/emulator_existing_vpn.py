@@ -11,7 +11,8 @@ test-only APK. From net/platforms/android with ANDROID_HOME and JAVA_HOME set:
     python3 -B emulator_existing_vpn.py --binary "$WORKER" --apk "$APK" \
         --vpn-apk "$LAB/test-vpn/fixture.apk" --evidence "$LAB/test-vpn-run" --remember
 
-Omit --remember for the v18 approval dialog. Both output directories must be new.
+Add --pool to --remember for the v20 approved list and cancellation checks.
+Omit both for the v18 approval dialog. Both output directories must be new.
 No external traffic or host routes are needed.
 The direct controls count accepted connections without reading data.
 """
@@ -115,6 +116,8 @@ class Transport:
         self.namespace = namespace
         self.direct = self.controls = self.outbound = self.inbound = self.starts = 0
         self.stop = threading.Event()
+        self.hold = threading.Event()
+        self.dials = 0
 
     def connections(self):
         with inside(self.namespace):
@@ -123,7 +126,7 @@ class Transport:
         return len(sockets.splitlines())
 
     def pump(self, bridge, link, listeners):
-        remote = None
+        remote = last_port = None
         with selectors.DefaultSelector() as selector:
             for fd in (bridge, link, *listeners):
                 selector.register(fd, selectors.EVENT_READ)
@@ -141,6 +144,12 @@ class Transport:
                             remote = sender
                             if packet[33] & 0x12 == 0x02:  # TCP SYN without ACK
                                 self.starts += 1
+                                # Count a repeated SYN on the same connection only once.
+                                if last_port != packet[20:22]:
+                                    self.dials += 1
+                                    last_port = packet[20:22]
+                            if self.hold.is_set():
+                                continue
                             os.write(link, packet)
                             self.outbound += 1
                     else:
@@ -242,39 +251,113 @@ def verify_no_own_vpn(guest):
             "unexpected Keystone VPN dial")
 
 
-def start_vpn(guest):
+def start_vpn(guest, *, previous=None):
     guest.shell("am", "start", "-W", "-n", VPN + "/.Consent")
     consent = next((n for n in guest.nodes() if n.get("package") == "com.android.vpndialogs"
                     and n.get("resource-id") == "android:id/button1" and n.get("text", "").lower() == "ok"), None)
-    require(consent is not None, "expected Android consent for the fixture VPN")
-    guest.tap(consent)
+    require(consent is not None or previous is not None, "expected Android consent for the fixture VPN")
+    if consent is not None:
+        guest.tap(consent)
     wait(lambda: vpn_route(guest), "test VPN route missing", 10)
     guest.start_app()
-    return vpn_route(guest)
+    route = vpn_route(guest)
+    require(route and route != previous, "expected a new independent VPN interface")
+    return route
 
 
-def review_peer(guest, pin, host):
+def check_entries(text, peers):
+    # Check every complete public ID and address in approval order.
+    for pin, host in peers:
+        _, marker, rest = text.partition(pin)
+        require(marker, "missing peer ID")
+        _, marker, text = rest.partition(f"{host}:{PORT}")
+        require(marker, "missing peer endpoint")
+
+
+def review_peers(guest, peers):
     guest.click("Connect")
     require("Connect through VPN" in labels(guest), "expected VPN-specific prompt")
-    guest.enter("Peer code", shlex.quote(f"KNPPEER1|{pin}|{host}|{PORT}"))
+    codes = "\n".join(f"KNPPEER1|{pin}|{host}|{PORT}" for pin, host in peers)
+    guest.enter("Peer code", shlex.quote(codes))
     guest.click("Review")
-    review = "\n".join(labels(guest))
-    require("Verify VPN peer" in review and pin in review and f"{host}:{PORT}" in review,
-            "missing peer review")
+    state = labels(guest)
+    title = "Verify VPN peers" if len(peers) > 1 else "Verify VPN peer"
+    require(title in state, "missing peer review")
+    check_entries("\n".join(state), peers)
 
 
-def authenticate(guest, link, route, button):
-    tx, rx, starts = link.outbound, link.inbound, link.starts
-    guest.click(button)
+def choose_action(guest, button):
+    # AOSP can place the actions in a second ScrollView under a long list.
+    # Scroll that panel, then tap only the requested, visible button.
+    for attempt in range(3):
+        nodes = [n for n in guest.nodes() if n.get("package") == APP]
+        action = next((n for n in nodes if n.get("class") == "android.widget.Button"
+                       and n.get("text", "").casefold() == button.casefold()), None)
+        if action is not None:
+            require(action.get("enabled") == "true", f"{button} disabled")
+            guest.tap(action)
+            return
+        panel = next((n for n in nodes if n.get("resource-id") == "android:id/buttonPanel"
+                      and n.get("scrollable") == "true"), None)
+        require(panel is not None and attempt < 2, f"{button} not visible")
+        left, top, right, bottom = map(int, re.findall(r"\d+", panel.get("bounds")))
+        x = str((left + right) // 2)
+        guest.shell("input", "swipe", x, str(bottom - 8), x, str(top + 8), "180")
+
+
+def authenticate(guest, link, route, button, peers):
+    tx, rx, dials = link.outbound, link.inbound, link.dials
+    choose_action(guest, button)
     wait(lambda: "Peer verified via VPN" in labels(guest), "peer not authenticated via VPN", 35)
-    require(link.outbound > tx and link.inbound > rx and link.starts > starts and link.connections() == 1
+    require(link.outbound > tx and link.inbound > rx and link.dials > dials and link.connections() == 1
             and link.direct == link.controls and vpn_route(guest) == route,
             "expected an established connection through the existing VPN only")
+    if len(peers) > 1:
+        # A wrong pin requires a separate TLS attempt. An absent route requires none.
+        require(link.dials - dials == sum(host == PEER for _, host in peers),
+                "unexpected number of VPN connection attempts")
+        require(any(f"2/2 · {ENDPOINT}" in label for label in labels(guest)),
+                "expected the second approved contact")
     verify_no_own_vpn(guest)
     print("Pinned TLS peer verified through the test VPN", flush=True)
 
 
-def restart_client(guest, link, route, *, saved=False):
+def cancel_pending(guest, link, route, peers):
+    # Keep the first of two authorized attempts pending in the fixture.
+    # After the user stops, the second contact would be reachable immediately.
+    starts, dials = link.starts, link.dials
+    review_peers(guest, peers)
+    require(link.starts == starts and link.direct == link.controls, "dial before approval")
+    link.hold.set()
+    try:
+        choose_action(guest, "Connect once")
+        wait(lambda: link.starts > starts, "no pending VPN connection", 5)
+        nodes = [n for n in guest.nodes() if n.get("package") == APP]
+        state = [n.get("text", "") for n in nodes]
+        require("Verifying peer via VPN…" in state and any(f"1/2 · {ENDPOINT}" in text for text in state)
+                and link.connections() == 0, "expected the first connection to be pending")
+        # Use the same UI snapshot to avoid spending the dial timeout on a second dump.
+        stop = next((n for n in nodes if n.get("text") == "Disconnect" and n.get("enabled") == "true"), None)
+        require(stop is not None, "pending connection cannot be stopped")
+        guest.tap(stop)
+        wait(lambda: "Stopped" in labels(guest), "cancel did not stop selection", 8)
+        require(link.dials == dials + 1, "selection advanced while stopping")
+        stopped = link.starts
+    finally:
+        link.hold.clear()
+    # Cover the full 12 s dial timeout plus the delay before candidate two.
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        require("Stopped" in labels(guest) and link.starts == stopped and link.connections() == 0
+                and link.direct == link.controls and vpn_route(guest) == route,
+                "unexpected attempt after cancellation")
+    verify_no_own_vpn(guest)
+    require(link.starts == stopped, "connection attempt after cancellation")
+    print("No further connection after cancellation", flush=True)
+    return link.starts - stopped
+
+
+def restart_client(guest, link, route, *, saved=()):
     starts = link.starts
     guest.shell("am", "force-stop", APP)
     wait(lambda: link.connections() == 0, "client connection did not close", 15)
@@ -282,7 +365,9 @@ def restart_client(guest, link, route, *, saved=False):
     guest.start_app()
     state = labels(guest)
     require("Stopped" in state and vpn_route(guest) == route, "VPN changed on restart")
-    if saved:
+    if len(saved) > 1:
+        require("Saved peers through your active VPN · 2" in state, "missing approved list on restart")
+    elif saved:
         require(any(text.startswith("Saved peer through your active VPN.") and ENDPOINT in text
                     for text in state), "expected the approved peer on restart")
     else:
@@ -293,10 +378,9 @@ def restart_client(guest, link, route, *, saved=False):
             and link.outbound == tx and link.direct == link.controls, "traffic before manual connect")
 
 
-def reject_mismatch(guest, link, route, pin):
+def reject_mismatch(guest, link, route, other):
     # A mistaken public ID must not be remembered, even with a reachable endpoint.
-    other = ("0" if pin[0] != "0" else "1") + pin[1:]
-    review_peer(guest, other, PEER)
+    review_peers(guest, [(other, PEER)])
     require(link.outbound == link.inbound == 0 and link.direct == link.controls, "dial before approval")
     guest.click("Connect and remember")
     wait(lambda: "VPN peer disconnected" in labels(guest), "missing pin mismatch refusal", 20)
@@ -315,15 +399,32 @@ def check_locked(guest, expected):
     verify_no_own_vpn(guest)
 
 
-def forget(guest, pin, device):
+def reestablish_vpn(guest, link, previous):
+    # Re-open the same test provider after losing its original interface.
+    # Approval is retained, but a new VPN must never start KNP by itself.
+    starts = link.starts
+    route = start_vpn(guest, previous=previous)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        state = labels(guest)
+        require("Saved peers through your active VPN · 2" in state and "Connect" in state
+                and link.starts == starts and link.direct == link.controls and vpn_route(guest) == route,
+                "unexpected connection on the new VPN")
+        verify_no_own_vpn(guest)
+    guest.shell("am", "force-stop", VPN)
+    wait(lambda: not vpn_route(guest), "replacement VPN did not stop", 10)
+
+
+def forget(guest, peers, device):
     guest.shell("am", "force-stop", APP)
     guest.start_app()
     check_locked(guest, "VPN required")
     guest.open_form()
-    guest.click("Forget VPN peer", scroll=True)
-    dialog = "\n".join(labels(guest))
-    require("Forget VPN peer?" in dialog and pin in dialog and ENDPOINT in dialog,
-            "missing confirmation to forget the selected contact")
+    title = "Forget VPN peers" if len(peers) > 1 else "Forget VPN peer"
+    guest.click(title, scroll=True)
+    state = labels(guest)
+    require(title + "?" in state, "missing confirmation to forget the selected contact")
+    check_entries("\n".join(state), peers)
     guest.click("Forget")
     require("Stopped" in labels(guest), "forget should restore idle mode")
     guest.shell("am", "force-stop", APP)
@@ -344,12 +445,19 @@ def exercise(args, guest):
     with peer(args.binary, device) as (link, pin):
         link.check_direct_paths(guest)
         route = start_vpn(guest)
-        require(route and "Stopped" in labels(guest), "unexpected initial participant state")
+        require("Stopped" in labels(guest), "unexpected initial participant state")
         verify_no_own_vpn(guest)
         print("Test VPN active with only the peer route", flush=True)
 
-        # The second address is directly reachable but absent from the VPN.
-        review_peer(guest, pin, OFF_ROUTE)
+        # Both identities are ephemeral. The first address is reachable
+        # directly but outside the independent VPN route.
+        other = json.loads(command(args.binary, "keygen"))["node_id"]
+        require(re.fullmatch("[a-f0-9]{64}", other) and other not in (pin, device), "invalid fixture identity")
+        once = saved = [(pin, PEER)]
+        if args.pool:
+            once = [(other, PEER), (pin, PEER)]
+            saved = [(other, OFF_ROUTE), (pin, PEER)]
+        review_peers(guest, [(other, OFF_ROUTE)])
         guest.click("Connect and remember" if args.remember else "Connect via VPN")
         require(any(text.startswith("Your VPN has no usable route to this peer.") for text in labels(guest)),
                 "expected refusal before dialing outside the VPN")
@@ -359,25 +467,28 @@ def exercise(args, guest):
         require(link.outbound == link.inbound == 0 and link.direct == link.controls,
                 "dial outside the VPN")
         if args.remember:
-            reject_mismatch(guest, link, route, pin)
+            reject_mismatch(guest, link, route, other)
+        if args.pool:
+            after_stop = cancel_pending(guest, link, route, once)
+            restart_client(guest, link, route)
 
         starts = link.starts
-        review_peer(guest, pin, PEER)
+        review_peers(guest, once)
         require(link.starts == starts and link.direct == link.controls, "dial before approval")
-        authenticate(guest, link, route, "Connect once" if args.remember else "Connect via VPN")
+        authenticate(guest, link, route, "Connect once" if args.remember else "Connect via VPN", once)
         guest.click("Disconnect")
         wait(lambda: "Stopped" in labels(guest) and link.connections() == 0, "manual disconnect failed", 15)
         require(vpn_route(guest) == route, "disconnect stopped the independent VPN")
-        authenticate(guest, link, route, "Connect")
+        authenticate(guest, link, route, "Connect", once)
 
         if args.remember:
             # One-time approval dies with the client. A confirmed, remembered
             # peer only needs the main Connect action on the next launch.
             restart_client(guest, link, route)
-            review_peer(guest, pin, PEER)
-            authenticate(guest, link, route, "Connect and remember")
-            restart_client(guest, link, route, saved=True)
-            authenticate(guest, link, route, "Connect")
+            review_peers(guest, saved)
+            authenticate(guest, link, route, "Connect and remember", saved)
+            restart_client(guest, link, route, saved=saved)
+            authenticate(guest, link, route, "Connect", saved)
 
         # Keep Keystone in the foreground. Stop only the independent VPN.
         guest.shell("am", "force-stop", VPN)
@@ -395,11 +506,18 @@ def exercise(args, guest):
                 require(not re.search(r"\bdev tun\d+\b", table), "unexpected new VPN route")
         result = dict(off_route_refused=True, authenticated=True, reconnected=True,
                       loss_observation_seconds=10, disconnected=True)
+        if args.pool:
+            reestablish_vpn(guest, link, route)
+            result.update(new_vpn_idle=True, new_vpn_observation_seconds=5)
         if args.remember:
-            forget(guest, pin, device)
+            forget(guest, saved, device)
             result.update(mismatched_pin_rejected=True, one_time_approval_expired=True,
                           reconnected_after_restart=True, idle_before_connect=True,
                           vpn_required_after_restart=True, forgotten=True, device_id_unchanged=True)
+        if args.pool:
+            result.update(approved_contacts=2, verified_position=2, pending_cancelled=True,
+                          stop_observation_seconds=15, attempts_after_cancel=after_stop,
+                          missing_route_skipped=True, mismatch_advanced=True)
         link.check_direct_paths(guest)
         result.update(outbound_packets=link.outbound, inbound_packets=link.inbound,
                       direct_controls=link.controls, unexpected_direct_connections=link.direct - link.controls)
@@ -412,8 +530,11 @@ def main():
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--sdk", type=Path, default=os.environ.get("ANDROID_HOME"))
     parser.add_argument("--remember", action="store_true", help="check the v19 consent and forget workflow")
+    parser.add_argument("--pool", action="store_true", help="also test a v20 approved list (requires --remember)")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.pool and not args.remember:
+        parser.error("--pool requires --remember")
     if not args.sdk or not (args.sdk / IMAGE / "system.img").is_file():
         parser.error("set ANDROID_HOME or pass --sdk for the API 35 x86_64 AOSP image")
     for key in ("apk", "vpn_apk", "binary", "sdk"):
@@ -432,7 +553,7 @@ def main():
             subprocess.run(["unshare", "-Urnpf", "--kill-child", "--mount-proc", "--", sys.executable,
                             "-IB", Path(__file__).resolve(), "--inside", "--sdk", args.sdk, "--apk", args.apk,
                             "--vpn-apk", args.vpn_apk, "--binary", args.binary, "--evidence", args.evidence,
-                            *(["--remember"] if args.remember else [])],
+                            *(["--remember"] if args.remember else []), *(["--pool"] if args.pool else [])],
                            env=env, check=True, timeout=520)
         return
     isolated()

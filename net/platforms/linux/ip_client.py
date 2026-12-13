@@ -64,6 +64,35 @@ def configure_client(assigned, inner_kbit=0):
         raise
 
 
+def bind_resolver(work, dns):
+    files = {
+        "resolv.conf": "".join(f"nameserver {address}\n" for address in dns),
+        "nsswitch.conf": re.sub(
+            r"(?m)^hosts:[^\n]*",
+            "hosts: files dns",
+            Path("/etc/nsswitch.conf").read_text(),
+        ),
+    }
+    if not re.search(r"(?m)^hosts:\s*files dns\s*$", files["nsswitch.conf"]):
+        files["nsswitch.conf"] += "\nhosts: files dns\n"
+    for name, contents in files.items():
+        source = Path(work, name)
+        source.write_text(contents)
+        # The resolv.conf symlink can lead to systemd-resolved. Mount its
+        # resolved file privately and disable nss-resolve in this scope.
+        run(
+            "mount",
+            "--bind",
+            str(source),
+            str(Path("/etc", name).resolve(strict=True)),
+        )
+    empty = Path(work, "empty-nscd")
+    empty.mkdir()
+    for cache in {Path("/run/nscd").resolve(), Path("/var/run/nscd").resolve()}:
+        if cache.is_dir():
+            run("mount", "--bind", str(empty), str(cache))
+
+
 def client_child(transport, resolver_root, assigned, dns, app, inner_kbit=0):
     with socket.socket(fileno=transport) as pair:
         work = Path(resolver_root, "bindings")
@@ -71,32 +100,7 @@ def client_child(transport, resolver_root, assigned, dns, app, inner_kbit=0):
         run("ip", "link", "set", "lo", "up")
         fd = configure_client(assigned, inner_kbit)
         try:
-            files = {
-                "resolv.conf": "".join(f"nameserver {address}\n" for address in dns),
-                "nsswitch.conf": re.sub(
-                    r"(?m)^hosts:[^\n]*",
-                    "hosts: files dns",
-                    Path("/etc/nsswitch.conf").read_text(),
-                ),
-            }
-            if not re.search(r"(?m)^hosts:\s*files dns\s*$", files["nsswitch.conf"]):
-                files["nsswitch.conf"] += "\nhosts: files dns\n"
-            for name, contents in files.items():
-                source = Path(work, name)
-                source.write_text(contents)
-                # The resolv.conf symlink can lead to systemd-resolved. Mount its
-                # resolved file privately and disable nss-resolve in this scope.
-                run(
-                    "mount",
-                    "--bind",
-                    str(source),
-                    str(Path("/etc", name).resolve(strict=True)),
-                )
-            empty = Path(work, "empty-nscd")
-            empty.mkdir()
-            for cache in {Path("/run/nscd").resolve(), Path("/var/run/nscd").resolve()}:
-                if cache.is_dir():
-                    run("mount", "--bind", str(empty), str(cache))
+            bind_resolver(work, dns)
             socket.send_fds(pair, [b"ready"], [fd])
             if pair.recv(1) != b"1":
                 raise RuntimeError("Keystone worker failed to start")

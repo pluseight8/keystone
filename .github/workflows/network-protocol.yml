@@ -102,6 +102,7 @@ jobs:
           python3 net/platforms/linux/test_connection_code.py
           python3 net/platforms/linux/test_participant.py
           python3 net/platforms/linux/test_vpn_underlay.py
+          python3 net/platforms/linux/test_vpn_application.py
           python3 net/platforms/linux/test_system_routing.py
           python3 net/platforms/android/idle_counters.py --check docs/network-protocol/evidence/android-idle-stage-eight.json
           for code in 14 15 16 17; do
@@ -242,6 +243,10 @@ jobs:
           knp_worker="$PWD/net/target/debug/keystone-node"
           timeout --kill-after=10s 120s /usr/bin/python3 net/platforms/linux/client_gui_lab.py \
             --binary "$knp_worker" --existing-vpn
+          TMPDIR=/dev/shm timeout --kill-after=10s 150s unshare --user --map-root-user --net \
+            /usr/bin/python3 -B net/platforms/linux/participant_contacts_lab.py \
+            --binary "$knp_worker" --output "$sites/contacts.json"
+          cat "$sites/contacts.json"
           for transport in quic tls fallback; do
             timeout --kill-after=10s 100s unshare --user --map-root-user --net \
               /usr/bin/python3 -B net/platforms/linux/vpn_underlay_lab.py \
@@ -271,7 +276,7 @@ jobs:
   android:
     name: Android debug package (arm64-v8a and x86_64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -306,6 +311,37 @@ jobs:
             grep -Fx "lib/$abi/libkeystone_android.so" "$RUNNER_TEMP/keystone-apk-entries.txt"
           done
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+      - name: Prepare an isolated AOSP guest and a Linux test peer
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'emulator' 'platform-tools' 'system-images;android-35;default;x86_64'
+          cargo build --locked --manifest-path net/Cargo.toml -p keystone-node --bin keystone-node
+          test -c /dev/net/tun || sudo modprobe tun
+          test -c /dev/kvm
+          # Only the runner account needs KVM on this ephemeral test machine.
+          if [[ ! -w /dev/kvm ]]; then
+            if ! command -v setfacl >/dev/null; then
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends acl
+            fi
+            sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+          fi
+          test -w /dev/kvm && test -w /dev/net/tun
+      - name: Verify the approved Android contacts through a separate test VPN
+        timeout-minutes: 13
+        shell: bash
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          bash net/platforms/android/vpn_fixture/build.sh "$RUNNER_TEMP/vpn-fixture"
+          /usr/bin/python3 -B net/platforms/android/emulator_existing_vpn.py \
+            --sdk "$ANDROID_HOME" --binary "$PWD/net/target/debug/keystone-node" \
+            --apk "$RUNNER_TEMP/keystone-debug.apk" --vpn-apk "$RUNNER_TEMP/vpn-fixture/fixture.apk" \
+            --remember --pool --evidence "$RUNNER_TEMP/vpn-result"
+          cat "$RUNNER_TEMP/vpn-result/summary.json"
 
   windows-gnu:
     name: Windows x64 GNU Rust and C adapters

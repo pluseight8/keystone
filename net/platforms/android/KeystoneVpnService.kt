@@ -152,22 +152,39 @@ data class VpnProfile(
     }.toString()
 }
 
-// This choice only authorizes a foreground peer through an active VPN.
+// This choice only authorizes foreground peers through an active VPN.
 // Never merge it with the tunnel profile, exit consent or restart flag.
 internal class VpnPeerChoice(context: Context) {
     private val prefs = context.getSharedPreferences("vpn-peer", Context.MODE_PRIVATE)
     val selected get() = prefs.all.isNotEmpty()
 
-    fun read(device: String): VpnProfile? = runCatching {
+    companion object {
+        const val MAX_PEERS = 8
+
+        // A v19 choice is already a one-line list. Never silently truncate a
+        // pasted list or ignore a malformed contact during revalidation.
+        fun parse(raw: String, device: String): List<VpnProfile> {
+            require(raw.length <= MAX_PEERS * 322)
+            val rows = raw.trim().lines()
+            require(rows.size in 1..MAX_PEERS)
+            val peers = rows.map { VpnProfile.packagedPeer(it.trim(), device) }
+            require(peers.distinct().size == peers.size)
+            return peers
+        }
+    }
+
+    fun read(device: String): List<VpnProfile>? = runCatching {
         require(prefs.getString("device", null) == device)
-        VpnProfile.packagedPeer(requireNotNull(prefs.getString("code", null)), device)
+        parse(requireNotNull(prefs.getString("code", null)), device)
     }.getOrNull()
 
-    fun remember(device: String, peer: VpnProfile): Boolean = runCatching {
-        val host = peer.endpoint.substringBeforeLast(':').removeSurrounding("[", "]")
-        val port = peer.endpoint.substringAfterLast(':')
-        val code = "KNPPEER1|${peer.target}|$host|$port"
-        require(VpnProfile.packagedPeer(code, device) == peer)
+    fun remember(device: String, peers: List<VpnProfile>): Boolean = runCatching {
+        val code = peers.joinToString("\n") { peer ->
+            val host = peer.endpoint.substringBeforeLast(':').removeSurrounding("[", "]")
+            val port = peer.endpoint.substringAfterLast(':')
+            "KNPPEER1|${peer.target}|$host|$port"
+        }
+        require(parse(code, device) == peers)
         prefs.edit().putString("device", device).putString("code", code).commit()
     }.getOrDefault(false)
 

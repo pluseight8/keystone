@@ -14,6 +14,20 @@ import client_gui as gui
 
 
 class Modes(unittest.TestCase):
+    def test_existing_vpn_never_remembers_a_manual_command(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "application-vpn.json"
+            for app in ("gnome-web", "/usr/bin/example app"):
+                choice = dict(application=app)
+                gui.remember_choice(path, choice, gui.read_provider)
+                self.assertEqual(gui.read_provider(path), choice)
+            for invalid in ("", "sh -c command", "/app\nargument", None):
+                with self.assertRaises(ValueError):
+                    gui.remember_choice(path, dict(application=invalid), gui.read_provider)
+                self.assertEqual(gui.read_provider(path), choice)
+            gui.remember_choice(path, {}, gui.read_provider)
+            self.assertEqual(gui.read_provider(path), {})
+
     def test_vpn_contact_cannot_be_saved_for_a_direct_connection(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "vpn.json"

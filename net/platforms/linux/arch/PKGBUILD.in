@@ -6,6 +6,7 @@ arch=('x86_64')
 url='https://github.com/pluseight8/keystone'
 license=('Apache-2.0 OR MIT')
 depends=('glibc' 'gcc-libs' 'python>=3.12' 'python-gobject' 'gtk4' 'libadwaita' 'iproute2' 'nftables' 'util-linux')
+optdepends=('passt: launch one app through an existing VPN without a Keystone exit')
 options=('!strip' '!debug')
 source=('payload.tar')
 sha256sums=('@DIGEST@')

@@ -4,6 +4,7 @@ Independent review remains outstanding. Use the [prior boundary map](audit-stage
 
 | Boundary | What to reproduce |
 |---|---|
+| [Provider and contact selection](existing-vpn-stage-eight.md) | Compare KNP contacts, the independently authorized exit and the existing-VPN-only app. Check that the selected link and reviewed list survive retries, a lost session stops selection, no contact grants transit, DNS uses the requested scope and identity survives forgetting the selection. See [Linux controls](evidence/vpn-selection-stage-eight.json) and [Android scope](evidence/android-v20-stage-eight.json). |
 | Session and parser | Run the confirmation-loss model, locked protocol tests, frozen vectors and all three CI dependency checks. Keep idle-key expiry, replay, clock rollback and update trust separate from throughput. |
 | [Cryptographic inventory](cryptography-stage-eight.md) | Check device pins, neighbor TLS, end-to-end key agreement and the release trust policy independently. Reproduce the offline object sizes. No post-quantum protection is negotiated in KNP v1. |
 | [Admission](transport-stage-eight.md) | Cancel a blocked sender, confirm FIFO order and inspect ownership through partial writes. Reproduce the ordered stream fallback and compare producer expiry with the default workload. Caller-owned waiting buffers remain outside the writer bound. |

@@ -12,8 +12,8 @@ class Unavailable(RuntimeError):
     """A requested or detected tunnel could not be selected unambiguously."""
 
 
-def select(links, requested=None, *, required=False):
-    """Resolve to a name@index pair once, before creating any workers."""
+def available(links):
+    """Only live, selectable devices. Do not infer the remote protocol from names."""
     if not isinstance(links, list):
         raise Unavailable()
     candidates = []
@@ -22,7 +22,7 @@ def select(links, requested=None, *, required=False):
             raise Unavailable()
         info = row.get("linkinfo") or {}
         kind = info.get("info_kind")
-        if kind != "wireguard" and not (
+        if kind not in {"wireguard", "amneziawg"} and not (
                 kind == "tun" and (info.get("info_data") or {}).get("type") == "tun"):
             continue
         flags = row.get("flags", [])
@@ -30,13 +30,18 @@ def select(links, requested=None, *, required=False):
             continue
         name, index = row.get("ifname"), row.get("ifindex")
         key = f"{name}@{index}"
-        if requested is not None and requested not in (name, key):
-            continue
         if (not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,14}", name)
                 or name == "lo" or type(index) is not int or not 1 < index < 2**31
                 or "NO-CARRIER" in flags or row.get("operstate") not in {"UNKNOWN", "UP"}):
             raise Unavailable()
         candidates.append(key)
+    return candidates
+
+
+def select(links, requested=None, *, required=False):
+    """Resolve to a name@index pair once, before creating any workers."""
+    candidates = [key for key in available(links)
+                  if requested is None or requested in (key, key.partition("@")[0])]
     if not candidates and requested is None and not required:
         return None
     if len(candidates) != 1:
@@ -44,12 +49,19 @@ def select(links, requested=None, *, required=False):
     return candidates[0]
 
 
-def detect(requested=None, *, required=False):
+def read_links():
     try:
         rows = subprocess.check_output(["ip", "-j", "-details", "link", "show"],
                                        stderr=subprocess.DEVNULL, timeout=2)
-        return select(json.loads(rows), requested, required=required)
+        return json.loads(rows)
     except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+        raise Unavailable() from None
+
+
+def detect(requested=None, *, required=False):
+    try:
+        return select(read_links(), requested, required=required)
+    except (ValueError, TypeError, AttributeError):
         raise Unavailable() from None
 
 

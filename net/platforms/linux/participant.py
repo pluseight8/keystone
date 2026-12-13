@@ -24,6 +24,8 @@ class WorkerError(Exception):
 
 _PIN = re.compile("[0-9a-f]{64}")
 _HEARTBEAT_TIMEOUT = 12
+_CONTACT_TIMEOUT = 12
+_MAX_CONTACTS = 8
 _LAN = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 
 
@@ -72,6 +74,24 @@ def parse_contact(text):
             address.is_link_local or (address.version == 6 and address.ipv4_mapped)):
         raise ValueError("invalid peer address")
     return peer, str(address), int(port)
+
+
+def parse_contacts(text):
+    """Parse an ordered set of one to eight numeric KNPPEER1 contacts."""
+    if not isinstance(text, str) or len(text) > 129 * _MAX_CONTACTS:
+        raise ValueError("invalid contact list")
+    lines = text.removesuffix("\n").split("\n")
+    if len(lines) > _MAX_CONTACTS:
+        raise ValueError("too many contacts")
+    contacts = [parse_contact(line) for line in lines]
+    if len(set(contacts)) != len(contacts):
+        raise ValueError("duplicate contact")
+    return contacts
+
+
+def _arguments(peer, host, port):
+    endpoint = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+    return ["--contact", f"{peer}@-,{endpoint}"]
 
 
 def _record_path(state):
@@ -204,12 +224,13 @@ def _status(line):
     raise WorkerError("invalid participant status")
 
 
-def _observe(proc, stop, deliver, vpn=None):
+def _observe(proc, stop, deliver, vpn=None, *, first_timeout=None):
     if vpn:
         import vpn_underlay
     previous = None
     buffer = b""
     deadline = time.monotonic() + _HEARTBEAT_TIMEOUT
+    first = time.monotonic() + first_timeout if first_timeout is not None else None
     with selectors.DefaultSelector() as selector:
         selector.register(proc.stdout, selectors.EVENT_READ)
         while not stop.is_set():
@@ -217,6 +238,8 @@ def _observe(proc, stop, deliver, vpn=None):
                 raise vpn_underlay.Unavailable()
             if proc.poll() is not None or time.monotonic() >= deadline:
                 raise WorkerError("participant unavailable")
+            if first is not None and time.monotonic() >= first:
+                raise WorkerError("contact did not connect")
             if not selector.select(0.2):
                 continue
             chunk = os.read(proc.stdout.fileno(), 1024)
@@ -227,6 +250,8 @@ def _observe(proc, stop, deliver, vpn=None):
                 line, buffer = buffer.split(b"\n", 1)
                 status = _status(line)
                 deadline = time.monotonic() + _HEARTBEAT_TIMEOUT
+                if status[0] == "connected":
+                    first = None
                 if status != previous and not stop.is_set():
                     deliver(*status)
                     previous = status
@@ -234,8 +259,103 @@ def _observe(proc, stop, deliver, vpn=None):
                 raise WorkerError("oversized participant status")
 
 
+def _join(binary, source, args, stop, deliver, vpn=None, *, first_timeout=None):
+    if stop.is_set():
+        return
+    try:
+        with subprocess.Popen([binary, "join", "--state-dir", source, *args], start_new_session=True,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as proc:
+            try:
+                _observe(proc, stop, deliver, vpn, first_timeout=first_timeout)
+            finally:
+                if proc.poll() is None:
+                    proc.send_signal(signal.SIGINT)
+                    try:
+                        proc.wait(3)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+    except OSError:
+        raise WorkerError("participant unavailable") from None
+
+
+def _prepare(binary, state, peer, replace_peer, existing_device):
+    try:
+        return _enroll(binary, state, peer, replace_peer, existing_device)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RecursionError):
+        raise IdentityError() from None
+
+
+def _run_vpn(binary, state, contacts, stop, deliver, vpn, replace_peer, existing_device):
+    import vpn_underlay
+
+    record = _registered(state)
+    previous = record["peer"] if record else None
+    if replace_peer is not None and replace_peer != previous:
+        raise IdentityError()
+    if previous and previous != replace_peer and not any(pin == previous for pin, _, _ in contacts):
+        raise IdentityError()
+
+    key = vpn_underlay.detect(vpn, required=True)
+    source = None
+    timeout = _CONTACT_TIMEOUT if len(contacts) > 1 else None
+    for peer, host, port in contacts:
+        if stop.is_set():
+            return
+        if not vpn_underlay.alive(key):
+            raise vpn_underlay.Unavailable()
+        try:
+            vpn_underlay.require_route(key, host)
+        except vpn_underlay.Unavailable:
+            continue
+        if stop.is_set():
+            return
+        if _registered(state) != record:
+            raise IdentityError()
+        # Enroll only once a candidate has a usable route. Keep the existing
+        # peer until the pinned worker confirms its authenticated neighbor.
+        source = _prepare(binary, state, None, replace_peer, source or existing_device)
+        record = _registered(state)
+        if not record or peer == record["node"]:
+            raise IdentityError()
+        if not vpn_underlay.alive(key):
+            raise vpn_underlay.Unavailable()
+        confirmed = False
+
+        def report(status, count):
+            nonlocal confirmed
+            if status == "connected" and not confirmed:
+                confirmed = True
+                vpn_underlay.require_route(key, host)
+                if not vpn_underlay.alive(key):
+                    raise vpn_underlay.Unavailable()
+                if stop.is_set():
+                    return
+                if _registered(state) != record:
+                    raise IdentityError()
+                if record["peer"] != peer:
+                    try:
+                        _save(state, {**record, "peer": peer}, False)
+                    except OSError:
+                        raise IdentityError() from None
+            deliver(status, count)
+
+        try:
+            args = [*_arguments(peer, host, port), "--vpn-interface", key]
+            _join(binary, source, args, stop, report, key, first_timeout=timeout)
+            return
+        except WorkerError:
+            if confirmed or timeout is None:
+                raise
+    if stop.is_set():
+        return
+    if source is None or not vpn_underlay.alive(key):
+        raise vpn_underlay.Unavailable()
+    raise WorkerError("none of the approved contacts connected")
+
+
 def run(binary, state_dir, contact, stop, deliver, *, replace_peer=None, existing_device=None,
-        link_peer=None, expected_link=None, vpn=None):
+        link_peer=None, expected_link=None, vpn=None, approved_contacts=None):
     """Run on a background thread until stop.set(). Deliver (state, count) changes.
 
     Pass the old peer as replace_peer only after confirming a new pin. Local
@@ -243,27 +363,31 @@ def run(binary, state_dir, contact, stop, deliver, *, replace_peer=None, existin
     must be explicitly selected at enrollment and is never provisioned here.
     A reciprocal private link applies to this invocation only. Pass expected_link
     to check the local contact the user reviewed before starting the worker.
+    For multiple VPN contacts, pass tuple(parse_contacts(reviewed_text)) as
+    approved_contacts. A previous pin outside that set requires replace_peer.
+    Only the first authenticated contact is used until disconnect.
     """
     binary = Path(binary)
     state = Path(state_dir)
     if not binary.is_absolute() or not binary.is_file() or not os.access(binary, os.X_OK):
         raise WorkerError("missing participant worker")
+    if vpn is not None:
+        if link_peer is not None or expected_link is not None:
+            raise ValueError("VPN participation requires personal contacts")
+        contacts = parse_contacts(contact)
+        if (len(contacts) > 1 or approved_contacts is not None) and approved_contacts != tuple(contacts):
+            raise IdentityError()
+        if not stop.is_set():
+            _run_vpn(binary, state, contacts, stop, deliver, vpn, replace_peer, existing_device)
+        return
+    if approved_contacts is not None:
+        raise ValueError("contact lists require a VPN")
     peer, args = None, []
     if contact is not None and contact != "":
         peer, host, port = parse_contact(contact)
-        endpoint = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
-        args = ["--contact", f"{peer}@-,{endpoint}"]
+        args = _arguments(peer, host, port)
     if stop.is_set():
         return
-    if vpn is not None:
-        import vpn_underlay
-        if not peer or link_peer is not None or expected_link is not None:
-            raise ValueError("VPN participation requires one pinned personal contact")
-        vpn = vpn_underlay.detect(vpn, required=True)
-        if not vpn_underlay.alive(vpn):
-            raise vpn_underlay.Unavailable()
-        vpn_underlay.require_route(vpn, host)
-        args += ["--vpn-interface", vpn]
     if link_peer is not None:
         if args or replace_peer is not None:
             raise ValueError("a private link requires local discovery")
@@ -276,24 +400,5 @@ def run(binary, state_dir, contact, stop, deliver, *, replace_peer=None, existin
         args = ["--link-peer", link_peer]
     elif expected_link is not None:
         raise ValueError("missing private link")
-    try:
-        source = _enroll(binary, state, peer, replace_peer, existing_device)
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RecursionError):
-        raise IdentityError() from None
-    if stop.is_set():
-        return
-    try:
-        with subprocess.Popen([binary, "join", "--state-dir", source, *args], start_new_session=True,
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL) as proc:
-            try:
-                _observe(proc, stop, deliver, vpn)
-            finally:
-                if proc.poll() is None:
-                    proc.send_signal(signal.SIGINT)
-                    try:
-                        proc.wait(3)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-    except OSError:
-        raise WorkerError("participant unavailable") from None
+    source = _prepare(binary, state, peer, replace_peer, existing_device)
+    _join(binary, source, args, stop, deliver)

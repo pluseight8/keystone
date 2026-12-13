@@ -8,7 +8,13 @@ The namespace covers processes launched inside it. A browser or desktop app that
 
 ## Existing VPN
 
-Open the VPN before starting Keystone. The launcher detects one active TUN or WireGuard link and uses it for a personal contact or a separately approved application exit. See [selection, consent, loss and scoped launch options](../../../docs/network-protocol/existing-vpn-stage-eight.md#bazzite-and-fedora). A proxy alone does not provide a supported link.
+Open the VPN before starting Keystone. The launcher detects active TUN, WireGuard and AmneziaWG links. With several links, select one in **Settings**. Use **Participation** for one to eight approved personal contacts or **Keystone VPN for one app** for a separately approved exit. See [selection, consent, loss and scoped launch options](../../../docs/network-protocol/existing-vpn-stage-eight.md#bazzite-and-fedora). A proxy alone does not provide a supported link.
+
+**App via existing VPN** only needs your active VPN, its own DNS and `pasta` from the passt package. Choose an application, then **Open via VPN**. A separate process is required. This mode does not start a KNP session. You can also use the [launcher](vpn_application.py) directly. Substitute the current interface name for `vpn0`.
+
+```sh
+python3 net/platforms/linux/vpn_application.py --vpn-interface vpn0 -- dbus-run-session -- /usr/bin/epiphany --private-instance
+```
 
 ## Protected application launch
 
@@ -59,7 +65,7 @@ On the two Linux devices chosen to link the networks, connect locally once and d
 
 ### Application via exit
 
-1. Choose **Application via exit** and select a saved private profile, **Enter connection code…** or **Configure manually…**. You can also start the window with an explicit profile.
+1. Choose **Keystone VPN for one app** and select a saved private profile, **Enter connection code…** or **Configure manually…**. You can also start the window with an explicit profile.
 
    ```sh
    python3 net/platforms/linux/client_gui.py --binary "$KNP_NODE_BINARY" --profile "$KNP_PRIVATE_DIR/home.json"
