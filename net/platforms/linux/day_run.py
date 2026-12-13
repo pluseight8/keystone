@@ -33,6 +33,7 @@ FIXTURE_FILES = (
     "full_ip_lab.py",
     "internet_fixture.py",
     "ip_client.py",
+    "vpn_underlay.py",
     "ip_gateway.py",
     "netns_lab.py",
     "killswitch.nft",

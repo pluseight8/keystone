@@ -101,6 +101,7 @@ jobs:
             docs/network-protocol/evidence/relay-inflight-stage-eight.jsonl
           python3 net/platforms/linux/test_connection_code.py
           python3 net/platforms/linux/test_participant.py
+          python3 net/platforms/linux/test_vpn_underlay.py
           python3 net/platforms/linux/test_system_routing.py
           python3 net/platforms/android/idle_counters.py --check docs/network-protocol/evidence/android-idle-stage-eight.json
           for code in 14 15 16 17; do
@@ -239,6 +240,15 @@ jobs:
             --binary "$PWD/net/target/debug/keystone-node" --paced
           timeout --kill-after=10s 240s /usr/bin/python3 net/platforms/linux/full_ip_lab.py --saved-profile
           knp_worker="$PWD/net/target/debug/keystone-node"
+          timeout --kill-after=10s 120s /usr/bin/python3 net/platforms/linux/client_gui_lab.py \
+            --binary "$knp_worker" --existing-vpn
+          for transport in quic tls fallback; do
+            timeout --kill-after=10s 100s unshare --user --map-root-user --net \
+              /usr/bin/python3 -B net/platforms/linux/vpn_underlay_lab.py \
+              --binary "$knp_worker" --transport "$transport" --reuse-address --split-route \
+              --output "$sites/vpn-$transport.json"
+            cat "$sites/vpn-$transport.json"
+          done
           TMPDIR=/dev/shm timeout --kill-after=10s 120s /usr/bin/python3 net/platforms/linux/full_ip_lab.py \
             --binary "$knp_worker" --saved-profile --ledger-cost
           RES_OPTIONS='timeout:1 attempts:1' timeout --kill-after=10s 120s \

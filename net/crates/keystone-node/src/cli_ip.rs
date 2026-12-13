@@ -42,6 +42,14 @@ pub struct Client {
     scope_application: Option<String>,
     #[arg(long, hide = true)]
     linux_system_scope: bool,
+    /// Require this existing VPN device for every application-scoped KNP connection.
+    #[arg(
+        long,
+        value_name = "NAME@INDEX",
+        requires = "scope_application",
+        conflicts_with = "linux_system_scope"
+    )]
+    vpn_interface: Option<keystone_transport::VpnInterface>,
     /// Enable the local authenticated dashboard on this loopback port (0 selects a free port).
     #[arg(long)]
     control_port: Option<u16>,
@@ -117,7 +125,7 @@ pub async fn client(args: Client) -> Result<()> {
         cfg.static_contacts.len() <= 8,
         "at most eight pinned bootstrap contacts"
     );
-    let node = KeystoneNode::start(id, cfg).await?;
+    let node = super::start_client(id, cfg, args.vpn_interface).await?;
     let connect = node.clone();
     let setup = tokio::spawn(async move {
         // The supervisor retries after a temporary absence of eligible routes.

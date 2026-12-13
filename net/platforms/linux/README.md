@@ -6,6 +6,10 @@ Start with [Bazzite GNOME installation, Fedora RPM and removal](../../../docs/ne
 
 The namespace covers processes launched inside it. A browser or desktop app that hands a new window to a pre-existing process runs that window where the older process lives. Use a separate browser profile or a fresh instance when needed. Host services reachable over shared filesystem sockets, desktop portals and other IPC keep their own networking policy. The launcher doesn't isolate the application's filesystem. The Linux client does not install a system-wide or boot-persistent policy.
 
+## Existing VPN
+
+Open the VPN before starting Keystone. The launcher detects one active TUN or WireGuard link and uses it for a personal contact or a separately approved application exit. See [selection, consent, loss and scoped launch options](../../../docs/network-protocol/existing-vpn-stage-eight.md#bazzite-and-fedora). A proxy alone does not provide a supported link.
+
 ## Protected application launch
 
 Build the binary and create a private profile. Provide the client's public pin to the exit operator and get its exit pin, source address assignments, supported ports, numeric DNS server addresses and one or more trusted first-hop contacts. The first hop may be the exit or a permitted relay.

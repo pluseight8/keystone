@@ -97,6 +97,28 @@ else:
         self.assertEqual(observed, [("connecting", 0), ("connected", 1),
                                     ("connected", 2), ("reconnecting", 0)])
 
+    def test_vpn_requires_a_peer_and_a_live_interface_before_enrollment(self):
+        import vpn_underlay
+        with self.assertRaises(ValueError):
+            self.connect(vpn="tun0@2")
+        with mock.patch.object(vpn_underlay, "detect", return_value="tun0@2"), \
+                mock.patch.object(vpn_underlay, "alive", return_value=False):
+            with self.assertRaises(vpn_underlay.Unavailable):
+                self.connect(CONTACT, vpn="tun0@2")
+        self.assertFalse(self.calls.exists())
+        with mock.patch.object(vpn_underlay, "detect", return_value="tun0@2"), \
+                mock.patch.object(vpn_underlay, "alive", return_value=True), \
+                mock.patch.object(vpn_underlay, "require_route") as route:
+            route.side_effect = vpn_underlay.Unavailable
+            with self.assertRaises(vpn_underlay.Unavailable):
+                self.connect(CONTACT, vpn="tun0@2")
+            self.assertFalse(self.calls.exists())
+            route.side_effect = None
+            self.connect(CONTACT, vpn="tun0@2")
+            route.assert_called_with("tun0@2", "192.0.2.3")
+        self.assertEqual(self.commands()[-1], ["join", str(self.state), "--contact",
+                         f"{PEER}@-,192.0.2.3:443", "--vpn-interface", "tun0@2"])
+
     def test_link_requires_enrollment_and_never_replaces_a_contact(self):
         with self.assertRaises(participant.IdentityError):
             self.connect(link_peer=LINK)

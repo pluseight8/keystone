@@ -6,6 +6,8 @@ Open Keystone on a private Wi-Fi or Ethernet segment and choose **Connect**. On 
 
 This mode leaves application routing and DNS alone. It grants no access to the user's files, personal peer channel, internet connection or transit budget. A participant can see neighbors without being able to deliver data to every other member. A permitted path and endpoint authorization still apply. The protected application, Android personal route, relay and internet exit have separate controls.
 
+When a supported [existing VPN](existing-vpn-stage-eight.md) is active, the clients use a pinned personal contact instead of broadcasting the ID on the LAN.
+
 ## Scope of discovery
 
 Discovery uses one private IPv4 subnet with multicast. The network must allow multicast and direct TCP between the devices. Wireless client isolation, a host firewall, a missing route or conflicting listeners can prevent connections. No installer changes the firewall or publishes a service on the public internet.

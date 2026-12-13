@@ -43,18 +43,56 @@ struct Client {
 // Lifecycle entry points run on the service worker. No Java-visible native pointer.
 static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 
-// Foreground LAN participation and the VPN are mutually exclusive. In
-// particular, an Android Always-on start takes precedence over local discovery.
+// One foreground participant at a time. An Android Always-on start takes
+// precedence over either kind of foreground participation.
 struct Local {
     runtime: Runtime,
-    host: keystone_node::node::nearby::Nearby,
+    host: Foreground,
+}
+
+enum Foreground {
+    Lan(keystone_node::node::nearby::Nearby),
+    VpnPeer {
+        node: KeystoneNode,
+        pin: NodeId,
+        dial: Option<JoinHandle<Result<()>>>,
+    },
+}
+
+impl Local {
+    fn neighbors(&mut self) -> Result<usize> {
+        match &mut self.host {
+            Foreground::Lan(lan) => self.runtime.block_on(lan.neighbors()),
+            Foreground::VpnPeer { node, pin, dial } => {
+                if dial.as_ref().is_some_and(|task| !task.is_finished()) {
+                    return Ok(0);
+                }
+                if let Some(task) = dial.take() {
+                    self.runtime.block_on(task)??;
+                }
+                ensure!(self.runtime.block_on(node.has_neighbor(*pin)), "peer lost");
+                Ok(1)
+            }
+        }
+    }
 }
 
 static LOCAL: Mutex<Option<Local>> = Mutex::new(None);
 
 fn leave(slot: &mut Option<Local>) {
     if let Some(local) = slot.take() {
-        local.runtime.block_on(local.host.shutdown());
+        local.runtime.block_on(async {
+            match local.host {
+                Foreground::Lan(lan) => lan.shutdown().await,
+                Foreground::VpnPeer { node, dial, .. } => {
+                    if let Some(task) = dial {
+                        task.abort();
+                        let _ = task.await;
+                    }
+                    node.shutdown().await;
+                }
+            }
+        });
         local.runtime.shutdown_timeout(Duration::from_secs(1));
     }
 }
@@ -79,7 +117,88 @@ pub extern "system" fn Java_org_keystone_net_Bridge_joinLocal(
             .enable_all()
             .build()?;
         let host = runtime.block_on(keystone_node::node::nearby::Nearby::start(id, &address))?;
-        *slot = Some(Local { runtime, host });
+        *slot = Some(Local {
+            runtime,
+            host: Foreground::Lan(host),
+        });
+        Ok(())
+    })();
+    if result.is_ok() {
+        0
+    } else {
+        -1
+    }
+}
+
+// One attempt on the Android-selected VPN. No discovery, alternate sockets,
+// TUN, IP forwarding or reconnect. Rust keeps ownership of the socket.
+#[no_mangle]
+pub extern "system" fn Java_org_keystone_net_Bridge_joinVpnPeer(
+    mut env: JNIEnv,
+    _: JObject,
+    seed: JByteArray,
+    pin: JString,
+    endpoint: JString,
+    session: JObject,
+) -> jint {
+    let result = (|| -> Result<()> {
+        let id = identity(&env, seed)?;
+        let pin: String = env.get_string(&pin)?.into();
+        let pin = NodeId::from_hex(&pin)?;
+        let endpoint: String = env.get_string(&endpoint)?.into();
+        let endpoint: SocketAddr = endpoint.parse()?;
+        ensure!(pin != id.node_id() && endpoint.port() != 0, "invalid peer");
+        let vm = env.get_java_vm()?;
+        let session = env.new_global_ref(session)?;
+        let mut slot = LOCAL.lock().unwrap();
+        ensure!(
+            slot.is_none() && CLIENT.lock().unwrap().is_none(),
+            "already started"
+        );
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?;
+        let mut cfg = NodeConfig::test_participant("Android");
+        cfg.initial_underlay = UnderlayState::unknown();
+        cfg.router.max_neighbors = 1;
+        let node = runtime.block_on(KeystoneNode::start(id, cfg))?;
+        let peer = node.clone();
+        let dial = runtime.spawn(async move {
+            let socket = if endpoint.is_ipv4() {
+                TcpSocket::new_v4()?
+            } else {
+                TcpSocket::new_v6()?
+            };
+            {
+                let mut env = vm.attach_current_thread()?;
+                let bound = env.call_method(
+                    session.as_obj(),
+                    "bindVpnSocket",
+                    "(I)Z",
+                    &[JValue::Int(socket.as_raw_fd())],
+                );
+                if env.exception_check()? {
+                    env.exception_clear()?;
+                }
+                ensure!(bound?.z()?, "VPN binding failed");
+            }
+            tokio::time::timeout(Duration::from_secs(12), async {
+                let stream = socket.connect(endpoint).await?;
+                peer.connect_neighbor_tls_stream(pin, stream, endpoint, SocketClass::Own)
+                    .await?;
+                Ok::<_, anyhow::Error>(())
+            })
+            .await?
+        });
+        *slot = Some(Local {
+            runtime,
+            host: Foreground::VpnPeer {
+                node,
+                pin,
+                dial: Some(dial),
+            },
+        });
         Ok(())
     })();
     if result.is_ok() {
@@ -94,8 +213,8 @@ pub extern "system" fn Java_org_keystone_net_Bridge_localNeighbors(_: JNIEnv, _:
     LOCAL
         .lock()
         .unwrap()
-        .as_ref()
-        .and_then(|local| local.runtime.block_on(local.host.neighbors()).ok())
+        .as_mut()
+        .and_then(|local| local.neighbors().ok())
         .map_or(-1, |count| count as jint)
 }
 

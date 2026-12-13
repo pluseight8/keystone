@@ -46,6 +46,14 @@ enum Cmd {
         /// Also join one mutually pinned participant across private routed LANs (ID@IPv4:45718).
         #[arg(long, conflicts_with = "contact")]
         link_peer: Option<keystone_node::node::nearby::LinkPeer>,
+        /// Require this existing VPN device for every connection to the pinned contact.
+        #[arg(
+            long,
+            value_name = "NAME@INDEX",
+            requires = "contact",
+            conflicts_with = "link_peer"
+        )]
+        vpn_interface: Option<keystone_transport::VpnInterface>,
     },
     /// Manage one owner-provisioned portable Linux release channel.
     #[cfg(target_os = "linux")]
@@ -179,7 +187,8 @@ async fn main() -> Result<()> {
             state_dir,
             contact,
             link_peer,
-        } => cli_join::run(&state_dir, contact, link_peer).await?,
+            vpn_interface,
+        } => cli_join::run(&state_dir, contact, link_peer, vpn_interface).await?,
         #[cfg(target_os = "linux")]
         Cmd::Update { command } => cli_update::run(command)?,
         Cmd::Keygen { state_dir } => {
@@ -369,6 +378,46 @@ fn local_identity(dir: Option<&PathBuf>) -> Result<NodeIdentity> {
 
 fn discovery_pin(value: &str) -> Result<NodeId> {
     Ok(NodeId::from_hex(value)?)
+}
+
+#[cfg(target_os = "linux")]
+async fn start_client(
+    identity: NodeIdentity,
+    cfg: NodeConfig,
+    vpn: Option<keystone_transport::VpnInterface>,
+) -> Result<KeystoneNode> {
+    match vpn {
+        Some(interface) => {
+            // A late kernel-generated reply to an old session has no bound
+            // socket. Check routing separately from pinning the new sockets.
+            let addresses: std::collections::BTreeSet<_> = cfg
+                .static_contacts
+                .iter()
+                .flat_map(|peer| [peer.quic_addr, peer.tls_tcp_addr])
+                .flatten()
+                .map(|addr| addr.ip())
+                .collect();
+            for addr in addresses {
+                let route = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    tokio::process::Command::new("ip")
+                        .args(["-j", "route", "get", &addr.to_string()])
+                        .stdin(std::process::Stdio::null())
+                        .kill_on_drop(true)
+                        .output(),
+                )
+                .await??;
+                ensure!(route.status.success(), "VPN route lookup failed");
+                let rows: Vec<serde_json::Value> = serde_json::from_slice(&route.stdout)?;
+                ensure!(
+                    rows.len() == 1 && rows[0]["dev"] == interface.name(),
+                    "the system route to this contact is outside the selected VPN"
+                );
+            }
+            KeystoneNode::start_on_vpn(identity, cfg, interface).await
+        }
+        None => KeystoneNode::start(identity, cfg).await,
+    }
 }
 
 fn contact(value: &str) -> Result<StaticContact> {
@@ -645,4 +694,49 @@ async fn run_demo_testbed() -> Result<()> {
     relay2.shutdown().await;
     exit_node.shutdown().await;
     Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod vpn_cli_tests {
+    use super::*;
+
+    #[test]
+    fn vpn_requires_a_pinned_join_or_application_scope() {
+        let pin = "ab".repeat(32);
+        let peer = format!("{pin}@10.2.0.2:45718");
+        let contact = format!("{pin}@10.2.0.2:4001,10.2.0.2:4002");
+        let join = ["node", "join", "--state-dir", "unused"];
+        let ip = [
+            "node",
+            "ip-client",
+            "--state-dir",
+            "unused",
+            "--exit-id",
+            &pin,
+            "--assigned",
+            "10.1.0.2",
+            "--contact",
+            &contact,
+        ];
+        let vpn = ["--vpn-interface", "tun0@42"];
+        let valid = |cmd: &[&str], extra: &[&str]| {
+            Cli::try_parse_from(cmd.iter().chain(vpn.iter()).chain(extra)).is_ok()
+        };
+        assert!(valid(&join, &["--contact", &contact]));
+        assert!(!valid(&join, &[]));
+        assert!(!valid(&join, &["--link-peer", &peer]));
+        assert!(!valid(
+            &join,
+            &["--contact", &contact, "--link-peer", &peer]
+        ));
+        assert!(valid(&ip, &["--scope-application", "browser"]));
+        assert!(!valid(&ip, &[]));
+        assert!(!valid(&ip, &["--linux-system-scope"]));
+        assert!(!valid(
+            &ip,
+            &["--scope-application", "browser", "--linux-system-scope"]
+        ));
+        assert!(Cli::try_parse_from(join).is_ok());
+        assert!(Cli::try_parse_from(ip).is_ok());
+    }
 }

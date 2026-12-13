@@ -1,0 +1,319 @@
+{
+  "worker_sha256": "f41cf362835b0a7a1d55a168737309371d3c2e7f9bbc5d1e56a69fa83168f75d",
+  "checked_utc": "2026-12-13T07:58:34.958308+00:00",
+  "module_sha256": {
+    "app_profile.py": "4dc058129bddac6f75a49b6b0df642927012cdb1e785648b7cd14ab0cc1a6326",
+    "client_gui_lab.py": "d88d20fc463c9f0d55c68bd28f4186dd6cd504b07bd7657bc7d0171e81dc94f0",
+    "full_ip_lab.py": "38b940d9b7e1f5fa511f53ae436d5c1c7cdfd4ddf25ce4141ce1bd981a87c939",
+    "internet_fixture.py": "5e9178950a09b96455cd2ff6e1fe12571f41fb64bd67fa16a71ba6005ca6b0e2",
+    "ip_client.py": "499a6313860314ec1a87268cc59187abc25bfb7c4b16dfca66ad8ce033de6a74",
+    "ip_gateway.py": "67ce540c54563391f720bfbcf35fe5ca3c2cd9bc98cff6c941718d8036bd3f19",
+    "netns_lab.py": "97e4bb8403daae61766d332bd15e442967922b39d1b71739b9bcf3dd38832556",
+    "participant.py": "132f285b5671e68ee60e6dab351a8320eca1cb5033d2609d232d707227f262cc",
+    "participant_graph_lab.py": "82293389499bad0b6288a6326a45f9be3a26e72a7feee40edc19a72efb1026dc",
+    "vpn_underlay.py": "65a2b8c9ce76a409605129f48644f20372537a821fda9b544801f228eb326be0"
+  },
+  "gtk_source_sha256": "8881cf4b133ea7c8162c717af92cec3beb69d3c0304552836702c3d8c233270c",
+  "gtk_approval_disconnect_and_loss": [
+    "Wayland ru_RU",
+    "X11 C"
+  ],
+  "two_tun_devices_without_provider_encryption": true,
+  "offline_cases": {
+    "quic": {
+      "version": 1,
+      "worker_sha256": "f41cf362835b0a7a1d55a168737309371d3c2e7f9bbc5d1e56a69fa83168f75d",
+      "script_sha256": "0ed14f4526b0be50c3b03dd55f0f89f52a115dd367edc008dd5a61451088c089",
+      "initial_route_on_reconnect": "direct",
+      "transport": "quic",
+      "reused_address": true,
+      "passed": true,
+      "personal": {
+        "direct": 0,
+        "direct_rst": 0,
+        "direct_syn": 0,
+        "direct_udp": 0,
+        "tcp": 7,
+        "tun_rst": 0,
+        "tun_syn": 1,
+        "udp": 0,
+        "tun_out": 8,
+        "tun_in": 11,
+        "direct_after_loss": 0
+      },
+      "before_relaunch": {
+        "direct": 0,
+        "direct_rst": 0,
+        "direct_syn": 0,
+        "direct_udp": 0,
+        "tcp": 0,
+        "tun_rst": 0,
+        "tun_syn": 0,
+        "udp": 0
+      },
+      "application": {
+        "direct": 0,
+        "direct_rst": 0,
+        "direct_syn": 0,
+        "direct_udp": 0,
+        "tcp": 1,
+        "tun_rst": 1,
+        "tun_syn": 0,
+        "udp": 47,
+        "tun_out": 48,
+        "tun_in": 44,
+        "direct_after_loss": 0
+      },
+      "split_route_rejected_before_launch": true,
+      "before_second_loss": {
+        "direct": 0,
+        "direct_rst": 0,
+        "direct_syn": 0,
+        "direct_udp": 0,
+        "tcp": 1,
+        "tun_rst": 1,
+        "tun_syn": 0,
+        "udp": 45
+      },
+      "dual_stack_tcp_udp": true,
+      "blocked_after_loss": true,
+      "missing_vpn_rejected": true
+    },
+    "tls": {
+      "version": 1,
+      "worker_sha256": "f41cf362835b0a7a1d55a168737309371d3c2e7f9bbc5d1e56a69fa83168f75d",
+      "script_sha256": "0ed14f4526b0be50c3b03dd55f0f89f52a115dd367edc008dd5a61451088c089",
+      "initial_route_on_reconnect": "direct",
+      "transport": "tls",
+      "reused_address": true,
+      "passed": true,
+      "personal": {
+        "direct": 0,
+        "direct_rst": 0,
+        "direct_syn": 0,
+        "direct_udp": 0,
+        "tcp": 7,
+        "tun_rst": 0,
+        "tun_syn": 1,
+        "udp": 0,
+        "tun_out": 8,
+        "tun_in": 11,
+        "direct_after_loss": 0
+      },
+      "before_relaunch": {
+        "direct": 0,
+        "direct_rst": 0,
+        "direct_syn": 0,
+        "direct_udp": 0,
+        "tcp": 0,
+        "tun_rst": 0,
+        "tun_syn": 0,
+        "udp": 0
+      },
+      "application": {
+        "direct": 0,
+        "direct_rst": 0,
+        "direct_syn": 0,
+        "direct_udp": 0,
+        "tcp": 40,
+        "tun_rst": 1,
+        "tun_syn": 1,
+        "udp": 0,
+        "tun_out": 42,
+        "tun_in": 37,
+        "direct_after_loss": 0
+      },
+      "split_route_rejected_before_launch": true,
+      "before_second_loss": {
+        "direct": 0,
+        "direct_rst": 0,
+        "direct_syn": 0,
+        "direct_udp": 0,
+        "tcp": 40,
+        "tun_rst": 1,
+        "tun_syn": 1,
+        "udp": 0
+      },
+      "dual_stack_tcp_udp": true,
+      "blocked_after_loss": true,
+      "missing_vpn_rejected": true
+    },
+    "fallback": {
+      "version": 1,
+      "worker_sha256": "f41cf362835b0a7a1d55a168737309371d3c2e7f9bbc5d1e56a69fa83168f75d",
+      "script_sha256": "0ed14f4526b0be50c3b03dd55f0f89f52a115dd367edc008dd5a61451088c089",
+      "initial_route_on_reconnect": "direct",
+      "transport": "fallback",
+      "reused_address": true,
+      "passed": true,
+      "personal": {
+        "direct": 0,
+        "direct_rst": 0,
+        "direct_syn": 0,
+        "direct_udp": 0,
+        "tcp": 7,
+        "tun_rst": 0,
+        "tun_syn": 1,
+        "udp": 0,
+        "tun_out": 8,
+        "tun_in": 11,
+        "direct_after_loss": 0
+      },
+      "before_relaunch": {
+        "direct": 0,
+        "direct_rst": 0,
+        "direct_syn": 0,
+        "direct_udp": 0,
+        "tcp": 0,
+        "tun_rst": 0,
+        "tun_syn": 0,
+        "udp": 0
+      },
+      "application": {
+        "direct": 0,
+        "direct_rst": 0,
+        "direct_syn": 0,
+        "direct_udp": 0,
+        "tcp": 41,
+        "tun_rst": 1,
+        "tun_syn": 1,
+        "udp": 2,
+        "tun_out": 45,
+        "tun_in": 38,
+        "direct_after_loss": 0
+      },
+      "split_route_rejected_before_launch": true,
+      "before_second_loss": {
+        "direct": 0,
+        "direct_rst": 0,
+        "direct_syn": 0,
+        "direct_udp": 0,
+        "tcp": 41,
+        "tun_rst": 1,
+        "tun_syn": 1,
+        "udp": 2
+      },
+      "dual_stack_tcp_udp": true,
+      "blocked_after_loss": true,
+      "missing_vpn_rejected": true
+    }
+  },
+  "earlier_rejected_build": {
+    "version": 1,
+    "worker_sha256": "150cf5065fb82264e05b742f6ce441ffd02d3c95144ff29f221090d50ee53824",
+    "script_sha256": "ef5fbfcb19839618f4e14bb9b6fed06d80a44b30f7c4c0f0094fa28c56e8afbf",
+    "module_sha256": {
+      "app_profile.py": "4dc058129bddac6f75a49b6b0df642927012cdb1e785648b7cd14ab0cc1a6326",
+      "client_gui_lab.py": "d88d20fc463c9f0d55c68bd28f4186dd6cd504b07bd7657bc7d0171e81dc94f0",
+      "full_ip_lab.py": "38b940d9b7e1f5fa511f53ae436d5c1c7cdfd4ddf25ce4141ce1bd981a87c939",
+      "internet_fixture.py": "5e9178950a09b96455cd2ff6e1fe12571f41fb64bd67fa16a71ba6005ca6b0e2",
+      "ip_client.py": "e35eb9b1ca26901cc6f53463a9c0c70cd53cfad7433930290562ba007705d6a2",
+      "ip_gateway.py": "67ce540c54563391f720bfbcf35fe5ca3c2cd9bc98cff6c941718d8036bd3f19",
+      "netns_lab.py": "97e4bb8403daae61766d332bd15e442967922b39d1b71739b9bcf3dd38832556",
+      "participant.py": "a45296630d8f9bd087507ddf3b19af88a0b86e3d60bb38056dcf6a6227a85bc0",
+      "participant_graph_lab.py": "82293389499bad0b6288a6326a45f9be3a26e72a7feee40edc19a72efb1026dc",
+      "vpn_underlay.py": "98d8b9b90c360066b42c0d53aabac1f8b3c7be4b162cc119a53fd06993d0fc08"
+    },
+    "preferred_route_on_reconnect": "direct",
+    "transport": "quic",
+    "reused_address": true,
+    "passed": false,
+    "personal": {
+      "direct": 0,
+      "direct_rst": 0,
+      "direct_syn": 0,
+      "direct_udp": 0,
+      "tcp": 7,
+      "tun_rst": 0,
+      "tun_syn": 1,
+      "udp": 0,
+      "tun_out": 8,
+      "tun_in": 11,
+      "direct_after_loss": 0
+    },
+    "before_relaunch": {
+      "direct": 0,
+      "direct_rst": 0,
+      "direct_syn": 0,
+      "direct_udp": 0,
+      "tcp": 0,
+      "tun_rst": 0,
+      "tun_syn": 0,
+      "udp": 0
+    },
+    "before_second_loss": {
+      "direct": 1,
+      "direct_rst": 1,
+      "direct_syn": 0,
+      "direct_udp": 0,
+      "tcp": 0,
+      "tun_rst": 0,
+      "tun_syn": 0,
+      "udp": 48
+    },
+    "unexpected_route": {
+      "direct": 1,
+      "direct_rst": 1,
+      "direct_syn": 0,
+      "direct_udp": 0,
+      "tcp": 0,
+      "tun_rst": 0,
+      "tun_syn": 0,
+      "udp": 48,
+      "tun_out": 50,
+      "tun_in": 46,
+      "direct_after_loss": 0
+    }
+  },
+  "separate_gnome_web_regression_without_vpn": {
+    "worker_sha256": "f41cf362835b0a7a1d55a168737309371d3c2e7f9bbc5d1e56a69fa83168f75d",
+    "launcher_sha256": "499a6313860314ec1a87268cc59187abc25bfb7c4b16dfca66ad8ce033de6a74",
+    "checks": {
+      "untrusted": {
+        "title": "Security Violation",
+        "web_process_sandbox": true,
+        "fixture_ca_visible": false
+      },
+      "v4": {
+        "title": "KNP v4 DOM verified",
+        "web_process_sandbox": true,
+        "fixture_ca_visible": false
+      },
+      "v6": {
+        "title": "KNP v6 DOM verified",
+        "web_process_sandbox": true,
+        "fixture_ca_visible": false
+      },
+      "tls-v4": {
+        "title": "KNP HTTPS v4 DOM verified",
+        "web_process_sandbox": true,
+        "fixture_ca_visible": true
+      },
+      "tls-v6": {
+        "title": "KNP HTTPS v6 DOM verified",
+        "web_process_sandbox": true,
+        "fixture_ca_visible": true
+      },
+      "untrusted-again": {
+        "title": "Security Violation",
+        "web_process_sandbox": true,
+        "fixture_ca_visible": false
+      }
+    },
+    "service_counts": {
+      "browser-dom-v4": 1,
+      "browser-dom-v6": 1,
+      "browser-page-v4": 1,
+      "browser-page-v6": 1,
+      "browser-tls-dom-v4": 1,
+      "browser-tls-dom-v6": 1,
+      "browser-tls-page-v4": 1,
+      "browser-tls-page-v6": 1
+    },
+    "scope_capture": {
+      "underlay_capture_packets": 8171,
+      "capture_dropped_packets": 0,
+      "plain_outer_service_packets": 0
+    }
+  }
+}

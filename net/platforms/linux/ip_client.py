@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import app_profile
+import vpn_underlay
 from ip_gateway import inner_rate, pace_tun, worker_command
 from netns_lab import run, tun
 
@@ -126,6 +127,9 @@ def stop(child):
 
 
 def supervise(args, app):
+    vpn = vpn_underlay.detect(args.vpn_interface, required=args.require_vpn)
+    if vpn:
+        vpn_underlay.require_contacts(vpn, args.contact)
     assigned = [str(address) for address in args.assigned]
     dns = [str(address) for address in args.dns]
     argv = [
@@ -153,6 +157,7 @@ def supervise(args, app):
         args.state_dir,
         "--exit-id",
         args.exit_id,
+        *(("--vpn-interface", vpn) if vpn else ()),
         *(v for address in assigned for v in ("--assigned", address)),
         *(v for contact in args.contact for v in ("--contact", contact)),
         *(v for entry in args.invite for v in ("--invite", entry)),
@@ -191,8 +196,16 @@ def supervise(args, app):
             pair.close()
             restarts = 0
             while scope.poll() is None:
-                if worker.poll() is not None and restarts < args.restarts:
+                # Keep the application and its private TUN alive for the user to
+                # save their work. Losing the VPN retires this launch permanently.
+                if vpn and not vpn_underlay.alive(vpn):
+                    stop(worker)
+                    restarts = args.restarts
+                elif worker.poll() is not None and restarts < args.restarts:
                     time.sleep(min(2**restarts, 10))
+                    if vpn and not vpn_underlay.alive(vpn):
+                        restarts = args.restarts
+                        continue
                     worker = subprocess.Popen(command, stdin=fd, stdout=args.worker_status_fd)
                     restarts += 1
                 try:
@@ -234,6 +247,8 @@ def main():
     )
     parser.add_argument("--control-port", type=int)
     parser.add_argument("--restarts", type=int, default=2)
+    parser.add_argument("--require-vpn", action="store_true", help="refuse to start without an active TUN or WireGuard link")
+    parser.add_argument("--vpn-interface", help="require this existing VPN interface for this launch")
     parser.add_argument("--worker-status-fd", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--child", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--resolver-root", type=Path, help=argparse.SUPPRESS)
@@ -280,6 +295,8 @@ def main():
         parser.error("--restarts must be between 0 and 10")
 
     if args.save_profile:
+        if args.require_vpn or args.vpn_interface is not None:
+            parser.error("VPN options apply only at launch")
         if args.inner_kbit:
             parser.error("--inner-kbit applies only when launching an application")
         if app:
@@ -297,7 +314,10 @@ def main():
         raise SystemExit(143)
 
     signal.signal(signal.SIGTERM, terminate)
-    return supervise(args, app[1:])
+    try:
+        return supervise(args, app[1:])
+    except vpn_underlay.Unavailable:
+        parser.error("choose one active TUN or WireGuard link with a route to every contact")
 
 
 if __name__ == "__main__":

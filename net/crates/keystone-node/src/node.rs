@@ -33,7 +33,7 @@ use keystone_router::{
     SchedulerStats,
 };
 use keystone_transport::{
-    dial_with_fallback, FaultProfile, NeighborLink, QuicListener, TlsTcpListener, TransportError,
+    FaultProfile, NeighborDialer, NeighborLink, QuicListener, TlsTcpListener, TransportError,
 };
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -272,6 +272,7 @@ impl TransitBudget {
 }
 
 struct NodeInner {
+    dialer: NeighborDialer,
     nearby: std::sync::OnceLock<nearby::Admission>,
     persistent_usage: bool,
     ip_link: Option<IpLink>,
@@ -445,7 +446,38 @@ pub struct KeystoneNode {
 }
 
 impl KeystoneNode {
-    pub async fn start(identity: NodeIdentity, mut cfg: NodeConfig) -> Result<Self> {
+    pub async fn start(identity: NodeIdentity, cfg: NodeConfig) -> Result<Self> {
+        Self::start_with_dialer(identity, cfg, NeighborDialer::System).await
+    }
+
+    /// Only outbound pinned participants and application-scoped Internet clients
+    /// may use a supervisor-selected VPN. Never adopt a replacement device.
+    #[cfg(target_os = "linux")]
+    pub async fn start_on_vpn(
+        identity: NodeIdentity,
+        cfg: NodeConfig,
+        interface: keystone_transport::VpnInterface,
+    ) -> Result<Self> {
+        if cfg.policy.roles != RoleFlags::PARTICIPANT_ONLY
+            || cfg.static_contacts.is_empty()
+            || !cfg.bind_quic.ip().is_loopback()
+            || !cfg.bind_tls_tcp.ip().is_loopback()
+            || cfg.ip_link.as_ref().is_some_and(|link| {
+                link.gateway || !link.is_internet()
+                    || !matches!(&cfg.protection_scope, ProtectionScope::LinuxApplication { command } if !command.trim().is_empty())
+            })
+        {
+            bail!("VPN binding requires a pinned participant or an application-scoped client");
+        }
+        interface.check().context("bind selected VPN interface")?;
+        Self::start_with_dialer(identity, cfg, NeighborDialer::Vpn(interface)).await
+    }
+
+    async fn start_with_dialer(
+        identity: NodeIdentity,
+        mut cfg: NodeConfig,
+        dialer: NeighborDialer,
+    ) -> Result<Self> {
         if cfg.exit_denied_prefixes.len() > 64 {
             bail!("at most 64 local exit exclusions");
         }
@@ -555,6 +587,7 @@ impl KeystoneNode {
                 .chain(cfg.ip_link.iter().map(|link| link.peer)),
         );
         let inner = Arc::new(NodeInner {
+            dialer,
             nearby: std::sync::OnceLock::new(),
             persistent_usage: cfg.ledger_path.is_some(),
             ip_link: cfg.ip_link,
@@ -957,6 +990,9 @@ impl KeystoneNode {
             let mut policy = self.inner.policy.lock().await;
             let previous_exit_policy = policy.exit_policy.clone();
             update_fn(&mut policy);
+            if self.inner.dialer.is_bound() {
+                policy.roles = RoleFlags::PARTICIPANT_ONLY;
+            }
             self.inner
                 .router
                 .lock()
@@ -1071,6 +1107,9 @@ impl KeystoneNode {
     }
 
     async fn admit_passive(&self, remote: SocketAddr) -> bool {
+        if self.inner.dialer.is_bound() {
+            return false;
+        }
         let effective = self.effective_policy().await;
         if effective.active_profile == ResourceProfile::Economy {
             let has_private_peers = self.personal_inbound_pin().is_some()
@@ -1193,19 +1232,29 @@ impl KeystoneNode {
         tls_tcp_addr: Option<SocketAddr>,
         socket_class: SocketClass,
     ) -> Result<(NodeId, TransportKind)> {
+        if self.inner.dialer.is_bound()
+            && (expected_peer.is_none() || socket_class != SocketClass::Own)
+        {
+            bail!("VPN binding requires a pinned participant connection");
+        }
         let mut policy = self.inner.passive_revision.subscribe();
         let _slot = self.begin_neighbor_dial(socket_class).await?;
         let connecting = async {
-            let link = dial_with_fallback(
-                &self.inner.identity,
-                expected_peer,
-                quic_addr.filter(|addr| self.quic_endpoint().is_some() && addr.port() != 0),
-                tls_tcp_addr,
-                socket_class,
-                self.inner.faults.clone(),
-                Duration::from_millis(800),
-            )
-            .await?;
+            let link = self
+                .inner
+                .dialer
+                .dial(
+                    &self.inner.identity,
+                    expected_peer,
+                    (
+                        quic_addr.filter(|addr| self.quic_endpoint().is_some() && addr.port() != 0),
+                        tls_tcp_addr,
+                    ),
+                    socket_class,
+                    self.inner.faults.clone(),
+                    Duration::from_millis(800),
+                )
+                .await?;
             self.finish_outbound(link, socket_class).await
         };
         let result = tokio::select! {
@@ -1227,6 +1276,9 @@ impl KeystoneNode {
         remote: SocketAddr,
         socket_class: SocketClass,
     ) -> Result<(NodeId, TransportKind)> {
+        if self.inner.dialer.is_bound() {
+            bail!("VPN binding requires the node to open the socket");
+        }
         let mut policy = self.inner.passive_revision.subscribe();
         let _slot = self.begin_neighbor_dial(socket_class).await?;
         let connecting = async {

@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def prepare(work):
-    for name in ("app_profile", "cli_lab", "ip_client", "ip_gateway", "netns_lab"):
+    for name in ("app_profile", "cli_lab", "ip_client", "vpn_underlay", "ip_gateway", "netns_lab"):
         shutil.copyfile(HERE.parent / f"{name}.py", work / f"{name}.py")
     shutil.copyfile(HERE / "probe.py", work / "probe.py")
 

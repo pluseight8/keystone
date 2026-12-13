@@ -1,0 +1,93 @@
+{
+  "android_api_35": {
+    "off_route_refused": true,
+    "authenticated": true,
+    "reconnected": true,
+    "loss_observation_seconds": 10,
+    "disconnected": true,
+    "mismatched_pin_rejected": true,
+    "one_time_approval_expired": true,
+    "reconnected_after_restart": true,
+    "idle_before_connect": true,
+    "vpn_required_after_restart": true,
+    "forgotten": true,
+    "device_id_unchanged": true,
+    "outbound_packets": 41,
+    "inbound_packets": 41,
+    "direct_controls": 4,
+    "unexpected_direct_connections": 0,
+    "android_api": 35,
+    "apk_sha256": "3f8e23e08ca75aa8f0bb79fa4294ebad79d2b408085189283776537bdad97f7f",
+    "vpn_apk_sha256": "1bfa0579768e764a6043e7d8cd4da09ed5365a7a70cbaed7713785e7ac22bc52",
+    "binary_sha256": "f41cf362835b0a7a1d55a168737309371d3c2e7f9bbc5d1e56a69fa83168f75d"
+  },
+  "signer_certificate_sha256": "75f91b651a6c88219e5118545e53d80099e282e759e8b3d7771f758c9f73eb70",
+  "inputs": {
+    "emulator_existing_vpn.py": "65aaa3d1c88d8193357d0349cca0461c3728b7cd4f63405354ea7017b2450d02",
+    "vpn_fixture/AndroidManifest.xml": "a462c26304d0ac929ef5a21357d728df2b3a0cdaa77e398e1189175cd895bfae",
+    "vpn_fixture/Consent.java": "04f513f27d6826fa42a32e32c4ebd342e27a4ab62a8edbd92aa3f24d691d84d4",
+    "vpn_fixture/TestVpn.java": "62913afd3246f2da500fc9f954519b96984251022e9adb0aaa3ed6021a468ad3",
+    "vpn_fixture/build.sh": "afbb4c9b46c69645dfe10e7df4ee3d53cac0a3b0f1d95e0d2bd0619994fa0969"
+  },
+  "android_files": [
+    {
+      "path": "LocalParticipant.kt",
+      "sha256": "70ea8d54419a90034ec00287316241e4b5df1020bd0d6f9c281737525b0932df"
+    },
+    {
+      "path": "AndroidManifest.xml",
+      "sha256": "f8cc07ca6aad1773b21b60c21a69c8f67e08ed58f0cbed755c8d026ffcd21df5"
+    },
+    {
+      "path": "build.sh",
+      "sha256": "db9443ca419edf90c37b94ce83255526faadb3e8f18845d4faf54ecbb24a2e6a"
+    },
+    {
+      "path": "MainActivity.kt",
+      "sha256": "0b3354c70d1ee55407ad5a028e6e56210a06d2685b8834f72c8ccd6e7e3d0043"
+    },
+    {
+      "path": "DeviceKey.kt",
+      "sha256": "19028966cbd87cc34b435d9ae9ad7dd71dec34f8469fb76d461e2f1947af026a"
+    },
+    {
+      "path": "KeystoneVpnService.kt",
+      "sha256": "d14e5e0a4fc165459d9844b8a6cf791e7e2a6b22607c3a547818cf74ea2b79a3"
+    },
+    {
+      "path": "native/Cargo.toml",
+      "sha256": "16e053cf054a7360b3b382d636adc2544f1759c9c738ef1d65022e36c81fa91a"
+    },
+    {
+      "path": "native/Cargo.lock",
+      "sha256": "1becfd2a1371c5ff6a67d43f82e159e1a291c2ac647f683465152072bdb9b625"
+    },
+    {
+      "path": "native/src/lib.rs",
+      "sha256": "370f3fd26d74044667f32782c3c7a77aa91288b47944dea3790c6ae5e418c04b"
+    }
+  ],
+  "jni": {
+    "arm64-v8a": {
+      "sha256": "cb70a6e8eddfa227c88976c85500d3aea6126cc6469cc38f629302f886622705",
+      "load_alignment": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    },
+    "x86_64": {
+      "sha256": "5f1778ef04fff51afcc44285b8e099c021a4ca5603cf99148d0ee47044a75ce9",
+      "load_alignment": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    }
+  },
+  "separate_test_vpn": true,
+  "physical_device": false,
+  "public_vpn": false
+}

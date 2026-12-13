@@ -204,13 +204,17 @@ def _status(line):
     raise WorkerError("invalid participant status")
 
 
-def _observe(proc, stop, deliver):
+def _observe(proc, stop, deliver, vpn=None):
+    if vpn:
+        import vpn_underlay
     previous = None
     buffer = b""
     deadline = time.monotonic() + _HEARTBEAT_TIMEOUT
     with selectors.DefaultSelector() as selector:
         selector.register(proc.stdout, selectors.EVENT_READ)
         while not stop.is_set():
+            if vpn and not vpn_underlay.alive(vpn):
+                raise vpn_underlay.Unavailable()
             if proc.poll() is not None or time.monotonic() >= deadline:
                 raise WorkerError("participant unavailable")
             if not selector.select(0.2):
@@ -231,7 +235,7 @@ def _observe(proc, stop, deliver):
 
 
 def run(binary, state_dir, contact, stop, deliver, *, replace_peer=None, existing_device=None,
-        link_peer=None, expected_link=None):
+        link_peer=None, expected_link=None, vpn=None):
     """Run on a background thread until stop.set(). Deliver (state, count) changes.
 
     Pass the old peer as replace_peer only after confirming a new pin. Local
@@ -251,6 +255,15 @@ def run(binary, state_dir, contact, stop, deliver, *, replace_peer=None, existin
         args = ["--contact", f"{peer}@-,{endpoint}"]
     if stop.is_set():
         return
+    if vpn is not None:
+        import vpn_underlay
+        if not peer or link_peer is not None or expected_link is not None:
+            raise ValueError("VPN participation requires one pinned personal contact")
+        vpn = vpn_underlay.detect(vpn, required=True)
+        if not vpn_underlay.alive(vpn):
+            raise vpn_underlay.Unavailable()
+        vpn_underlay.require_route(vpn, host)
+        args += ["--vpn-interface", vpn]
     if link_peer is not None:
         if args or replace_peer is not None:
             raise ValueError("a private link requires local discovery")
@@ -274,7 +287,7 @@ def run(binary, state_dir, contact, stop, deliver, *, replace_peer=None, existin
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as proc:
             try:
-                _observe(proc, stop, deliver)
+                _observe(proc, stop, deliver, vpn)
             finally:
                 if proc.poll() is None:
                     proc.send_signal(signal.SIGINT)

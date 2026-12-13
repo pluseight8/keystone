@@ -269,7 +269,30 @@ impl TlsTcpLink {
         socket_class: SocketClass,
         faults: Arc<FaultProfile>,
     ) -> Result<Self> {
-        let stream = TcpStream::connect(addr).await?;
+        Self::connect_via(
+            &crate::NeighborDialer::System,
+            identity,
+            expected_peer,
+            addr,
+            socket_class,
+            faults,
+        )
+        .await
+    }
+
+    pub(crate) async fn connect_via(
+        dialer: &crate::NeighborDialer,
+        identity: &NodeIdentity,
+        expected_peer: Option<NodeId>,
+        addr: SocketAddr,
+        socket_class: SocketClass,
+        faults: Arc<FaultProfile>,
+    ) -> Result<Self> {
+        let stream = match dialer {
+            crate::NeighborDialer::System => TcpStream::connect(addr).await?,
+            #[cfg(target_os = "linux")]
+            crate::NeighborDialer::Vpn(vpn) => vpn.tcp(addr)?.connect(addr).await?,
+        };
         Self::from_connected_stream(identity, expected_peer, stream, addr, socket_class, faults)
             .await
     }

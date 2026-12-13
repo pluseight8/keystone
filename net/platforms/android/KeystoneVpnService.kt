@@ -38,6 +38,7 @@ object Bridge {
     external fun details(): String
     external fun status(): String
     external fun joinLocal(seed: ByteArray, network: String): Int
+    external fun joinVpnPeer(seed: ByteArray, pin: String, endpoint: String, session: Any): Int
     external fun localNeighbors(): Int
     external fun leaveLocal()
 }
@@ -149,6 +150,28 @@ data class VpnProfile(
         })
         put("assigned", JSONArray(assigned.map { it.hostAddress }))
     }.toString()
+}
+
+// This choice only authorizes a foreground peer through an active VPN.
+// Never merge it with the tunnel profile, exit consent or restart flag.
+internal class VpnPeerChoice(context: Context) {
+    private val prefs = context.getSharedPreferences("vpn-peer", Context.MODE_PRIVATE)
+    val selected get() = prefs.all.isNotEmpty()
+
+    fun read(device: String): VpnProfile? = runCatching {
+        require(prefs.getString("device", null) == device)
+        VpnProfile.packagedPeer(requireNotNull(prefs.getString("code", null)), device)
+    }.getOrNull()
+
+    fun remember(device: String, peer: VpnProfile): Boolean = runCatching {
+        val host = peer.endpoint.substringBeforeLast(':').removeSurrounding("[", "]")
+        val port = peer.endpoint.substringAfterLast(':')
+        val code = "KNPPEER1|${peer.target}|$host|$port"
+        require(VpnProfile.packagedPeer(code, device) == peer)
+        prefs.edit().putString("device", device).putString("code", code).commit()
+    }.getOrDefault(false)
+
+    fun forget() = prefs.edit().clear().commit()
 }
 
 class KeystoneVpnService : VpnService() {
@@ -334,7 +357,10 @@ class KeystoneVpnService : VpnService() {
             .createNotificationChannel(NotificationChannel("keystone", "Keystone tunnel", NotificationManager.IMPORTANCE_LOW))
         startForeground(1, notification("Starting"))
         val profile = runCatching { VpnProfile.saved(prefs) }.getOrNull()
-        if (profile == null || prepare(this) != null ||
+        // A VPN may have appeared after consent, or before a sticky restart.
+        // Never ask Android to replace it. A running Keystone service returned above.
+        if (profile == null || cm.activeVpn() != null ||
+            (!isAlwaysOn && VpnPeerChoice(this).selected) || prepare(this) != null ||
             (action != CONNECT && (!profile.internet || (!isAlwaysOn && !prefs.getBoolean("resume", false))))) {
             stopSelf(startId)
             return START_NOT_STICKY
@@ -355,7 +381,7 @@ class KeystoneVpnService : VpnService() {
                 builder.addAddress("192.0.2.1", 32).addRoute("192.0.2.2", 32)
                     .addAddress("2001:db8:1::1", 128).addRoute("2001:db8:1::2", 128)
             }
-            builder.establish()
+            if (cm.activeVpn() == null) builder.establish() else null
         } catch (_: Exception) { null }
         if (tun == null) { stopSelf(startId); return START_NOT_STICKY }
         // Keep the all-destination route during an unexpected packet-pump stop.

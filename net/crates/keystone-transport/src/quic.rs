@@ -236,6 +236,25 @@ impl QuicLink {
         socket_class: SocketClass,
         faults: Arc<FaultProfile>,
     ) -> Result<Self> {
+        Self::connect_via(
+            &crate::NeighborDialer::System,
+            identity,
+            expected_peer,
+            addr,
+            socket_class,
+            faults,
+        )
+        .await
+    }
+
+    pub(crate) async fn connect_via(
+        dialer: &crate::NeighborDialer,
+        identity: &NodeIdentity,
+        expected_peer: Option<NodeId>,
+        addr: SocketAddr,
+        socket_class: SocketClass,
+        faults: Arc<FaultProfile>,
+    ) -> Result<Self> {
         if faults.block_udp.load(std::sync::atomic::Ordering::Relaxed) {
             return Err(TransportError::FaultBlocked("UDP/QUIC blocked"));
         }
@@ -250,7 +269,16 @@ impl QuicLink {
             IpAddr::V4(_) => SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
             IpAddr::V6(_) => SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0),
         };
-        let mut endpoint = Endpoint::client(bind_addr)?;
+        let mut endpoint = match dialer {
+            crate::NeighborDialer::System => Endpoint::client(bind_addr)?,
+            #[cfg(target_os = "linux")]
+            crate::NeighborDialer::Vpn(vpn) => Endpoint::new(
+                quinn::EndpointConfig::default(),
+                None,
+                vpn.udp(bind_addr)?,
+                Arc::new(quinn::TokioRuntime),
+            )?,
+        };
         endpoint.set_default_client_config(client_cfg);
 
         let sni = expected_peer

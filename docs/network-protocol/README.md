@@ -2,6 +2,8 @@
 
 KNP is the experimental participant, relay and internet-exit protocol in this repository. A locally generated device identity works across transports and peers. An application can reach a pinned device or an explicitly selected exit. A network partition limits the set of reachable peers. No activation server, account directory or Yggdrasil component is involved.
 
+[Using an existing VPN](existing-vpn-stage-eight.md) connects to a verified peer on Linux or Android. Linux can also carry a protected application's outer KNP transport through that VPN.
+
 The [nearby participant mode](nearby-stage-eight.md) lets a device both initiate and receive connections with one press on Linux and Android. A separate setup code can transfer an operator's direct TLS exit settings. These features require no changes to the KNP 1.0 frame registry.
 
 Linux applications have exchanged TCP and DNS through an authenticated client, relay and consenting exit. A second relay has carried traffic after failure of the first. Linux and Android have a separate internet-exit mode that captures IPv4 and IPv6 default routes for their stated scope. Android retains its two-address participant mode. Windows checks include native CI and Wine. iOS and macOS have a shared packet provider and containing app. The verification record gives the exact scope of each result. [Stage-three checks](verification-stage-three.md) · [Stage-two checks](verification-stage-two.md) · [Historical baseline](verification-and-testbed.md) · [Platform matrix](platforms-and-ui.md)

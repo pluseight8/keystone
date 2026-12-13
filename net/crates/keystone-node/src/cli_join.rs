@@ -57,7 +57,12 @@ pub async fn run(
     state_dir: &Path,
     contact: Option<StaticContact>,
     link_peer: Option<LinkPeer>,
+    vpn_interface: Option<keystone_transport::VpnInterface>,
 ) -> Result<()> {
+    ensure!(
+        vpn_interface.is_none() || (contact.is_some() && link_peer.is_none()),
+        "VPN binding requires a pinned contact without LAN discovery"
+    );
     let identity = crate::cli_state::existing_identity(state_dir)?;
     // Subscribe before reading the initial state. No periodic ip subprocess.
     let mut observer = if contact.is_none() {
@@ -84,7 +89,10 @@ pub async fn run(
         let mut cfg = NodeConfig::test_participant("Keystone");
         cfg.initial_underlay = UnderlayState::unknown();
         cfg.static_contacts = vec![contact];
-        Host::Pinned(KeystoneNode::start(identity, cfg).await?, pin)
+        Host::Pinned(
+            super::start_client(identity, cfg, vpn_interface).await?,
+            pin,
+        )
     } else {
         let network = primary_network().await?;
         Host::Local(

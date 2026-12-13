@@ -2,15 +2,38 @@ package org.keystone.net
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.InetAddresses
 import android.net.LinkAddress
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.RouteInfo
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.util.concurrent.Executors
+
+internal fun ConnectivityManager.activeVpn(): Network? = activeNetwork?.takeIf {
+    getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+}
+
+private fun LinkProperties.covers(destination: InetAddress): Boolean {
+    if (interfaceName.isNullOrBlank() || destination.isLoopbackAddress || destination.isLinkLocalAddress ||
+        destination.isAnyLocalAddress || destination.isMulticastAddress ||
+        linkAddresses.any { it.address == destination } ||
+        linkAddresses.none { it.address.javaClass == destination.javaClass && !it.address.isLinkLocalAddress }) return false
+    // A broad default route must not override a more specific exclusion.
+    val matches = routes.filter { it.matches(destination) }
+    val prefix = matches.maxOfOrNull { it.destination.prefixLength } ?: return false
+    return matches.filter { it.destination.prefixLength == prefix }.all {
+        it.`interface` == interfaceName &&
+            (Build.VERSION.SDK_INT < 33 || it.type == RouteInfo.RTN_UNICAST)
+    }
+}
 
 // Keep a single ordered JNI queue across Activity recreation. A previous
 // leave must finish before the next explicitly requested join can run.
@@ -18,10 +41,14 @@ internal class LocalParticipant(context: Context, private val changed: () -> Uni
     private val app = context.applicationContext
     private val cm = app.getSystemService(ConnectivityManager::class.java)
     private val main = Handler(Looper.getMainLooper())
-    private data class Link(val network: Network, val address: String, val wifi: Boolean)
+    private data class Link(val network: Network, val address: String = "", val wifi: Boolean = false,
+                            val vpn: LinkProperties? = null)
     private var multicast: WifiManager.MulticastLock? = null
     @Volatile private var session: Session? = null
     val active get() = session != null
+    val viaVpn get() = session?.peer != null
+    var vpnInterrupted = false
+        private set
     var count = 0
         private set
     var interrupted = false
@@ -57,38 +84,64 @@ internal class LocalParticipant(context: Context, private val changed: () -> Uni
         return wifi
     }
 
-    private fun currentLink(): Link? {
+    private fun currentLink(peer: VpnProfile?): Link? {
         val network = cm.activeNetwork ?: return null
-        val wifi = transport(cm.getNetworkCapabilities(network) ?: return null) ?: return null
-        val address = cm.getLinkProperties(network)?.linkAddresses?.mapNotNull(::subnet)?.singleOrNull()
-            ?: return null
+        val caps = cm.getNetworkCapabilities(network) ?: return null
+        val properties = cm.getLinkProperties(network) ?: return null
+        if (peer != null) {
+            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return null
+            val host = peer.endpoint.substringBeforeLast(':').removeSurrounding("[", "]")
+            if (!properties.covers(InetAddresses.parseNumericAddress(host))) return null
+            return Link(network, vpn = properties)
+        }
+        val wifi = transport(caps) ?: return null
+        val address = properties.linkAddresses.mapNotNull(::subnet).singleOrNull() ?: return null
         return Link(network, address, wifi)
     }
 
-    private inner class Session(val link: Link) : ConnectivityManager.NetworkCallback() {
+    private inner class Session(val link: Link, val peer: VpnProfile?,
+                                val onVerified: (() -> Unit)?) : ConnectivityManager.NetworkCallback() {
         var pending = true
+        fun current() = session === this && currentLink(peer) == link
+
+        // Called by JNI immediately before the sole TCP dial. Only the duplicate
+        // descriptor is closed here. Never exempt the socket from the active VPN.
+        fun bindVpnSocket(fd: Int): Boolean = runCatching {
+            if (peer == null || !current()) return false
+            ParcelFileDescriptor.fromFd(fd).use { link.network.bindSocket(it.fileDescriptor) }
+            current()
+        }.getOrDefault(false)
+
         override fun onAvailable(network: Network) {
             if (session === this && network != link.network) stop(true)
         }
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-            if (session === this && (network != link.network || transport(caps) != link.wifi)) stop(true)
+            val allowed = if (peer != null) caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                else transport(caps) == link.wifi
+            if (session === this && (network != link.network || !allowed)) stop(true)
         }
         override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
-            if (session === this && (network != link.network ||
-                    properties.linkAddresses.mapNotNull(::subnet).singleOrNull() != link.address)) stop(true)
+            val same = if (peer != null) properties == link.vpn
+                else properties.linkAddresses.mapNotNull(::subnet).singleOrNull() == link.address
+            if (session === this && (network != link.network || !same)) stop(true)
+        }
+        override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+            if (session === this && peer != null && network == link.network && blocked) stop(true)
         }
         override fun onLost(network: Network) {
             if (session === this && network == link.network) stop(true)
         }
     }
 
-    fun start(): Boolean {
-        if (active) return false
-        val link = currentLink() ?: return false
-        val next = Session(link)
+    fun start(vpn: Network? = null, peer: VpnProfile? = null, onVerified: (() -> Unit)? = null): Boolean {
+        if (active || (vpn == null) != (peer == null) || peer?.internet == true) return false
+        val link = currentLink(peer) ?: return false
+        if (vpn != null && link.network != vpn) return false
+        val next = Session(link, peer, onVerified)
         session = next
         count = -1
         interrupted = false
+        vpnInterrupted = false
         try {
             cm.registerDefaultNetworkCallback(next, main)
             if (link.wifi) {
@@ -104,7 +157,9 @@ internal class LocalParticipant(context: Context, private val changed: () -> Uni
             val ok = runCatching {
                 val seed = DeviceKey.load(app)
                 try {
-                    session === next && currentLink() == link && Bridge.joinLocal(seed, link.address) == 0
+                    next.current() && if (peer != null) {
+                        Bridge.joinVpnPeer(seed, peer.target, peer.endpoint, next) == 0
+                    } else Bridge.joinLocal(seed, link.address) == 0
                 } finally { seed.fill(0) }
             }.getOrDefault(false)
             main.post {
@@ -120,7 +175,7 @@ internal class LocalParticipant(context: Context, private val changed: () -> Uni
 
     fun poll() {
         val current = session ?: return
-        if (currentLink() != current.link) { stop(true); return }
+        if (!current.current()) { stop(true); return }
         if (current.pending) return
         current.pending = true
         worker.execute {
@@ -129,11 +184,20 @@ internal class LocalParticipant(context: Context, private val changed: () -> Uni
             main.post {
                 if (session === current) {
                     current.pending = false
-                    if (result < 0) stop(true)
-                    else if (count != result) { count = result; changed() }
+                    if (result < 0 || !current.current()) stop(true)
+                    else if (count != result) {
+                        val first = current.peer != null && count <= 0 && result > 0
+                        count = result
+                        if (first) current.onVerified?.invoke()
+                        changed()
+                    }
                 }
             }
         }
+    }
+
+    fun clearVpnNotice() {
+        if (!active) vpnInterrupted = false
     }
 
     fun stop(unexpected: Boolean = false) {
@@ -144,7 +208,8 @@ internal class LocalParticipant(context: Context, private val changed: () -> Uni
         multicast?.let { if (it.isHeld) it.release() }
         multicast = null
         count = 0
-        interrupted = unexpected
+        interrupted = unexpected && current.peer == null
+        vpnInterrupted = unexpected && current.peer != null
         changed()
     }
 }

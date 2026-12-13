@@ -14,6 +14,23 @@ import client_gui as gui
 
 
 class Modes(unittest.TestCase):
+    def test_vpn_contact_cannot_be_saved_for_a_direct_connection(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "vpn.json"
+            self.assertEqual(gui.read_vpn(path), dict(required=False, contact=None))
+            value = dict(required=True, contact="KNPPEER1|" + "ab" * 32 + "|2001:db8::1|443")
+            gui.remember_choice(path, value, gui.read_vpn)
+            self.assertEqual(gui.read_vpn(path), value)
+            for change in (dict(required=1), dict(required=False), dict(contact="invalid"), dict(extra=True)):
+                with self.assertRaises(ValueError):
+                    gui.remember_choice(path, {**value, **change}, gui.read_vpn)
+                self.assertEqual(gui.read_vpn(path), value)
+            path.write_text('{"required":false,"required":true,"contact":null}')
+            with self.assertRaises(ValueError):
+                gui.remember_choice(path, value, gui.read_vpn)
+            with self.assertRaises(ValueError):
+                gui.read_vpn(path)
+
     def test_operator_code_binds_device_and_only_supplies_numeric_network_fields(self):
         device, pin = "ab" * 32, "cd" * 32
         fields = ["KNP1", device, pin, "2001:db8::1", "443", "10.0.0.2", "fd42::2", "192.0.2.53"]

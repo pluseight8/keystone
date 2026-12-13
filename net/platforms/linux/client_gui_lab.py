@@ -135,6 +135,7 @@ def network(binary, work, pin):
         with inside(service):
             responder = subprocess.Popen([sys.executable, HERE / "internet_fixture.py", work],
                                          stdout=subprocess.PIPE, text=True)
+        stack.callback(responder.stdout.close)
         stack.callback(responder.wait)
         stack.callback(responder.terminate)
         ready(responder, "SERVICE READY")
@@ -155,6 +156,7 @@ def network(binary, work, pin):
                     stdout=subprocess.PIPE, text=True)
             finally:
                 os.close(fd)
+        stack.callback(worker.stdout.close)
         stack.callback(worker.wait)
         stack.callback(worker.terminate)
         details = read_connection(worker)
@@ -630,9 +632,104 @@ def drive(binary, work, device, node_id, endpoint, worker, paced):
           "DNS bind failure, dual-stack UDP, modes, RTT, exit loss and disconnect")
 
 
+def drive_vpn(binary, work, device, node_id):
+    from client_gui import Client, GLib, VpnContact, nearby_state, read_vpn, tr
+    from full_ip_lab import ASSIGNED
+    from internet_fixture import SERVICE4
+    import participant
+    import vpn_underlay_lab
+
+    class TestClient(Client):
+        def monitor_cost(self):
+            pass
+
+    def exercise(client, vpn):
+        assert client.vpn_required and client.require_vpn.get_active()
+        assert client.nearby() and not client.link_button.get_visible()
+        client.local_folder.set_text(str(device))
+        for response in ("cancel", "approve"):
+            client.action.emit("clicked")
+            dialog = client.window.get_visible_dialog()
+            assert isinstance(dialog, VpnContact)
+            assert dialog.get_default_response() == dialog.get_close_response() == "cancel"
+            dialog.remote.set_text(vpn.contact.replace("KNPPEER1", "KNP1"))
+            assert not dialog.get_response_enabled("approve")
+            dialog.remote.set_text(vpn.contact)
+            assert dialog.get_response_enabled("approve")
+            assert dialog.preview.get_text().replace("\n", "").startswith(vpn.details["node_id"])
+            answer_dialog(client.window, dialog, response)
+            if response == "cancel":
+                assert not client.nearby_stop and not client.vpn_path.exists()
+        connected = tr("Verified participant via VPN", "Участник подтверждён через VPN")
+        wait_for(lambda: client.summary.get_text() == connected)
+        assert not client.require_vpn.is_sensitive()
+        assert participant.registered_device(nearby_state()) == device
+        assert read_vpn(client.vpn_path) == {"required": True, "contact": vpn.contact}
+        client.action.emit("clicked")
+        wait_for(lambda: not client.nearby_stop)
+        assert type(client)(binary).vpn_contact == vpn.contact
+        client.action.emit("clicked")
+        wait_for(lambda: client.summary.get_text() == connected)
+        assert not client.window.get_visible_dialog()
+        old = client.vpn_key
+        vpn.drop()
+        wait_for(lambda: not client.nearby_stop)
+        assert client.notice.get_visible()
+        client.action.emit("clicked")
+        assert client.notice.get_visible() and not client.nearby_stop
+        assert type(client)(binary).vpn_required
+        vpn.verify()
+        vpn.reconnect()
+        assert old != vpn.key
+        profile, marker = work / "vpn-scope.json", work / "verified"
+        pin = vpn.details["node_id"]
+        subprocess.run([sys.executable, HERE / "ip_client.py", "--save-profile", profile,
+                        "--state-dir", device, "--exit-id", pin, "--contact", pin + "@-," + vpn.details["tls_tcp_addr"],
+                        "--assigned", ASSIGNED[0], "--assigned", ASSIGNED[1], "--dns", SERVICE4], check=True)
+        client.connection_mode.set_selected(1)
+        client.profile.set_text(str(profile))
+        client.command.set_text(shlex.join([sys.executable, __file__, "--binary", str(binary), "--probe", str(marker)]))
+        client.action.emit("clicked")
+        answer_dialog(client.window, client.window.get_visible_dialog(), "connect")
+        wait_for(lambda: marker.exists() and client.current_state == "Connected", timeout=25)
+        assert client.vpn_key == vpn.key
+        vpn.drop()
+        wait_for(lambda: client.headline.get_text() == tr("VPN disconnected", "VPN отключён"))
+        assert client.proc and client.proc.poll() is None
+        client.action.emit("clicked")
+        wait_for(lambda: client.proc is None)
+        vpn.verify()
+        client.connection_mode.set_selected(0)
+        client.require_vpn.set_active(False)
+        assert not client.vpn_required and not client.vpn_contact
+        assert client.link_button.get_visible()
+        assert not type(client)(binary).vpn_required
+
+    with vpn_underlay_lab.network(binary, work, node_id) as vpn:
+        client = TestClient(binary)
+        failures = []
+
+        def start():
+            if not client.get_active_window():
+                return True
+            try:
+                exercise(client, vpn)
+            except Exception as error:
+                failures.append(error)
+            client.window.close()
+            return False
+
+        GLib.timeout_add(100, start)
+        client.run([sys.argv[0]])
+        if failures:
+            raise failures[0]
+    print("GTK verified VPN approval, pinned reconnect, loss, app dual-stack UDP, isolation and manual reset")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--paced", action="store_true")
+    parser.add_argument("--existing-vpn", action="store_true", help="test a separate simulated VPN provider")
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--installed", type=Path, help="test modules from an installed scope directory")
     parser.add_argument("--xvfb", type=Path, default=shutil.which("Xvfb"))
@@ -673,6 +770,9 @@ def main():
         subprocess.run(["mount", "--make-rprivate", "/"], check=True)
         subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
         device, node_id = enroll(args.binary, args.drive)
+        if args.existing_vpn:
+            drive_vpn(args.binary, args.drive, device, node_id)
+            return
         with network(args.binary, args.drive, node_id) as (endpoint, worker):
             drive(args.binary, args.drive, device, node_id, endpoint, worker, args.paced)
         return
@@ -702,6 +802,7 @@ def main():
         bus = ["unshare", "--mount", "--propagation", "private", "dbus-run-session", "--"]
         command = [sys.executable, __file__, "--binary", args.binary.resolve(), "--drive", work,
                    *(["--paced"] if args.paced else []),
+                   *(["--existing-vpn"] if args.existing_vpn else []),
                    *(["--installed", args.installed.resolve()] if args.installed else [])]
         if args.wayland:
             env.update(GDK_BACKEND="wayland", WLR_BACKENDS="headless", WLR_RENDERER="pixman",
