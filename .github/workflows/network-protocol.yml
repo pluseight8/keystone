@@ -336,6 +336,30 @@ jobs:
         shell: bash
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
+          # Ubuntu 24.04 restricts unprivileged user namespaces. Grant userns
+          # to this job's private copy of util-linux unshare only. Keep the
+          # runner's AppArmor policy and global sysctl settings in place.
+          if ! unshare -Urn true 2>/dev/null; then
+            test "$RUNNER_ENVIRONMENT" = github-hosted
+            if ! command -v apparmor_parser >/dev/null; then
+              sudo apt-get update
+              sudo apt-get install --no-install-recommends -y apparmor
+            fi
+            profile="$RUNNER_TEMP/knp-android.apparmor"
+            cat > "$profile" <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          /run/knp-android-ci/unshare flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+            sudo install -d -m 0750 -g "$(id -gn)" /run/knp-android-ci
+            sudo install -m 0750 -g "$(id -gn)" /usr/bin/unshare /run/knp-android-ci/unshare
+            sudo apparmor_parser -a "$profile"
+            trap 'sudo apparmor_parser -R "$profile" && sudo unlink /run/knp-android-ci/unshare && sudo rmdir /run/knp-android-ci' EXIT
+            export PATH="/run/knp-android-ci:$PATH"
+          fi
+          unshare -Urnpf --kill-child --mount-proc -- /usr/bin/python3 -I -c 'import os; os.unshare(os.CLONE_NEWNET)'
           bash net/platforms/android/vpn_fixture/build.sh "$RUNNER_TEMP/vpn-fixture"
           /usr/bin/python3 -B net/platforms/android/emulator_existing_vpn.py \
             --sdk "$ANDROID_HOME" --binary "$PWD/net/target/debug/keystone-node" \

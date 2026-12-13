@@ -12,7 +12,7 @@ trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 env -i HOME="$work" TMPDIR="$work" LANG=C.UTF-8 PATH="$JAVA_HOME/bin:/usr/bin:/bin" \
     JAVA_HOME="$JAVA_HOME" JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -Xmx512m" \
-    src="$src" out="$out" ANDROID_HOME="$ANDROID_HOME" unshare -Urn bash -euo pipefail <<'BUILD'
+    src="$src" out="$out" ANDROID_HOME="$ANDROID_HOME" "$(type -P unshare)" -Urn bash -euo pipefail <<'BUILD'
 tools="$ANDROID_HOME/build-tools/35.0.0"
 sdk="$ANDROID_HOME/platforms/android-35/android.jar"
 javac --release 8 -cp "$sdk" -d . "$src/Consent.java" "$src/TestVpn.java"
