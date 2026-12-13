@@ -490,6 +490,7 @@ def exercise(args, guest):
     guest.start_app()
     device = guest.device_id()
     guest.click("Done")
+    guest.await_fixture_wifi()
     with peer(args.binary, device) as (link, pin):
         link.check_direct_paths(guest)
         route = start_vpn(guest)

@@ -4,7 +4,7 @@
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emulator_internet import Emulator
@@ -55,6 +55,26 @@ class DefaultNetworkTests(unittest.TestCase):
             with self.subTest(status=status, active=active):
                 guest.shell = Mock(side_effect=[status, "Active default network: " + active + networks])
                 self.assertEqual(guest.default_wifi(), expected)
+
+    def test_wait_for_wifi_before_the_first_probe(self):
+        guest = Emulator([])
+        for initial in (None, "8"):
+            with self.subTest(initial=initial), patch("emulator_handover.select_radio") as select:
+                guest.default_wifi = Mock(side_effect=[initial, "8"])
+                guest.await_fixture_wifi()
+                if initial:
+                    select.assert_not_called()
+                else:
+                    select.assert_called_once_with(guest, "Wifi")
+                self.assertEqual(guest.default_wifi.call_count, 2)
+
+    def test_missing_wifi_stops_setup(self):
+        guest = Emulator([])
+        guest.default_wifi = Mock(return_value=None)
+        with (patch("emulator_handover.select_radio"),
+              patch("emulator_internet.ExitFixture.wait", side_effect=TimeoutError)):
+            with self.assertRaisesRegex(RuntimeError, "Wi-Fi was not selected"):
+                guest.await_fixture_wifi()
 
     def test_distinguish_initial_and_final_direct_controls(self):
         steps = b"KNP:modem KNP:boot KNP:scenario\n"

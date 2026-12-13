@@ -245,6 +245,17 @@ class Emulator:
             return default[1]
         return None
 
+    def await_fixture_wifi(self):
+        # Wait for the default network on this fresh, isolated Android guest.
+        # Do not retry any of the positive control connections.
+        if not self.default_wifi():
+            from emulator_handover import select_radio
+            select_radio(self, "Wifi")
+        try:
+            ExitFixture.wait(self.default_wifi, 60)
+        except TimeoutError:
+            raise RuntimeError("guest Wi-Fi was not selected before VPN setup") from None
+
     def start_app(self):
         self.shell("wm", "dismiss-keyguard")
         return self.shell("am", "start", "-W", "-n", APP + "/.MainActivity")
@@ -746,15 +757,7 @@ def main():
         probe = Path(work, "probe.apk")
         run(Path(__file__).parent / "probe/build.sh", fixture.ca, probe)
         guest.run("install", "-r", str(probe))
-        # Wait for the default network on this fresh, isolated Android guest.
-        # The positive control remains a single connection before VPN setup.
-        if not guest.default_wifi():
-            from emulator_handover import select_radio
-            select_radio(guest, "Wifi")
-        try:
-            ExitFixture.wait(guest.default_wifi, 60)
-        except TimeoutError:
-            raise RuntimeError("guest Wi-Fi was not selected before VPN setup") from None
+        guest.await_fixture_wifi()
         guest.probe("socket", "PASS direct socket", fixture.direct_port)
         print("Direct control passed before VPN setup", flush=True)
         guest.start_app()
