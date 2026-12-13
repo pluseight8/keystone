@@ -65,11 +65,13 @@ def isolated():
 
 
 @contextlib.contextmanager
-def guest_device(args, *, install_fixture=True):
+def guest_device(args, *, install_fixture=True, before_boot=None):
     make_avd()
     adb = [str(args.sdk / "platform-tools/adb"), "-P", ADB_PORT]
     guest = Emulator(adb + ["-s", SERIAL])
     command(*adb, "--one-device", SERIAL, "start-server")
+    if before_boot:
+        before_boot()
     with (Path.home() / "boot.log").open("x") as log:
         proc = subprocess.Popen(["nice", "-n", "10", args.sdk / "emulator/emulator", "-avd", AVD,
                                  "-port", SERIAL.split("-")[1], "-no-window", "-no-audio",
@@ -77,7 +79,13 @@ def guest_device(args, *, install_fixture=True):
                                  "-feature", "-Vulkan", "-no-skin", "-cores", "2", "-memory", "1536",
                                  "-accel", "on"], stdout=log, stderr=subprocess.STDOUT)
         try:
-            guest.run("wait-for-device", timeout=100)
+            try:
+                guest.run("wait-for-device", timeout=100)
+            except subprocess.TimeoutExpired:
+                # The outer supervisor publishes only a fixed set of markers.
+                state = proc.poll()
+                print("KNP:emulator-running" if state is None else f"KNP:emulator-exit={state}", flush=True)
+                raise
             wait(lambda: guest.shell("getprop", "sys.boot_completed").strip() == "1", "boot incomplete", 140)
             for prop, expected in (("ro.kernel.qemu", "1"), ("ro.build.version.sdk", "35"),
                                    ("ro.product.cpu.abi", "x86_64"), ("ro.hardware", "ranchu")):
@@ -280,7 +288,7 @@ def check_entries(text, peers):
 def review_peers(guest, peers):
     guest.click("Connect")
     wait(lambda: "Connect through VPN" in labels(guest), "expected VPN-specific prompt", 12)
-    codes = "\n".join(f"KNPPEER1|{pin}|{host}|{PORT}" for pin, host in peers)
+    codes = [f"KNPPEER1|{pin}|{host}|{PORT}" for pin, host in peers]
     # Avoid injecting a long contact list during the keyboard transition.
     # Back would close the prompt if the soft keyboard has already gone.
     field = next(n for n in guest.nodes() if n.get("package") == APP
@@ -291,12 +299,25 @@ def review_peers(guest, peers):
                    and n.get("package") == APP for n in guest.nodes())
 
     wait(ready, "peer field did not gain focus", 10)
-    guest.shell("input", "text", shlex.quote(codes))
     if "mInputShown=true" in guest.shell("dumpsys", "input_method"):
         guest.shell("input", "keyevent", "KEYCODE_BACK")
-    wait(lambda: any(n.get("class") == "android.widget.EditText" and n.get("package") == APP
-                     and n.get("text", "").split() == codes.split() for n in guest.nodes()),
-         "peer list entry did not match test input", 12)
+        wait(lambda: "mInputShown=true" not in guest.shell("dumpsys", "input_method") and ready(),
+             "peer input did not settle", 10)
+    # A multiline 'input text' call mixes shifted punctuation, Enter and
+    # another shifted prefix in one burst. Check each line before continuing.
+    def entered():
+        return next((n.get("text", "").split() for n in guest.nodes()
+                     if n.get("class") == "android.widget.EditText" and n.get("package") == APP), [])
+
+    for index, code in enumerate(codes):
+        if index:
+            guest.shell("input", "keyevent", "KEYCODE_ENTER")
+        guest.shell("input", "text", shlex.quote(code))
+        try:
+            wait(lambda: entered() == codes[:index + 1], "peer list entry did not match test input", 12)
+        except TimeoutError:
+            print("Peer entry mismatch", index + 1, "line lengths", [len(s) for s in entered()], flush=True)
+            raise
     guest.click("Review")
     title = "Verify VPN peers" if len(peers) > 1 else "Verify VPN peer"
     wait(lambda: title in labels(guest), "missing peer review", 12)

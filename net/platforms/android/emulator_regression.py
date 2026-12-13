@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,6 +41,17 @@ def check_network(expected):
         require(not command("ip", family, "route", "show", "default"), "unexpected default route")
 
 
+def prepare_modem():
+    # Keep ADB on loopback. Only the emulator needs a non-loopback IPv6
+    # address to resolve its virtual cellular modem's local socket.
+    command("ip", "link", "add", "modem-fixture", "type", "dummy")
+    command("ip", "link", "set", "modem-fixture", "up")
+    command("ip", "-6", "addr", "add", "fd73:1::1/128", "dev", "modem-fixture", "nodad")
+    command("getent", "ahosts", "::1")
+    check_network({"lo", "modem-fixture"})
+    print("KNP:boot", flush=True)
+
+
 def run_guest(args):
     require(os.getpid() == 1 and os.geteuid() == 0 and
             os.readlink("/proc/self/ns/net") != os.environ["KNP_OUTER_NETNS"],
@@ -47,15 +59,8 @@ def run_guest(args):
     check_network({"lo"})
     print("KNP:modem", flush=True)
     command("ip", "link", "set", "lo", "up")
-    command("ip", "link", "add", "modem-fixture", "type", "dummy")
-    command("ip", "link", "set", "modem-fixture", "up")
-    command("ip", "-6", "addr", "add", "fd73:1::1/128", "dev", "modem-fixture", "nodad")
-    command("getent", "ahosts", "::1")
     isolated = {"lo", "modem-fixture"}
-    check_network(isolated)
-
-    print("KNP:boot", flush=True)
-    with guest_device(args, install_fixture=False) as guest:
+    with guest_device(args, install_fixture=False, before_boot=prepare_modem) as guest:
         # Allow Android's virtual Wi-Fi and cellular services to settle after first boot.
         time.sleep(3)
         check_network(isolated)
@@ -65,7 +70,9 @@ def run_guest(args):
         if args.scenario != "radio":
             checks.extend(["--evidence", Path.home() / "private-exit"])
         print("KNP:scenario", flush=True)
-        status = subprocess.call(checks)
+        # Only the probe build needs the Java runtime options.
+        env = dict(os.environ, JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -Xmx512m")
+        status = subprocess.call(checks, env=env)
         if status:
             return 1
         print("KNP:verify", flush=True)
@@ -88,7 +95,7 @@ def failure_hint(output):
     if b"KNP:modem" not in output:
         return "Check user, PID and network namespace support and the runner's unshare profile"
     if b"KNP:boot" not in output:
-        return "Check dummy link support, IPv6 and getent in the isolated namespace"
+        return "Check ADB setup, dummy link support, IPv6 and getent in the isolated namespace"
     if b"KNP:scenario" not in output:
         return "Check KVM access, ADB, AOSP API 35 default x86_64 and emulator boot"
     if b"KNP:verify" in output:
@@ -158,7 +165,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="avd-", dir=args.evidence.resolve().parent) as home:
         env = dict(PATH=f"{sdk}/platform-tools:{java}/bin:{os.environ['PATH']}", LANG="C.UTF-8",
                    HOME=home, TMPDIR=home, XDG_RUNTIME_DIR=home, PYTHONDONTWRITEBYTECODE="1",
-                   JAVA_HOME=java, JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -Xmx512m",
+                   JAVA_HOME=java,
                    ANDROID_HOME=sdk, ANDROID_SDK_ROOT=sdk, ANDROID_USER_HOME=f"{home}/.android",
                    ANDROID_EMULATOR_HOME=f"{home}/.android", ANDROID_AVD_HOME=f"{home}/.android/avd",
                    ANDROID_ADB_SERVER_PORT=ADB_PORT, ADB_LOCAL_TRANSPORT_MAX_PORT=str(int(SERIAL.split("-")[1]) + 1),
@@ -175,9 +182,19 @@ def main():
                 if b"KNP:scenario" not in child.stdout:
                     boot = Path(home) / "boot.log"
                     log = boot.read_bytes().lower() if boot.is_file() else b""
-                    issues = ("disk space", "no space left", "permission denied", "another emulator",
-                              "kvm is not installed", "failed to initialize", "invalid port", "unknown avd")
+                    issues = ("not enough disk space", "insufficient disk space", "no space left",
+                              "permission denied", "another emulator", "kvm is not installed",
+                              "failed to initialize", "invalid port", "unknown avd", "panic:", "fatal",
+                              "cannot bind", "address already in use", "failed to connect to adb",
+                              "unable to connect to adb", "failed to open", "boot completed",
+                              "qemu-system", "androidboot", "failed to bind", "ipv6", "crash",
+                              "could not resolve", "cannot resolve", "modem", "chardev", "segmentation fault")
                     result["boot_markers"] = [name for name in issues if name.encode() in log]
+                    result["free_mib"] = shutil.disk_usage(home).free // 2**20
+                    result["emulator_running_at_timeout"] = b"KNP:emulator-running" in child.stdout
+                    status = re.search(rb"KNP:emulator-exit=(-?\d{1,3})\b", child.stdout)
+                    if status:
+                        result["emulator_exit"] = int(status[1])
         except subprocess.TimeoutExpired as error:
             result.update(observations(error.stdout or b""))
             result["hint"] = "Time limit exceeded. " + failure_hint(error.stdout or b"")
