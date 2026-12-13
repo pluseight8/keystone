@@ -340,3 +340,9 @@ Bazzite now runs `keystone-scope-0.1.0.r143.ge92319ec939e-1.portable.tar`, SHA-2
 The portable suite exercised install, update, removal, both sides of the switch and recovery after interruption. The Fedora 45 test RPM, SHA-256 `f46d9bc1766ee31df829e7bccc81708d7963dd86f83ae0dd1bb069ce6cdb9728`, passed the isolated lifecycle test including update to release 2. No RPM was layered on Bazzite.
 
 The [three-host idle measurement](nearby-stage-eight.md#idle-participation) completed in a single 1,800.004-second interval. The earlier interrupted trial was excluded. The longer idle and protected IP tests run independently. A one-day result requires each workload to finish and its evidence to pass validation.
+
+## 13 December 2026 · Controlled IP runs on the two participant builds
+
+[0bd66b2ecb1d667edb76c048201480bfc6ead883](https://github.com/pluseight8/keystone/commit/0bd66b2ecb1d667edb76c048201480bfc6ead883) passed [all nine jobs](https://github.com/pluseight8/keystone/actions/runs/49039933991). Its source archive matched 447 tracked blobs, SHA-256 `00a14189f6f6bcc1e4f229b92ec027ea695c45a10a9bac402de438ca102f2495`.
+
+The [initial nearby worker](evidence/soak-nearby-stage-eight.json) finished at 00:34:56 UTC and the [r143 worker](evidence/soak-routed-stage-eight.json) at 01:00:06 UTC. Each reached 9,000.001 active seconds, 900 verified sets, two epoch advances and recovery from 50 outages. UDPv6 timed out 76 times in 23 sets and 86 times in 25 sets respectively. All affected sets overlapped injected loss. The [comparison across five builds](endurance-stage-eight.md) includes CPU, peak RSS and capture counts. All five longer tests started at zero after verification of the shorter runs. A separate three-host idle test also started at zero.

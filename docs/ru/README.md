@@ -2,7 +2,7 @@
 
 Keystone (KNP) — открытый протокол общей распределённой сети. У каждого устройства есть локальный ключ и публичный идентификатор. При смене маршрута или транспорта устройство сохраняет свою идентичность. Участники проверяют друг друга отдельно от проверки ближайшего соседа. Ретранслятор передаёт зашифрованные данные. Для выхода в интернет нужен отдельно выбранный узел.
 
-[Спецификация](../network-protocol/specification.md) · [Архитектура](../network-protocol/README.md) · [Модель угроз](../network-protocol/threat-model.md) · [Платформы](../../net/platforms/README.md)
+[Спецификация](../network-protocol/specification.md) · [Длительные испытания](../network-protocol/endurance-stage-eight.md) · [Архитектура](../network-protocol/README.md) · [Модель угроз](../network-protocol/threat-model.md) · [Платформы](../../net/platforms/README.md)
 
 ## Подключение
 

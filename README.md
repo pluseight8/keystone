@@ -26,7 +26,7 @@ Each device maintains a small set of direct connections. In a [nine-device exper
 
 **Controlled alpha.** The current evidence covers isolated networks and an Android emulator. Field reliability, battery use on phones and independent operator interoperability still need testing. Voluntary transit can impair local UDP delivery under load.
 
-[Stage eight journal](docs/network-protocol/verification-stage-eight.md) · [Transport measurements](docs/network-protocol/transport-stage-eight.md) · [UDP recovery](docs/network-protocol/udp-recovery-stage-eight.md) · [Threat model](docs/network-protocol/threat-model.md) · [Review materials](docs/network-protocol/audit-stage-eight.md)
+[Stage eight journal](docs/network-protocol/verification-stage-eight.md) · [Long tests](docs/network-protocol/endurance-stage-eight.md) · [Transport measurements](docs/network-protocol/transport-stage-eight.md) · [UDP recovery](docs/network-protocol/udp-recovery-stage-eight.md) · [Threat model](docs/network-protocol/threat-model.md) · [Review materials](docs/network-protocol/audit-stage-eight.md)
 
 ## Implement and test KNP
 
