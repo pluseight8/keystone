@@ -22,15 +22,20 @@ install_namespace_profile() {
     cat > "$profile" <<'PROFILE'
 abi <abi/4.0>,
 include <tunables/global>
-/run/knp-ci/unshare flags=(unconfined) {
+/opt/knp-ci/unshare flags=(unconfined) {
   userns,
 }
 PROFILE
-    sudo install -d -m 0750 -g "$(id -gn)" /run/knp-ci
-    sudo install -m 0750 -g "$(id -gn)" /usr/bin/unshare /run/knp-ci/unshare
+    sudo mkdir -m 0750 /opt/knp-ci
+    sudo chgrp "$(id -gn)" /opt/knp-ci
+    sudo install -m 0750 -g "$(id -gn)" /usr/bin/unshare /opt/knp-ci/unshare
     sudo apparmor_parser -a "$profile"
-    trap 'sudo apparmor_parser -R "$RUNNER_TEMP/knp-unshare.apparmor" && sudo unlink /run/knp-ci/unshare && sudo rmdir /run/knp-ci' EXIT
-    export PATH="/run/knp-ci:$PATH"
+    trap 'sudo apparmor_parser -R "$RUNNER_TEMP/knp-unshare.apparmor" && sudo unlink /opt/knp-ci/unshare && sudo rmdir /opt/knp-ci' EXIT
+    export PATH="/opt/knp-ci:$PATH"
+    if [[ $(command -v unshare) != /opt/knp-ci/unshare ]]; then
+        echo "Runner did not select the job's copy of unshare" >&2
+        return 1
+    fi
     knp_profile_loaded=1
 }
 
