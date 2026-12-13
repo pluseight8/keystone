@@ -1,6 +1,7 @@
 """Radio and packet acceptance for the isolated Android API 35 fixture."""
 
 import argparse
+import json
 import re
 import socketserver
 import subprocess
@@ -71,7 +72,62 @@ def blocked(guest, fixture, expected_decoys):
     ), "direct decoy was reached while full protection was active"
 
 
+def paired_timing(log, index, radio, generation, fresh, sockets):
+    """Use one guest clock. Keep only offsets, counts and fixed categories."""
+    rows = []
+    for line in log.splitlines():
+        match = re.match(r"^\s*(\d+)\.(\d{3})\s+.*?\s(KeystonePath|KeystoneProbe)\s*: (.*)$", line)
+        if match:
+            rows.append((int(match[1]) * 1000 + int(match[2]), match[3], match[4]))
+
+    def timestamp(tag, message):
+        for ms, source, value in rows:
+            if source == tag and value == message:
+                return ms
+        raise RuntimeError("paired handover marker missing")
+
+    start = timestamp("KeystoneProbe", f"KnpSwitch{index}")
+    selected, dial, verified = [timestamp("KeystonePath", f"gen={generation} stage={stage}") - start
+                                for stage in (f"underlay-{radio}", "dial", "authenticated")]
+    ready = timestamp("KeystoneProbe", f"{fresh} PASS exit ready") - start
+    if not 0 <= selected <= dial <= verified <= ready:
+        raise RuntimeError("inconsistent guest handover clocks")
+    flows = {}
+    for kind in ("Original", "Bound"):
+        prefix = sockets[kind] + " HOLD "
+        replies = []
+        terminal = None
+        for ms, tag, message in rows:
+            if tag != "KeystoneProbe" or not message.startswith(prefix):
+                continue
+            value = message[len(prefix):]
+            reply = re.fullmatch(r"exchange (\d+) peak_ms=(\d+) late=(\d+)", value)
+            if reply:
+                if int(reply[1]) != len(replies) + 1 or terminal:
+                    raise RuntimeError("incomplete exchange log")
+                replies.append((ms - start, int(reply[2]), int(reply[3])))
+            end = re.fullmatch(r"(finished|closed|interrupted) .* op=(done|read|write) "
+                               r"cause=(ok|timeout|eof|aborted|reset|pipe|network|socket|io) "
+                               r"vpn=(same|changed|absent)", value)
+            if end:
+                if terminal:
+                    raise RuntimeError("duplicate socket outcome")
+                terminal = (ms - start, *end.groups())
+        if not replies or not terminal or replies[0][0] > 0 or terminal[0] < max(0, replies[-1][0]):
+            raise RuntimeError("missing paired socket observations")
+        elapsed, outcome, op, cause, vpn = terminal
+        if outcome == "finished" and (len(replies) != 96 or op != "done" or cause != "ok"):
+            raise RuntimeError("incomplete held TCP exchange")
+        flows[kind.lower()] = dict(outcome=outcome, operation=op, reason=cause, vpn_snapshot=vpn,
+                                   replies=len(replies), before_marker=sum(t < 0 for t, _, _ in replies),
+                                   last_reply_ms=replies[-1][0], terminal_ms=elapsed,
+                                   peak_echo_ms=replies[-1][1], over_3500_ms=replies[-1][2])
+    return dict(index=index, selected_ms=selected, first_dial_ms=dial, authenticated_ms=verified,
+                fresh_echo_ms=ready, **flows)
+
+
 def verify_handover(guest, fixture, evidence, compare_bound=False):
+    timings = []
     # Positive decoy control happened before the VPN. The receiver is run by a
     # separate regular app and protected by the same OS VPN rules as other apps.
     assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1
@@ -111,6 +167,8 @@ def verify_handover(guest, fixture, evidence, compare_bound=False):
             cursor = len(stage_events(guest))
             before = {kind: sum(row.startswith("HOLD exchange ") for row in guest.probe_rows(rec))
                       for kind, rec in sockets.items()}
+            if compare_bound:
+                guest.shell("log", "-p", "i", "-t", "KeystoneProbe", f"KnpSwitch{index}")
             started = time.monotonic()
             select_radio(guest, radio)
             generation = wait_radio(guest, radio, cursor)
@@ -164,8 +222,14 @@ def verify_handover(guest, fixture, evidence, compare_bound=False):
                     f"{kind.lower()} socket replies before/after trigger={before[kind]}/{after}",
                     flush=True,
                 )
+            if compare_bound:
+                log = guest.run("logcat", "-d", "-v", "monotonic", "-s", "KeystonePath:I", "KeystoneProbe:I")
+                timings.append(paired_timing(log, index, radio, generation, fresh, sockets))
             blocked(guest, fixture, 1)
 
+        if compare_bound:
+            with (evidence / "paired-timing.json").open("x") as out:
+                json.dump(timings, out, indent=2)
         cursor = len(stage_events(guest))
         select_radio(guest, "Unknown")
         wait_radio(guest, "Unknown", cursor)

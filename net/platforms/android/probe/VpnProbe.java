@@ -5,6 +5,8 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Bundle;
+import android.system.ErrnoException;
+import android.system.OsConstants;
 import android.util.Log;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -47,9 +49,10 @@ public final class VpnProbe extends Activity {
             web.loadUrl("https://v4.knp.test/");
             return;
         }
+        boolean holding = "hold".equals(action) || "bound".equals(action);
         new Thread(() -> {
             try {
-                if ("hold".equals(action) || "bound".equals(action)) {
+                if (holding) {
                     hold("bound".equals(action));
                 } else if ("ready".equals(action)) {
                     try (Socket conn = new Socket()) {
@@ -77,9 +80,40 @@ public final class VpnProbe extends Activity {
                     report("PASS suite");
                 }
             } catch (Throwable ex) {
-                report("FAIL " + ex.getClass().getName() + ": " + ex.getMessage());
+                report("FAIL " + ex.getClass().getName() + (holding ? "" : ": " + ex.getMessage()));
             }
         }).start();
+    }
+
+    private static Network activeVpn(ConnectivityManager cm) {
+        Network network = cm.getActiveNetwork();
+        NetworkCapabilities caps = network == null ? null : cm.getNetworkCapabilities(network);
+        return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ? network : null;
+    }
+
+    // Two snapshots of the probe UID's default VPN, not a continuity guarantee.
+    private static String vpnChange(ConnectivityManager cm, Network initial) {
+        Network current = activeVpn(cm);
+        if (initial == null || current == null) return "absent";
+        return initial.equals(current) ? "same" : "changed";
+    }
+
+    private static String ioCause(java.io.IOException failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.net.SocketTimeoutException) return "timeout";
+            if (cause instanceof java.io.EOFException) return "eof";
+            if (cause instanceof ErrnoException) {
+                int errno = ((ErrnoException) cause).errno;
+                if (errno == OsConstants.ETIMEDOUT) return "timeout";
+                if (errno == OsConstants.ECONNABORTED) return "aborted";
+                if (errno == OsConstants.ECONNRESET) return "reset";
+                if (errno == OsConstants.EPIPE) return "pipe";
+                if (errno == OsConstants.ENETDOWN || errno == OsConstants.ENETUNREACH ||
+                        errno == OsConstants.ENETRESET || errno == OsConstants.EHOSTUNREACH) return "network";
+            }
+        }
+        if (failure instanceof java.net.NoRouteToHostException) return "network";
+        return failure instanceof java.net.SocketException ? "socket" : "io";
     }
 
     /** One connection opened before the host switches the emulated radio. */
@@ -88,11 +122,10 @@ public final class VpnProbe extends Activity {
         byte[] received = new byte[sent.length];
         Arrays.fill(sent, (byte) 42);
         try (Socket conn = new Socket()) {
+            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+            Network vpn = activeVpn(cm);
             if (bind) {
-                ConnectivityManager cm = getSystemService(ConnectivityManager.class);
-                Network vpn = cm.getActiveNetwork();
-                NetworkCapabilities caps = vpn == null ? null : cm.getNetworkCapabilities(vpn);
-                check(caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN), "VPN required");
+                check(vpn != null, "VPN required");
                 vpn.bindSocket(conn);
             }
             conn.connect(new InetSocketAddress("11.77.0.10", 15000), 2500);
@@ -105,11 +138,13 @@ public final class VpnProbe extends Activity {
             long peakMs = 0;
             int lateEchoes = 0;
             for (int attempt = 0; attempt < 96; attempt++) {
+                String op = "write";
                 try {
                     long started = System.nanoTime();
                     sent[0] = (byte) attempt;
                     out.writeInt(sent.length);
                     out.write(sent);
+                    op = "read";
                     in.readFully(received);
                     check(Arrays.equals(sent, received), "held echo changed");
                     if (!opened) {
@@ -122,15 +157,17 @@ public final class VpnProbe extends Activity {
                     report("HOLD exchange " + (attempt + 1) + " peak_ms=" + peakMs + " late=" + lateEchoes);
                     Thread.sleep(250);
                 } catch (java.net.SocketTimeoutException failure) {
-                    report("HOLD interrupted by read timeout after " + attempt);
+                    report("HOLD interrupted by read timeout after " + attempt +
+                            " op=" + op + " cause=timeout vpn=" + vpnChange(cm, vpn));
                     // Never replay the transaction on a second socket.
                     return;
                 } catch (java.io.IOException failure) {
-                    report("HOLD closed after " + attempt + " (" + failure.getClass().getSimpleName() + ")");
+                    report("HOLD closed after " + attempt + " (" + failure.getClass().getSimpleName() + ")" +
+                            " op=" + op + " cause=" + ioCause(failure) + " vpn=" + vpnChange(cm, vpn));
                     return;
                 }
             }
-            report("HOLD finished on original socket");
+            report("HOLD finished on original socket op=done cause=ok vpn=" + vpnChange(cm, vpn));
         }
     }
 

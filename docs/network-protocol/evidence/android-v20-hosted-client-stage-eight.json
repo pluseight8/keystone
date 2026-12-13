@@ -1,0 +1,153 @@
+{
+  "source_commit": "32ab6b80087de48739050ceda87d356ccb918c5f",
+  "ci_job": "https://github.com/pluseight8/keystone/actions/runs/49107336132/job/151058863330",
+  "environment": "GitHub-hosted AOSP API 35 x86_64, four isolated fresh guests, same debug client signed inside this job",
+  "limits": [
+    "Different signature from the local test APK",
+    "No phone, carrier, public network or provider acceptance",
+    "A closed application TCP stream remains an interruption even when a new one works"
+  ],
+  "vpn": {
+    "off_route_refused": true,
+    "authenticated": true,
+    "reconnected": true,
+    "loss_observation_seconds": 10,
+    "disconnected": true,
+    "new_vpn_idle": true,
+    "new_vpn_observation_seconds": 5,
+    "mismatched_pin_rejected": true,
+    "one_time_approval_expired": true,
+    "reconnected_after_restart": true,
+    "idle_before_connect": true,
+    "vpn_required_after_restart": true,
+    "forgotten": true,
+    "device_id_unchanged": true,
+    "approved_contacts": 2,
+    "verified_position": 2,
+    "pending_cancelled": true,
+    "idle_before_reconnect_seconds": [
+      20,
+      10,
+      10
+    ],
+    "stop_observation_seconds": 15,
+    "attempts_after_cancel": 0,
+    "missing_route_skipped": true,
+    "mismatch_advanced": true,
+    "outbound_packets": 53,
+    "inbound_packets": 41,
+    "direct_controls": 4,
+    "unexpected_direct_connections": 0,
+    "android_api": 35,
+    "apk_sha256": "ca6171d46b9d65c2ff389a48822bb252ee253b84b6181d46460541100ab0af7c",
+    "vpn_apk_sha256": "18674526d19d79887b7ecff84fbbc56844861fdbfbbe970cebb90dffc94e0d6f",
+    "binary_sha256": "bc45007b90c2953e2bef490b0874d11d2f19d1215bd4b96254b62fbb792e8c6f"
+  },
+  "radio": {
+    "scenario": "radio",
+    "android_api": 35,
+    "apk_sha256": "ca6171d46b9d65c2ff389a48822bb252ee253b84b6181d46460541100ab0af7c",
+    "binary_sha256": "bc45007b90c2953e2bef490b0874d11d2f19d1215bd4b96254b62fbb792e8c6f",
+    "checks": [
+      "--check-nearby",
+      "--check-first-invitation",
+      "--check-metered-wifi",
+      "--cost-settle-seconds",
+      "35",
+      "--check-diagnostics",
+      "--check-sleep",
+      "--check-emulated-cellular",
+      "--check-reboot"
+    ],
+    "observed": [
+      "diagnostics",
+      "metered_economy",
+      "screen_wake",
+      "cellular",
+      "restored_wifi",
+      "reboot"
+    ],
+    "authenticated_echoes": 28,
+    "exit_suites": 0,
+    "handovers": [],
+    "passed": true,
+    "elapsed_seconds": 558.9
+  },
+  "setup": {
+    "scenario": "setup",
+    "android_api": 35,
+    "apk_sha256": "ca6171d46b9d65c2ff389a48822bb252ee253b84b6181d46460541100ab0af7c",
+    "binary_sha256": "bc45007b90c2953e2bef490b0874d11d2f19d1215bd4b96254b62fbb792e8c6f",
+    "checks": [
+      "--check-setup-code",
+      "--check-lockdown",
+      "--check-revoke",
+      "--offline-boot"
+    ],
+    "observed": [
+      "setup",
+      "webview_https",
+      "gateway_loss",
+      "offline_boot",
+      "lockdown",
+      "manual_disconnect",
+      "permission_revocation"
+    ],
+    "authenticated_echoes": 0,
+    "exit_suites": 4,
+    "handovers": [],
+    "passed": true,
+    "elapsed_seconds": 411.8
+  },
+  "backup": {
+    "scenario": "backup",
+    "android_api": 35,
+    "apk_sha256": "ca6171d46b9d65c2ff389a48822bb252ee253b84b6181d46460541100ab0af7c",
+    "binary_sha256": "bc45007b90c2953e2bef490b0874d11d2f19d1215bd4b96254b62fbb792e8c6f",
+    "checks": [
+      "--check-backup",
+      "--check-handover",
+      "--check-lockdown",
+      "--check-revoke",
+      "--offline-boot"
+    ],
+    "observed": [
+      "webview_https",
+      "gateway_loss",
+      "offline_boot",
+      "lockdown",
+      "manual_disconnect",
+      "permission_revocation"
+    ],
+    "authenticated_echoes": 0,
+    "exit_suites": 4,
+    "handovers": [
+      {
+        "index": 1,
+        "radio": "Cellular",
+        "locked": false,
+        "verified_seconds": 0.92,
+        "fresh_tcp_seconds": 1.25,
+        "original_tcp": "finished"
+      },
+      {
+        "index": 2,
+        "radio": "Wifi",
+        "locked": false,
+        "verified_seconds": 5.3,
+        "fresh_tcp_seconds": 5.63,
+        "original_tcp": "closed"
+      },
+      {
+        "index": 3,
+        "radio": "Cellular",
+        "locked": true,
+        "verified_seconds": 0.98,
+        "fresh_tcp_seconds": 1.39,
+        "original_tcp": "finished"
+      }
+    ],
+    "passed": true,
+    "elapsed_seconds": 409.7
+  }
+}

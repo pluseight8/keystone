@@ -30,7 +30,7 @@ SCENARIOS = {
               "--cost-settle-seconds", "35", "--check-diagnostics", "--check-sleep",
               "--check-emulated-cellular", "--check-reboot"],
     "setup": ["--check-setup-code", *EXIT],
-    "backup": ["--check-backup", "--check-handover", *EXIT],
+    "backup": ["--check-backup", "--check-handover", "--compare-bound", "second", *EXIT],
 }
 
 
@@ -183,7 +183,8 @@ def observations(output):
     }
     transitions = re.findall(
         rb"Handover (\d): selected (Cellular|Wifi), generation \d+, locked=(True|False), "
-        rb"KNP verified in (\d+\.\d+)s, fresh TCP in (\d+\.\d+)s; HOLD (closed|interrupted|finished)", output)
+        rb"KNP verified in (\d+\.\d+)s, fresh TCP in (\d+\.\d+)s; HOLD (closed|interrupted|finished)"
+        rb"[^\n]*, original socket replies before/after trigger=", output)
     profile = re.search(rb"last visible: ((?:Economy|Normal) \xc2\xb7 (?:Wifi|Cellular|Unknown|Ethernet) \xc2\xb7 (?:metered|unmetered))", output)
     return dict(observed=[key for key, pattern in markers.items() if pattern in output],
                 **({"last_profile": profile[1].decode()} if profile else {}),
@@ -232,6 +233,17 @@ def main():
                 "--apk", args.apk.resolve(), "--binary", args.binary.resolve(), "--evidence", args.evidence.resolve(),
             ], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=17 * 60)
             result.update(observations(child.stdout))
+            if not child.returncode and b"KNP:passed" in child.stdout and args.scenario == "backup":
+                # Only the typed offsets and socket outcomes from paired_timing,
+                # never the ADB log or the service journal.
+                paired = json.loads((Path(home) / "private-exit/paired-timing.json").read_text())
+                if (len(paired) != 3 or len(result["handovers"]) != 3 or
+                        any(p["index"] != h["index"] or p["original"]["outcome"] != h["original_tcp"]
+                            for p, h in zip(paired, result["handovers"]))):
+                    result["hint"] = "Unexpected paired handover results"
+                else:
+                    for p, h in zip(paired, result["handovers"]):
+                        h["guest_timing"] = p
             if child.returncode or b"KNP:passed" not in child.stdout:
                 result["hint"] = failure_hint(child.stdout)
                 if b"KNP:scenario" not in child.stdout:
