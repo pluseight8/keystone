@@ -26,7 +26,6 @@ import os
 from pathlib import Path
 import re
 import selectors
-import shlex
 import signal
 import socket
 import struct
@@ -304,35 +303,7 @@ def review_peers(guest, peers):
     guest.click("Connect")
     wait(lambda: "Connect through VPN" in labels(guest), "expected VPN-specific prompt", 12)
     codes = [f"KNPPEER1|{pin}|{host}|{PORT}" for pin, host in peers]
-    # Avoid injecting a long contact list during the keyboard transition.
-    # Back would close the prompt if the soft keyboard has already gone.
-    field = next(n for n in guest.nodes() if n.get("package") == APP
-                 and n.get("class") == "android.widget.EditText" and n.get("text") in ("", "Peer code"))
-    guest.tap(field)
-    def ready():
-        return any(n.get("class") == "android.widget.EditText" and n.get("focused") == "true"
-                   and n.get("package") == APP for n in guest.nodes())
-
-    wait(ready, "peer field did not gain focus", 10)
-    if "mInputShown=true" in guest.shell("dumpsys", "input_method"):
-        guest.shell("input", "keyevent", "KEYCODE_BACK")
-        wait(lambda: "mInputShown=true" not in guest.shell("dumpsys", "input_method") and ready(),
-             "peer input did not settle", 10)
-    # A multiline 'input text' call mixes shifted punctuation, Enter and
-    # another shifted prefix in one burst. Check each line before continuing.
-    def entered():
-        return next((n.get("text", "").split() for n in guest.nodes()
-                     if n.get("class") == "android.widget.EditText" and n.get("package") == APP), [])
-
-    for index, code in enumerate(codes):
-        if index:
-            guest.shell("input", "keyevent", "KEYCODE_ENTER")
-        guest.shell("input", "text", shlex.quote(code))
-        try:
-            wait(lambda: entered() == codes[:index + 1], "peer list entry did not match test input", 12)
-        except TimeoutError:
-            print("Peer entry mismatch", index + 1, "line lengths", [len(s) for s in entered()], flush=True)
-            raise
+    guest.enter_codes("Peer code", codes)
     guest.click("Review")
     title = "Verify VPN peers" if len(peers) > 1 else "Verify VPN peer"
     wait(lambda: title in labels(guest), "missing peer review", 12)

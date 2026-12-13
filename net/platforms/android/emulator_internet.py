@@ -22,6 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "platforms/linux"))
+from emulator_nearby import wait
 from internet_fixture import NAT4, NAT6, SERVICE4, SERVICE6, certificate
 from ip_gateway import configure_gateway, worker_command
 from netns_lab import inside, make_namespace, run
@@ -257,6 +258,41 @@ class Emulator:
             self.tap(nearby)
         self.click("Internet through a chosen exit", scroll=True)
 
+    def enter_codes(self, hint, codes):
+        # Avoid injecting a long contact list during the keyboard transition.
+        # Back would close the prompt if the soft keyboard has already gone.
+        field = next(n for n in self.nodes() if n.get("package") == APP
+                     and n.get("class") == "android.widget.EditText" and n.get("text") in ("", hint))
+        self.tap(field)
+
+        def ready():
+            return any(n.get("class") == "android.widget.EditText" and n.get("focused") == "true"
+                       and n.get("package") == APP for n in self.nodes())
+
+        wait(ready, "code field did not gain focus", 10)
+        if "mInputShown=true" in self.shell("dumpsys", "input_method"):
+            self.shell("input", "keyevent", "KEYCODE_BACK")
+            wait(lambda: "mInputShown=true" not in self.shell("dumpsys", "input_method") and ready(),
+                 "code input did not settle", 10)
+
+        # A multiline 'input text' call mixes shifted punctuation, Enter and
+        # another shifted prefix in one burst. Check each line before continuing.
+        def entered():
+            return next((n.get("text", "").split() for n in self.nodes()
+                         if n.get("class") == "android.widget.EditText" and n.get("package") == APP), [])
+
+        for index, code in enumerate(codes):
+            if index:
+                self.shell("input", "keyevent", "KEYCODE_ENTER")
+            # A KNP1 setup code is longer than a peer contact.
+            for start in range(0, len(code), 96):
+                self.shell("input", "text", shlex.quote(code[start:start + 96]))
+            try:
+                wait(lambda: entered() == codes[:index + 1], "code field did not match test input", 12)
+            except TimeoutError:
+                print("Code entry mismatch", index + 1, "line lengths", [len(s) for s in entered()], flush=True)
+                raise
+
     def setup_code(self, fixture):
         self.open_form()
         host = "10.0.2.2"
@@ -274,9 +310,18 @@ class Emulator:
 
         def review(values):
             self.click("Enter setup code", scroll=True)
-            self.enter("Setup code", shlex.quote("|".join(values)))
+            self.enter_codes("Setup code", ["|".join(values)])
             self.click("Review")
-            return self.nodes()
+
+            def response():
+                tree = self.nodes()
+                if any(n.get("text") in ("Use the selected exit?",
+                                         "Invalid setup code or wrong device. Check with the operator.")
+                       for n in tree if n.get("package") == APP):
+                    return tree
+                return None
+
+            return ExitFixture.wait(response, 12)
 
         for index, value in [(1, fixture.pin), (2, fixture.node_id), (3, "::ffff:10.0.2.2"),
                              (4, "0" + port), (6, LOCAL4), (7, "localhost")]:
@@ -289,6 +334,8 @@ class Emulator:
             still_stopped()
         for cancel in (True, False):
             tree = review(fields)
+            if not any(n.get("text") == "Use the selected exit?" for n in tree):
+                raise RuntimeError("verified setup code was rejected")
             review_text = next(n.get("text") for n in tree if n.get("resource-id") == "android:id/message")
             if (fixture.pin not in review_text.splitlines() or f"{host}:{port}" not in review_text
                     or "DNS  " + SERVICE4 not in review_text):

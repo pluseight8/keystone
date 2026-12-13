@@ -105,6 +105,11 @@ def failure_hint(output):
         return "Check the installed APK digest and final network isolation"
     frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer)\.py)", line (\d{1,5})', output)
     location = " at %s line %s" % tuple(v.decode() for v in frames[-1]) if frames else ""
+    for detail in (b"code field did not match test input", b"verified setup code was rejected",
+                   b"exit review omitted the identity, TLS contact or DNS", b"code field did not gain focus",
+                   b"code input did not settle", b"profile not observed: Economy", b"profile not observed: Normal"):
+        if detail in output:
+            return detail.decode() + location
     if b"TUN handoff failed" in output:
         return "Check nested user namespaces and TUN access" + location
     if b"probe/build.sh" in output:
@@ -179,7 +184,9 @@ def observations(output):
     transitions = re.findall(
         rb"Handover (\d): selected (Cellular|Wifi), generation \d+, locked=(True|False), "
         rb"KNP verified in (\d+\.\d+)s, fresh TCP in (\d+\.\d+)s; HOLD (closed|interrupted|finished)", output)
+    profile = re.search(rb"last visible: ((?:Economy|Normal) \xc2\xb7 (?:Wifi|Cellular|Unknown|Ethernet) \xc2\xb7 (?:metered|unmetered))", output)
     return dict(observed=[key for key, pattern in markers.items() if pattern in output],
+                **({"last_profile": profile[1].decode()} if profile else {}),
                 authenticated_echoes=output.count(b"authenticated peer returned test payload"),
                 exit_suites=output.count(b"PASS suite"),
                 handovers=[dict(index=int(i), radio=radio.decode(), locked=locked == b"True",

@@ -105,7 +105,27 @@ def main():
 
     def wait_profile(fragment):
         settings(True)
-        find_visible(lambda n: fragment in n.get("text", ""), True, fragment, attempts=12)
+        # Locate the metrics once. Scrolling past a still-changing profile
+        # can leave the details off screen for every later poll.
+        end = time.monotonic() + 55
+        last = "missing"
+        while time.monotonic() < end:
+            tree = nodes()
+            for node in tree:
+                if node.get("package") != app:
+                    continue
+                text = node.get("text", "")
+                if fragment in text:
+                    bounds(node)
+                    return
+                match = re.match(r"(Economy|Normal) · (Wifi|Cellular|Unknown|Ethernet) · (metered|unmetered)", text)
+                if match:
+                    last = match.group()
+                    time.sleep(.5)
+                    break
+            else:
+                swipe(tree, True)
+        raise RuntimeError(f"profile not observed: {fragment}, last visible: {last}")
 
     def version():
         return int(re.search(r"\bversionCode=(\d+)\b", shell("dumpsys", "package", app))[1])
@@ -622,14 +642,20 @@ def main():
             check_data()
             print("Emulator screen sleep/wake: fresh TCP/UDP requests succeeded", flush=True)
         if args.check_emulated_cellular:
+            data_setting = mobile_data_setting()
             try:
+                shell("svc", "data", "enable")
                 shell("svc", "wifi", "disable")
                 wait_profile("Economy · Cellular")
                 print("Android default underlay moved to emulated cellular", flush=True)
                 reconnect_echo()
                 check_data()
             finally:
-                select_fixture_wifi()
+                try:
+                    select_fixture_wifi()
+                finally:
+                    if data_setting == "0":
+                        shell("svc", "data", "disable")
             wait_profile("Normal · Wifi")
             reconnect_echo()
             check_data()
