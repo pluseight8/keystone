@@ -308,7 +308,15 @@ def choose_action(guest, button):
 def authenticate(guest, link, route, button, peers):
     tx, rx, dials = link.outbound, link.inbound, link.dials
     choose_action(guest, button)
-    wait(lambda: "Peer verified via VPN" in labels(guest), "peer not authenticated via VPN", 35)
+    try:
+        wait(lambda: "Peer verified via VPN" in labels(guest), "peer not authenticated via VPN", 35)
+    except TimeoutError:
+        state = labels(guest)
+        print("Failed verification", dict(dials=link.dials - dials, tx=link.outbound - tx,
+              rx=link.inbound - rx, direct=link.direct - link.controls,
+              disconnected="VPN peer disconnected" in state, idle="Stopped" in state,
+              unchanged_route=vpn_route(guest) == route), flush=True)
+        raise
     require(link.outbound > tx and link.inbound > rx and link.dials > dials and link.connections() == 1
             and link.direct == link.controls and vpn_route(guest) == route,
             "expected an established connection through the existing VPN only")
@@ -320,6 +328,22 @@ def authenticate(guest, link, route, button, peers):
                 "expected the second approved contact")
     verify_no_own_vpn(guest)
     print("Pinned TLS peer verified through the test VPN", flush=True)
+
+
+def idle_before_reconnect(guest, link, route, seconds):
+    # Both reviewed IDs in the wrong-pin case intentionally lead to ONE
+    # Economy peer. It admits a burst of two passive handshakes and earns
+    # one more every ten seconds (keystone-policy/src/service_budget.rs).
+    # During replenishment there must be no background attempt.
+    starts = link.starts
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        require("Stopped" in labels(guest) and link.starts == starts and link.connections() == 0
+                and link.direct == link.controls and vpn_route(guest) == route,
+                "unexpected activity before manual reconnect")
+        time.sleep(0.25)
+    verify_no_own_vpn(guest)
+    print(f"Idle for at least {seconds} s before manual reconnect", flush=True)
 
 
 def cancel_pending(guest, link, route, peers):
@@ -479,15 +503,21 @@ def exercise(args, guest):
         guest.click("Disconnect")
         wait(lambda: "Stopped" in labels(guest) and link.connections() == 0, "manual disconnect failed", 15)
         require(vpn_route(guest) == route, "disconnect stopped the independent VPN")
+        if args.pool:
+            idle_before_reconnect(guest, link, route, 20)
         authenticate(guest, link, route, "Connect", once)
 
         if args.remember:
             # One-time approval dies with the client. A confirmed, remembered
             # peer only needs the main Connect action on the next launch.
             restart_client(guest, link, route)
+            if args.pool:
+                idle_before_reconnect(guest, link, route, 10)
             review_peers(guest, saved)
             authenticate(guest, link, route, "Connect and remember", saved)
             restart_client(guest, link, route, saved=saved)
+            if args.pool:
+                idle_before_reconnect(guest, link, route, 10)
             authenticate(guest, link, route, "Connect", saved)
 
         # Keep Keystone in the foreground. Stop only the independent VPN.
@@ -516,6 +546,7 @@ def exercise(args, guest):
                           vpn_required_after_restart=True, forgotten=True, device_id_unchanged=True)
         if args.pool:
             result.update(approved_contacts=2, verified_position=2, pending_cancelled=True,
+                          idle_before_reconnect_seconds=[20, 10, 10],
                           stop_observation_seconds=15, attempts_after_cancel=after_stop,
                           missing_route_skipped=True, mismatch_advanced=True)
         link.check_direct_paths(guest)
