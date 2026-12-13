@@ -1,0 +1,250 @@
+{
+  "source_commit": "fdb538905a78c9f419dbe5624073908b0adc9044",
+  "ci_job": "https://github.com/pluseight8/keystone/actions/runs/49117220563/job/151090142607",
+  "environment": "GitHub-hosted AOSP API 35 x86_64, four isolated fresh guests, same debug client signed inside this job",
+  "limits": [
+    "Different signature from the local test APK",
+    "No phone, carrier, public network or provider acceptance",
+    "A closed application TCP stream remains an interruption even when a new one works"
+  ],
+  "vpn": {
+    "off_route_refused": true,
+    "authenticated": true,
+    "reconnected": true,
+    "loss_observation_seconds": 10,
+    "disconnected": true,
+    "new_vpn_idle": true,
+    "new_vpn_observation_seconds": 5,
+    "mismatched_pin_rejected": true,
+    "one_time_approval_expired": true,
+    "reconnected_after_restart": true,
+    "idle_before_connect": true,
+    "vpn_required_after_restart": true,
+    "forgotten": true,
+    "device_id_unchanged": true,
+    "approved_contacts": 2,
+    "verified_position": 2,
+    "pending_cancelled": true,
+    "idle_before_reconnect_seconds": [
+      20,
+      10,
+      10
+    ],
+    "stop_observation_seconds": 15,
+    "attempts_after_cancel": 0,
+    "missing_route_skipped": true,
+    "mismatch_advanced": true,
+    "outbound_packets": 54,
+    "inbound_packets": 41,
+    "direct_controls": 4,
+    "unexpected_direct_connections": 0,
+    "android_api": 35,
+    "apk_sha256": "e45ca0761988d395bf008ec938a443b523f45e66a6695962dbb33f672512b975",
+    "vpn_apk_sha256": "2fa92bbaa2d9851d96d5b85a129f9513e4c04c10f3f0f34ee4fb04fa185f7abe",
+    "binary_sha256": "bc45007b90c2953e2bef490b0874d11d2f19d1215bd4b96254b62fbb792e8c6f"
+  },
+  "radio": {
+    "scenario": "radio",
+    "android_api": 35,
+    "apk_sha256": "e45ca0761988d395bf008ec938a443b523f45e66a6695962dbb33f672512b975",
+    "binary_sha256": "bc45007b90c2953e2bef490b0874d11d2f19d1215bd4b96254b62fbb792e8c6f",
+    "checks": [
+      "--check-nearby",
+      "--check-first-invitation",
+      "--check-metered-wifi",
+      "--cost-settle-seconds",
+      "35",
+      "--check-diagnostics",
+      "--check-sleep",
+      "--check-emulated-cellular",
+      "--check-reboot"
+    ],
+    "observed": [
+      "diagnostics",
+      "metered_economy",
+      "screen_wake",
+      "cellular",
+      "restored_wifi",
+      "reboot"
+    ],
+    "authenticated_echoes": 28,
+    "exit_suites": 0,
+    "handovers": [],
+    "passed": true,
+    "elapsed_seconds": 554.8
+  },
+  "setup": {
+    "scenario": "setup",
+    "android_api": 35,
+    "apk_sha256": "e45ca0761988d395bf008ec938a443b523f45e66a6695962dbb33f672512b975",
+    "binary_sha256": "bc45007b90c2953e2bef490b0874d11d2f19d1215bd4b96254b62fbb792e8c6f",
+    "checks": [
+      "--check-setup-code",
+      "--check-lockdown",
+      "--check-revoke",
+      "--offline-boot"
+    ],
+    "observed": [
+      "initial_direct",
+      "setup",
+      "webview_https",
+      "gateway_loss",
+      "offline_boot",
+      "lockdown",
+      "manual_disconnect",
+      "permission_revocation"
+    ],
+    "authenticated_echoes": 0,
+    "exit_suites": 4,
+    "handovers": [],
+    "passed": true,
+    "elapsed_seconds": 422.8
+  },
+  "backup": {
+    "scenario": "backup",
+    "android_api": 35,
+    "apk_sha256": "e45ca0761988d395bf008ec938a443b523f45e66a6695962dbb33f672512b975",
+    "binary_sha256": "bc45007b90c2953e2bef490b0874d11d2f19d1215bd4b96254b62fbb792e8c6f",
+    "checks": [
+      "--check-backup",
+      "--check-handover",
+      "--compare-bound",
+      "first",
+      "--check-lockdown",
+      "--check-revoke",
+      "--offline-boot"
+    ],
+    "observed": [
+      "initial_direct",
+      "webview_https",
+      "gateway_loss",
+      "offline_boot",
+      "lockdown",
+      "manual_disconnect",
+      "permission_revocation"
+    ],
+    "authenticated_echoes": 0,
+    "exit_suites": 4,
+    "handovers": [
+      {
+        "index": 1,
+        "radio": "Cellular",
+        "locked": false,
+        "verified_seconds": 0.92,
+        "fresh_tcp_seconds": 1.36,
+        "original_tcp": "finished",
+        "guest_timing": {
+          "index": 1,
+          "selected_ms": 319,
+          "first_dial_ms": 320,
+          "authenticated_ms": 820,
+          "fresh_echo_ms": 1082,
+          "original": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 3,
+            "last_reply_ms": 29629,
+            "terminal_ms": 29880,
+            "peak_echo_ms": 1039,
+            "over_3500_ms": 0
+          },
+          "bound": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 6,
+            "last_reply_ms": 28851,
+            "terminal_ms": 29102,
+            "peak_echo_ms": 1130,
+            "over_3500_ms": 0
+          }
+        }
+      },
+      {
+        "index": 2,
+        "radio": "Wifi",
+        "locked": false,
+        "verified_seconds": 5.32,
+        "fresh_tcp_seconds": 5.7,
+        "original_tcp": "closed",
+        "guest_timing": {
+          "index": 2,
+          "selected_ms": 4127,
+          "first_dial_ms": 4130,
+          "authenticated_ms": 5136,
+          "fresh_echo_ms": 5503,
+          "original": {
+            "outcome": "closed",
+            "operation": "write",
+            "reason": "socket",
+            "vpn_snapshot": "same",
+            "replies": 17,
+            "before_marker": 3,
+            "last_reply_ms": 3988,
+            "terminal_ms": 4243,
+            "peak_echo_ms": 141,
+            "over_3500_ms": 0
+          },
+          "bound": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 6,
+            "last_reply_ms": 30168,
+            "terminal_ms": 30419,
+            "peak_echo_ms": 2592,
+            "over_3500_ms": 0
+          }
+        }
+      },
+      {
+        "index": 3,
+        "radio": "Cellular",
+        "locked": true,
+        "verified_seconds": 0.88,
+        "fresh_tcp_seconds": 1.37,
+        "original_tcp": "finished",
+        "guest_timing": {
+          "index": 3,
+          "selected_ms": 258,
+          "first_dial_ms": 259,
+          "authenticated_ms": 759,
+          "fresh_echo_ms": 1152,
+          "original": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 4,
+            "last_reply_ms": 29275,
+            "terminal_ms": 29526,
+            "peak_echo_ms": 1120,
+            "over_3500_ms": 0
+          },
+          "bound": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 7,
+            "last_reply_ms": 28567,
+            "terminal_ms": 28818,
+            "peak_echo_ms": 1169,
+            "over_3500_ms": 0
+          }
+        }
+      }
+    ],
+    "passed": true,
+    "elapsed_seconds": 461.8
+  }
+}

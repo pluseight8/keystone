@@ -1,6 +1,10 @@
 # Android 15 socket continuity during radio changes
 
-**Both completed cellular-to-Wi-Fi transitions broke the ordinary application's open TCP connection.** A new TCP request succeeded in 6.76 and 5.15 seconds respectively. In each pair the socket explicitly bound to Android's VPN completed all 96 exchanges. Applications that use ordinary sockets should be prepared to reconnect after a network change.
+**An ordinary TCP stream closed on return to Wi-Fi in both [code 20 paired runs](#android-code-20--timing-within-the-guest).** A new TCP request worked in 5.73 and 5.70 seconds measured by the host. A socket explicitly bound to the VPN completed all 96 exchanges in both runs. Applications should be prepared to reconnect after a network change. Check the outcome of an interrupted operation before submitting it again.
+
+## Code 13 baseline
+
+Both completed cellular-to-Wi-Fi transitions closed the ordinary application's open TCP connection. A new TCP request succeeded in 6.76 and 5.15 seconds respectively. In each pair the socket explicitly bound to Android's VPN completed all 96 exchanges.
 
 The [aggregate](evidence/android-handover-stage-eight.json) covers all three attempts on 12 December 2026 with Keystone 0.1.12-alpha-test, code 13, and the Linux worker from [6b84fa9](https://github.com/pluseight8/keystone/commit/6b84fa9a2347944235d65cb056f59881715fe640). It includes the SHA-256 of both binaries.
 
@@ -74,5 +78,15 @@ The ordinary socket opened first. A second socket used [Network.bindSocket](http
 | Cellular, screen asleep | 244 | 245 | 744 | 1,135 | 96 | 96 |
 
 On return to Wi-Fi, 4,079 of the observed 5,444 ms elapsed before Keystone selected that network. The original socket returned its last verified echo at 3,944 ms. A write failed at 4,196 ms with a socket exception, 117 ms after selection and 885 ms before authentication. The bound socket's longest verified exchange took 1,862 ms. The active VPN matched at the start and end of both socket observations. These samples cannot identify who closed the original stream or establish continuous availability in between.
+
+The [second run](evidence/android-v20-paired-second-stage-eight.json) opened the bound socket first. All four fresh guests passed in [the same job](https://github.com/pluseight8/keystone/actions/runs/49117220563/job/151090142607). The two CI jobs built and signed their debug APKs independently.
+
+| Destination | Path selected | First dial | Authenticated | Fresh echo | Ordinary replies | Bound replies |
+|---|---:|---:|---:|---:|---:|---:|
+| Cellular | 319 | 320 | 820 | 1,082 | 96 | 96 |
+| Wi-Fi | 4,127 | 4,130 | 5,136 | 5,503 | 17 | 96 |
+| Cellular, screen asleep | 258 | 259 | 759 | 1,152 | 96 | 96 |
+
+The final ordinary reply arrived at 3,988 ms and the write failed at 4,243 ms, 116 ms after selection and 893 ms before authentication. The bound socket's longest exchange took 2,592 ms. The two VPN snapshots matched again. The observed difference survived reversing the socket order. Both ordinary sockets recorded 14 replies from the switch marker onward. An earlier socket can close even while the next connection is recovering.
 
 The [probe](../../net/platforms/android/probe/VpnProbe.java) reports the operation and a fixed error category. The [driver](../../net/platforms/android/emulator_handover.py) checks sequence numbers, complete terminal records and event order. A successful new connection is measured independently of either earlier socket.

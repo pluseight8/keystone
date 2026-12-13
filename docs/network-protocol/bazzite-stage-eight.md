@@ -168,6 +168,16 @@ for outer in tls quic; do
 done
 ```
 
+Для проверки обработки отчётов Android достаточно Python. На рабочем ноутбуке можно ограничить эту проверку одной пятой ядра и 512 МиБ памяти. Команда не запускает эмулятор и не собирает приложение.
+
+```bash
+systemd-run --quiet --user --scope -p CPUWeight=idle -p CPUQuota=20% \
+    -p IOWeight=1 -p MemoryMax=512M -p MemorySwapMax=0 \
+    nice -n 19 ionice -c 3 python3 -B net/platforms/android/test_emulator_regression.py
+```
+
+[Полная проверка Android на GitHub](../../.github/workflows/network-protocol.yml) запускает эмуляторы по очереди. При изменениях клиента, сетевого ядра или самой проверки тесты охватывают [смену сети](android-handover-stage-eight.md), настройку выхода и резервный контакт. В [четырёх изолированных гостевых системах](evidence/android-v20-paired-second-stage-eight.json) использовалась отдельная тестовая подпись. Ограничения из команды выше относятся только к обработке отчётов.
+
 Для Android используются JDK 17, SDK 35, build-tools 35.0.0, NDK 28.2.13676358, Kotlin из Gradle 8.13 и Rust targets aarch64-linux-android и x86_64-linux-android. [Сборка и правила обновления](../../net/platforms/android/README.md#build). Системная защита остаётся только в [выделенной VM](linux-vm-stage-eight.md). Проверка контейнера не подтверждает поведение сетевого стека хоста.
 
 Для [проверки GNOME Web](../../net/platforms/linux/gnome/README.md) запустите `python3 -IB net/platforms/linux/gnome/run.py --binary "$bin"`. При отдельной установке Xvfb добавьте `--xvfb-dir` с полным путём к каталогу исполняемых файлов. Браузер загружает локальные страницы HTTP и HTTPS по IPv4 и IPv6 в одноразовых профилях. Временный центр сертификации виден только двум процессам с проверкой доверенного HTTPS. Изоляция WebKit остаётся включённой.
