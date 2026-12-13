@@ -379,15 +379,26 @@ jobs:
             trap 'sudo apparmor_parser -R "$profile" && sudo unlink /run/knp-android-ci/unshare && sudo rmdir /run/knp-android-ci' EXIT
             export PATH="/run/knp-android-ci:$PATH"
           fi
-          verify_namespaces
+          # Verify the runtime policy before starting any fixture. Retry
+          # namespace setup only. Never retry a failed acceptance assertion.
+          echo "Checking namespace support with $(command -v unshare) on $(uname -r)"
+          for attempt in 1 2 3; do
+            if verify_namespaces; then break; fi
+            if [[ "$attempt" == 3 ]]; then exit 1; fi
+            sleep 2
+          done
           bash net/platforms/android/vpn_fixture/build.sh "$RUNNER_TEMP/vpn-fixture"
-          /usr/bin/python3 -B net/platforms/android/emulator_existing_vpn.py \
+          failed=0
+          if /usr/bin/python3 -B net/platforms/android/emulator_existing_vpn.py \
             --sdk "$ANDROID_HOME" --binary "$PWD/net/target/debug/keystone-node" \
             --apk "$RUNNER_TEMP/keystone-debug.apk" --vpn-apk "$RUNNER_TEMP/vpn-fixture/fixture.apk" \
-            --remember --pool --evidence "$RUNNER_TEMP/vpn-result"
-          cat "$RUNNER_TEMP/vpn-result/summary.json"
+            --remember --pool --evidence "$RUNNER_TEMP/vpn-result"; then
+            cat "$RUNNER_TEMP/vpn-result/summary.json"
+          else
+            echo "::error::Failed isolated Android existing VPN check"
+            failed=1
+          fi
           if [[ "$deep" == 1 ]]; then
-            failed=0
             for scenario in radio setup backup; do
               echo "::group::API 35 · $scenario"
               evidence="$RUNNER_TEMP/knp-$scenario"
@@ -399,8 +410,8 @@ jobs:
               fi
               echo "::endgroup::"
             done
-            exit "$failed"
           fi
+          exit "$failed"
 
   windows-gnu:
     name: Windows x64 GNU Rust and C adapters

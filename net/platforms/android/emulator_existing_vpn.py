@@ -276,14 +276,28 @@ def check_entries(text, peers):
 
 def review_peers(guest, peers):
     guest.click("Connect")
-    require("Connect through VPN" in labels(guest), "expected VPN-specific prompt")
+    wait(lambda: "Connect through VPN" in labels(guest), "expected VPN-specific prompt", 12)
     codes = "\n".join(f"KNPPEER1|{pin}|{host}|{PORT}" for pin, host in peers)
-    guest.enter("Peer code", shlex.quote(codes))
+    # Avoid injecting a long contact list during the keyboard transition.
+    # Back would close the prompt if the soft keyboard has already gone.
+    field = next(n for n in guest.nodes() if n.get("package") == APP
+                 and n.get("class") == "android.widget.EditText" and n.get("text") in ("", "Peer code"))
+    guest.tap(field)
+    def ready():
+        return any(n.get("class") == "android.widget.EditText" and n.get("focused") == "true"
+                   and n.get("package") == APP for n in guest.nodes())
+
+    wait(ready, "peer field did not gain focus", 10)
+    guest.shell("input", "text", shlex.quote(codes))
+    if "mInputShown=true" in guest.shell("dumpsys", "input_method"):
+        guest.shell("input", "keyevent", "KEYCODE_BACK")
+    wait(lambda: any(n.get("class") == "android.widget.EditText" and n.get("package") == APP
+                     and n.get("text", "").split() == codes.split() for n in guest.nodes()),
+         "peer list entry did not match test input", 12)
     guest.click("Review")
-    state = labels(guest)
     title = "Verify VPN peers" if len(peers) > 1 else "Verify VPN peer"
-    require(title in state, "missing peer review")
-    check_entries("\n".join(state), peers)
+    wait(lambda: title in labels(guest), "missing peer review", 12)
+    check_entries("\n".join(labels(guest)), peers)
 
 
 def choose_action(guest, button):
