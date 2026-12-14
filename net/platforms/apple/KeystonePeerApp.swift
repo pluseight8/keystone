@@ -5,7 +5,11 @@ import SwiftUI
 @main
 struct KeystonePeerApp: App {
     var body: some Scene {
+        #if KEYSTONE_NEARBY && os(macOS)
+        Window("Keystone", id: "keystone") { PeerSettings() }
+        #else
         WindowGroup { PeerSettings() }
+        #endif
     }
 }
 
@@ -63,6 +67,11 @@ private struct PeerSettings: View {
     @State private var expanded = false
     @State private var reviewing = false
     @State private var changedOnDisk = false
+    #if KEYSTONE_NEARBY
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var host = NearbyHost()
+    @State private var useLocal = false
+    #endif
 
     private var providerID: String { (Bundle.main.bundleIdentifier ?? "") + ".Tunnel" }
     private var active: Bool { [.connected, .connecting, .reasserting, .disconnecting].contains(state) }
@@ -71,8 +80,8 @@ private struct PeerSettings: View {
         return active ? "Disconnect" : "Connect"
     }
 
-    var body: some View {
-        Form {
+    private var tunnelControls: some View {
+        Group {
             Section("Peer tunnel") {
                 Text(status).font(.headline)
                 if !draft.endpoint.isEmpty {
@@ -100,10 +109,68 @@ private struct PeerSettings: View {
             .autocorrectionDisabled()
             .disabled(active || busy || loadFailed)
         }
+    }
+
+    #if KEYSTONE_NEARBY
+    @ViewBuilder private var localControls: some View {
+        Section("Your Keystone network") {
+            Text(host.phase.title).font(.headline)
+            if case .running(let count) = host.phase {
+                Text("Direct neighbors · \(count)")
+            }
+            Text("This device starts its own network. Keystone networks on this LAN join automatically. Other participants can see your public device ID. No transit or changes to internet access.")
+                .font(.callout).foregroundStyle(.secondary)
+            Button(host.engaged ? "Disconnect" : "Connect") {
+                if host.engaged { host.stop() }
+                else if !active && scenePhase == .active { host.start() }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(busy || host.phase == .stopping || host.phase == .blocked || (!host.engaged && active))
+            Text("Use one private Wi-Fi or Ethernet network. Local participation is unavailable with a VPN. Keep Keystone in the foreground.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        DisclosureGroup("This device’s public ID") { publicID(identity) }
+    }
+    #endif
+
+    var body: some View {
+        Form {
+            #if KEYSTONE_NEARBY
+            Picker("Mode", selection: $useLocal) {
+                Text("Local network").tag(true)
+                Text("Peer tunnel").tag(false)
+            }
+            .disabled(busy || loadFailed || active || reviewing || host.engaged)
+            if useLocal && !loadFailed {
+                localControls
+            } else {
+                tunnelControls.disabled(host.engaged)
+            }
+            #else
+            tunnelControls
+            #endif
+        }
         .formStyle(.grouped)
         .onAppear { load() }
-        .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)) { _ in
+        #if KEYSTONE_NEARBY
+        .onChange(of: scenePhase) { phase in
+            if phase == .background { host.stop("Stopped in the background. Press Connect to restart.") }
+        }
+        .onChange(of: host.engaged) { engaged in
+            if !engaged && active { useLocal = false }
+        }
+        .onDisappear { host.stop() }
+        #endif
+        .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)) { notification in
             if !busy && !loadFailed { updateStatus() }
+            #if KEYSTONE_NEARBY
+            let vpn = (notification.object as? NEVPNConnection)?.status ?? .disconnected
+            if active || ![.invalid, .disconnected].contains(vpn) {
+                host.stop("VPN changed. Check the connection before starting again.")
+            }
+            if active && !host.engaged { useLocal = false }
+            #endif
         }
         .sheet(isPresented: $reviewing) {
             ScrollView {
@@ -179,6 +246,9 @@ private struct PeerSettings: View {
                 busy = false
                 manager = matchesProvider.first
                 updateStatus()
+                #if KEYSTONE_NEARBY
+                if !connectIfUnchanged { useLocal = manager == nil }
+                #endif
                 if connectIfUnchanged, matches(manager), let profile = manager {
                     changedOnDisk = false
                     expanded = false

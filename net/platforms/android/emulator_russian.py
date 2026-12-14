@@ -8,9 +8,6 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 
-from idle_counters import require_isolation
-
-
 APP = "org.keystone.net"
 STOPPED = "Не подключено"
 SEARCH = "Поиск участников…"
@@ -19,9 +16,10 @@ DISCONNECT = "Отключиться"
 SCOPE = "Участники этой сети увидят ваш публичный ID. Подключение к интернету не изменится."
 FOREGROUND = "При сворачивании приложения связь прервётся."
 HOST = "Ваша сеть активна"
+JOINED = "Сети объединены"
 HOST_DISCLOSURE = ("Устройство создаст свою сеть. Участники Keystone в этой локальной сети увидят ваш "
                    "публичный ID и смогут подключаться автоматически. Интернет не изменится.")
-HOST_SCOPE = ("Прямых соседей · 0\nУчастники рядом подключаются автоматически. "
+HOST_SCOPE = ("Прямых соседей · {count}\nУчастники рядом подключаются автоматически. "
               "Чужой трафик не пересылается. При сворачивании сеть отключится.")
 
 
@@ -38,7 +36,43 @@ def bounds(node):
     return left, top, right, bottom
 
 
+def set_russian(shell):
+    shell("cmd", "locale", "set-app-locales", APP, "--user", "0", "--locales", "ru-RU")
+    require("ru-RU" in shell("cmd", "locale", "get-app-locales", APP, "--user", "0"), "ru-RU not applied")
+
+
+def check_layout(nodes, version, neighbors=None):
+    """Check a single UI snapshot. None is stopped, zero is a running host."""
+    active = neighbors is not None
+    title, action = (SEARCH, DISCONNECT) if active else (STOPPED, CONNECT)
+    if version >= 21:
+        if active:
+            title = JOINED if neighbors else HOST
+        summary = HOST_SCOPE.format(count=neighbors) if active else HOST_DISCLOSURE
+    else:
+        summary = SCOPE + ("\n" + FOREGROUND if active else "")
+    expected = ["Keystone", "Настройки", title, summary, action]
+    texts = [n.get("text") for n in nodes if n.get("text")]
+    require(sorted(texts) == sorted(expected), "unexpected labels or state, expected " + title)
+    require(not any(n.get("class") in ("android.widget.EditText", "android.widget.Spinner",
+                                       "android.widget.CheckBox") for n in nodes), "profile controls visible")
+    for node in nodes:
+        if node.get("text"):
+            bounds(node)
+    button = next(n for n in nodes if n.get("text") == action)
+    scroller = next(n for n in nodes if n.get("class") == "android.widget.ScrollView")
+    x1, y1, x2, y2 = bounds(button)
+    left, _, right, bottom = bounds(scroller)
+    require(button.get("class") == "android.widget.Button" and button.get("clickable") == "true"
+            and button.get("enabled") == "true" and button not in scroller.iter()
+            and left <= x1 < x2 <= right and bottom <= y1, "main action unavailable or outside footer")
+    print(title, "·", action, "· expected labels and compact layout", flush=True)
+    return str((x1 + x2) // 2), str((y1 + y2) // 2)
+
+
 def main():
+    from idle_counters import require_isolation
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adb-port", type=int, default=5037)
     parser.add_argument("--serial", required=True)
@@ -66,34 +100,14 @@ def main():
                     any(n.get("text") == "Запуск вашей сети…" for n in nodes)):
                 break
             time.sleep(.5)
-        title, action = (HOST if version >= 21 else SEARCH, DISCONNECT) if active else (STOPPED, CONNECT)
-        if version >= 21:
-            summary = HOST_SCOPE if active else HOST_DISCLOSURE
-        else:
-            summary = SCOPE + ("\n" + FOREGROUND if active else "")
-        expected = ["Keystone", "Настройки", title, summary, action]
-        texts = [n.get("text") for n in nodes if n.get("text")]
-        require(sorted(texts) == sorted(expected), "unexpected labels or state, expected " + title)
-        require(not any(n.get("class") in ("android.widget.EditText", "android.widget.Spinner",
-                                           "android.widget.CheckBox") for n in nodes), "profile controls visible")
-        for node in nodes:
-            if node.get("text"):
-                bounds(node)
-        button = next(n for n in nodes if n.get("text") == action)
-        scroller = next(n for n in nodes if n.get("class") == "android.widget.ScrollView")
-        x1, y1, x2, y2 = bounds(button)
-        left, _, right, bottom = bounds(scroller)
-        require(button.get("class") == "android.widget.Button" and button.get("clickable") == "true"
-                and button.get("enabled") == "true" and button not in scroller.iter()
-                and left <= x1 < x2 <= right and bottom <= y1, "main action unavailable or outside footer")
-        print(title, "·", action, "· expected labels and compact layout", flush=True)
+        tap = check_layout(nodes, version, 0 if active else None)
         print("Visible bounds:", [bounds(n) for n in nodes if n.get("text")], flush=True)
         if active and args.layout_shot:
             active_png = args.layout_shot.with_suffix(".search.png")
             if not active_png.exists():
                 with active_png.open("xb") as target:
                     subprocess.run(adb + ["exec-out", "screencap", "-p"], stdout=target, timeout=8, check=True)
-        return str((x1 + x2) // 2), str((y1 + y2) // 2)
+        return tap
 
     def routes():
         return {family: sorted(re.sub(r"expires [0-9.]+sec", "expires", line)
@@ -124,8 +138,7 @@ def main():
     require("Success" in run("install", str(args.apk)), "installation failed")
     version = int(re.search(r"\bversionCode=(\d+)\b", shell("dumpsys", "package", APP))[1])
     require(version >= 16, "expected APK code 16 or newer")
-    shell("cmd", "locale", "set-app-locales", APP, "--user", "0", "--locales", "ru-RU")
-    require("ru-RU" in shell("cmd", "locale", "get-app-locales", APP, "--user", "0"), "ru-RU not applied")
+    set_russian(shell)
     print("API 35 · APK code", version, "· ru-RU", flush=True)
     shell("wm", "dismiss-keyguard")
     # Wait for the fresh emulator to finish configuring its initial Wi-Fi and cellular routes.

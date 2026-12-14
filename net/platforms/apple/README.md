@@ -12,6 +12,18 @@ The status comes from the system VPN connection. The provider completes startup 
 
 On a provisioned test device, disconnect, close and reopen the app. Check that the settings are collapsed and one tap starts the same profile without saving it again. Disconnect during startup and after connection. Change one address while disconnected, cancel the review, and reopen to check that the original profile and public ID remain. Confirm an edited profile separately. Verify that a malformed ID, the device’s own ID or an incomplete IPv6 pair cannot be saved. A well-formed pin for a different peer should fail during authentication.
 
+## Optional foreground host
+
+The standard build keeps the paired tunnel and its existing entitlements. For a build whose app is provisioned for local discovery, generate the project with `KEYSTONE_NEARBY=1 ruby net/platforms/apple/generate-project.rb` and use the build commands below. This adds the [LAN participant](NearbyHost.swift) to the containing app only. No packet tunnel, system routes or DNS settings are required to run it. The app uses the existing Keychain identity.
+
+**Connect** makes the public ID visible on the chosen private LAN. Start alone, then join another authorized test device on the same Wi-Fi or Ethernet segment. Verify that both devices show one direct neighbor. Stop the first and confirm that the second continues listening with zero. Confirm that backgrounding the app, changing networks or starting the configured tunnel ends participation. No neighbor gains application access, forwarding or internet exit permission.
+
+The [selector](NearbyLAN.swift) requires one usable private IPv4 address on a single active physical path. It checks the system path and visible tunnel interfaces. These observations cannot rule out every third-party VPN. Use a known private LAN. A prompt or a change to the path can require another tap. For an existing paired profile, keep the configured tunnel selected unless you specifically intend to advertise on this network.
+
+On iOS the containing app needs Apple's multicast entitlement and a matching provisioning profile. On macOS the optional app requests sandbox permissions to receive and initiate connections. Both include the local network purpose string. A generated entitlement file does not grant system permission. See [Apple TN3179 on local network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
+
+The [C API test](../linux/participant_ffi_lab.py) uses two isolated Linux network namespaces. The [Swift test](nearby_lan_check.swift) checks address selection. Neither covers real Apple multicast routing, signed installation, lifecycle notifications, privacy prompts or actual traffic on iOS or macOS. Those require provisioned devices and a permitted LAN.
+
 ## Build on Apple silicon
 
 Install Xcode with the iPhoneOS SDK, Ruby with the xcodeproj gem, and the Rust targets for the platforms being built. From the repository root run the following for unsigned compiler and linker checks.

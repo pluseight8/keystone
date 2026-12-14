@@ -22,6 +22,15 @@ typedef uint64_t KeystoneHandleV2;
 
 /* A nonempty UTF-8 name (<=128 bytes), without control characters. */
 KeystoneHandleV2 ks_v2_node_start(const uint8_t* name, size_t len);
+/* Start a LAN-only host after user consent. The caller supplies its 32-byte
+ * device seed and a private IPv4 address with prefix (UTF-8, <=18 bytes).
+ * Announcements disclose the public device ID. Stop on network change or
+ * foreground exit. This handle accepts only nearby_neighbors and node_stop. */
+KeystoneHandleV2 ks_v2_nearby_start(const uint8_t* seed, size_t seed_len,
+                                   const uint8_t* address, size_t address_len);
+/* 0..6 direct authenticated neighbors, including 0 for a running solo host.
+ * -1 wrong mode, -3 closed, -4 discovery stopped, -6 wrong thread context. */
+int32_t ks_v2_nearby_neighbors(KeystoneHandleV2 node);
 /* UnderlayState JSON (1..4096 bytes). */
 int32_t ks_v2_set_underlay_json(KeystoneHandleV2 node, const uint8_t* json, size_t len);
 /* Returns byte count or -5 for insufficient space, without a partial write.

@@ -143,6 +143,18 @@ Each of [five consecutive runs](evidence/peer-ring-stage-eight.json) verified 5,
 cargo test --locked --manifest-path net/Cargo.toml -p keystone-node --test peer_ring -- --nocapture
 ```
 
+## Native foreground hosts
+
+The [optional Apple app](../../net/platforms/apple/README.md#optional-foreground-host) and [C interface](../../net/crates/keystone-ffi/include/keystone_net.h) use the same local discovery implementation. A caller supplies the existing 32-byte device seed and the approved physical interface address with its prefix. A zero handle indicates failure. On a live handle, a count of zero indicates a lone host. A negative count is an error. The caller must stop on failure, network change or leaving the foreground.
+
+The nearby handle exposes only the neighbor count and shutdown. It shares the 16-slot v2 limit and close barrier with packet sessions. It cannot change transport policy, request a general snapshot or access IP packets. The [Linux fixture](../../net/platforms/linux/participant_ffi_lab.py) starts two instances through the C interface and checks the graph in both namespaces, a restart with the same test key and rejection of the old handle.
+
+```sh
+cargo build --locked --manifest-path net/Cargo.toml -p keystone-ffi
+unshare -Urn python3 -B net/platforms/linux/participant_ffi_lab.py \
+    --library "$PWD/net/target/debug/libkeystone_ffi.so"
+```
+
 ## Reproduction
 
 Run in a disposable Linux network namespace. The fixture creates a private switch and three isolated hosts, with no default route. It checks a solitary host, all three connections, departure of two hosts and restoration. The Rust suite checks the selection rule with complete views of one through 97 members and checks the signed record boundaries.

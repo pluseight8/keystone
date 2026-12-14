@@ -15,11 +15,15 @@ files = {}
 
   [app, tunnel].each do |target|
     extension = target == tunnel
+    nearby = !extension && ENV['KEYSTONE_NEARBY'] == '1'
     swift = ['../ios/KeystoneDeviceIdentity.swift', '../ios/KeystonePeerProfile.swift']
     swift += extension ? ['../ios/KeystonePacketSession.swift', '../ios/KeystonePacketTunnelProvider.swift'] :
                          ['KeystonePeerApp.swift', '../ios/KeystoneTunnelConfiguration.swift']
+    swift += %w[NearbyLAN.swift NearbyHost.swift] if nearby
     target.add_file_references(swift.map { |path| files[path] ||= project.main_group.new_file(path) })
-    %w[NetworkExtension Security SystemConfiguration].each do |name|
+    frameworks = %w[NetworkExtension Security SystemConfiguration]
+    frameworks << 'Network' if nearby
+    frameworks.each do |name|
       framework = files[name] ||= project.frameworks_group.new_file("System/Library/Frameworks/#{name}.framework")
       framework.source_tree = 'SDKROOT'
       target.frameworks_build_phase.add_file_reference(framework, true)
@@ -29,10 +33,12 @@ files = {}
                      'com.apple.developer.networking.networkextension' => ['packet-tunnel-provider'] }
     if mac
       entitlements['com.apple.security.app-sandbox'] = true
-      if extension
+      if extension || nearby
         entitlements['com.apple.security.network.client'] = true
         entitlements['com.apple.security.network.server'] = true
       end
+    elsif nearby
+      entitlements['com.apple.developer.networking.multicast'] = true
     end
     info = {
       'CFBundleIdentifier' => '$(PRODUCT_BUNDLE_IDENTIFIER)', 'CFBundleName' => '$(PRODUCT_NAME)',
@@ -41,6 +47,9 @@ files = {}
       'CFBundleVersion' => '1', 'KeystoneKeychainGroup' => group,
       'NSLocalNetworkUsageDescription' => 'Connect to the Keystone peer you configured.'
     }
+    if nearby
+      info['NSLocalNetworkUsageDescription'] = 'Connect to your configured peer or share your public device ID and discover other Keystone nodes on this local network.'
+    end
     info['UILaunchScreen'] = {} unless mac || extension
     if extension
       info['NSExtension'] = { 'NSExtensionPointIdentifier' => 'com.apple.networkextension.packet-tunnel',
@@ -64,6 +73,10 @@ files = {}
       })
       settings['APPLICATION_EXTENSION_API_ONLY'] = 'YES' if extension
       settings['SKIP_INSTALL'] = 'YES' if extension
+      if nearby
+        conditions = settings.fetch('SWIFT_ACTIVE_COMPILATION_CONDITIONS', '$(inherited)')
+        settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = [*conditions, 'KEYSTONE_NEARBY']
+      end
     end
   end
   app.add_dependency(tunnel)

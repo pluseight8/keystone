@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use keystone_node::ip_link::IP_LINK_MTU;
+use keystone_node::node::nearby::Nearby;
 use keystone_policy::UnderlayState;
 
 use super::{ip, start_participant, KeystoneHandle};
@@ -17,8 +18,18 @@ const CLOSED: i32 = -3;
 const SMALL_BUFFER: i32 = -5;
 const INVALID_CONTEXT: i32 = -6;
 
+// Both modes share the admission limit and close barrier. A nearby host never
+// exposes the policy, snapshot or IP entry points of a general node.
+enum Session {
+    Node(KeystoneHandle),
+    Local {
+        rt: tokio::runtime::Runtime,
+        host: Nearby,
+    },
+}
+
 struct Entry {
-    handle: RwLock<Option<KeystoneHandle>>,
+    handle: RwLock<Option<Session>>,
     interrupt: Option<tokio::sync::watch::Sender<bool>>,
     closing: AtomicBool,
 }
@@ -41,7 +52,7 @@ fn on_native_thread() -> bool {
     tokio::runtime::Handle::try_current().is_err_and(|e| e.is_missing_context())
 }
 
-fn register(create: impl FnOnce() -> Option<KeystoneHandle>) -> u64 {
+fn register(create: impl FnOnce() -> Option<Session>) -> u64 {
     if !on_native_thread() {
         return 0;
     }
@@ -66,7 +77,10 @@ fn register(create: impl FnOnce() -> Option<KeystoneHandle>) -> u64 {
     registry.slots.insert(
         id,
         Some(Arc::new(Entry {
-            interrupt: handle.packets.as_ref().map(|io| io.stop.clone()),
+            interrupt: match &handle {
+                Session::Node(h) => h.packets.as_ref().map(|io| io.stop.clone()),
+                Session::Local { .. } => None,
+            },
             handle: RwLock::new(Some(handle)),
             closing: AtomicBool::new(false),
         })),
@@ -78,7 +92,7 @@ fn lookup(id: u64) -> Option<Arc<Entry>> {
     REGISTRY.lock().unwrap().slots.get(&id)?.clone()
 }
 
-fn with_handle(id: u64, call: impl FnOnce(&KeystoneHandle) -> i32) -> i32 {
+fn with_session(id: u64, call: impl FnOnce(&Session) -> i32) -> i32 {
     if !on_native_thread() {
         return INVALID_CONTEXT;
     }
@@ -97,6 +111,57 @@ fn with_handle(id: u64, call: impl FnOnce(&KeystoneHandle) -> i32) -> i32 {
     active.as_ref().map_or(CLOSED, call)
 }
 
+fn with_handle(id: u64, call: impl FnOnce(&KeystoneHandle) -> i32) -> i32 {
+    with_session(id, |session| match session {
+        Session::Node(h) => call(h),
+        Session::Local { .. } => INVALID,
+    })
+}
+
+/// Start a foreground LAN participant on one selected private IPv4 subnet.
+///
+/// # Safety
+/// Supply initialized, readable, immutable regions during the call. The caller
+/// must obtain permission to announce this device's public identity on the LAN.
+#[no_mangle]
+pub unsafe extern "C" fn ks_v2_nearby_start(
+    seed: *const u8,
+    seed_len: usize,
+    address: *const u8,
+    address_len: usize,
+) -> u64 {
+    if seed_len != 32 {
+        return 0;
+    }
+    let (Some(seed), Some(address)) = (unsafe { ip::input(seed, seed_len, 32) }, unsafe {
+        ip::input(address, address_len, 18)
+    }) else {
+        return 0;
+    };
+    let Ok(address) = std::str::from_utf8(address) else {
+        return 0;
+    };
+    register(|| {
+        let identity = ip::identity(seed)?;
+        let rt = super::runtime().ok()?;
+        let host = rt.block_on(Nearby::start(identity, address)).ok()?;
+        Some(Session::Local { rt, host })
+    })
+}
+
+/// Count authenticated local neighbors. Zero is a live standalone host.
+#[no_mangle]
+pub extern "C" fn ks_v2_nearby_neighbors(id: u64) -> i32 {
+    with_session(id, |session| match session {
+        Session::Local { rt, host } => rt
+            .block_on(host.neighbors())
+            .ok()
+            .and_then(|n| i32::try_from(n).ok())
+            .unwrap_or(-4),
+        Session::Node(_) => INVALID,
+    })
+}
+
 /// Start a participant with an explicitly sized, printable UTF-8 name.
 ///
 /// # Safety
@@ -112,7 +177,7 @@ pub unsafe extern "C" fn ks_v2_node_start(name: *const u8, len: usize) -> u64 {
     if name.chars().any(char::is_control) {
         return 0;
     }
-    register(|| start_participant(name))
+    register(|| start_participant(name).map(Session::Node))
 }
 
 /// Apply one bounded UTF-8 JSON document.
@@ -203,7 +268,7 @@ pub unsafe extern "C" fn ks_v2_ip_connect(
     }) else {
         return 0;
     };
-    register(|| ip::connect(seed, config))
+    register(|| ip::connect(seed, config).map(Session::Node))
 }
 
 /// Send one complete IP packet.
@@ -254,8 +319,11 @@ pub extern "C" fn ks_v2_node_stop(id: u64) -> i32 {
     // Taking ownership here also destroys the runtime before the slot can
     // be reused, even if a preempted foreign caller still holds Entry.
     let handle = entry.handle.write().unwrap().take().unwrap();
-    handle.rt.block_on(handle.node.shutdown());
-    drop(handle);
+    // Drop the runtime before releasing capacity in the shared registry.
+    match handle {
+        Session::Node(h) => h.rt.block_on(h.node.shutdown()),
+        Session::Local { rt, host } => rt.block_on(host.shutdown()),
+    }
     REGISTRY.lock().unwrap().slots.remove(&id);
     0
 }
@@ -268,6 +336,25 @@ mod tests {
     use keystone_proto::identity::NodeIdentity;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    #[test]
+    fn local_mode_rejects_bad_inputs_and_other_handle_types() {
+        let seed = [7; 33];
+        let address = b"10.0.0.1/24";
+        let start = |bytes: &[u8], len| unsafe {
+            ks_v2_nearby_start(seed.as_ptr(), len, bytes.as_ptr(), bytes.len())
+        };
+        assert_eq!(start(address, 31), 0);
+        assert_eq!(start(address, 33), 0);
+        for bad in [&[][..], &[0xff], b"127.0.0.1/8", b"10.0.0.0/24", &[1; 19]] {
+            assert_eq!(start(bad, 32), 0);
+        }
+        let plain = unsafe { ks_v2_node_start(b"test".as_ptr(), 4) };
+        assert_ne!(plain, 0);
+        assert_eq!(ks_v2_nearby_neighbors(plain), INVALID);
+        assert_eq!(ks_v2_node_stop(plain), 0);
+        assert_eq!(ks_v2_nearby_neighbors(plain), CLOSED);
+    }
 
     #[test]
     fn bounded_buffers_and_caller_owned_outputs() {

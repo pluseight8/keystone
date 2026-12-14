@@ -1,0 +1,73 @@
+{
+  "package": "keystone-scope-0.1.0.r166.gd647c967f555-1.portable.tar",
+  "archive_sha256": "7a5ab15b437019c945e301187149071ec72d40a54f029fe8568b00e32f0002a1",
+  "metadata": {
+    "package_commit": "d647c967f555c4a1d27b6bf477b197f5c7b07112",
+    "format": "portable",
+    "release": 1,
+    "worker_commit": "ff15412fc2af19a9d382dfd1d961210d4648db9a",
+    "worker_sha256": "f41cf362835b0a7a1d55a168737309371d3c2e7f9bbc5d1e56a69fa83168f75d",
+    "scripts_sha256": {
+      "app_profile.py": "4dc058129bddac6f75a49b6b0df642927012cdb1e785648b7cd14ab0cc1a6326",
+      "client_gui.py": "e912a284952cb9825de0e946126f3382e909bf394cb1a6b0aea0f9e350922b2e",
+      "connection_code.py": "e4e36ca09f560087c3ed825b43591648a6b667a5e35101a2c3a39b60692706c9",
+      "ip_client.py": "991df6d993dbec4b0fa74aacbd1a11a37e143d916f30ecff73aac3061275a60f",
+      "ip_gateway.py": "67ce540c54563391f720bfbcf35fe5ca3c2cd9bc98cff6c941718d8036bd3f19",
+      "netns_lab.py": "97e4bb8403daae61766d332bd15e442967922b39d1b71739b9bcf3dd38832556",
+      "participant.py": "b98dab2420731395797b16935401b3905f20e955f5b5f7460b0426ccbdf2c65e",
+      "vpn_application.py": "c3c6bfffd81895445aceb02aeaec83a91fcff98f4b3a60bf0168daa3fb4b2afc",
+      "vpn_underlay.py": "4f5d979143075b0075b057b4eaf80f656a0c6a044a2ffd33a6272cd6f31172a6"
+    },
+    "notice_toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)"
+  },
+  "checked_installed_modules": 9,
+  "lifecycle": [
+    "portable lifecycle",
+    "portable home aliases and unrelated launcher refusal",
+    "portable recovery extract",
+    "portable recovery switch",
+    "portable recovery file",
+    "portable recovery directory",
+    "portable recovery before-switch",
+    "portable recovery after-switch"
+  ],
+  "gnome_desktop_launcher_isolated_x11": true,
+  "isolated_installed_checks": [
+    {
+      "display": "x11",
+      "locale": "C.UTF-8",
+      "local_host_loss_and_rejoin": true,
+      "reciprocal_link": true,
+      "approved_exit": true,
+      "pinned_vpn_contact": true,
+      "app_via_existing_vpn": true
+    },
+    {
+      "display": "wayland",
+      "locale": "C.UTF-8",
+      "local_host_loss_and_rejoin": true,
+      "reciprocal_link": true,
+      "approved_exit": true,
+      "pinned_vpn_contact": true,
+      "app_via_existing_vpn": true
+    },
+    {
+      "display": "x11",
+      "locale": "ru_RU.UTF-8",
+      "local_host_loss_and_rejoin": true,
+      "reciprocal_link": true,
+      "approved_exit": true,
+      "pinned_vpn_contact": true,
+      "app_via_existing_vpn": true
+    },
+    {
+      "display": "wayland",
+      "locale": "ru_RU.UTF-8",
+      "local_host_loss_and_rejoin": true,
+      "reciprocal_link": true,
+      "approved_exit": true,
+      "pinned_vpn_contact": true,
+      "app_via_existing_vpn": true
+    }
+  ]
+}

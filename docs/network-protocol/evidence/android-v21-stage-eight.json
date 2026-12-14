@@ -1,0 +1,133 @@
+{
+  "verified_utc": "2026-12-14T10:15:22Z",
+  "core_base": "ff15412fc2af19a9d382dfd1d961210d4648db9a",
+  "core_changes": {},
+  "core_files_compared": 56,
+  "android_files": [
+    {
+      "path": "LocalParticipant.kt",
+      "sha256": "4230d03844ecf59bc9c956498b54e9db0590fdd226dab162f3ff648db13d93b9"
+    },
+    {
+      "path": "AndroidManifest.xml",
+      "sha256": "50ebed7da835b0dfa93db3bc4394e18498e224f594070081bf39d098649ffaf7"
+    },
+    {
+      "path": "build.sh",
+      "sha256": "db9443ca419edf90c37b94ce83255526faadb3e8f18845d4faf54ecbb24a2e6a"
+    },
+    {
+      "path": "MainActivity.kt",
+      "sha256": "5f83eac3f8b577d6556fc5ee4cf3f048f42082568e2a50004a44ff3815e81ab5"
+    },
+    {
+      "path": "DeviceKey.kt",
+      "sha256": "19028966cbd87cc34b435d9ae9ad7dd71dec34f8469fb76d461e2f1947af026a"
+    },
+    {
+      "path": "KeystoneVpnService.kt",
+      "sha256": "cf6351c855129183dcfe8806ea9fd4d09a902d373207e589864e054453e64df7"
+    },
+    {
+      "path": "native/Cargo.toml",
+      "sha256": "16e053cf054a7360b3b382d636adc2544f1759c9c738ef1d65022e36c81fa91a"
+    },
+    {
+      "path": "native/Cargo.lock",
+      "sha256": "1becfd2a1371c5ff6a67d43f82e159e1a291c2ac647f683465152072bdb9b625"
+    },
+    {
+      "path": "native/src/lib.rs",
+      "sha256": "370f3fd26d74044667f32782c3c7a77aa91288b47944dea3790c6ae5e418c04b"
+    }
+  ],
+  "build_input_list_sha256": "b6d3fdc4cd53bc28625755ebc1c6f2443137ad24f4068522afc5857b1e56d73b",
+  "version": "0.1.20-alpha-test (21)",
+  "min_api": 29,
+  "target_api": 35,
+  "apk_sha256": "b807314815ec5bf399380bc2e09ef2d5121639c2dee0b807265894a9e865dace",
+  "baseline_code_20_sha256": "02e1b1cd77ac1d4685d12dd509e486908925415d475cc174bb1f51339c63f1a2",
+  "apksigner_v3_same_single_test_certificate": true,
+  "zipalign_16k_checked": true,
+  "jni": {
+    "arm64-v8a": {
+      "sha256": "cb70a6e8eddfa227c88976c85500d3aea6126cc6469cc38f629302f886622705",
+      "load_alignment": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    },
+    "x86_64": {
+      "sha256": "5f1778ef04fff51afcc44285b8e099c021a4ca5603cf99148d0ee47044a75ce9",
+      "load_alignment": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    }
+  },
+  "ui_artifact": {
+    "sha": "d647c967f555c4a1d27b6bf477b197f5c7b07112",
+    "run_id": 49256527016,
+    "job": 151539498722,
+    "digest": "0fc42eb21e9950bf519ec0b1e43f2224694bbbdf17e9be0276f0fa86df5a96cc",
+    "id": 16737868837,
+    "size_in_bytes": 799286,
+    "expected": {
+      "AndroidManifest.xml": "e1d71123ec6804c7932043819dd736b3bc236ff4b0e8bb077fbef4984f7bcd5a",
+      "classes.dex": "c3aa7ff20810851db7aa16006142a5bd32c44c6e54ba7514ba021bb117496e0b"
+    }
+  },
+  "runtime_tested_this_signature": false,
+  "github_hosted_debug_build": {
+    "distinct_signer": true,
+    "nearby": {
+      "android_api": 35,
+      "tap_backend": "netsim",
+      "vpn_routes_observed": false,
+      "vpn_dial_observed": false,
+      "linux_before": 0,
+      "trials": [
+        {
+          "stop": "disconnect",
+          "linux_connected": 1,
+          "android_connected": 1,
+          "linux_after": 0,
+          "android_stopped": true
+        },
+        {
+          "stop": "home",
+          "linux_connected": 1,
+          "android_connected": 1,
+          "linux_after": 0,
+          "android_stopped": true
+        }
+      ],
+      "apk_sha256": "7f7ac271568a22d2f0b396763eb62e4d003797f8cb0d231b2f3ea73f5c100388",
+      "worker_sha256": "bc45007b90c2953e2bef490b0874d11d2f19d1215bd4b96254b62fbb792e8c6f",
+      "host_first": {
+        "android_connect_taps": 1,
+        "android_direct_neighbors": [
+          0,
+          1,
+          0,
+          1
+        ],
+        "linux_peer_restart": true,
+        "android_stopped": true
+      }
+    },
+    "unexpected_direct_connections": 0,
+    "radio_authentications": 28,
+    "setup_exit_suites": 4,
+    "backup_exit_suites": 4,
+    "return_to_wifi": {
+      "ordinary_tcp": "closed",
+      "bound_replies": 96,
+      "fresh_tcp_seconds": 5.56
+    }
+  }
+}

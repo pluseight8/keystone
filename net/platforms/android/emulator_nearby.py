@@ -76,7 +76,7 @@ def launch(args):
                         "--mount-proc", "--kill-child", "--", sys.executable, "-IB", Path(__file__).resolve(),
                         "--inside", "--sdk", args.sdk, "--apk", args.apk, "--binary", args.binary,
                         "--tap-backend", args.tap_backend, "--evidence", args.evidence],
-                       env=env, check=True, timeout=640)
+                       env=env, check=True, timeout=760)
 
 
 def private_lan():
@@ -180,7 +180,8 @@ class Fixture:
         path = self.shell("pm", "path", APP)
         require(path.startswith("package:") and self.shell("sha256sum", path.removeprefix("package:")).split()[0]
                 == hashlib.sha256(self.args.apk.read_bytes()).hexdigest(), "installed APK mismatch")
-        self.host_mode = int(re.search(r"\bversionCode=(\d+)\b", self.shell("dumpsys", "package", APP))[1]) >= 21
+        self.version = int(re.search(r"\bversionCode=(\d+)\b", self.shell("dumpsys", "package", APP))[1])
+        self.host_mode = self.version >= 21
         self.open_app()
         self.state = Path.home() / "participant"
         subprocess.run([self.args.binary, "keygen", "--state-dir", self.state], check=True,
@@ -200,11 +201,14 @@ class Fixture:
     def open_app(self):
         self.shell("am", "start", "-W", "-n", APP + "/.MainActivity")
 
-    def ui(self):
+    def app_nodes(self):
         path = "/data/local/tmp/nearby.xml"
         self.shell("uiautomator", "dump", path)
-        return {node.get("text"): node for node in ET.fromstring(self.shell("cat", path)).iter("node")
-                if node.get("package") == APP and node.get("text")}
+        return [node for node in ET.fromstring(self.shell("cat", path)).iter("node")
+                if node.get("package") == APP]
+
+    def ui(self):
+        return {node.get("text"): node for node in self.app_nodes() if node.get("text")}
 
     def click(self, label):
         node = self.ui()[label]
@@ -268,6 +272,49 @@ class Fixture:
         self.no_vpn()
         print("One Android start, direct neighbors 0 → 1 → 0 → 1, then Disconnect", flush=True)
 
+    def russian_trial(self):
+        # Last trial in this disposable guest. Only the client app changes locale.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import emulator_russian as ru
+
+        def screen(count=None):
+            title = ru.STOPPED if count is None else (ru.JOINED if count else ru.HOST)
+
+            def matches():
+                nodes = self.app_nodes()
+                if not any(n.get("text") == title for n in nodes):
+                    return False
+                ru.check_layout(nodes, self.version, count)
+                return True
+
+            wait(matches, f"missing Russian host state: {title}", 45 if count else 25)
+            check_isolation()
+            self.no_vpn()
+            require("KeystoneVpnService" not in self.shell("dumpsys", "activity", "services", APP),
+                    "unexpected VPN service")
+
+        self.stop_linux()
+        check_isolation()
+        require(self.shell("id", "-u") == "2000", "expected ordinary emulator shell")
+        self.shell("am", "force-stop", APP)
+        ru.set_russian(self.shell)
+        self.open_app()
+        screen()
+        self.click(ru.CONNECT)
+        screen(0)
+        self.start_linux("linux-ru.log")
+        screen(1)
+        # Two new Linux observations after Android reports the link.
+        self.linux(1)
+        ru.check_layout(self.app_nodes(), self.version, 1)
+        require(self.counts()[-1] == 1, "Linux neighbor vanished during Russian confirmation")
+        self.stop_linux()
+        screen(0)
+        self.click(ru.DISCONNECT)
+        screen()
+        return dict(locale="ru-RU", android_connect_taps=1, android_direct_neighbors=[0, 1, 0],
+                    linux_connected=1, linux_fresh_samples=2, android_stopped=True)
+
     def trial(self, leave):
         self.click("Connect")
         self.joined()
@@ -321,6 +368,7 @@ def run(args):
         if lab.host_mode:
             result["host_first"] = dict(android_connect_taps=1, android_direct_neighbors=[0, 1, 0, 1],
                                         linux_peer_restart=True, android_stopped=True)
+            result["russian_host"] = lab.russian_trial()
     finally:
         lab.close()
     (args.evidence / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
