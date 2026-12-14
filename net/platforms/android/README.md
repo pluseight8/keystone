@@ -1,6 +1,8 @@
 # Keystone for Android
 
-## One-button connection · 0.1.19-alpha-test (20)
+## One-button connection · 0.1.20-alpha-test (21)
+
+Code 21 adds a distinct state for a running host with zero neighbors. The [phone guide](../../../docs/network-protocol/phone-stage-eight.ru.md) identifies the separately signed test APK by its exact version and hash.
 
 [Local code 20 checks](../../../docs/network-protocol/evidence/android-v20-stage-eight.json) cover the same-signer upgrade and LAN participation. [Four hosted guests](../../../docs/network-protocol/evidence/android-v20-hosted-client-stage-eight.json) used another APK signed inside GitHub Actions. All 28 authenticated radio exchanges and four exit suites per profile passed. An open TCP connection closed on return to Wi-Fi. A new one worked in 5.63 seconds.
 
@@ -18,7 +20,7 @@ This is a foreground peer connection. Android keeps the existing VPN and other a
 
 ### Nearby participants
 
-With no saved profile or packaged peer, tap **Connect** on a private Wi-Fi or Ethernet network. Other participants on that network can see your public ID. Keystone uses the device's existing identity. The screen distinguishes startup, search and a positive neighbor count. Local participation leaves the internet route and DNS alone. It grants no application access, exit or transit permission and creates no VPN.
+With no saved profile or packaged peer, tap **Connect** on a private Wi-Fi or Ethernet network. Other participants on that network can see your public ID. Keystone uses the device's existing identity. **Your network is active** appears when the listener is ready and you are alone. Once another host authenticates, **Networks joined** shows the direct neighbor count. You stay a host when the last neighbor leaves. Local participation leaves the internet route and DNS alone. It grants no application access, exit or transit permission and creates no VPN.
 
 Keep the app visible. **Disconnect**, leaving the screen for another app, a change of default network or losing the selected address stops participation. Rejoining requires a new tap. Keystone never moves this session to mobile data. To use it while keeping a saved VPN profile, disconnect first and select **Settings → Nearby participants → Done**. Clear **Nearby participants** to return to the manual VPN fields.
 
@@ -26,7 +28,7 @@ The [foreground participant](LocalParticipant.kt) accepts one usable IPv4 addres
 
 ### Verify mutual discovery with a Linux participant
 
-Run [the TAP fixture](emulator_nearby.py) from a regular Linux shell outside `unshare`. Use a clean code 20 APK without a packaged peer, a matching Linux worker, KVM, unprivileged user and network namespaces, `/dev/net/tun`, iproute2, dnsmasq and Python 3.12+. Set `ANDROID_HOME` to an SDK with platform tools, the emulator and the `system-images;android-35;default;x86_64` image. The test creates a fresh guest and starts its own ADB server. No existing AVD or physical device is needed.
+Run [the TAP fixture](emulator_nearby.py) from a regular Linux shell outside `unshare`. Use a clean code 21 APK without a packaged peer, a matching Linux worker, KVM, unprivileged user and network namespaces, `/dev/net/tun`, iproute2, dnsmasq and Python 3.12+. Set `ANDROID_HOME` to an SDK with platform tools, the emulator and the `system-images;android-35;default;x86_64` image. The test creates a fresh guest and starts its own ADB server. No existing AVD or physical device is needed.
 
 ```bash
 cargo build --locked --release --manifest-path net/Cargo.toml -p keystone-node
@@ -37,7 +39,7 @@ python3 net/platforms/android/emulator_nearby.py \
 
 The runner creates a private user, network and PID namespace with only loopback and one TAP. The Linux participant has `192.168.77.1/24`. A private DHCP server assigns the Android Wi-Fi address. The namespace has no default route, external bridge or DNS service. The test uses emulator port 5596 and ADB port 5201. A temporary home holds the guest, ADB state and a fresh Linux test identity. Only the test guest and Linux worker participate.
 
-Linux must first report zero neighbors. Each of two explicit connections must produce two fresh Linux reports of one neighbor and an Android screen showing **Connected nearby · 1**. The first cycle uses **Disconnect**. The second uses Home and checks that Linux has returned to zero before reopening the app. The runner checks for guest VPN routes at the boundaries and VPN dial events in the Android log. The result covers the local participant relationship. It does not measure continuous packet delivery, VPN access or interoperability on physical Wi-Fi.
+In code 21 one tap starts Android alone. The fixture starts Linux, stops it, then starts it again with the same test identity. Android must show zero, one, zero and one direct neighbor without another tap. After Disconnect the Linux count must return to zero. Two follow-up cycles require two fresh Linux reports of one neighbor and an Android screen confirming that neighbor. The first cycle uses **Disconnect**. The second uses Home and checks that Linux has returned to zero before reopening the app. The runner checks for guest VPN routes at the boundaries and VPN dial events in the Android log. The result covers the local participant relationship. It does not measure continuous packet delivery, VPN access or interoperability on physical Wi-Fi.
 
 Use a new evidence directory for each attempt. Keep the emulator, DHCP and worker logs private. Only a successful run writes the aggregate `summary.json`. The default backend passes the TAP to netsim. If that emulator backend does not provide a lease, retain the failed attempt and repeat separately with `--tap-backend virtio` to use the emulator's direct Wi-Fi TAP option. The usual loopback peer test relies on the emulator's translated host alias and runs in a separate guest.
 

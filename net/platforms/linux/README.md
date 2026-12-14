@@ -55,7 +55,7 @@ Open **Keystone** from GNOME as your regular user. The [English and Russian clie
 
 ### Participants nearby
 
-The initial mode uses a local Wi-Fi or Ethernet segment with a private IPv4 address and multicast. **Other participants on the network can see your public device ID.** Connect only on a network where you want to participate. Keystone advertises and accepts local connections, counts authenticated neighbors, and reports when it is searching or reconnecting. System routes, internet access and DNS stay unchanged. Transit and internet exit service remain disabled.
+The initial mode uses a local Wi-Fi or Ethernet segment with a private IPv4 address and multicast. **Other participants on the network can see your public device ID.** Connect only on a network where you want to participate. **Connect** starts an independent host. **Your network is active** means the local listener is running with zero direct neighbors. **Networks joined** means one or more neighbors have authenticated. If all leave, the original host continues listening. Reachable local groups rejoin automatically. System routes, internet access and DNS stay unchanged. Transit and internet exit service remain disabled.
 
 On a new device, **Connect** creates a dedicated identity in `$XDG_STATE_HOME/keystone/participant` and a private sibling enrollment record. After reinstalling the OS, first restore your original state and record or select the original private key folder in **Settings** before enrolling. If earlier profiles or a device folder remain, Keystone asks before creating a separate identity. Keep both the device folder and enrollment record when backing up. [Participant lifecycle](participant.py)
 

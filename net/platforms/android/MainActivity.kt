@@ -120,9 +120,9 @@ class MainActivity : Activity() {
             !hasKey && stopped -> words("Device key unavailable", "Ключ недоступен")
             local.viaVpn && local.count > 0 -> words("Peer verified via VPN", "Контакт подтверждён через VPN")
             local.viaVpn -> words("Verifying peer via VPN…", "Проверка контакта через VPN…")
-            local.active && local.count < 0 -> words("Starting…", "Подключение…")
-            local.active && local.count > 0 -> words("Connected nearby · ${local.count}", "Участников рядом · ${local.count}")
-            local.active -> words("Looking for participants…", "Поиск участников…")
+            local.hosting && local.count > 0 -> words("Networks joined", "Сети объединены")
+            local.hosting -> words("Your network is active", "Ваша сеть активна")
+            local.active -> words("Starting your network…", "Запуск вашей сети…")
             stopped && local.vpnInterrupted -> words("VPN peer disconnected", "Связь через VPN прервана")
             stopped && vpnOnly && rememberedVpnPeers == null -> words("VPN peer unavailable", "Контакт для VPN недоступен")
             stopped && vpnOnly && vpn == null -> words("VPN required", "Нужен VPN")
@@ -131,7 +131,12 @@ class MainActivity : Activity() {
         }
         if (status.text != title) status.text = title
         val verified = verifiedPeer || verifiedExit || (local.active && local.count > 0)
-        if (mark.isActivated != verified) { mark.isActivated = verified; mark.invalidate() }
+        val standalone = local.hosting && local.count == 0
+        if (mark.isActivated != verified || mark.isSelected != standalone) {
+            mark.isActivated = verified
+            mark.isSelected = standalone
+            mark.invalidate()
+        }
         showConnect = stopped && !local.active
         val button = if (showConnect) words("Connect", "Подключиться") else words("Disconnect", "Отключиться")
         if (action.text != button) action.text = button
@@ -182,6 +187,9 @@ class MainActivity : Activity() {
                 "One peer through your VPN. Internet routing stays unchanged. Keep Keystone on screen.",
                 "Один контакт через ваш VPN. Интернет работает как прежде. При сворачивании связь прервётся.") +
                 local.vpnProgress
+            local.hosting -> words(
+                "Direct neighbors · ${local.count}\nNearby hosts connect automatically. No traffic forwarding. Keep Keystone on screen.",
+                "Прямых соседей · ${local.count}\nУчастники рядом подключаются автоматически. Чужой трафик не пересылается. При сворачивании сеть отключится.")
             stopped && vpnChoice.selected && saved == null -> words(
                 "Check your device ID or forget the saved peer in Settings.",
                 "Проверьте ID устройства или забудьте сохранённый контакт в настройках.")
@@ -205,10 +213,8 @@ class MainActivity : Activity() {
                 "Your VPN is active. Tap Connect to enter a trusted peer code. No new VPN or internet exit.",
                 "VPN уже работает. Нажмите «Подключиться» и введите код доверенного контакта. Второй VPN и интернет-выход не включатся.")
             stopped && nearby.isChecked -> words(
-                "People on this network can see your public ID. Internet routing stays unchanged.",
-                "Участники этой сети увидят ваш публичный ID. Подключение к интернету не изменится.") +
-                if (local.active) words("\nKeep Keystone on screen to stay connected.",
-                    "\nПри сворачивании приложения связь прервётся.") else ""
+                "People on this network can see your public ID. Connect starts your network and links nearby Keystone hosts automatically. Internet routing stays unchanged.",
+                "Устройство создаст свою сеть. Участники Keystone в этой локальной сети увидят ваш публичный ID и смогут подключаться автоматически. Интернет не изменится.")
             stopped && !expanded && draftFields.all { it.text.isBlank() } ->
                 words("Tap Connect to enter a setup code from a trusted operator.",
                     "Нажмите «Подключиться» и введите код от доверенного оператора.")
@@ -480,12 +486,19 @@ class MainActivity : Activity() {
             override fun onDraw(canvas: Canvas) {
                 val radius = minOf(width, height) * .5f
                 canvas.translate(width * .5f, height * .5f)
-                ink.color = if (isActivated) accent else subdued
+                ink.color = if (isActivated || isSelected) accent else subdued
                 ink.alpha = 24
                 canvas.drawCircle(0f, 0f, radius, ink)
                 ink.alpha = 255
                 ink.strokeWidth = radius * .09f
                 val x = radius * .41f
+                if (isSelected) {
+                    canvas.drawCircle(0f, 0f, radius * .18f, ink)
+                    ink.style = Paint.Style.STROKE
+                    canvas.drawCircle(0f, 0f, x, ink)
+                    ink.style = Paint.Style.FILL
+                    return
+                }
                 if (isActivated) canvas.drawLine(-x, 0f, x, 0f, ink)
                 else {
                     canvas.drawLine(-x, 0f, -x * .45f, 0f, ink)

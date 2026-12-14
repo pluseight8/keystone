@@ -160,11 +160,13 @@ static void update(HWND window)
     while (size--) {
         if (!ReadFile(output, &count, 1, &n, NULL) || n != 1 || count > 6) goto failed;
     }
+    // The companion cannot report zero until its local listener is running.
     WCHAR label[80];
-    if (count) {
-        swprintf(label, 80, text("Connected nearby · %u", "Участников рядом · %u"), (unsigned)count);
-        SetWindowText(status, label);
-    } else SetWindowText(status, text("Looking for participants…", "Поиск участников…"));
+    swprintf(label, 80, count
+        ? text("Networks joined\nDirect neighbors · %u", "Сети объединены\nПрямых соседей · %u")
+        : text("Your network is active\nDirect neighbors · %u", "Ваша сеть активна\nПрямых соседей · %u"),
+        (unsigned)count);
+    SetWindowText(status, label);
     return;
 failed:
     stop(window, text("Connection unavailable", "Подключение недоступно"));
@@ -182,12 +184,12 @@ static LRESULT CALLBACK handle(HWND window, UINT msg, WPARAM w, LPARAM l)
 {
     switch (msg) {
     case WM_CREATE:
-        status = control(window, L"STATIC", text("Disconnected", "Не подключено"), 24, 26, 0);
+        status = control(window, L"STATIC", text("Disconnected", "Не подключено"), 18, 42, 0);
         if (!status || !control(window, L"STATIC", text(
-            "Participants on this private Wi-Fi or Ethernet network can see your public ID.\nInternet routing stays unchanged. No VPN, relay or access to this PC.",
-            "Участники этой частной сети Wi-Fi или Ethernet увидят ваш публичный ID.\nИнтернет не изменится. Без VPN, транзита и доступа к компьютеру."),
-            56, 70, 0)) return -1;
-        action = control(window, L"BUTTON", text("Connect", "Подключиться"), 130, 48, 1);
+            "This PC hosts a network. Nearby hosts join automatically. Others on this private network can see your public ID.\nNo VPN, relay or access to this PC.",
+            "Этот компьютер станет хостом. Сети рядом объединятся автоматически. В частной сети виден ваш публичный ID.\nБез VPN, транзита и доступа к компьютеру."),
+            66, 94, 0)) return -1;
+        action = control(window, L"BUTTON", text("Connect", "Подключиться"), 166, 48, 1);
         if (!action) return -1;
         SetFocus(action);
         return 0;
@@ -230,7 +232,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
     wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     if (!RegisterClass(&wc)) return 1;
     DWORD style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT rect = {0, 0, 400, 200};
+    RECT rect = {0, 0, 400, 234};
     AdjustWindowRect(&rect, style, FALSE);
     HWND window = CreateWindow(wc.lpszClassName, text("Keystone · Nearby", "Keystone · Участники рядом"),
         style, CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top,

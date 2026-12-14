@@ -50,6 +50,10 @@ internal class LocalParticipant(context: Context, private val changed: () -> Uni
     @Volatile private var session: Session? = null
     val active get() = session != null
     val viaVpn get() = session?.peer != null
+    // A LAN host is ready after joinLocal and the first successful neighbor
+    // count. Zero is a live standalone host. A pending VPN dial also reports
+    // zero, but never opens the LAN listener.
+    val hosting get() = active && !viaVpn && count >= 0
     val vpnProgress get() = session?.progress.orEmpty()
     var vpnInterrupted = false
         private set

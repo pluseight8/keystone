@@ -1,6 +1,8 @@
 # Joining Keystone as a participant
 
-Open Keystone on a private Wi-Fi or Ethernet segment and choose **Connect**. On a fresh, unconfigured installation the device advertises its presence, listens for other participants and can initiate connections. Every device runs the same code. There is no designated host. An isolated device shows that it is searching. The counter shows current authenticated KNP neighbors only.
+Open Keystone on a private Wi-Fi or Ethernet segment and choose **Connect**. On a fresh, unconfigured installation the device advertises its presence, listens for other participants and can initiate connections. Each participant is a host from the moment its listener is ready. A single host is already a live network. Independently started groups join automatically when they can hear one another and authenticate. No founder has a special role or needs to stay online. The counter shows current direct KNP neighbors only.
+
+The Linux, Android (from version code 21) and Windows clients distinguish three stages. Startup ends when the worker reports a running participant. **Your network is active** means the host is listening with no neighbors. **Networks joined** means there is at least one authenticated direct connection. A host returns to the first active state if its last neighbor leaves. No new key, manual invitation or second press is needed while staying on the same LAN. A positive count cannot establish the size or connectivity of the whole graph.
 
 **Others on the segment can see your IP address and link your public device ID across visits.** Choose **Disconnect** to stop. Android also stops this mode when its activity leaves the foreground or the selected network changes. Restore an existing device key before registering a newly installed Linux system. Back up the Linux enrollment record with the key folder. [Linux client](../../net/platforms/linux/README.md#participants-nearby) · [Android client](../../net/platforms/android/README.md#nearby-participants)
 
@@ -39,6 +41,31 @@ This rule limits each participant to six local neighbors and avoids keeping a se
 With identical views, each ID is adjacent to its successor, so the resulting graph is connected if all selected links work. The bounded set can differ across devices during loss, clock disagreement, churn or crowding. A signed ID gives no assurance that a person controls only one identity. The selection rule supplies neither consensus nor protection against a party creating many identities. A connected graph alone gives no forwarding rights.
 
 [Rayburst](https://github.com/AnInsomniacy/rayburst#features) separates limits for active work, streams and peer connections. Keystone applies that idea to candidate processing, dial concurrency and live neighbors. [BitTorrent local discovery](https://www.bittorrent.org/beps/bep_0014.html) illustrates multicast discovery using the actual sender address. [Peer exchange](https://www.bittorrent.org/beps/bep_0011.html) distinguishes current connections from stale contacts. KNP uses its own wire encoding, identity and authorization. It neither contacts torrent trackers nor joins a BitTorrent swarm.
+
+## Starting separately and joining automatically
+
+A [six-host run](evidence/participant-merge-stage-eight.json) used the same Linux worker as the Bazzite r147 package. Each device had a private network namespace, an empty registration directory and no default route. Three virtual Ethernet switches shared an IPv4 subnet. Connecting or cutting a virtual cable changed which groups could hear each other. The [fixture](../../net/platforms/linux/participant_merge_lab.py) supplied no contact list or host selection.
+
+| Event | Group sizes | Direct connections | Seconds to stable match |
+| --- | --- | ---: | ---: |
+| First host starts | 1 | 0 | 0.104 |
+| Other hosts start on two separate segments | 3 + 3 | 6 | 6.218 |
+| Join segments | 6 | 15 | 13.936 |
+| Separate segments | 3 + 3 | 6 | 45.861 |
+| Restore the link | 6 | 15 | 17.928 |
+| Isolate the first host | 1 + 5 | 10 | 47.771 |
+| Restore the first host's link | 6 | 15 | 19.831 |
+| Shut down the first host | 5 | 10 | 2.074 |
+
+Each time is measured to the start of a matching interval of at least ten seconds. All 88 samples in these intervals matched both TCP endpoints for each link and the authenticated counts from the workers. Every running host kept the original TCP listener, both discovery sockets and its own registration. The first host stayed active alone during isolation. The other five each had four direct neighbors after its shutdown.
+
+Silent separation can take up to the discovery lease and polling interval to appear in the count. The check measures adjacency after convergence. It does not measure continuous application delivery during interruptions. Six participants fit in the local neighbor limit. Larger groups use a subset of direct links.
+
+```sh
+out=$(mktemp -d)
+TMPDIR=/dev/shm unshare -Urn python3 -B net/platforms/linux/participant_merge_lab.py \
+    --binary "$PWD/net/target/release/keystone-node" --output "$out/merge.json"
+```
 
 ## Joining two private networks
 

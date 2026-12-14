@@ -6,7 +6,7 @@ Keystone (KNP) is an open protocol for a shared, distributed network. A device k
 
 ## Connect
 
-Open Keystone and press **Connect**. On a fresh Linux or Android installation without a VPN, every device is a host. It advertises its presence on the local network, accepts connections and can initiate them. A counter shows how many neighbors have authenticated. The first person on an empty network sees a search in progress.
+Open Keystone and press **Connect**. On a fresh Linux or Android installation without a VPN, your device starts its own part of the shared network. The first host is active even with zero neighbors. Every other host starts the same way. On the same private LAN, they discover each other, authenticate and join automatically. If the first host leaves, the others keep running. The counter shows direct authenticated neighbors only.
 
 **Already using a VPN?** Leave it on. [Connect through your VPN](docs/network-protocol/existing-vpn-stage-eight.md) with up to eight approved contacts. Keystone tries them in order and stops at the first verified peer. Linux can also launch a new app through your VPN alone or through a separately approved Keystone exit. Android keeps the current VPN and connects in the foreground.
 
@@ -16,7 +16,7 @@ For internet access through an operator, import a [device-specific setup code](d
 
 ## How participants reach one another
 
-Each device maintains a small set of direct connections. In a [nine-device experiment](docs/network-protocol/nearby-stage-eight.md#three-private-networks), three pairs linked three private networks. The eight remaining devices stayed connected at every sampled point when one of those six participants left. A [separate five-device ring](docs/network-protocol/nearby-stage-eight.md#delivery-to-every-other-participant-with-consent) delivered test data in all 20 directions using two neighbors per device, explicit recipient permissions and voluntary relaying.
+Each device maintains a small set of direct connections. In a [six-host test](docs/network-protocol/nearby-stage-eight.md#starting-separately-and-joining-automatically), two independent groups of three joined, separated and rejoined without restarting. Five kept all ten links after the first host shut down. In a [nine-device experiment](docs/network-protocol/nearby-stage-eight.md#three-private-networks), three pairs linked three private networks. The eight remaining devices stayed connected at every sampled point when one of those six participants left. A [separate five-device ring](docs/network-protocol/nearby-stage-eight.md#delivery-to-every-other-participant-with-consent) delivered test data in all 20 directions using two neighbors per device, explicit recipient permissions and voluntary relaying.
 
 ## Clients
 

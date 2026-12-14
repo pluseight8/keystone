@@ -237,6 +237,16 @@ def check_resolver_failure(binary, work, profile):
     assert result.returncode and attempted.exists() and not launched.exists()
 
 
+def wait_for_local_network(client, count):
+    from client_gui import tr
+
+    headline = (tr("Networks joined", "Сети объединены") if count
+                else tr("Your network is active", "Ваша сеть активна"))
+    summary = tr("Direct neighbors · ", "Прямых соседей · ") + str(count)
+    wait_for(lambda: client.headline.get_text() == headline and client.summary.get_text() == summary, timeout=30)
+    assert client.action.get_label() == tr("Disconnect", "Отключиться")
+
+
 def nearby_session(client, binary, work, device):
     """Keep both participants on an isolated private Ethernet segment without an uplink."""
     from concurrent.futures import ThreadPoolExecutor
@@ -246,7 +256,10 @@ def nearby_session(client, binary, work, device):
 
     state = nearby_state()
     assert client.nearby() and not state.exists() and client.nearby_stop is None
+    assert client.action.get_label() == tr("Connect", "Подключиться")
     assert tr("public device ID", "публичный ID") in client.scope.get_text()
+    assert tr("join automatically", "объединяются автоматически") in client.scope.get_text()
+    assert tr("No transit", "Транзит выключен") in client.scope.get_text()
     client.action.emit("clicked")
     answer_dialog(client.window, client.window.get_visible_dialog(), "cancel")
     assert client.nearby_stop is None and not state.exists()
@@ -262,22 +275,22 @@ def nearby_session(client, binary, work, device):
         try:
             with participant_lab.inside(hosts[0]):
                 client.action.emit("clicked")
-            wait_for(lambda: state.with_name(state.name + ".enrollment").is_file())
+            assert client.headline.get_text() == tr("Starting your node…", "Запуск узла…")
+            host = client.nearby_stop
+            wait_for_local_network(client, 0)
+            assert state.with_name(state.name + ".enrollment").is_file()
             assert participant.registered_device(state) == state
             assert client.proc is None and not client.connection_mode.get_sensitive()
-            assert client.headline.get_text() == tr("Searching nearby…", "Поиск участников…")
             for attempt in range(2):
                 stop = threading.Event()
                 task = pool.submit(peer, stop)
-                wait_for(lambda: client.summary.get_text() ==
-                         tr("Verified neighbors · 1", "Подтверждённые соседи · 1"), timeout=30)
-                assert client.headline.get_text() == tr("Connected", "Подключено")
+                wait_for_local_network(client, 1)
+                assert client.nearby_stop is host and not host.is_set()
                 if attempt == 0:
                     stop.set()
                     task.result(timeout=12)
-                    wait_for(lambda: client.headline.get_text() ==
-                             tr("Reconnecting…", "Восстановление связи…"), timeout=30)
-                    assert client.summary.get_text() == tr("Participants nearby", "Участники рядом")
+                    wait_for_local_network(client, 0)
+                    assert client.nearby_stop is host and not host.is_set()
             stop.set()
             task.result(timeout=12)
             client.action.emit("clicked")
@@ -369,9 +382,8 @@ def linked_session(client, binary, work):
             wait_for(lambda: reports or task.done())
             assert reports and not task.done()
             connect()
-            wait_for(lambda: reports[-1] == ("connected", 1) and client.summary.get_text() ==
-                     tr("Verified neighbors · 1", "Подтверждённые соседи · 1"), timeout=30)
-            assert client.headline.get_text() == tr("Connected", "Подключено")
+            wait_for_local_network(client, 1)
+            wait_for(lambda: reports[-1] == ("connected", 1), timeout=30)
             left, right = tcp_endpoints(hosts, addresses)
             assert (left[0], left[2]) == (0, 3) and left == right[2:] + right[:2]
             disconnect()
@@ -382,12 +394,14 @@ def linked_session(client, binary, work):
             wait_for(lambda: reports[-1] == ("reconnecting", 0))
             mark = len(reports)
             connect()
+            wait_for_local_network(client, 0)
             # Keep the one-sided control up for a full steady announcement interval.
             for _ in range(ONE_SIDED_HOLD):
                 deadline = time.monotonic() + 1
                 wait_for(lambda: time.monotonic() >= deadline)
                 assert client.nearby_stop and not task.done() and not tcp_endpoints(hosts, addresses)
-                assert client.headline.get_text() == tr("Searching nearby…", "Поиск участников…")
+                assert client.headline.get_text() == tr("Your network is active", "Ваша сеть активна")
+                assert client.summary.get_text() == tr("Direct neighbors · 0", "Прямых соседей · 0")
             assert not any(count for _, count in reports[mark:])
             disconnect()
         finally:
@@ -678,6 +692,7 @@ def drive_vpn(binary, work, device, node_id):
             print("GTK verified app-only launch via provider, saved selection and isolation on loss")
         client.local_folder.set_text(str(device))
         contacts = "KNPPEER1|" + "ac" * 32 + "|2001:db8::8|443\n" + vpn.contact
+        assert tr("Local discovery stays off", "Поиск в локальной сети выключен") in client.scope.get_text()
         for response in ("cancel", "approve"):
             client.action.emit("clicked")
             dialog = client.window.get_visible_dialog()
@@ -699,6 +714,7 @@ def drive_vpn(binary, work, device, node_id):
                 assert not client.nearby_stop and not client.vpn_path.exists()
         connected = tr("Verified participant via VPN", "Участник подтверждён через VPN")
         wait_for(lambda: client.summary.get_text() == connected)
+        assert client.headline.get_text() == tr("Connected", "Подключено")
         assert not client.require_vpn.is_sensitive()
         assert participant.registered_device(nearby_state()) == device
         assert read_vpn(client.vpn_path) == {"required": True, "contact": contacts}

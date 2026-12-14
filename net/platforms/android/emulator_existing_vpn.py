@@ -36,7 +36,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emulator_nearby import AVD, IMAGE, command, make_avd, require, wait
+from emulator_nearby import AVD, IMAGE, command, make_avd, require, wait, wait_for_device
 from emulator_internet import APP, Emulator
 from netns_lab import inside, make_namespace, tun
 
@@ -63,26 +63,6 @@ def isolated():
         require(not command("ip", family, "route", "show", "default"), "unexpected default route")
 
 
-def wait_for_device(guest, proc):
-    # A failed launcher has no ADB transport. Report its exit promptly
-    # instead of waiting for a boot that can no longer succeed.
-    deadline = time.monotonic() + 100
-    while True:
-        status = proc.poll()
-        if status is not None:
-            print(f"KNP:emulator-exit={status}", flush=True)
-            raise RuntimeError("emulator exited before attaching to ADB")
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            print("KNP:emulator-running", flush=True)
-            raise TimeoutError("ADB transport unavailable")
-        try:
-            guest.run("wait-for-device", timeout=min(5, remaining))
-            return
-        except subprocess.TimeoutExpired:
-            continue
-
-
 @contextlib.contextmanager
 def guest_device(args, *, install_fixture=True, before_boot=None, avd=AVD):
     make_avd(avd)
@@ -98,7 +78,7 @@ def guest_device(args, *, install_fixture=True, before_boot=None, avd=AVD):
                                  "-feature", "-Vulkan", "-no-skin", "-cores", "2", "-memory", "1536",
                                  "-accel", "on"], stdout=log, stderr=subprocess.STDOUT)
         try:
-            wait_for_device(guest, proc)
+            wait_for_device(guest.run, proc)
             wait(lambda: guest.shell("getprop", "sys.boot_completed").strip() == "1", "boot incomplete", 140)
             for prop, expected in (("ro.kernel.qemu", "1"), ("ro.build.version.sdk", "35"),
                                    ("ro.product.cpu.abi", "x86_64"), ("ro.hardware", "ranchu")):

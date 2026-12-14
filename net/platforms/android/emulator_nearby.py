@@ -42,6 +42,26 @@ def wait(probe, reason, seconds=45):
     raise TimeoutError(reason)
 
 
+def wait_for_device(run, proc):
+    # A failed launcher has no ADB transport. Report its exit promptly
+    # instead of waiting for a boot that can no longer succeed.
+    deadline = time.monotonic() + 100
+    while True:
+        status = proc.poll()
+        if status is not None:
+            print(f"KNP:emulator-exit={status}", flush=True)
+            raise RuntimeError("emulator exited before attaching to ADB")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            print("KNP:emulator-running", flush=True)
+            raise TimeoutError("ADB transport unavailable")
+        try:
+            run("wait-for-device", timeout=min(5, remaining))
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
 def launch(args):
     args.evidence.mkdir(mode=0o700, parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="knp-lan-", dir="/var/tmp") as tmp:
@@ -56,7 +76,7 @@ def launch(args):
                         "--mount-proc", "--kill-child", "--", sys.executable, "-IB", Path(__file__).resolve(),
                         "--inside", "--sdk", args.sdk, "--apk", args.apk, "--binary", args.binary,
                         "--tap-backend", args.tap_backend, "--evidence", args.evidence],
-                       env=env, check=True, timeout=520)
+                       env=env, check=True, timeout=640)
 
 
 def private_lan():
@@ -140,11 +160,12 @@ class Fixture:
                    "-avd", AVD, "-port", "5596", "-no-window", "-no-audio", "-no-snapshot",
                    "-no-boot-anim", "-no-metrics", "-gpu", "off", "-feature", "-Vulkan",
                    "-no-skin", "-cores", "2", "-memory", "1536", "-accel", "on", *flags)
-        self.guest("wait-for-device", timeout=100)
+        wait_for_device(self.guest, self.children[-1])
         wait(lambda: self.shell("getprop", "sys.boot_completed") == "1", "boot incomplete", 140)
         require(self.shell("getprop", "ro.kernel.qemu") == "1" and
                 self.shell("getprop", "ro.build.version.sdk") == "35" and
-                self.shell("getprop", "ro.product.cpu.abi") == "x86_64", "expected API 35 x86_64 AVD")
+                self.shell("getprop", "ro.product.cpu.abi") == "x86_64" and
+                self.shell("getprop", "ro.hardware") == "ranchu", "expected API 35 x86_64 AVD")
         self.shell("wm", "dismiss-keyguard")
         self.shell("svc", "data", "disable")
         self.shell("svc", "wifi", "enable")
@@ -155,12 +176,26 @@ class Fixture:
              "no Wi-Fi TAP lease, check boot.log and dhcp.log")
         require("dev " + TAP in command("ip", "route", "get", GROUP), "multicast off TAP")
         check_isolation()
-        self.guest("install", self.args.apk, timeout=45)
+        self.guest("install", "-t", self.args.apk, timeout=55)
+        path = self.shell("pm", "path", APP)
+        require(path.startswith("package:") and self.shell("sha256sum", path.removeprefix("package:")).split()[0]
+                == hashlib.sha256(self.args.apk.read_bytes()).hexdigest(), "installed APK mismatch")
+        self.host_mode = int(re.search(r"\bversionCode=(\d+)\b", self.shell("dumpsys", "package", APP))[1]) >= 21
         self.open_app()
-        state = Path.home() / "participant"
-        subprocess.run([self.args.binary, "keygen", "--state-dir", state], check=True,
+        self.state = Path.home() / "participant"
+        subprocess.run([self.args.binary, "keygen", "--state-dir", self.state], check=True,
                        stdout=subprocess.DEVNULL, timeout=10)
-        self.spawn("linux.log", self.args.binary, "join", "--state-dir", state)
+
+    def start_linux(self, log):
+        self.linux_log = self.args.evidence / log
+        self.spawn(log, self.args.binary, "join", "--state-dir", self.state)
+        self.participant = self.children[-1]
+
+    def stop_linux(self):
+        self.alive()
+        self.participant.send_signal(signal.SIGINT)
+        require(self.participant.wait(10) == 0, "Linux participant did not shut down cleanly")
+        self.children.remove(self.participant)
 
     def open_app(self):
         self.shell("am", "start", "-W", "-n", APP + "/.MainActivity")
@@ -185,7 +220,7 @@ class Fixture:
 
     def counts(self):
         self.alive()
-        raw = (self.args.evidence / "linux.log").read_text()
+        raw = self.linux_log.read_text()
         rows = [json.loads(line) for line in raw.split("\n")[:-1] if line.startswith("{")]
         require(all(r["neighbors"] in (0, 1) and (r["state"] == "connected") == (r["neighbors"] == 1)
                     for r in rows), "unexpected Linux participant count or connection state")
@@ -197,12 +232,45 @@ class Fixture:
         wait(lambda: self.counts()[offset:][-2:] == [count, count],
              f"Linux did not report {count} neighbor(s) twice")
 
+    def android_host(self, count):
+        title = "Networks joined" if count else "Your network is active"
+
+        def matches():
+            screen = self.ui()
+            return (title in screen and screen.get("Disconnect", {}).get("enabled") == "true"
+                    and any(s.startswith(f"Direct neighbors · {count}\n") for s in screen))
+
+        wait(matches, f"Android did not confirm a running host with {count} direct neighbor(s)", 25)
+        self.no_vpn()
+
+    def joined(self):
+        self.linux(1)
+        if self.host_mode:
+            self.android_host(1)
+        else:
+            wait(lambda: "Connected nearby · 1" in self.ui(), "Android did not confirm one participant", 15)
+            self.no_vpn()
+        require(self.counts()[-1] == 1, "Linux neighbor vanished during Android confirmation")
+
+    def host_first(self):
+        # One Android tap for the entire sequence. The second Linux process
+        # reuses the same test state. Its observations start in a fresh log.
+        self.click("Connect")
+        self.android_host(0)
+        self.start_linux("linux-first.log")
+        self.joined()
+        self.stop_linux()
+        self.android_host(0)
+        self.start_linux("linux.log")
+        self.joined()
+        self.click("Disconnect")
+        wait(lambda: "Stopped" in self.ui(), "Android did not stop its own network", 15)
+        self.no_vpn()
+        print("One Android start, direct neighbors 0 → 1 → 0 → 1, then Disconnect", flush=True)
+
     def trial(self, leave):
         self.click("Connect")
-        self.linux(1)
-        wait(lambda: "Connected nearby · 1" in self.ui(), "Android did not confirm one participant", 15)
-        require(self.counts()[-1] == 1, "Linux neighbor vanished during Android confirmation")
-        self.no_vpn()
+        self.joined()
         if leave == "home":
             self.shell("input", "keyevent", "KEYCODE_HOME")
         else:
@@ -218,7 +286,7 @@ class Fixture:
     def close(self):
         for child in reversed(self.children):
             if child.poll() is None:
-                child.send_signal(signal.SIGINT if child == self.children[-1] else signal.SIGTERM)
+                child.send_signal(signal.SIGINT if child is getattr(self, "participant", None) else signal.SIGTERM)
                 try:
                     child.wait(5)
                 except subprocess.TimeoutExpired:
@@ -233,17 +301,26 @@ def run(args):
     lab = Fixture(args)
     try:
         lab.start()
-        lab.linux(0)
         screen = lab.ui()
         require("Stopped" in screen and "Connect" in screen and any("public ID" in s for s in screen),
                 "expected an unconfigured, stopped nearby participant")
         lab.no_vpn()
+        if lab.host_mode:
+            require(any("links nearby Keystone hosts automatically" in s and "public ID" in s for s in screen),
+                    "missing host disclosure before Connect")
+            lab.host_first()
+        else:
+            lab.start_linux("linux.log")
+        lab.linux(0)
         trials = [lab.trial(stop) for stop in ("disconnect", "home")]
         check_isolation()
         result = dict(android_api=35, tap_backend=args.tap_backend, vpn_routes_observed=False,
                       vpn_dial_observed=False, linux_before=0, trials=trials,
                       apk_sha256=hashlib.sha256(args.apk.read_bytes()).hexdigest(),
                       worker_sha256=hashlib.sha256(args.binary.read_bytes()).hexdigest())
+        if lab.host_mode:
+            result["host_first"] = dict(android_connect_taps=1, android_direct_neighbors=[0, 1, 0, 1],
+                                        linux_peer_restart=True, android_stopped=True)
     finally:
         lab.close()
     (args.evidence / "summary.json").write_text(json.dumps(result, indent=2) + "\n")

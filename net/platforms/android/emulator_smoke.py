@@ -346,7 +346,8 @@ def main():
     if subprocess.run(adb+["shell","pm","path",app], capture_output=True).stdout.strip():
         parser.error("requires a fresh emulator without this app")
     run("install", str(args.upgrade_from or args.apk))
-    compact = version() >= 15
+    initial_version = version()
+    compact = initial_version >= 15
     if args.check_nearby and not compact:
         parser.error("--check-nearby requires a code 15+ starting APK")
     shell("wm", "dismiss-keyguard")
@@ -361,7 +362,11 @@ def main():
             subprocess.run(adb + ["exec-out", "screencap", "-p"], check=True, stdout=target, timeout=8)
     if compact:
         home(tree)
-        text_node(tree, "People on this network can see your public ID. Internet routing stays unchanged.")
+        host_mode = initial_version >= 21
+        disclosure = "People on this network can see your public ID. "
+        if host_mode:
+            disclosure += "Connect starts your network and links nearby Keystone hosts automatically. "
+        text_node(tree, disclosure + "Internet routing stays unchanged.")
         if args.check_nearby:
             def no_vpn():
                 if any("dev tun" in shell("ip", family, "route", "show", "table", "all")
@@ -371,11 +376,18 @@ def main():
             def join():
                 no_vpn()
                 tap(text_node(nodes(), "Connect"))
-                time.sleep(2)
+                if host_mode:
+                    wait_text("Your network is active")
+                else:
+                    time.sleep(2)
                 active = nodes()
                 home(active, connected=True)
-                if not any(n.get("text", "").startswith(("Looking for participants", "Connected nearby"))
-                           for n in active):
+                if host_mode:
+                    text_node(active, "Your network is active")
+                    text_node(active, "Direct neighbors · 0\nNearby hosts connect automatically. "
+                              "No traffic forwarding. Keep Keystone on screen.")
+                elif not any(n.get("text", "").startswith(("Looking for participants", "Connected nearby"))
+                             for n in active):
                     raise RuntimeError("missing nearby status")
                 no_vpn()
 

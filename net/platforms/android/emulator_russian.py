@@ -18,6 +18,11 @@ CONNECT = "Подключиться"
 DISCONNECT = "Отключиться"
 SCOPE = "Участники этой сети увидят ваш публичный ID. Подключение к интернету не изменится."
 FOREGROUND = "При сворачивании приложения связь прервётся."
+HOST = "Ваша сеть активна"
+HOST_DISCLOSURE = ("Устройство создаст свою сеть. Участники Keystone в этой локальной сети увидят ваш "
+                   "публичный ID и смогут подключаться автоматически. Интернет не изменится.")
+HOST_SCOPE = ("Прямых соседей · 0\nУчастники рядом подключаются автоматически. "
+              "Чужой трафик не пересылается. При сворачивании сеть отключится.")
 
 
 def require(ok, message):
@@ -52,11 +57,20 @@ def main():
 
     def screen(active=False):
         xml = "/data/local/tmp/keystone-russian.xml"
-        shell("uiautomator", "dump", xml)
-        tree = ET.fromstring(shell("cat", xml))
-        nodes = [n for n in tree.iter("node") if n.get("package") == APP]
-        title, action = (SEARCH, DISCONNECT) if active else (STOPPED, CONNECT)
-        summary = SCOPE + ("\n" + FOREGROUND if active else "")
+        deadline = time.monotonic() + 12
+        while True:
+            shell("uiautomator", "dump", xml)
+            tree = ET.fromstring(shell("cat", xml))
+            nodes = [n for n in tree.iter("node") if n.get("package") == APP]
+            if not (active and version >= 21 and time.monotonic() < deadline and
+                    any(n.get("text") == "Запуск вашей сети…" for n in nodes)):
+                break
+            time.sleep(.5)
+        title, action = (HOST if version >= 21 else SEARCH, DISCONNECT) if active else (STOPPED, CONNECT)
+        if version >= 21:
+            summary = HOST_SCOPE if active else HOST_DISCLOSURE
+        else:
+            summary = SCOPE + ("\n" + FOREGROUND if active else "")
         expected = ["Keystone", "Настройки", title, summary, action]
         texts = [n.get("text") for n in nodes if n.get("text")]
         require(sorted(texts) == sorted(expected), "unexpected labels or state, expected " + title)

@@ -220,6 +220,10 @@ jobs:
             /usr/bin/python3 -B net/platforms/linux/participant_lab.py --binary "$PWD/net/target/debug/keystone-node"
           sites=$(mktemp -d)
           TMPDIR=/dev/shm timeout --kill-after=10s 640s unshare --user --map-root-user --net \
+            /usr/bin/python3 -B net/platforms/linux/participant_merge_lab.py \
+            --binary "$PWD/net/target/debug/keystone-node" --output "$sites/merge.json"
+          cat "$sites/merge.json"
+          TMPDIR=/dev/shm timeout --kill-after=10s 640s unshare --user --map-root-user --net \
             /usr/bin/python3 -B net/platforms/linux/participant_sites_lab.py \
             --binary "$PWD/net/target/debug/keystone-node" --output "$sites/links.json"
           cat "$sites/links.json"
@@ -337,9 +341,9 @@ jobs:
                net/platforms/linux/netns_lab.py .github/scripts/isolated-network.sh .github/workflows/network-protocol.yml; then
             deep=0
           fi
-          if [[ "$deep" == 1 ]] && ! command -v nft >/dev/null; then
+          if [[ "$deep" == 1 ]] && { ! command -v nft >/dev/null || ! command -v dnsmasq >/dev/null; }; then
             sudo apt-get update
-            sudo apt-get install --no-install-recommends -y nftables
+            sudo apt-get install --no-install-recommends -y nftables dnsmasq-base
           fi
           source .github/scripts/isolated-network.sh
           # Device permissions can change between guests. Limit any ACL to
@@ -366,6 +370,17 @@ jobs:
             failed=1
           fi
           if [[ "$deep" == 1 ]]; then
+            echo "::group::API 35 · local hosting and automatic joins"
+            check_guest_acceleration
+            if /usr/bin/python3 -IB net/platforms/android/emulator_nearby.py \
+              --sdk "$ANDROID_HOME" --binary "$PWD/net/target/debug/keystone-node" \
+              --apk "$RUNNER_TEMP/keystone-debug.apk" --evidence "$RUNNER_TEMP/knp-nearby"; then
+              cat "$RUNNER_TEMP/knp-nearby/summary.json"
+            else
+              echo "::error::Failed isolated Android nearby check"
+              failed=1
+            fi
+            echo "::endgroup::"
             for scenario in radio setup backup; do
               echo "::group::API 35 · $scenario"
               check_guest_acceleration
@@ -378,8 +393,27 @@ jobs:
               fi
               echo "::endgroup::"
             done
+            if [[ "$failed" == 0 && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+              # Only the compiled UI and manifest from the exact tested APK.
+              # No installable APK, signer, user settings or guest state.
+              mkdir "$RUNNER_TEMP/knp-ui"
+              cd "$RUNNER_TEMP/knp-ui"
+              unzip -q "$RUNNER_TEMP/keystone-debug.apk" AndroidManifest.xml classes.dex
+              sha256sum AndroidManifest.xml classes.dex
+              echo "ui_verified=true" >> "$GITHUB_ENV"
+            fi
           fi
           exit "$failed"
+      - name: Retain the tested Android bytecode and manifest for local packaging
+        if: env.ui_verified == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: keystone-android-ui-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/knp-ui/AndroidManifest.xml
+            ${{ runner.temp }}/knp-ui/classes.dex
+          retention-days: 2
+          if-no-files-found: error
 
   windows-gnu:
     name: Windows x64 GNU Rust and C adapters

@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "sha256": {
+    "worker": "f41cf362835b0a7a1d55a168737309371d3c2e7f9bbc5d1e56a69fa83168f75d",
+    "participant_merge_lab.py": "2ba02b3b4dc5c3b50d75a87f84fbef006e767dc14ff34684557cce7d80f9a677",
+    "participant.py": "b98dab2420731395797b16935401b3905f20e955f5b5f7460b0426ccbdf2c65e",
+    "participant_graph_lab.py": "82293389499bad0b6288a6326a45f9be3a26e72a7feee40edc19a72efb1026dc",
+    "netns_lab.py": "97e4bb8403daae61766d332bd15e442967922b39d1b71739b9bcf3dd38832556"
+  },
+  "hold_required_s": 10,
+  "timeout_per_phase_s": 125,
+  "phases": [
+    {
+      "event": "solo",
+      "groups": [
+        1
+      ],
+      "expected_edges": 0,
+      "graph_checks": 11,
+      "graph_mismatches": 0,
+      "passed": true,
+      "converged_ms": 104,
+      "stable_ms": 10048
+    },
+    {
+      "event": "independent",
+      "groups": [
+        3,
+        3
+      ],
+      "expected_edges": 6,
+      "graph_checks": 11,
+      "graph_mismatches": 0,
+      "passed": true,
+      "converged_ms": 6218,
+      "stable_ms": 10084
+    },
+    {
+      "event": "merge",
+      "groups": [
+        6
+      ],
+      "expected_edges": 15,
+      "graph_checks": 11,
+      "graph_mismatches": 0,
+      "passed": true,
+      "converged_ms": 13936,
+      "stable_ms": 10080
+    },
+    {
+      "event": "split",
+      "groups": [
+        3,
+        3
+      ],
+      "expected_edges": 6,
+      "graph_checks": 11,
+      "graph_mismatches": 0,
+      "passed": true,
+      "converged_ms": 45861,
+      "stable_ms": 10083
+    },
+    {
+      "event": "rejoin",
+      "groups": [
+        6
+      ],
+      "expected_edges": 15,
+      "graph_checks": 11,
+      "graph_mismatches": 0,
+      "passed": true,
+      "converged_ms": 17928,
+      "stable_ms": 10105
+    },
+    {
+      "event": "isolate_first",
+      "groups": [
+        1,
+        5
+      ],
+      "expected_edges": 10,
+      "graph_checks": 11,
+      "graph_mismatches": 0,
+      "passed": true,
+      "converged_ms": 47771,
+      "stable_ms": 10090
+    },
+    {
+      "event": "restore_first",
+      "groups": [
+        6
+      ],
+      "expected_edges": 15,
+      "graph_checks": 11,
+      "graph_mismatches": 0,
+      "passed": true,
+      "converged_ms": 19831,
+      "stable_ms": 10088
+    },
+    {
+      "event": "first_leaves",
+      "groups": [
+        5
+      ],
+      "expected_edges": 10,
+      "graph_checks": 11,
+      "graph_mismatches": 0,
+      "passed": true,
+      "converged_ms": 2074,
+      "stable_ms": 10078
+    }
+  ],
+  "passed": true,
+  "same_listeners": true,
+  "same_identities": true,
+  "manual_contacts": 0
+}

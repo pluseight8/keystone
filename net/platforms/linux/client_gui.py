@@ -709,7 +709,7 @@ class Client(Adw.Application):
                 address = participant.link_address(self.link_peer)
                 self.summary.set_label(tr("Nearby and one contact · ", "Участники рядом и контакт · ") + address)
             else:
-                self.summary.set_label(tr("Participants nearby", "Участники рядом"))
+                self.summary.set_label(tr("Your Keystone network", "Ваша сеть Keystone"))
             return
         path = self.profile.get_text()
         command = self.command.get_text()
@@ -771,8 +771,10 @@ class Client(Adw.Application):
             self.summary_changed()
             return
         self.scope.set_label(tr(
-            "People using Keystone on this network can see your public device ID. Internet access stays unchanged.",
-            "Другие участники в этой сети увидят публичный ID устройства. Интернет останется без изменений.")
+            "This device hosts a network. Nearby Keystone hosts on this LAN join automatically. "
+            "Participants can see your public device ID. No transit or changes to internet access.",
+            "Вы станете хостом. Сети Keystone в этой локальной сети объединяются автоматически. "
+            "Участники видят публичный ID устройства. Транзит выключен. Доступ в интернет не меняется.")
             if nearby else tr(
                 "Only the new application uses Keystone. Other apps keep their usual connection.",
                 "Через Keystone работает только новое приложение. Остальные используют обычное подключение."))
@@ -966,7 +968,7 @@ class Client(Adw.Application):
         link, local = (None, None) if vpn else (self.link_peer, self.link_local)
         self.begin_connection()
         self.show_state(tr("Connecting via VPN…", "Подключение через VPN…") if vpn
-                        else tr("Searching nearby…", "Поиск участников…"), "network-transmit-receive-symbolic")
+                        else tr("Starting your node…", "Запуск узла…"), "network-transmit-receive-symbolic")
 
         def deliver(status, count):
             GLib.idle_add(self.nearby_status, stop, status, count)
@@ -988,8 +990,8 @@ class Client(Adw.Application):
                            "Перед подключением проверьте локальный адрес и контакт в настройках.")
             except Exception:
                 error = tr("Check your VPN and contact.", "Проверьте VPN и контакт.") if vpn else tr(
-                           "Nearby mode stopped. Check Keystone and your local network.",
-                           "Поиск остановлен. Проверьте установку Keystone и локальную сеть.")
+                           "Your node stopped. Check Keystone and your local network.",
+                           "Узел остановлен. Проверьте установку Keystone и локальную сеть.")
             finally:
                 GLib.idle_add(self.nearby_finished, stop, error)
 
@@ -1002,22 +1004,26 @@ class Client(Adw.Application):
             self.save_provider({})
         if self.choice and not self.prefer_nearby and (not self.vpn_key or count > 0):
             self.persist_selection(self.choice, nearby=True)
+        if not self.vpn_key:
+            # Local reports begin only after the listener is ready. Losing the
+            # last authenticated neighbor leaves that same node running.
+            self.show_state(tr("Networks joined", "Сети объединены") if count
+                            else tr("Your network is active", "Ваша сеть активна"),
+                            "network-wired-symbolic" if count else "computer-symbolic", verified=count > 0)
+            self.summary.set_label(tr("Direct neighbors · ", "Прямых соседей · ") + str(count))
+            return False
         self.summary_changed()
         if status == "connected" and count > 0:
             self.show_state(tr("Connected", "Подключено"), "network-wired-symbolic", verified=True)
-            if self.vpn_key:
-                if self.vpn_draft and not self.save_vpn(True, self.vpn_draft):
-                    self.stop()
-                    return False
-                self.vpn_replace = self.vpn_draft = None
-                self.summary.set_label(tr("Verified participant via VPN", "Участник подтверждён через VPN"))
-            else:
-                self.summary.set_label(tr("Verified neighbors · ", "Подтверждённые соседи · ") + str(count))
+            if self.vpn_draft and not self.save_vpn(True, self.vpn_draft):
+                self.stop()
+                return False
+            self.vpn_replace = self.vpn_draft = None
+            self.summary.set_label(tr("Verified participant via VPN", "Участник подтверждён через VPN"))
         elif status == "reconnecting":
             self.show_state(tr("Reconnecting…", "Восстановление связи…"), "network-transmit-receive-symbolic")
         else:
-            self.show_state(tr("Connecting via VPN…", "Подключение через VPN…") if self.vpn_key
-                            else tr("Searching nearby…", "Поиск участников…"), "network-transmit-receive-symbolic")
+            self.show_state(tr("Connecting via VPN…", "Подключение через VPN…"), "network-transmit-receive-symbolic")
         return False
 
     def nearby_finished(self, stop, error):
