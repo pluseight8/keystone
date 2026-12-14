@@ -86,7 +86,7 @@ private final class NearbyWorker {
         queue.async { self.finish(message) }
     }
 
-    private func pathChanged(_ path: NWPath) {
+    private func pathChanged(_ path: Network.NWPath) {
         guard !finished else { return }
         guard handle == 0 else { finish(changed); return }
         guard let lan = NearbyLAN.current(path) else {
