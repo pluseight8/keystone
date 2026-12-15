@@ -239,7 +239,7 @@ public final class VpnProbe extends Activity {
             String family = domain.startsWith("v4") ? "v4" : "v6";
             report("STEP dns-" + family);
             InetAddress address = InetAddress.getByName(domain);
-            check(address.getAddress().length == (domain.startsWith("v4") ? 4 : 16), "wrong system DNS family");
+            check(address.equals(DnsProbe.expectedAddress(family.equals("v6"))), "wrong system DNS record");
             report("DNS " + address.getHostAddress());
             report("STEP udp-" + family);
             try (DatagramSocket socket = new DatagramSocket()) {
@@ -271,27 +271,11 @@ public final class VpnProbe extends Activity {
             LoadProbe.download(domain);
             report("HTTPS 2 MiB SHA-256 " + address.getHostAddress());
         }
-        byte[] query = {0, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
-            2,'v','4',3,'k','n','p',4,'t','e','s','t',0,0,1,0,1};
         report("STEP doh");
-        HttpsURLConnection dns = open("v6.knp.test", "/dns-query");
-        dns.setRequestProperty("Content-Type", "application/dns-message");
-        dns.setRequestProperty("Accept", "application/dns-message");
-        dns.setRequestMethod("POST");
-        dns.setDoOutput(true);
-        try {
-            try (java.io.OutputStream out = dns.getOutputStream()) { out.write(query); }
-            try (DataInputStream in = new DataInputStream(dns.getInputStream())) {
-                // The controlled DNS fixture provides Content-Length. A single
-                // TLS read need not contain the entire response.
-                int size = dns.getContentLength();
-                check(size >= query.length + 16 && size <= 128, "invalid test DoH size");
-                byte[] response = new byte[size];
-                in.readFully(response);
-                check(response[0] == 0 && response[1] == 7 && response[7] == 1, "wrong application DoH response");
-            }
-        } finally { dns.disconnect(); }
-        report("DoH with server certificate verification");
+        // Resolve A over IPv6 and AAAA over IPv4 independently of the system lookup.
+        doh("v6.knp.test", false);
+        doh("v4.knp.test", true);
+        report("DoH A and AAAA with server certificate verification");
         report("STEP ca-scope");
         HttpsURLConnection unrelated = open("11.77.0.10", "/");
         boolean rejected = false;
@@ -304,8 +288,32 @@ public final class VpnProbe extends Activity {
         report("Rejected test certificate outside its explicit name scope");
     }
 
+    private static void doh(String host, boolean ipv6) throws Exception {
+        byte[] query = DnsProbe.question(ipv6);
+        HttpsURLConnection dns = open(host, "/dns-query");
+        dns.setRequestProperty("Content-Type", "application/dns-message");
+        dns.setRequestProperty("Accept", "application/dns-message");
+        dns.setRequestMethod("POST");
+        dns.setDoOutput(true);
+        try {
+            try (java.io.OutputStream out = dns.getOutputStream()) { out.write(query); }
+            check(dns.getResponseCode() == 200 && "application/dns-message".equals(dns.getContentType()),
+                  "unexpected DoH status or content type");
+            try (DataInputStream in = new DataInputStream(dns.getInputStream())) {
+                // The controlled DNS fixture provides Content-Length. A single
+                // TLS read need not contain the entire response.
+                int size = dns.getContentLength();
+                check(size >= query.length + 16 && size <= 128, "invalid test DoH size");
+                byte[] response = new byte[size];
+                in.readFully(response);
+                check(DnsProbe.validAnswer(ipv6, response), "wrong application DoH response");
+            }
+        } finally { dns.disconnect(); }
+    }
+
     private static HttpsURLConnection open(String host, String path) throws Exception {
         HttpsURLConnection conn = (HttpsURLConnection) new URL("https://" + host + path).openConnection();
+        conn.setInstanceFollowRedirects(false);
         conn.setConnectTimeout(5000);
         conn.setReadTimeout(12000);
         return conn;

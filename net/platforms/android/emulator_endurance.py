@@ -43,17 +43,17 @@ def process_sample(guest, page_size):
 def check_suite(rows):
     error = "Incomplete Android application suite"
     require(len(rows) == 21 and rows[:-1:2] == STEPS and rows[-5:] == [
-        "STEP doh", "DoH with server certificate verification", "STEP ca-scope",
+        "STEP doh", "DoH A and AAAA with server certificate verification", "STEP ca-scope",
         "Rejected test certificate outside its explicit name scope", "PASS suite",
     ], error)
     # A repeated IPv4 download cannot stand in for a missing IPv6 result.
-    for offset, family in ((0, 4), (8, 6)):
+    for offset, target in ((0, "11.77.0.10"), (8, "2001:4860:fe::10")):
         host = rows[offset + 1].removeprefix("DNS ")
         try:
             ip = ipaddress.ip_address(host)
         except ValueError:
             raise RuntimeError(error) from None
-        require(ip.version == family and not getattr(ip, "ipv4_mapped", None) and "%" not in host
+        require(ip == ipaddress.ip_address(target)
                 and rows[offset + 1:offset + 8:2] == [
                     f"DNS {host}", f"UDP {host}", f"TCP held 5 seconds {host}", f"HTTPS 2 MiB SHA-256 {host}",
                 ], error)

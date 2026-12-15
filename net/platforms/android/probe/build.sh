@@ -30,7 +30,7 @@ cat > "$work/AndroidManifest.xml" <<'XML'
     </application>
 </manifest>
 XML
-javac --release 8 -cp "$sdk" -d "$work" "$src/LoadProbe.java" "$src/VpnProbe.java"
+javac --release 8 -cp "$sdk" -d "$work" "$src/DnsProbe.java" "$src/LoadProbe.java" "$src/VpnProbe.java"
 "$tools/d8" --min-api 29 --lib "$sdk" --output "$work" "$work/org/keystone/net/probe/"*.class
 "$tools/aapt2" compile --dir "$work/res" -o "$work/res.zip"
 "$tools/aapt2" link -I "$sdk" --manifest "$work/AndroidManifest.xml" "$work/res.zip" -o "$work/probe.apk"

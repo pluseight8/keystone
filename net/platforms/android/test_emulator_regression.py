@@ -273,7 +273,7 @@ class EnduranceTests(unittest.TestCase):
         for offset, host in ((0, "11.77.0.10"), (4, "2001:4860:fe:0:0:0:0:10")):
             for step, result in zip(STEPS[offset:offset + 4], ("DNS", "UDP", "TCP held 5 seconds", "HTTPS 2 MiB SHA-256")):
                 rows.extend([step, f"{result} {host}"])
-        return rows + ["STEP doh", "DoH with server certificate verification", "STEP ca-scope",
+        return rows + ["STEP doh", "DoH A and AAAA with server certificate verification", "STEP ca-scope",
                        "Rejected test certificate outside its explicit name scope", "PASS suite"]
 
     def test_process_counter_units_and_ambiguous_or_invalid_data(self):
@@ -294,6 +294,9 @@ class EnduranceTests(unittest.TestCase):
         for invalid in ([], rows[1:], rows[:-2] + ["PASS suite"], rows + ["PASS suite"],
                         rows[:-5] + rows[-4:], ["FAIL"] + rows, rows[:15] + [rows[7]] + rows[16:],
                         [s.replace("11.77.0.10", "::1") for s in rows],
+                        [s.replace("11.77.0.10", "11.77.0.11") for s in rows],
+                        [s.replace("2001:4860:fe:0:0:0:0:10", "2001:4860:fe::11") for s in rows],
+                        [s.replace("DoH A and AAAA", "DoH") for s in rows],
                         [s.replace("2001:4860:fe:0:0:0:0:10", "::ffff:11.77.0.10") for s in rows],
                         [s.replace("UDP 11.77.0.10", "UDP 11.77.0.11") for s in rows]):
             with self.assertRaises(RuntimeError):

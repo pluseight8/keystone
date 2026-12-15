@@ -179,9 +179,8 @@ def suite(guest, fixture):
     guest.probe("suite", "PASS suite", timeout=95)
     counts = collections.Counter(observations(fixture)[previous:])
     for family in ("v4", "v6"):
-        for protocol in ("udp", "tcp", "https-bulk"):
+        for protocol in ("udp", "tcp", "https-bulk", "doh"):
             assert counts[protocol + "_" + family] >= 1
-    assert counts["doh_v6"] >= 1
     return dict(services=counts, direct=direct(guest, fixture, False))
 
 
