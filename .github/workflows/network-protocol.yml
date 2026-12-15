@@ -303,15 +303,18 @@ jobs:
           printf '%s  %s\n' 20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78 "$archive" \
             | sha256sum --check
           unzip -q "$archive" -d "$RUNNER_TEMP"
-      - name: Build and verify the two-ABI APK
+      - name: Build and verify the two-ABI main and Preview APKs
         shell: bash
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           export KOTLIN_LIB="$RUNNER_TEMP/gradle-8.13/lib"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/knp-android-rust"
           apk="$RUNNER_TEMP/keystone-debug.apk"
+          preview="$RUNNER_TEMP/keystone-preview.apk"
           net/platforms/android/build.sh "$apk"
+          net/platforms/android/build.sh --preview "$preview"
           unzip -Z1 "$apk" > "$RUNNER_TEMP/keystone-apk-entries.txt"
           for abi in arm64-v8a x86_64; do
             grep -Fx "lib/$abi/libkeystone_android.so" "$RUNNER_TEMP/keystone-apk-entries.txt"
@@ -324,6 +327,18 @@ jobs:
           /usr/bin/python3 -IB net/platforms/android/install.py "$apk" \
             --sha256 "$(sha256sum "$apk" | cut -d ' ' -f 1)" --signer-sha256 "$cert"
           printf 'CLIENT_CERT=%s\nCLIENT_SHA=%s\n' "$cert" "$(sha256sum "$apk" | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
+          preview_cert=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$preview" |
+            awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}')
+          test "$preview_cert" != "$cert"
+          preview_sha=$(sha256sum "$preview" | cut -d ' ' -f 1)
+          /usr/bin/python3 -IB net/platforms/android/install.py "$preview" --preview \
+            --sha256 "$preview_sha" --signer-sha256 "$preview_cert"
+          for entry in classes.dex lib/{arm64-v8a,x86_64}/libkeystone_android.so; do
+            unzip -p "$apk" "$entry" > "$RUNNER_TEMP/payload-main"
+            test -s "$RUNNER_TEMP/payload-main"
+            unzip -p "$preview" "$entry" | cmp "$RUNNER_TEMP/payload-main" -
+          done
+          printf 'PREVIEW_CERT=%s\nPREVIEW_SHA=%s\n' "$preview_cert" "$preview_sha" >> "$GITHUB_ENV"
       - name: Prepare an isolated AOSP guest and a Linux test peer
         timeout-minutes: 15
         shell: bash
@@ -388,9 +403,14 @@ jobs:
             echo "::group::API 35 · identity recovery, exit consent and installation"
             check_guest_acceleration
             export KOTLIN_LIB="$RUNNER_TEMP/gradle-8.13/lib"
-            if ! timeout --foreground --kill-after=20s 300s bash net/platforms/android/identity-test/run.sh \
-              "$RUNNER_TEMP/knp-identity" "$RUNNER_TEMP/keystone-debug.apk" "$CLIENT_SHA" "$CLIENT_CERT"; then
+            if ! timeout --foreground --kill-after=20s 420s bash net/platforms/android/identity-test/run.sh \
+              "$RUNNER_TEMP/knp-identity" "$RUNNER_TEMP/keystone-debug.apk" "$CLIENT_SHA" "$CLIENT_CERT" \
+              "$RUNNER_TEMP/keystone-preview.apk" "$PREVIEW_SHA" "$PREVIEW_CERT" \
+              2>&1 | tee "$RUNNER_TEMP/identity-run.log"; then
               echo "::error::Failed isolated Android identity, consent or installer check"
+              # Only fixed test stages. Keep device and command output out of annotations.
+              grep -E '^(INSTRUMENTATION_RESULT: failed=[a-z0-9._-]{1,40}|Android identity check failed during [a-z-]{1,30})$' \
+                "$RUNNER_TEMP/identity-run.log" | sed 's/^/::notice title=Android identity::/' || true
               failed=1
             fi
             echo "::endgroup::"

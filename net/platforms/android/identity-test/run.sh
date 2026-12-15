@@ -10,11 +10,18 @@ api=${KNP_TEST_API:-35}
 accel=${KNP_TEST_ACCEL:-on}
 case "$api" in 29|35|36) ;; *) echo "Expected KNP_TEST_API=29, 35 or 36" >&2; exit 2 ;; esac
 case "$accel" in on|off) ;; *) echo "Expected KNP_TEST_ACCEL=on or off" >&2; exit 2 ;; esac
-client=
+client= preview=
 if [[ $# != 1 ]]; then
-    if [[ $# != 4 ]]; then echo "Expected OUTPUT [CLIENT_APK APK_SHA256 CERT_SHA256]" >&2; exit 2; fi
+    if [[ $# != 4 && $# != 7 ]]; then
+        echo "Expected OUTPUT [CLIENT_APK APK_SHA256 CERT_SHA256 [PREVIEW_APK APK_SHA256 CERT_SHA256]]" >&2
+        exit 2
+    fi
     client=$(realpath -e "$2")
     test -f "$client"
+    if [[ $# == 7 ]]; then
+        preview=$(realpath -e "$5")
+        test -f "$preview"
+    fi
 fi
 mkdir -m 700 -- "$out"
 work=$(mktemp -d "$out/guest-XXXXXXXX")
@@ -26,6 +33,7 @@ unshare_bin=$(type -P unshare)
 env -i HOME="$work/home" TMPDIR="$work/tmp" XDG_RUNTIME_DIR="$work/run" LANG=C.UTF-8 \
     ANDROID_HOME="$ANDROID_HOME" JAVA_HOME="$JAVA_HOME" KOTLIN_LIB="$KOTLIN_LIB" \
     api="$api" accel="$accel" client="$client" apk_digest="${3:-}" client_cert="${4:-}" \
+    preview="$preview" preview_digest="${6:-}" preview_cert="${7:-}" \
     PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:/usr/bin:/bin" \
     src="$src" out="$out" work="$work" outer="$(readlink /proc/self/ns/net)" \
     "$unshare_bin" -Urnpf --mount-proc --kill-child -- bash -euo pipefail /dev/fd/3 3<<'LAB' </dev/null
@@ -75,6 +83,7 @@ cat >"$avd/config.ini" <<AVD
 AvdId = KnpIdentityTest
 PlayStore.enabled = false
 abi.type = x86_64
+disk.dataPartition.size = 2048M
 hw.cpu.arch = x86_64
 hw.camera.front = none
 hw.camera.back = none
@@ -93,7 +102,11 @@ nice -n 10 emulator -avd KnpIdentityTest -port 5580 -no-window -no-audio -no-sna
     -no-boot-anim -no-metrics -gpu "$gpu" -feature -Vulkan -no-skin -cores 2 -memory "$memory" \
     -accel "$accel" >boot.log 2>&1 &
 emu=$!
+phase=boot
 cleanup() {
+    if (( $? != 0 )); then
+        printf 'Android identity check failed during %s\n' "$phase" >&2
+    fi
     timeout 12 "${guest[@]}" shell svc power shutdown >/dev/null 2>&1 || true
     for i in {1..60}; do kill -0 "$emu" 2>/dev/null || break; sleep .4; done
     kill -TERM "$emu" 2>/dev/null || true
@@ -105,7 +118,14 @@ prop() { timeout "$property_limit" "${guest[@]}" shell getprop "$1" 2>/dev/null 
 until_boot=$((SECONDS + boot_limit))
 package_ready=0
 while (( SECONDS < until_boot )); do
-    kill -0 "$emu" || exit 1
+    if ! kill -0 "$emu" 2>/dev/null; then
+        if grep -q 'Not enough space to create userdata partition' boot.log; then
+            echo "Insufficient disk space for the Android userdata partition" >&2
+        else
+            echo "Android emulator quit before PackageManager was ready" >&2
+        fi
+        exit 1
+    fi
     # Boot completion can precede a usable package manager on cold boots.
     # Require two independent reads before the first mutating command.
     if [[ $(prop sys.boot_completed) == 1 ]] &&
@@ -123,6 +143,7 @@ test "$(prop ro.kernel.qemu)" = 1
 test "$(prop ro.build.version.sdk)" = "$api"
 test "$(prop ro.product.cpu.abi)" = x86_64
 printf 'Android API %s x86_64 emulator %s acceleration %s\n' "$api" "$(prop ro.build.id)" "$accel"
+phase=instrumentation
 timeout "$command_limit" "${guest[@]}" install --no-incremental -t identity-test.apk
 timeout "$command_limit" "${guest[@]}" shell am instrument -w -r org.keystone.identitytest/.IdentityCheck \
     | tr -d '\r' >result
@@ -141,7 +162,9 @@ if [[ -n "$client" ]]; then
         /usr/bin/python3 -IB "$src/../install.py" "$1" --sha256 "$2" --signer-sha256 "$3" \
             --install emulator-5580 --adb-port 5183
     }
+    phase=main-install
     install_client "$client" "$apk_digest" "$client_cert" | grep -Fx 'Installation verified.'
+    phase=signer-refusal
     "$tools/apksigner" sign --ks disposable.p12 --ks-pass pass:android --out different.apk "$client"
     other_cert=$("$tools/apksigner" verify --print-certs different.apk |
         awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}')
@@ -151,8 +174,16 @@ if [[ -n "$client" ]]; then
         exit 1
     fi
     grep -Fx 'Unexpected signing certificate. Keep the installed app and its data.' refusal
+    phase=main-readback
     install_client "$client" "$apk_digest" "$client_cert" | grep -Fx 'Already installed. APK bytes match.'
+    if [[ -n "$preview" ]]; then
+        phase=preview
+        /usr/bin/python3 -IB "$src/preview_check.py"
+        phase=main-after-preview
+        install_client "$client" "$apk_digest" "$client_cert" | grep -Fx 'Already installed. APK bytes match.'
+    fi
 fi
+phase=isolation
 test -z "$(ip route show default)"
 test -z "$(ip -6 route show default)"
 LAB

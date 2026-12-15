@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+"""Check independent installations in the disposable identity-test/run.sh AVD."""
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+MAIN = "org.keystone.net"
+PREVIEW = MAIN + ".preview"
+SERIAL = "emulator-5580"
+PORT = "5183"
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def shell(*args):
+    return subprocess.run(["adb", "-P", PORT, "-s", SERIAL, "shell", *args],
+                          capture_output=True, check=True, text=True, timeout=120).stdout.strip()
+
+
+def user_ids():
+    rows = shell("pm", "list", "packages", "-U", MAIN).splitlines()
+    matches = [re.fullmatch(r"package:(org\.keystone\.net(?:\.preview)?) uid:([0-9]+)", row) for row in rows]
+    return {m[1]: m[2] for m in matches if m}
+
+
+def tap(button):
+    left, top, right, bottom = map(int, re.findall(r"\d+", button.get("bounds")))
+    shell("input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+
+
+def system_ui_wait(tree, software):
+    # A cold software-emulated Android 10 guest can leave System UI's
+    # unresponsive dialog over the first launch. Never accept another app's
+    # dialog, close an app or dismiss an ANR on a hardware-accelerated run.
+    buttons = [n for n in tree.iter("node") if n.get("package") == "android"
+               and n.get("resource-id") == "android:id/aerr_wait"]
+    if not buttons:
+        return None
+    titles = [n.get("text", "") for n in tree.iter("node") if n.get("package") == "android"]
+    require(software and len(buttons) == 1 and buttons[0].get("text", "").casefold() == "wait"
+            and buttons[0].get("enabled") == "true"
+            and any(re.fullmatch(r"System UI (?:isn['’]t|is not) responding\.?", title) for title in titles)
+            and all("keystone" not in title.casefold() for title in titles),
+            "Unresponsive Android application")
+    return buttons[0]
+
+
+def identity(package):
+    # Never print the ID, device UI or a command containing profile data.
+    shell("am", "force-stop", package)
+    shell("input", "keyevent", "KEYCODE_WAKEUP")
+    shell("wm", "dismiss-keyguard")
+    launch = shell("am", "start", "-W", "-n", package + "/" + MAIN + ".MainActivity")
+    require("Status: ok" in launch.splitlines(), "Android could not open the requested activity")
+    path = "/data/local/tmp/knp-preview-screen.xml"
+    title = "Keystone Preview" if package == PREVIEW else "Keystone"
+    opened = False
+    waited = False
+    stage = "ui-dump"
+    try:
+        for _ in range(12):
+            shell("rm", "-f", path)
+            if "dumped to: " + path not in shell("uiautomator", "dump", path):
+                continue
+            tree = ET.fromstring(shell("cat", path))
+            button = system_ui_wait(tree, os.environ.get("accel") == "off")
+            if button is not None:
+                require(not waited, "Repeated System UI timeout")
+                waited = True
+                print("Waiting for Android System UI on the software emulator", flush=True)
+                tap(button)
+                continue
+            nodes = [n for n in tree.iter("node") if n.get("package") == package]
+            if not nodes:
+                stage = "foreground"
+                time.sleep(.5)
+                continue
+            if not any(n.get("text") == title for n in nodes):
+                stage = "title"
+                time.sleep(.5)
+                continue
+            settings = next((n for n in nodes if n.get("text") == "Settings" and n.get("enabled") == "true"
+                             and n.get("class") == "android.widget.Button"), None)
+            if settings is not None and not opened:
+                tap(settings)
+                opened = True
+                stage = "opening-settings"
+                continue
+            ids = [n.get("text") for n in nodes if n.get("class") == "android.widget.TextView"
+                   and re.fullmatch("[a-f0-9]{64}", n.get("text", ""))]
+            if any(n.get("text") == "Done" for n in nodes):
+                if len(ids) == 1:
+                    return ids[0]
+                stage = "settings-identity"
+            else:
+                stage = "settings-toggle" if not opened else "opening-settings"
+            time.sleep(.5)
+        raise RuntimeError(f"Could not verify the settings identity at {stage}")
+    finally:
+        shell("rm", "-f", path)
+
+
+def main():
+    require(os.geteuid() == 0 and os.environ["outer"] != os.readlink("/proc/self/ns/net")
+            and os.environ["ANDROID_ADB_SERVER_PORT"] == PORT and shell("getprop", "ro.kernel.qemu") == "1",
+            "Run only inside identity-test/run.sh")
+    before = user_ids()
+    require(set(before) == {MAIN}, "Expected only the fresh ordinary app")
+    original = identity(MAIN)
+    print("Verified the original device identity", flush=True)
+    installer = Path(__file__).resolve().parents[1] / "install.py"
+    command = [sys.executable, "-IB", installer, os.environ["preview"], "--preview",
+               "--sha256", os.environ["preview_digest"], "--signer-sha256", os.environ["preview_cert"],
+               "--install", SERIAL, "--adb-port", PORT]
+    result = subprocess.check_output(command, text=True)
+    require("Installation verified." in result.splitlines(), "Expected a fresh Preview installation")
+    after = user_ids()
+    require(after.get(MAIN) == before[MAIN] and after.get(PREVIEW) not in (None, before[MAIN]),
+            "Expected separate Android UIDs for the two applications")
+    separate = identity(PREVIEW)
+    require(separate != original, "Preview reused the original identity")
+    require(identity(MAIN) == original, "Main identity changed after installing Preview")
+    result = subprocess.check_output(command, text=True)
+    require("Already installed. APK bytes match." in result.splitlines(), "Preview readback failed")
+    require(identity(PREVIEW) == separate and user_ids() == after, "Preview identity changed on restart")
+    print("Independent Android UIDs and distinct device identities survived both restarts.")
+
+
+if __name__ == "__main__":
+    main()

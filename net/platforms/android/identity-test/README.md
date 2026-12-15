@@ -21,6 +21,16 @@ The runner starts with an empty environment apart from the supplied tool paths a
 
 An optional second stage exercises [the installer](../install.py) against the same fresh AVD. Pass the path to a clean client APK, its expected SHA-256 and its expected certificate SHA-256 after the output directory. This stage requires Python 3.11+. It verifies a fresh install, refuses a copy signed with the unrelated disposable key and confirms that repeating the original install leaves the exact bytes in place. It does not open the client or grant VPN access.
 
+For a third stage append a Preview APK and its two expected digests. Use a fresh English image. The [side-by-side check](preview_check.py) opens the main app before installing Preview. It checks the package UIDs, reads one public NodeId per settings screen, requires distinct values and compares them across app restarts. Finally it verifies the installed bytes of both packages. The script never prints the IDs or grants VPN permission. CI builds the two packages with separate disposable signers and compares DEX and native code byte for byte.
+
+```sh
+net/platforms/android/identity-test/run.sh "$out/parallel" \
+  "$APK" "$APK_SHA256" "$CERT_SHA256" \
+  "$PREVIEW_APK" "$PREVIEW_SHA256" "$PREVIEW_CERT_SHA256"
+```
+
+The instrumentation stage runs the following checks.
+
 * Before enrollment, read-only loading fails and leaves the no-backup directory and the app's Keystore empty.
 * Each of five independent remnants prevents enrollment even when no key exists. The test checks an unfinished `identity.gcm.new`, a `bytes.json` ledger marker and entries in the `peer`, `named-profiles` and `vpn-peer` preferences. The last case covers a remembered contact on an existing VPN with no other saved profile.
 * The production profile reader checks Android SharedPreferences before any enrollment. A missing or revoked approval, changed exit, first hop, endpoint, either assigned address, DNS or an unknown mode must prevent an internet start. The test also covers the prior approval format, three resource modes, a separately saved backup and the peer-only path.
