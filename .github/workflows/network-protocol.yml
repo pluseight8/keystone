@@ -333,6 +333,7 @@ jobs:
           preview_sha=$(sha256sum "$preview" | cut -d ' ' -f 1)
           /usr/bin/python3 -IB net/platforms/android/install.py "$preview" --preview \
             --sha256 "$preview_sha" --signer-sha256 "$preview_cert"
+          /usr/bin/python3 -IB net/platforms/android/test_preview_key.py "$apk" "$preview"
           for entry in classes.dex lib/{arm64-v8a,x86_64}/libkeystone_android.so; do
             unzip -p "$apk" "$entry" > "$RUNNER_TEMP/payload-main"
             test -s "$RUNNER_TEMP/payload-main"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Produce a locally signed testing APK. No installation or release signing.
 set -euo pipefail
+umask 077
 src=$(cd -- "$(dirname -- "$0")" && pwd)
 : "${ANDROID_HOME:?SDK root containing platforms/android-35 and build-tools/35.0.0}"
 : "${ANDROID_NDK_HOME:?Android NDK r28c directory}"
@@ -10,22 +11,49 @@ if [[ ${1:-} == --preview ]]; then
     preview=true
     shift
 fi
+personal=
+if [[ ${1:-} == --personal-key ]]; then
+    if [[ $preview != true || $# != 4 || -z $2 || ! $3 =~ ^[[:xdigit:]]{64}$ ]]; then
+        echo "Usage: build.sh --preview --personal-key key.p12 SIGNER_SHA256 new.apk" >&2
+        exit 2
+    fi
+    if [[ -v KEYSTONE_ANDROID_KEYSTORE || -v KEYSTONE_ANDROID_KEY_ALIAS ||
+          -v KEYSTONE_ANDROID_STORE_PASS_FILE || -v KEYSTONE_ANDROID_EXPECTED_SIGNER_SHA256 ]]; then
+        echo "Do not combine --personal-key with another signer configuration." >&2
+        exit 2
+    fi
+    personal=$2
+    KEYSTONE_ANDROID_EXPECTED_SIGNER_SHA256=$3
+    shift 3
+fi
 if [[ $# != 1 || -z $1 || $1 == -* ]]; then
-    echo "Usage: build.sh [--preview] path/to/test.apk" >&2
+    echo "Usage: build.sh [--preview [--personal-key key.p12 SIGNER_SHA256]] path/to/test.apk" >&2
     exit 2
 fi
 out=$1
-if [[ -v KEYSTONE_ANDROID_EXPECTED_SIGNER_SHA256 ]]; then
+if [[ -z $personal && -v KEYSTONE_ANDROID_EXPECTED_SIGNER_SHA256 ]]; then
     : "${KEYSTONE_ANDROID_KEYSTORE:?Expected a persistent test signer for the pinned certificate}"
     if [[ ! $KEYSTONE_ANDROID_EXPECTED_SIGNER_SHA256 =~ ^[[:xdigit:]]{64}$ ]]; then
         echo "Expected a SHA-256 certificate fingerprint (64 hex digits)" >&2
         exit 1
     fi
 fi
+if [[ -z ${KEYSTONE_ANDROID_KEYSTORE:-} &&
+      ( -v KEYSTONE_ANDROID_KEYSTORE || -v KEYSTONE_ANDROID_KEY_ALIAS || -v KEYSTONE_ANDROID_STORE_PASS_FILE ) ]]; then
+    echo "Incomplete Android signing configuration. No temporary key was generated." >&2
+    exit 2
+fi
 mkdir -p "$(dirname -- "$out")"
-out=$(realpath -m "$out")
+parent=$(realpath -- "$(dirname -- "$out")")
+out="$parent/$(basename -- "$out")"
+if [[ -L $out || ( -e $out && ( ! -f $out || -n $personal ) ) ||
+      $out -ef ${KEYSTONE_ANDROID_KEYSTORE:-} || $out -ef ${KEYSTONE_ANDROID_STORE_PASS_FILE:-} ]]; then
+    echo "Choose a separate APK output file. Existing signing material must stay unchanged." >&2
+    exit 2
+fi
 work=$(mktemp -d)
-trap 'rm -rf -- "$work"' EXIT
+pending=
+trap 'rm -rf -- "$work"; if [[ -n $pending ]]; then rm -f -- "$pending"; fi' EXIT
 if [[ -v KEYSTONE_ANDROID_BOOTSTRAP_FILE ]]; then
     mkdir "$work/assets"
     python3 - "$KEYSTONE_ANDROID_BOOTSTRAP_FILE" "$work/assets/keystone-peer.txt" <<'PY'
@@ -91,7 +119,10 @@ if [[ -d "$work/assets" ]]; then
     (cd "$work" && zip -q -0 unsigned.apk assets/keystone-peer.txt)
 fi
 "$tools/zipalign" -P 16 -f 4 "$work/unsigned.apk" "$work/aligned.apk"
-if [[ -n ${KEYSTONE_ANDROID_KEYSTORE:-} ]]; then
+if [[ -n $personal ]]; then
+    python3 -IB "$src/preview_key.py" sign "$personal" "$KEYSTONE_ANDROID_EXPECTED_SIGNER_SHA256" \
+        "$tools" "$work/aligned.apk" "$work/signed.apk"
+elif [[ -n ${KEYSTONE_ANDROID_KEYSTORE:-} ]]; then
     : "${KEYSTONE_ANDROID_KEY_ALIAS:?Choose the owner-controlled signing alias}"
     : "${KEYSTONE_ANDROID_STORE_PASS_FILE:?Private file containing the keystore password}"
     "$tools/apksigner" sign --ks "$KEYSTONE_ANDROID_KEYSTORE" --ks-key-alias "$KEYSTONE_ANDROID_KEY_ALIAS" \
@@ -113,5 +144,12 @@ if [[ -v KEYSTONE_ANDROID_EXPECTED_SIGNER_SHA256 && ${signer,,} != "${KEYSTONE_A
     exit 1
 fi
 printf 'Verified APK signer SHA-256 %s\n' "$signer"
-cp -- "$work/signed.apk" "$out"
+pending=$(mktemp "$parent/.keystone-apk-XXXXXXXX")
+cp -- "$work/signed.apk" "$pending"
+if [[ -n $personal ]]; then
+    ln -T -- "$pending" "$out"
+else
+    mv -fT -- "$pending" "$out"
+    pending=
+fi
 sha256sum "$out"

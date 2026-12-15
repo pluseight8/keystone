@@ -44,6 +44,27 @@ python3 -IB net/platforms/android/install.py "$PREVIEW_APK" --preview \
 
 Preview uses `org.keystone.net.preview`. Android assigns a separate UID, data directory and Keystore namespace. The [parallel installation check](identity-test/README.md#checks) compares both device identities across app restarts. Keep the original `org.keystone.net` and its data. Updating Preview in place also requires the original Preview signer. Use a controlled signing key for tests that must span builds.
 
+### Keep the same Preview signer on Linux
+
+Choose a signer **before first installing Preview**. An existing Preview needs its original signer. Generating another key cannot recover access to that installation. Keep both the original application and its data.
+
+With the [build prerequisites](#build), Python 3.11+ and a private Linux terminal, create a local Preview test key once. Use a private directory outside the checkout on a filesystem that supports hard links.
+
+```sh
+key="$HOME/.local/share/keystone/preview-signing/preview.p12"
+python3 -IB net/platforms/android/preview_key.py init "$key"
+```
+
+Use a unique passphrase of at least 12 printable ASCII characters. Keep a protected backup of the encrypted PKCS#12 file, store the passphrase separately and record the printed SHA-256 certificate fingerprint in a trusted place. The helper creates a 3,072-bit RSA key with a 10,000-day test certificate. It refuses an existing destination. The password is entered with echo disabled. The helper uses an anonymous Linux file descriptor for the JDK and a pipe for the Android signer.
+
+For each build, set `PREVIEW_SIGNER` to the **previously recorded** 64-digit certificate fingerprint and `PREVIEW_APK` to a fresh local output filename. Leave other Android signer settings unset.
+
+```sh
+net/platforms/android/build.sh --preview --personal-key "$key" "$PREVIEW_SIGNER" "$PREVIEW_APK"
+```
+
+The build prompts for the passphrase at signing time. It compares the certificate with the trusted fingerprint before signing, checks the package is Preview and verifies the signed APK again before publishing the file. Use the printed APK hash and the original certificate fingerprint with the [installer](#verify-and-install-from-linux). Keep the same package and key for updates and increment the version code. This key signs local test builds. It does not recover the phone's NodeId or authorize an internet exit.
+
 Open **Keystone Preview → Settings**. Send its own public NodeId privately to the test operator. A setup code bound to the original app will be rejected. Do not copy the original app's private data. Launching Preview does not request VPN permission. Android allows only one active VPN per user. Preserve existing Always-on and blocking settings. Use a separate test device for an exit connection if another VPN must stay active.
 
 Code 21 introduced a distinct state for a running host with zero neighbors.
