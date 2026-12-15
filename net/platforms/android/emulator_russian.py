@@ -5,8 +5,11 @@ import hashlib
 from pathlib import Path
 import re
 import subprocess
+import sys
 import time
-import xml.etree.ElementTree as ET
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from emulator_nearby import fresh_nodes
 
 APP = "org.keystone.net"
 STOPPED = "Не подключено"
@@ -93,9 +96,7 @@ def main():
         xml = "/data/local/tmp/keystone-russian.xml"
         deadline = time.monotonic() + 12
         while True:
-            shell("uiautomator", "dump", xml)
-            tree = ET.fromstring(shell("cat", xml))
-            nodes = [n for n in tree.iter("node") if n.get("package") == APP]
+            nodes = [n for n in fresh_nodes(shell, xml) if n.get("package") == APP]
             if not (active and version >= 21 and time.monotonic() < deadline and
                     any(n.get("text") == "Запуск вашей сети…" for n in nodes)):
                 break

@@ -18,12 +18,11 @@ import tempfile
 import threading
 import time
 import uuid
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "platforms/linux"))
-from emulator_nearby import wait
+from emulator_nearby import fresh_nodes, wait
 from internet_fixture import NAT4, NAT6, SERVICE4, SERVICE6, certificate
 from ip_gateway import configure_gateway, worker_command
 from netns_lab import inside, make_namespace, run
@@ -272,14 +271,7 @@ class Emulator:
         return self.shell("am", "start", "-W", "-n", self.app + "/" + APP + ".MainActivity")
 
     def nodes(self):
-        path = "/data/local/tmp/keystone-internet-ui.xml"
-        # A busy window may return an error and leave the previous dump on
-        # disk. Read only a freshly completed dump. Never replay a tap.
-        for _ in range(2):
-            self.shell("rm", "-f", path)
-            if "dumped to: " + path in self.shell("uiautomator", "dump", path):
-                return list(ET.fromstring(self.shell("cat", path)).iter("node"))
-        raise RuntimeError("fresh UI dump unavailable")
+        return fresh_nodes(self.shell, "/data/local/tmp/keystone-internet-ui.xml", self.app)
 
     def open_form(self):
         toggle = next((n for n in self.nodes() if n.get("package") == self.app and n.get("text") == "Settings"), None)

@@ -19,7 +19,7 @@ from emulator_handover import active_generation, paired_timing
 from emulator_smoke import check_asleep
 from emulator_existing_vpn import start_vpn
 sys.path.insert(0, str(Path(__file__).resolve().parent / "identity-test"))
-from preview_check import system_ui_wait, verify_upgrade
+from preview_check import check_launch, system_ui_wait, verify_recreation, verify_upgrade
 
 
 class StateBoundaryTests(unittest.TestCase):
@@ -399,6 +399,32 @@ class DirectControlTests(unittest.TestCase):
 
 
 class GuestInputTests(unittest.TestCase):
+    def test_launch_diagnostics_ignore_private_output_and_require_one_ok(self):
+        check_launch("Starting\nStatus: ok\nLaunchState: COLD")
+        for failure in ("Status: timeout", "Status: ok\nStatus: ok", "Status: ok\nError: private", "no status"):
+            with self.assertRaises(RuntimeError) as raised:
+                check_launch(failure + "\nprivate")
+            self.assertNotIn("private", str(raised.exception))
+
+    @patch("preview_check.read_identity", return_value="same")
+    @patch("preview_check.shell")
+    def test_recreation_requires_two_new_events_and_restores_density_on_error(self, shell, read):
+        event = "[0,org.keystone.net.MainActivity,performCreate]\n"
+        density = "Physical density: 320"
+        shell.side_effect = [density, "100", event, "", event * 2, "100", event * 2, "", density, event * 3, "100"]
+        verify_recreation("same")
+        self.assertEqual(read.call_count, 2)
+        read.assert_called_with(APP, opened=True)
+        self.assertIn(("wm", "density", "304"), [call.args for call in shell.call_args_list])
+        shell.side_effect = [density, "100", event, "", event * 2, ""]
+        with self.assertRaisesRegex(RuntimeError, "identity changed"):
+            verify_recreation("different")
+        shell.assert_called_with("wm", "density", "reset")
+        shell.side_effect = [density + "\nOverride density: 240"]
+        with self.assertRaisesRegex(RuntimeError, "unmodified"):
+            verify_recreation("same")
+        shell.assert_called_with("wm", "density")
+
     def test_document_picker_uses_only_its_own_unique_file(self):
         guest = Emulator([])
         picker = "com.android.documentsui"
@@ -527,6 +553,20 @@ class GuestInputTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "fresh UI dump"):
             guest.nodes()
         self.assertFalse(any(call.args[0] == "cat" for call in guest.shell.call_args_list))
+
+    @patch("emulator_nearby.time.sleep")
+    def test_opening_key_is_not_a_home_screen(self, pause):
+        for preview, text in ((False, "Opening device key…"), (True, "Чтение ключа устройства…")):
+            guest = Emulator([], preview=preview)
+            status = "UI hierchary dumped to: /data/local/tmp/keystone-internet-ui.xml"
+            node = f'<node package="{guest.app}" class="android.widget.TextView" text="{text}"/>'
+            guest.shell = Mock(side_effect=["", status, node, "", status, '<node text="ready"/>'])
+            self.assertEqual(guest.nodes()[0].get("text"), "ready")
+            self.assertEqual([c.args[0] for c in guest.shell.call_args_list], ["rm", "uiautomator", "cat"] * 2)
+            guest.shell = Mock(side_effect=["", status, node])
+            with patch("emulator_nearby.time.monotonic", side_effect=[1, 16]), self.assertRaisesRegex(
+                    RuntimeError, "device key did not open"):
+                guest.nodes()
 
     def test_only_tap_expected_consent_dialog_once(self):
         guest = Emulator([])

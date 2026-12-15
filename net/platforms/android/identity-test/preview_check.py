@@ -53,16 +53,17 @@ def system_ui_wait(tree, software):
     return buttons[0]
 
 
-def identity(package):
-    # Never print the ID, device UI or a command containing profile data.
-    shell("am", "force-stop", package)
-    shell("input", "keyevent", "KEYCODE_WAKEUP")
-    shell("wm", "dismiss-keyguard")
-    launch = shell("am", "start", "-W", "-n", package + "/" + MAIN + ".MainActivity")
-    require("Status: ok" in launch.splitlines(), "Android could not open the requested activity")
+def check_launch(launch):
+    statuses = [line for line in launch.splitlines() if line.startswith("Status:")]
+    require("Status: timeout" not in statuses, "Android timed out opening the requested activity")
+    require(not any(line.startswith(("Error:", "Error type ", "Exception ")) for line in launch.splitlines()),
+            "Android rejected the activity launch")
+    require(statuses == ["Status: ok"], "Android did not confirm the requested activity")
+
+
+def read_identity(package, *, opened=False):
     path = "/data/local/tmp/knp-preview-screen.xml"
     title = "Keystone Preview" if package == PREVIEW else "Keystone"
-    opened = False
     waited = False
     stage = "ui-dump"
     try:
@@ -108,6 +109,49 @@ def identity(package):
         shell("rm", "-f", path)
 
 
+def identity(package):
+    # Never print the ID, device UI or a command containing profile data.
+    shell("am", "force-stop", package)
+    shell("input", "keyevent", "KEYCODE_WAKEUP")
+    shell("wm", "dismiss-keyguard")
+    check_launch(shell("am", "start", "-W", "-n", package + "/" + MAIN + ".MainActivity"))
+    return read_identity(package)
+
+
+def verify_recreation(original):
+    """Change density only on the fresh AVD. Do not reopen the Settings screen."""
+    physical = shell("wm", "density")
+    match = re.fullmatch(r"Physical density: ([0-9]+)", physical)
+    require(match and 160 <= int(match[1]) <= 640, "Expected the unmodified display density")
+    pid = shell("pidof", MAIN)
+    require(re.fullmatch("[1-9][0-9]*", pid), "Expected one foreground client")
+
+    def creations():
+        log = shell("logcat", "-d", "-b", "events", "--pid=" + pid, "-v", "raw",
+                    "-s", "am_on_create_called:I", "wm_on_create_called:I")
+        return sum(MAIN + ".MainActivity" in row for row in log.splitlines())
+
+    def recreated(before):
+        deadline = time.monotonic() + 90
+        while creations() <= before:
+            require(time.monotonic() < deadline, "Activity recreation missing")
+            time.sleep(.25)
+        require(read_identity(MAIN, opened=True) == original, "Settings identity changed after recreation")
+        require(shell("pidof", MAIN) == pid, "Client process restarted during recreation")
+
+    count = creations()
+    require(count >= 1, "Initial Activity creation missing")
+    try:
+        shell("wm", "density", str(int(match[1]) - 16))
+        recreated(count)
+        count = creations()
+    finally:
+        shell("wm", "density", "reset")
+    require(shell("wm", "density") == physical, "Display density was not restored")
+    recreated(count)
+    print("Recreated the main screen twice with the same open Settings and identity.", flush=True)
+
+
 def install_command(variant):
     installer = Path(__file__).resolve().parents[1] / "install.py"
     return [sys.executable, "-IB", installer, os.environ[variant], "--preview",
@@ -134,6 +178,7 @@ def main():
     require(set(before) == {MAIN}, "Expected only the fresh ordinary app")
     original = identity(MAIN)
     print("Verified the original device identity", flush=True)
+    verify_recreation(original)
     command = install_command("preview")
     previous = install_command("previous") if os.environ.get("previous") else None
     result = subprocess.check_output(previous or command, text=True)

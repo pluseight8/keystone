@@ -29,6 +29,24 @@ def require(condition, reason):
         raise RuntimeError(reason)
 
 
+def fresh_nodes(shell, path, package=APP):
+    """Never replay a stale screen or tap while the device key is opening."""
+    end = time.monotonic() + 15
+    while True:
+        for _ in range(2):
+            shell("rm", "-f", path)
+            if "dumped to: " + path in shell("uiautomator", "dump", path):
+                nodes = list(ET.fromstring(shell("cat", path)).iter("node"))
+                break
+        else:
+            raise RuntimeError("fresh UI dump unavailable")
+        if not any(n.get("package") == package and n.get("class") == "android.widget.TextView"
+                   and n.get("text") in ("Opening device key…", "Чтение ключа устройства…") for n in nodes):
+            return nodes
+        require(time.monotonic() < end, "Android device key did not open")
+        time.sleep(.2)
+
+
 def command(*args, timeout=15):
     return subprocess.check_output(args, text=True, timeout=timeout).strip()
 
@@ -203,9 +221,7 @@ class Fixture:
 
     def app_nodes(self):
         path = "/data/local/tmp/nearby.xml"
-        self.shell("uiautomator", "dump", path)
-        return [node for node in ET.fromstring(self.shell("cat", path)).iter("node")
-                if node.get("package") == APP]
+        return [node for node in fresh_nodes(self.shell, path) if node.get("package") == APP]
 
     def ui(self):
         return {node.get("text"): node for node in self.app_nodes() if node.get("text")}

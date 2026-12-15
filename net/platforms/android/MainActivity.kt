@@ -51,6 +51,41 @@ import java.util.concurrent.atomic.AtomicBoolean
 private val documentBusy = AtomicBoolean()
 
 class MainActivity : Activity() {
+    private companion object {
+        // Access the waiting screens only on the main looper. Rotation
+        // joins any read in progress without keeping an Activity alive.
+        private val waiting = mutableListOf<WeakReference<MainActivity>>()
+        private var opening = false
+
+        private fun openIdentity(screen: MainActivity) {
+            waiting.add(WeakReference(screen))
+            if (opening) return
+            opening = true
+            val app = screen.applicationContext
+            val main = screen.handler
+            Thread({
+                val own = kotlin.runCatching {
+                    val seed = if (VpnPeerChoice(app).selected) DeviceKey.load(app) else DeviceKey.loadOrCreate(app)
+                    try { Bridge.identity(seed) } finally { seed.fill(0) }
+                }.getOrNull()
+                main.post {
+                    opening = false
+                    val screens = waiting.toList()
+                    waiting.clear()
+                    screens.forEach { it.get()?.identityReady(own) }
+                }
+            }, "Keystone device key").start()
+        }
+    }
+
+    private data class SystemResult(val request: Int, val status: Int, val uri: Uri?)
+    private class Requests {
+        var vpn: ByteArray? = null
+        var result: SystemResult? = null
+    }
+    private lateinit var requests: Requests
+    private var restoring: Bundle? = null
+    private var foreground = false
     private lateinit var status: TextView
     private lateinit var details: TextView
     private lateinit var clockWarning: TextView
@@ -551,6 +586,22 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        requests = lastNonConfigurationInstance as? Requests ?: Requests()
+        restoring = savedInstanceState?.getBundle("screen") ?: savedInstanceState
+        setContentView(TextView(this).apply {
+            gravity = Gravity.CENTER
+            textSize = 18f
+            text = words("Opening device key…", "Чтение ключа устройства…")
+            setTextColor(primaryText)
+            setBackgroundColor(Color.parseColor(if (dark) "#101917" else "#F7FAF9"))
+        })
+        openIdentity(this)
+    }
+
+    private fun identityReady(own: String?) {
+        if (isFinishing || isDestroyed) return
+        val savedInstanceState = restoring
+        restoring = null
         importTarget = savedInstanceState?.getString("import_target").orEmpty()
         importPin = savedInstanceState?.getString("import_pin").orEmpty()
         choosingSetup = savedInstanceState?.getBoolean("choosing_setup") == true
@@ -694,10 +745,6 @@ class MainActivity : Activity() {
                 "У Preview отдельный ключ устройства и свои профили. Для тестового подключения используйте ID ниже. Сохраните основное приложение и его данные."))
         }
         label(words("This device's NodeId", "NodeId этого устройства"))
-        val own = runCatching {
-            val seed = if (vpnChoice.selected) DeviceKey.load(this) else DeviceKey.loadOrCreate(this)
-            try { Bridge.identity(seed) } finally { seed.fill(0) }
-        }.getOrNull()
         hasKey = own != null
         setupDevice = own
         rememberedVpnPeers = own?.let(vpnChoice::read)
@@ -916,7 +963,11 @@ class MainActivity : Activity() {
                         "Не удалось запросить разрешение. Проверьте настройки VPN в Android."))
                     return
                 }
-                if (intent != null) openSystemScreen(intent, 31) else startTunnel()
+                val expected = route.copy(mode = modes[resourceMode.selectedItemPosition]).startDigest()
+                if (intent != null) {
+                    requests.vpn = expected
+                    if (!openSystemScreen(intent, 31)) requests.vpn = null
+                } else startTunnel(expected)
             }
             if (selected.internet && (fromCode || prefs.getString("approved_profile", "") != approval)) {
                 val relay = if (selected.firstHop == selected.target) "" else
@@ -1136,6 +1187,7 @@ class MainActivity : Activity() {
             }
         }
         page.requestApplyInsets()
+        if (foreground) resumeScreen()
     }
     private fun vpnChanged() {
         render()
@@ -1143,11 +1195,13 @@ class MainActivity : Activity() {
             "VPN изменился. Проверьте подключение и снова нажмите «Подключиться»."))
     }
 
-    private fun startTunnel() {
+    private fun startTunnel(expected: ByteArray?) {
         if (local.active || currentStatus() != "Stopped") return
         if (vpnChoice.selected || cm.activeVpn() != null) return vpnChanged()
         val prefs = getSharedPreferences("peer", MODE_PRIVATE)
-        if (runCatching { VpnProfile.saved(prefs) }.isFailure) {
+        val device = setupDevice
+        val saved = runCatching { VpnProfile.saved(prefs) }.getOrNull()
+        if (device == null || saved == null || !saved.hasRemoteContacts(device) || !saved.matchesStart(expected)) {
             message(words("Check the saved profile and review the exit again.",
                 "Проверьте сохранённый профиль и заново подтвердите выход."))
             return
@@ -1161,7 +1215,8 @@ class MainActivity : Activity() {
         action.isEnabled = false
         showSettings(false)
         val started = runCatching {
-            startForegroundService(Intent(this, KeystoneVpnService::class.java).setAction(KeystoneVpnService.CONNECT))
+            startForegroundService(Intent(this, KeystoneVpnService::class.java)
+                .setAction(KeystoneVpnService.CONNECT).putExtra(KeystoneVpnService.START_DIGEST, expected))
         }.getOrNull()
         if (started == null) {
             prefs.edit().putBoolean("resume", false).commit()
@@ -1172,12 +1227,22 @@ class MainActivity : Activity() {
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode !in 31..35 || isFinishing || isDestroyed) return
+        // Android can return a picker or permission result before a recreated
+        // screen has read its key. Retain only the result needed by this task.
+        requests.result = SystemResult(requestCode, resultCode, data?.data)
+        deliverResult()
+    }
+    private fun deliverResult() {
+        if (!foreground || !::action.isInitialized || isFinishing || isDestroyed) return
+        val (requestCode, resultCode, resultUri) = requests.result ?: return
+        requests.result = null
         if (requestCode == 35) {
             val expected = choosingSetup
             choosingSetup = false
             if (expected && resultCode == RESULT_OK) {
                 val device = setupDevice ?: return
-                readSetupFile(data?.data ?: return, device)
+                readSetupFile(resultUri ?: return, device)
             }
             return
         }
@@ -1185,7 +1250,7 @@ class MainActivity : Activity() {
             val contents = pendingExport
             pendingExport = null
             if (resultCode == RESULT_OK && contents != null) {
-                val uri = data?.data ?: return
+                val uri = resultUri ?: return
                 transferDocument(uri, "wt", { file ->
                     file.createOutputStream().use { it.write(contents.toByteArray(Charsets.UTF_8)) }
                     true
@@ -1197,7 +1262,9 @@ class MainActivity : Activity() {
             return
         }
         if (requestCode == 31) {
-            if (resultCode == RESULT_OK) startTunnel()
+            val expected = requests.vpn
+            requests.vpn = null
+            if (resultCode == RESULT_OK) startTunnel(expected)
             else message(words("VPN permission was declined. Tap Connect to request it again.",
                                "Разрешение VPN отклонено. Нажмите «Подключиться», чтобы запросить его снова."))
         }
@@ -1207,12 +1274,16 @@ class MainActivity : Activity() {
             importPin = ""
             importTarget = ""
             if (resultCode != RESULT_OK || pin.isBlank()) return
-            val uri = data?.data ?: return
+            val uri = resultUri ?: return
             if (requestCode == 34 && target.isEmpty()) importContact(uri, null, pin)
             if (requestCode == 32 && target.isNotBlank()) importContact(uri, target, pin)
         }
     }
-    override fun onSaveInstanceState(out: Bundle) {
+    // A rotation keeps the outstanding request in memory. Never persist
+    // a manual start authorization or an external result across process loss.
+    override fun onRetainNonConfigurationInstance(): Any = requests
+
+    private fun saveScreen(out: Bundle) {
         out.putBoolean("expanded", expanded)
         out.putStringArray("draft", draftFields.map { it.text.toString() }.toTypedArray())
         out.putBoolean("draft_internet", internetMode.isChecked)
@@ -1222,14 +1293,34 @@ class MainActivity : Activity() {
         out.putString("import_target", importTarget)
         out.putString("import_pin", importPin)
         out.putBoolean("choosing_setup", choosingSetup)
+    }
+    override fun onSaveInstanceState(out: Bundle) {
+        out.putBundle("screen", if (::action.isInitialized) Bundle().also(::saveScreen) else restoring ?: Bundle())
         super.onSaveInstanceState(out)
     }
-    override fun onResume() { super.onResume(); refresh.run() }
-    override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
+    private fun resumeScreen() {
+        if (!::action.isInitialized) return
+        refresh.run()
+        deliverResult()
+    }
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+        resumeScreen()
+    }
+    override fun onPause() {
+        foreground = false
+        handler.removeCallbacks(refresh)
+        super.onPause()
+    }
+    override fun onDestroy() {
+        waiting.removeAll { it.get() == null || it.get() === this }
+        super.onDestroy()
+    }
     override fun onStop() {
         documentRequest?.cancel()
         documentRequest = null
-        local.stop()
+        if (::action.isInitialized) local.stop()
         super.onStop()
     }
 }

@@ -1,6 +1,10 @@
 # Keystone for Android
 
-## One-button connection · 0.1.29-alpha-test (30)
+## One-button connection · 0.1.30-alpha-test (31)
+
+Keystone shows **Opening device key…** while a worker reads Android Keystore or enrolls a fresh installation. A rotated screen shares the pending read. Only the public NodeId returns to the interface. If the key is unavailable, keep the app data. The client cannot connect using a replacement identity.
+
+The Android permission prompt applies to the manual connection you selected. Keystone compares the destination, contact, relay, tunnel addresses, DNS, backups and mode at permission return and again in the VPN service. If the selection changes or Android discards the pending request, review the saved settings and tap **Connect** again. System-managed restarts still require the stored profile and its exit approval.
 
 Use [Keystone Preview](#test-alongside-an-existing-installation) to try the client without replacing the installed Keystone package. The Android launcher, VPN session, settings screen and notification identify this build as **Keystone Preview**.
 

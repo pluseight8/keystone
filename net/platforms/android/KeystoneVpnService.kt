@@ -85,6 +85,7 @@ class KeystoneVpnService : VpnService() {
     companion object {
         const val CONNECT = "org.keystone.net.CONNECT"
         const val DISCONNECT = "org.keystone.net.DISCONNECT"
+        const val START_DIGEST = "org.keystone.net.START_DIGEST"
         private val worker = Executors.newSingleThreadExecutor()
         @Volatile var systemPolicy = ""
             private set
@@ -272,6 +273,11 @@ class KeystoneVpnService : VpnService() {
             return refused()
         }
         val profile = runCatching { VpnProfile.saved(prefs) }.getOrNull() ?: return refused(StartIssue.PROFILE)
+        // An explicit Connect may be delivered after a second screen has
+        // saved a different profile. System-managed restarts use saved policy.
+        if (action == CONNECT && !runCatching {
+                prefs.getBoolean("resume", false) && profile.matchesStart(intent.getByteArrayExtra(START_DIGEST))
+            }.getOrDefault(false)) return refused(StartIssue.PROFILE)
         // A VPN may have appeared after consent, or before a sticky restart.
         // Never ask Android to replace it. A running Keystone service returned above.
         if ((action != CONNECT && !profile.internet) || cm.activeVpn() != null ||

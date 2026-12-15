@@ -137,6 +137,17 @@ class IdentityCheck : Instrumentation() {
         denied()
         check(prefs.edit().putString("approved_profile", prior).commit())
         check(VpnProfile.saved(prefs) == profile)
+        stage = "manual-start-binding"
+        val request = profile.startDigest()
+        check(VpnProfile.saved(prefs).matchesStart(request))
+        check(!profile.matchesStart(null) && !profile.matchesStart(request.copyOf(31)))
+        check(!profile.matchesStart(request.clone().also { it[7] = it[7].inc() }))
+        for (changed in listOf(
+            profile.copy(target = relay), profile.copy(firstHop = relay), profile.copy(internet = false),
+            profile.copy(endpoint = "192.0.2.1:444"), profile.copy(assigned = profile.assigned.reversed()),
+            profile.copy(resolvers = listOf(profile.assigned.first())), profile.copy(mode = "Economy"),
+            profile.copy(backups = listOf(relay to "192.0.2.3:443"))
+        )) check(!changed.matchesStart(request))
         for ((key, replacement) in mapOf("id" to relay, "first_hop" to relay, "endpoint" to "192.0.2.1:444",
                 "local4" to "198.51.100.3", "local6" to "2001:db8::3", "dns" to "198.51.100.54")) {
             stage = "changed-$key"

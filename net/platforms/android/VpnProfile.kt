@@ -9,6 +9,7 @@ import org.json.JSONObject
 import java.io.InputStream
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.security.MessageDigest
 
 // Document providers can return short reads or omit the size. Read at most
 // one byte beyond the limit so a valid prefix never hides a second record.
@@ -182,6 +183,14 @@ data class VpnProfile(
     // approval flow. Resource preferences do not change the authorized exit.
     fun approvalRecord(): String = copy(backups = emptyList(), mode = "Normal").wire() +
         JSONArray(resolvers.map { it.hostAddress }).toString()
+
+    // A manual start authorizes one exact selection. Include the DNS list
+    // omitted by the packet pump and the backups and mode omitted by consent.
+    fun startDigest(): ByteArray = MessageDigest.getInstance("SHA-256").digest(
+        (wire() + JSONArray(resolvers.map { it.hostAddress })).toByteArray(Charsets.UTF_8))
+
+    fun matchesStart(expected: ByteArray?): Boolean =
+        expected != null && expected.size == 32 && startDigest().contentEquals(expected)
 
     fun wire(): String = JSONObject().apply {
         put("target", target)

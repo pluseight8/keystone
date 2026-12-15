@@ -31,7 +31,11 @@ net/platforms/android/identity-test/run.sh "$out/parallel" \
 
 For a real in-place upgrade, append `"$OLD_PREVIEW_APK" "$OLD_PREVIEW_SHA256"` to that command. Both Preview APKs must have the same trusted signer. The test installs the older one first, records its identity, updates it through the installer and checks the UID and identity. It then requires a specific downgrade refusal and verifies both apps again. It runs entirely in the disposable guest.
 
+After the first identity read, the side-by-side test changes the disposable display density and restores it. The event log must confirm two new Activity creations in the original process. Each time, Settings must already be open with the same public ID. The test refuses a pre-existing density override and never taps Settings to repair lost state. A launch timeout fails the trial.
+
 The instrumentation stage runs the following checks.
+
+* Code 31 tests the digest for a single manual start. A missing, truncated or altered digest fails. Changes to destination, first hop, internet scope, endpoint, assignments, DNS, resource mode or backup contacts must invalidate the pending request. This check is independent of the persisted approval record.
 
 * Before enrollment, read-only loading fails and leaves the no-backup directory and the app's Keystore empty.
 * Each of five independent remnants prevents enrollment even when no key exists. The test checks an unfinished `identity.gcm.new`, a `bytes.json` ledger marker and entries in the `peer`, `named-profiles` and `vpn-peer` preferences. The last case covers a remembered contact on an existing VPN with no other saved profile.

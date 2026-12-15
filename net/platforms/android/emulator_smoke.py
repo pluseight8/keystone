@@ -9,9 +9,12 @@ from pathlib import Path
 import re
 import selectors
 import subprocess
+import sys
 import tempfile
 import time
-import xml.etree.ElementTree as ET
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from emulator_nearby import fresh_nodes
 
 
 def check_asleep(shell, *, entering):
@@ -74,8 +77,7 @@ def main():
         return run("shell", *cmd)
 
     def nodes():
-        shell("uiautomator", "dump", xml_path)
-        return list(ET.fromstring(shell("cat", xml_path)).iter("node"))
+        return fresh_nodes(shell, xml_path, app)
 
     def bounds(node):
         match = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", node.get("bounds", ""))
