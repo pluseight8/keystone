@@ -44,14 +44,22 @@ class OfflineChecks(unittest.TestCase):
                 data = arm if abi == "arm64-v8a" and arm is not None else library(abi)
                 archive.writestr(f"lib/{abi}/libkeystone_android.so", data)
 
-    def inspect(self, cert=CERT, info=INFO):
+    def inspect(self, cert=CERT, info=INFO, package=installer.PACKAGE):
         with patch.object(installer, "run", side_effect=[cert, info, ""]) as sdk:
-            self.assertEqual(installer.inspect(self.apk, self.root, SIGNER), 23)
+            self.assertEqual(installer.inspect(self.apk, self.root, SIGNER, package), 23)
             self.assertEqual(sdk.call_args.args[1:], ("-c", "-P", "16", "4", self.apk))
 
     def test_exact_package(self):
         self.inspect()
         self.inspect(info=INFO.replace("minSdkVersion", "sdkVersion"))
+
+    def test_preview_requires_explicit_package(self):
+        preview = INFO.replace(installer.PACKAGE, installer.PREVIEW)
+        self.inspect(info=preview, package=installer.PREVIEW)
+        for info, package in [(preview, installer.PACKAGE), (INFO, installer.PREVIEW),
+                              (preview, "org.keystone.net.other")]:
+            with self.subTest(package=package), self.assertRaises(installer.Refused):
+                self.inspect(info=info, package=package)
 
     def test_elf_architecture_and_header_bounds(self):
         good = library("arm64-v8a")
@@ -141,11 +149,11 @@ class DeviceChecks(unittest.TestCase):
             return "Performing Streamed Install\nSuccess"
         return self.output[cmd]
 
-    def perform(self, failure=None):
+    def perform(self, failure=None, package=installer.PACKAGE):
         with patch.object(installer, "run", side_effect=self.adb), \
                 patch.object(installer, "inspect", return_value=self.current, side_effect=failure):
             return installer.install(self.apk, 23, hashlib.sha256(b"candidate").hexdigest(),
-                                     SIGNER, self.root, SERIAL, 5183)
+                                     SIGNER, self.root, SERIAL, 5183, package)
 
     def fresh(self):
         self.output["shell", "pm", "list", "packages", "--user", "10"] = "package:android"
@@ -154,6 +162,30 @@ class DeviceChecks(unittest.TestCase):
         self.fresh()
         self.perform()
         self.assertEqual(self.calls, [("install", "--no-incremental", "-R", "--user", "10", self.apk)])
+
+    def test_preview_does_not_read_or_replace_main_apk(self):
+        self.output["shell", "pm", "list", "packages", "-u", "--user", "10", installer.PREVIEW] = ""
+        missing = self.output.pop(("shell", "pm", "path", "--user", "10", installer.PACKAGE))
+        self.output["shell", "pm", "path", "--user", "10", installer.PREVIEW] = (
+            missing.replace(installer.PACKAGE, installer.PREVIEW))
+        self.perform(package=installer.PREVIEW)
+        self.assertEqual(self.calls, [("install", "--no-incremental", "-R", "--user", "10", self.apk)])
+
+    def test_main_does_not_confuse_preview_with_retained_data(self):
+        self.output["shell", "pm", "list", "packages", "--user", "10"] = (
+            "package:android\npackage:" + installer.PREVIEW)
+        self.output["shell", "pm", "list", "packages", "-u", "--user", "10", installer.PACKAGE] = (
+            "package:" + installer.PREVIEW)
+        self.perform()
+        self.assertEqual(self.calls, [("install", "--no-incremental", "-R", "--user", "10", self.apk)])
+
+    def test_unrecognized_retained_data_response(self):
+        self.fresh()
+        self.output["shell", "pm", "list", "packages", "-u", "--user", "10", installer.PACKAGE] = (
+            "Could not list packages")
+        with self.assertRaises(installer.Refused):
+            self.perform()
+        self.assertFalse(self.calls)
 
     def test_explicit_upgrade(self):
         self.perform()

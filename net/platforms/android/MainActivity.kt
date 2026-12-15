@@ -482,7 +482,7 @@ class MainActivity : Activity() {
             setPadding(pad, dp(8), pad, 0)
         }
         header.addView(TextView(this).apply {
-            text = "Keystone"
+            text = clientName
             setTextColor(primaryText)
             textSize = 23f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -604,6 +604,11 @@ class MainActivity : Activity() {
         }
         column.addView(forgetVpnPeer)
         editable.add(forgetVpnPeer)
+        if (packageName == "org.keystone.net.preview") {
+            label(words(
+                "Preview uses a separate device key and profiles. Use the ID below for test connections. Keep the original app and its data.",
+                "У Preview отдельный ключ устройства и свои профили. Для тестового подключения используйте ID ниже. Сохраните основное приложение и его данные."))
+        }
         label(words("This device's NodeId", "NodeId этого устройства"))
         val own = runCatching {
             val seed = if (vpnChoice.selected) DeviceKey.load(this) else DeviceKey.loadOrCreate(this)

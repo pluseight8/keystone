@@ -15,6 +15,7 @@ import zipfile
 
 
 PACKAGE = "org.keystone.net"
+PREVIEW = "org.keystone.net.preview"
 ABIS = {"arm64-v8a": 183, "x86_64": 62}  # ELF e_machine
 
 
@@ -82,7 +83,8 @@ def inspect_library(archive, abi):
     require(executable and relro and safe_stack, "Missing executable code, RELRO or stack protection.")
 
 
-def inspect(apk, tools, signer):
+def inspect(apk, tools, signer, package=PACKAGE):
+    require(package in (PACKAGE, PREVIEW), "Unexpected Android package selection.")
     report = run(tools / "apksigner", "verify", "--verbose", "--print-certs", apk)
     certs = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([A-Fa-f0-9]{64})$", report, re.M)
     require(len(certs) == 1 and certs[0].lower() == signer,
@@ -90,8 +92,8 @@ def inspect(apk, tools, signer):
     require("Verified using v3 scheme (APK Signature Scheme v3): true" in report.splitlines(),
             "APK signature scheme v3 is required.")
     info = run(tools / "aapt2", "dump", "badging", apk)
-    code = re.match(r"package: name='org\.keystone\.net' versionCode='([1-9][0-9]{0,9})' ", info)
-    require(code and int(code[1]) <= 2100000000, "Expected a versioned org.keystone.net package.")
+    code = re.match(r"package: name='" + re.escape(package) + r"' versionCode='([1-9][0-9]{0,9})' ", info)
+    require(code and int(code[1]) <= 2100000000, f"Expected a versioned {package} package.")
     require(re.search(r"^(?:minSdkVersion|sdkVersion):'29'$", info, re.M)
             and "targetSdkVersion:'35'" in info.splitlines(), "Unexpected Android SDK levels.")
     with zipfile.ZipFile(apk) as archive:
@@ -105,7 +107,9 @@ def inspect(apk, tools, signer):
     return int(code[1])
 
 
-def install(apk, version, sha256, signer, sdk, serial, port):
+def install(apk, version, sha256, signer, sdk, serial, port, package=PACKAGE):
+    require(package in (PACKAGE, PREVIEW), "Unexpected Android package selection.")
+
     def adb(*args):
         return run(sdk / "platform-tools/adb", "-P", str(port), "-s", serial, *args)
 
@@ -121,7 +125,7 @@ def install(apk, version, sha256, signer, sdk, serial, port):
     require(re.fullmatch("[0-9]{1,10}", user), "Could not determine the active Android user.")
 
     def read_back(name):
-        line = shell("pm", "path", "--user", user, PACKAGE)
+        line = shell("pm", "path", "--user", user, package)
         require(re.fullmatch(r"package:/data/app/[-=~a-zA-Z0-9_.]+/(?:[-=~a-zA-Z0-9_.]+/)?base\.apk", line)
                 and ".." not in line and "/./" not in line, "Expected one installed Keystone base APK.")
         target = apk.parent / name
@@ -132,7 +136,7 @@ def install(apk, version, sha256, signer, sdk, serial, port):
     def has_app(account):
         packages = shell("pm", "list", "packages", "--user", account).splitlines()
         require("package:android" in packages, "Could not verify the Android package list.")
-        return "package:" + PACKAGE in packages
+        return "package:" + package in packages
 
     def check_other_users():
         # --user selects where the app is installed, but updating its base APK
@@ -152,13 +156,17 @@ def install(apk, version, sha256, signer, sdk, serial, port):
     present = has_app(user)
     if present:
         old = read_back("before.apk")
-        previous = inspect(old, sdk / "build-tools/35.0.0", signer)
+        previous = inspect(old, sdk / "build-tools/35.0.0", signer, package)
         if digest(old) == sha256:
             return "Already installed. APK bytes match."
         require(version > previous, "Refusing a downgrade or different bytes at the same version.")
         check_other_users()
     else:
-        require(not shell("pm", "list", "packages", "-u", "--user", user, PACKAGE),
+        # The pm filter is a substring match. Preview and the ordinary app
+        # can coexist, with independent signers and Android Keystore entries.
+        matches = shell("pm", "list", "packages", "-u", "--user", user, package).splitlines()
+        require(all(re.fullmatch(r"package:[A-Za-z0-9_.]+", row) for row in matches)
+                and "package:" + package not in matches,
                 "Found a retained package or another profile. Keep its existing data.")
     require(shell("am", "get-current-user") == user, "Android user changed during verification.")
     result = adb("install", "--no-incremental", "-r" if present else "-R", "--user", user, apk)
@@ -173,6 +181,8 @@ def main():
     parser.add_argument("--sha256", required=True, type=fingerprint, help="trusted APK SHA-256")
     parser.add_argument("--signer-sha256", required=True, type=fingerprint, help="trusted certificate SHA-256")
     parser.add_argument("--sdk", type=Path, default=os.environ.get("ANDROID_HOME"))
+    parser.add_argument("--preview", action="store_true",
+                        help="accept only the separate org.keystone.net.preview package")
     parser.add_argument("--install", metavar="SERIAL", help="install on this authorized USB device or emulator only")
     parser.add_argument("--adb-port", type=int, default=5037)
     args = parser.parse_args()
@@ -188,11 +198,12 @@ def main():
             require(args.apk.is_file(), "Expected a local APK file.")
             shutil.copyfile(args.apk, apk)
             require(digest(apk) == args.sha256, "APK SHA-256 mismatch.")
-            version = inspect(apk, args.sdk / "build-tools/35.0.0", args.signer_sha256)
-            print(f"Verified {PACKAGE} version code {version}.")
+            package = PREVIEW if args.preview else PACKAGE
+            version = inspect(apk, args.sdk / "build-tools/35.0.0", args.signer_sha256, package)
+            print(f"Verified {package} version code {version}.")
             if args.install:
                 print(install(apk, version, args.sha256, args.signer_sha256, args.sdk,
-                              args.install, args.adb_port))
+                              args.install, args.adb_port, package))
     except Refused as error:
         sys.exit(str(error))
     except (OSError, zipfile.BadZipFile):

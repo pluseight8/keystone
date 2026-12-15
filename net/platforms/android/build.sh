@@ -5,7 +5,16 @@ src=$(cd -- "$(dirname -- "$0")" && pwd)
 : "${ANDROID_HOME:?SDK root containing platforms/android-35 and build-tools/35.0.0}"
 : "${ANDROID_NDK_HOME:?Android NDK r28c directory}"
 : "${KOTLIN_LIB:?Gradle 8.13 lib directory containing Kotlin 2.0.21 compiler and stdlib}"
-out=${1:?Usage: build.sh path/to/debug.apk}
+preview=false
+if [[ ${1:-} == --preview ]]; then
+    preview=true
+    shift
+fi
+if [[ $# != 1 || -z $1 || $1 == -* ]]; then
+    echo "Usage: build.sh [--preview] path/to/test.apk" >&2
+    exit 2
+fi
+out=$1
 if [[ -v KEYSTONE_ANDROID_EXPECTED_SIGNER_SHA256 ]]; then
     : "${KEYSTONE_ANDROID_KEYSTORE:?Expected a persistent test signer for the pinned certificate}"
     if [[ ! $KEYSTONE_ANDROID_EXPECTED_SIGNER_SHA256 =~ ^[[:xdigit:]]{64}$ ]]; then
@@ -59,7 +68,23 @@ java -cp "$KOTLIN_LIB/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
     -d "$work/classes.jar" "$src"/DeviceKey.kt "$src"/VpnProfile.kt "$src"/KeystoneVpnService.kt \
     "$src"/UnderlayTracker.kt "$src"/LocalParticipant.kt "$src"/MainActivity.kt
 "$tools/d8" --min-api 29 --lib "$android" --output "$work" "$work/classes.jar" "$stdlib"
-"$tools/aapt2" link -I "$android" --manifest "$src/AndroidManifest.xml" -o "$work/unsigned.apk"
+manifest="$src/AndroidManifest.xml"
+variant=()
+if [[ "$preview" == true ]]; then
+    # Keep the Java and JNI class names. AAPT2 expands relative component
+    # names before assigning a different package and therefore a separate UID.
+    sed 's/android:label="Keystone"/android:label="Keystone Preview"/' "$manifest" >"$work/AndroidManifest.xml"
+    manifest="$work/AndroidManifest.xml"
+    variant=(--rename-manifest-package org.keystone.net.preview)
+fi
+"$tools/aapt2" link -I "$android" --manifest "$manifest" "${variant[@]}" -o "$work/unsigned.apk"
+if [[ "$preview" == true ]]; then
+    "$tools/aapt2" dump xmltree "$work/unsigned.apk" --file AndroidManifest.xml >"$work/manifest.txt"
+    for value in org.keystone.net.preview "Keystone Preview" org.keystone.net.MainActivity \
+                 org.keystone.net.KeystoneVpnService android.permission.BIND_VPN_SERVICE; do
+        grep -Fq "\"$value\"" "$work/manifest.txt"
+    done
+fi
 (cd "$work" && zip -q -0 -r unsigned.apk classes.dex lib)
 if [[ -d "$work/assets" ]]; then
     (cd "$work" && zip -q -0 unsigned.apk assets/keystone-peer.txt)

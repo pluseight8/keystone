@@ -30,6 +30,9 @@ import java.util.concurrent.Executors
 internal fun Context.words(en: String, ru: String): String =
     if (resources.configuration.locales[0].language == "ru") ru else en
 
+internal val Context.clientName: String
+    get() = applicationInfo.loadLabel(packageManager).toString()
+
 internal fun Context.sessionLabel(state: String): String = when (state) {
     "Starting" -> words(state, "Запуск")
     "Stopped" -> words(state, "Не подключено")
@@ -238,9 +241,9 @@ class KeystoneVpnService : VpnService() {
         val intent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, "keystone").setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle(when {
-                state == "Starting" -> "Keystone"
-                internet -> words("Keystone · internet via exit", "Keystone · интернет через выход")
-                else -> words("Keystone · peer routes", "Keystone · связь с устройством")
+                state == "Starting" -> clientName
+                internet -> clientName + words(" · internet via exit", " · интернет через выход")
+                else -> clientName + words(" · peer routes", " · связь с устройством")
             })
             .setContentText(sessionLabel(state)).setContentIntent(intent).setOngoing(true).build()
     }
@@ -263,7 +266,7 @@ class KeystoneVpnService : VpnService() {
             return START_NOT_STICKY
         }
         getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel("keystone", words("Keystone tunnel", "Туннель Keystone"), NotificationManager.IMPORTANCE_LOW))
+            .createNotificationChannel(NotificationChannel("keystone", words("$clientName tunnel", "Туннель $clientName"), NotificationManager.IMPORTANCE_LOW))
         startForeground(1, notification("Starting"))
         if (action != CONNECT && !isAlwaysOn && !runCatching { prefs.getBoolean("resume", false) }.getOrDefault(false)) {
             return refused()
@@ -279,7 +282,7 @@ class KeystoneVpnService : VpnService() {
             InetAddresses.parseNumericAddress(addr.substringBeforeLast(':').removeSurrounding("[", "]"))
         }
         val tun = try {
-            val builder = Builder().setSession(if (internet) "Keystone internet exit" else "Keystone peer")
+            val builder = Builder().setSession(if (internet) "$clientName internet exit" else "$clientName peer")
                 .setMtu(1280).setBlocking(false).setMetered(profile.mode == "Economy")
                 .setUnderlyingNetworks(emptyArray())
             if (internet) {
