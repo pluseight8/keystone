@@ -3,6 +3,7 @@
 
 import json
 from pathlib import Path
+import shlex
 import sys
 import tempfile
 import unittest
@@ -209,6 +210,22 @@ class ObservationTests(unittest.TestCase):
 
 
 class GuestInputTests(unittest.TestCase):
+    def test_input_is_bounded_and_each_fragment_is_shell_quoted(self):
+        guest = Emulator([])
+        guest.shell = Mock()
+        value = "KNPPEER1|" + "a" * 64 + "|192.0.2.1|42001"
+        guest.type_text(value)
+        parts = []
+        for call in guest.shell.call_args_list:
+            self.assertEqual(call.args[:2], ("input", "text"))
+            parsed = shlex.split(call.args[2])
+            self.assertEqual(len(parsed), 1)
+            self.assertLessEqual(len(parsed[0]), 16)
+            if "|" in parsed[0]:
+                self.assertTrue(call.args[2].startswith("'"))
+            parts.append(parsed[0])
+        self.assertEqual("".join(parts), value)
+
     def test_failed_dump_cannot_reuse_previous_screen(self):
         guest = Emulator([])
         guest.shell = Mock(return_value="ERROR: could not get idle state")

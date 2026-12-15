@@ -293,6 +293,13 @@ class Emulator:
             self.tap(nearby)
         self.click("Internet through a chosen exit", scroll=True)
 
+    def type_text(self, value):
+        # Android can drop the tail of a long burst of injected key events
+        # on a busy guest. Bound each burst and let the caller verify every
+        # character in the focused field before advancing to the next step.
+        for start in range(0, len(value), 16):
+            self.shell("input", "text", shlex.quote(value[start:start + 16]))
+
     def enter_codes(self, hint, codes):
         # Avoid injecting a long contact list during the keyboard transition.
         # Back would close the prompt if the soft keyboard has already gone.
@@ -321,9 +328,7 @@ class Emulator:
         for index, code in enumerate(codes):
             if index:
                 self.shell("input", "keyevent", "KEYCODE_ENTER")
-            # A KNP1 setup code is longer than a peer contact.
-            for start in range(0, len(code), 96):
-                self.shell("input", "text", shlex.quote(code[start:start + 96]))
+            self.type_text(code)
             try:
                 wait(lambda: entered() == codes[:index + 1], "code field did not match test input", 12)
             except TimeoutError:
@@ -446,7 +451,7 @@ class Emulator:
                 wait(lambda: any(n.get("text") in ("", label) and n.get("hint") in (None, "", label)
                                  for n in focused()),
                      "profile field did not gain focus", 10)
-                self.shell("input", "text", shlex.quote(value))
+                self.type_text(value)
                 wait(lambda: any(n.get("text") == value for n in focused()),
                      "profile field did not match test input", 10)
                 if "mInputShown=true" in self.shell("dumpsys", "input_method"):
