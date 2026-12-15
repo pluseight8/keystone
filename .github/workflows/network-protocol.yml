@@ -430,15 +430,17 @@ jobs:
             for scenario in radio setup backup idle document; do
               echo "::group::API 35 · $scenario"
               binary="$PWD/net/target/debug/keystone-node"
+              guest_limit=1150s
               if [[ "$scenario" == document ]]; then
                 # Retain the original debug-worker measurement in setup.
                 # All four comparisons use the same optimized Linux exit.
                 cargo build --locked --release --manifest-path net/Cargo.toml -p keystone-node --bin keystone-node
                 binary="$PWD/net/target/release/keystone-node"
+                guest_limit=1510s
               fi
               check_guest_acceleration
               evidence="$RUNNER_TEMP/knp-$scenario"
-              if ! timeout --foreground --kill-after=20s 1150s /usr/bin/python3 -IB net/platforms/android/emulator_regression.py \
+              if ! timeout --foreground --kill-after=20s "$guest_limit" /usr/bin/python3 -IB net/platforms/android/emulator_regression.py \
                 --scenario "$scenario" --sdk "$ANDROID_HOME" --binary "$binary" \
                 --apk "$RUNNER_TEMP/keystone-debug.apk" --evidence "$evidence"; then
                 echo "::error::Failed isolated Android $scenario check"
@@ -447,9 +449,13 @@ jobs:
                 fi
                 failed=1
               elif [[ "$scenario" == setup || "$scenario" == document ]]; then
-                jq -er '. as $run | .load[] | "::notice title=Android TCP load::\($run.scenario) #\(.run // 1) \(.mode // "default") · \(.family) · \(.verified_mib) MiB verified · idle=\(.idle | tojson) · loaded=\(.loaded | tojson) · outside_ms=\(.outside_window_ms | tojson) · APK=\($run.apk_sha256) · worker=\($run.binary_sha256)"' "$evidence/summary.json"
+                # Keep the complete comparison within the per-step annotation limit.
+                jq -er '"::notice title=Android TCP load::\({scenario,apk_sha256,binary_sha256,load} | tojson)"' "$evidence/summary.json"
+                if [[ "$scenario" == document ]]; then
+                  jq -er '"::notice title=Android resources::\({apk_sha256,binary_sha256,exit_suites,endurance} | tojson)"' "$evidence/summary.json"
+                fi
               elif [[ "$scenario" == idle ]]; then
-                jq -er '. as $run | .modes[] | "::notice title=Android idle::\(.mode) · \(.screen_off_seconds)s · \(.packets) IP packets · \(.ip_bytes) IP bytes · \(.tcp_payload_bytes) TCP payload bytes · \(.rtt_samples) RTT samples over \(.ui_seconds)s · APK=\($run.apk_sha256) · worker=\($run.binary_sha256)"' "$evidence/summary.json"
+                jq -er '"::notice title=Android idle::\({apk_sha256,binary_sha256,modes} | tojson)"' "$evidence/summary.json"
               fi
               echo "::endgroup::"
             done

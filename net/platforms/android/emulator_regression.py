@@ -22,17 +22,19 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import idle_counters
+import emulator_endurance
 import emulator_load
 from emulator_existing_vpn import ADB_PORT, SERIAL, guest_device
 from emulator_nearby import AVD, IMAGE, command, require
 
 EXIT = ["--check-lockdown", "--check-revoke", "--offline-boot"]
+DOCUMENT_MINUTES = 6
 SCENARIOS = {
     "radio": ["--check-nearby", "--check-first-invitation", "--check-metered-wifi",
               "--cost-settle-seconds", "35", "--check-diagnostics", "--check-sleep",
               "--check-emulated-cellular", "--check-reboot"],
     "setup": ["--check-setup-code", "--check-load", *EXIT],
-    "document": ["--check-setup-document", "--compare-load-modes"],
+    "document": ["--check-setup-document", "--compare-load-modes", "--endurance-minutes", str(DOCUMENT_MINUTES)],
     "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
     "idle": ["--compare-idle"],
 }
@@ -107,6 +109,20 @@ def idle_summary(path, apk, worker):
                           rtt_samples=row["ui_deltas"]["rtt_samples"],
                           ui_seconds=row["ui_observation_window_s"]))
     return modes
+
+
+def endurance_summary(path, output, apk, worker):
+    """Accept only the full browser-enabled measurement from this fresh guest."""
+    report = emulator_endurance.read_report(path)
+    counts = emulator_endurance.summarize(report)
+    probes = [line for line in output.splitlines() if line.startswith(b"KNP:probe-sha256:")]
+    require(report["apk_sha256"] == apk and report["worker_sha256"] == worker
+            and probes == [b"KNP:probe-sha256:" + report["probe_sha256"].encode()]
+            and report["package"] == "org.keystone.net" and report["android_api"] == 35
+            and report["duration_seconds"] == DOCUMENT_MINUTES * 60 and report["interval_seconds"] == 120
+            and counts["webview"] == "passed" and counts["cpu_seconds"] > 0,
+            "Android resource measurement differs from requested workload")
+    return dict(duration_seconds=report["duration_seconds"], probe_sha256=report["probe_sha256"], **counts)
 
 
 def failure_hint(output):
@@ -368,7 +384,8 @@ def main():
                 "unshare", "-Urnpf", "--kill-child", "--mount-proc", "--", sys.executable, "-IB",
                 Path(__file__).resolve(), "--inside", "--scenario", args.scenario, "--sdk", sdk,
                 "--apk", args.apk.resolve(), "--binary", args.binary.resolve(), "--evidence", args.evidence.resolve(),
-            ], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=17 * 60)
+            ], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                timeout=(17 + (DOCUMENT_MINUTES if args.scenario == "document" else 0)) * 60)
             result.update(observations(child.stdout))
             if child.returncode or b"KNP:passed" not in child.stdout:
                 result["hint"] = failure_hint(child.stdout)
@@ -406,8 +423,14 @@ def main():
                 result.setdefault("hint", "Missing paired handover results")
         if args.scenario in ("setup", "backup") and result.get("exit_suites") != 4:
             result.setdefault("hint", "Expected four complete application suites")
-        if args.scenario == "document" and result.get("exit_suites") != 2:
-            result.setdefault("hint", "Expected two complete application suites")
+        if args.scenario == "document" and "hint" not in result:
+            try:
+                result["endurance"] = endurance_summary(Path(home) / "private-exit/android-endurance.json",
+                                                       child.stdout, result["apk_sha256"], result["binary_sha256"])
+                if result.get("exit_suites") != 2 + result["endurance"]["suites"]:
+                    result["hint"] = "Expected both gateway checks and all scheduled application suites"
+            except (KeyError, OSError, ValueError, TypeError, RuntimeError, OverflowError, RecursionError):
+                result["hint"] = "Missing, inconsistent or incomplete Android resource measurement"
         if args.scenario in ("setup", "backup", "document") and "webview_https" not in result.get("observed", []):
             result.setdefault("hint", "Expected a complete Android WebView HTTPS check")
         if args.scenario == "radio" and result.get("authenticated_echoes") != 28:

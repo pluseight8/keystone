@@ -7,7 +7,12 @@ import json
 from pathlib import Path
 import re
 import statistics
+import sys
 import time
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from idle_counters import unique_fields
 
 
 INTERVAL = 120
@@ -108,7 +113,8 @@ def summarize(report):
     interval = report["interval_seconds"]
     rows = report["samples"]
     require(interval in INTERVALS and duration <= 86400 and duration % interval == 0
-            and report["android_api"] >= 29 and report["page_bytes"] in (4096, 16384, 65536)
+            and 29 <= report["android_api"] <= 100 and report["page_bytes"] in (4096, 16384, 65536)
+            and report["ticks_per_second"] <= 1_000_000
             and isinstance(rows, list) and len(rows) == 1 + duration // interval
             and report["verified_https_mib"] == 4 * len(rows), "Incomplete Android endurance result")
     counters = {"cpu_ticks", "threads", "rss_kib", "virtual_kib"}
@@ -116,7 +122,8 @@ def summarize(report):
     for i, row in enumerate([report["initial"], *rows]):
         keys = counters if i == 0 else counters | {"start_ms", "end_ms"}
         require(isinstance(row, dict) and set(row) == keys and all(type(n) is int for n in row.values())
-                and row["cpu_ticks"] >= previous and row["threads"] > 0 and row["virtual_kib"] >= row["rss_kib"] > 0,
+                and previous <= row["cpu_ticks"] < 2**63 and 0 < row["threads"] < 2**31
+                and 2**54 > row["virtual_kib"] >= row["rss_kib"] > 0,
                 "Invalid Android resource sample")
         if i:
             target = (i - 1) * interval * 1000
@@ -134,7 +141,11 @@ def summarize(report):
                 last_median_rss_kib=statistics.median(rss[-window:]))
 
 
+def read_report(path):
+    return json.loads(path.read_text(), object_pairs_hook=unique_fields)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("receipt", type=Path)
-    print(json.dumps(summarize(json.loads(parser.parse_args().receipt.read_text())), indent=2))
+    print(json.dumps(summarize(read_report(parser.parse_args().receipt)), indent=2))

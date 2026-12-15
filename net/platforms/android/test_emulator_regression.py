@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emulator_internet import APP, Emulator
 from emulator_load import compare, live_mode
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
-from emulator_regression import comparison_summary, failure_hint, idle_summary, load_summary, observations
+from emulator_regression import comparison_summary, endurance_summary, failure_hint, idle_summary, load_summary, observations
 from emulator_handover import active_generation, paired_timing
 from emulator_peer import serve_echoes
 from emulator_smoke import check_asleep, check_data, reconnect_echo
@@ -474,6 +474,41 @@ class EnduranceTests(unittest.TestCase):
         for error in (dict(routes=(True, False)), dict(direct=2), dict(overrun=True)):
             with self.assertRaises(RuntimeError):
                 self.run_interval(self.stat(), **error)
+
+    def test_document_summary_requires_same_guest_artifacts_and_full_browser_workload(self):
+        report = self.run_interval(self.stat(user=20))
+        report.update(webview="passed", package=APP, android_api=35, apk_sha256="a" * 64, probe_sha256="b" * 64,
+                      worker_sha256="c" * 64, duration_seconds=360, verified_https_mib=16)
+        report["samples"] += [dict(report["samples"][-1], start_ms=t, end_ms=t + 11000)
+                              for t in (240000, 360000)]
+        marker = b"KNP:probe-sha256:" + b"b" * 64 + b"\n"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+
+            def read(output=marker):
+                return endurance_summary(path, output, "a" * 64, "c" * 64)
+
+            path.write_text(json.dumps(report))
+            result = read()
+            self.assertEqual(result["suites"], 4)
+            self.assertEqual(result["elapsed_ms"], 371000)
+            self.assertEqual(result["probe_sha256"], "b" * 64)
+            self.assertNotIn("samples", result)
+            self.assertNotIn("initial", result)
+            for output in (b"", marker + marker, b"private " + marker, marker + b"KNP:probe-sha256:other"):
+                with self.assertRaises(RuntimeError):
+                    read(output)
+            for update in (dict(webview="excluded"), dict(package=APP + ".preview"), dict(android_api=36),
+                           dict(apk_sha256="d" * 64), dict(worker_sha256="d" * 64), dict(probe_sha256="d" * 64),
+                           dict(duration_seconds=120, samples=report["samples"][:2], verified_https_mib=8),
+                           dict(samples=[dict(s, cpu_ticks=report["initial"]["cpu_ticks"]) for s in report["samples"]]),
+                           dict(ticks_per_second=10**12), dict(unknown=True)):
+                path.write_text(json.dumps(dict(report, **update)))
+                with self.subTest(field=list(update)[0]), self.assertRaises(RuntimeError):
+                    read()
+            path.write_text(json.dumps(report).replace('"threads":', '"threads": 0, "threads":', 1))
+            with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+                read()
 
 
 class DirectControlTests(unittest.TestCase):
