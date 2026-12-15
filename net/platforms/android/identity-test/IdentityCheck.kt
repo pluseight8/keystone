@@ -9,6 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.keystone.net.DeviceKey
 import org.keystone.net.VpnProfile
+import org.keystone.net.readDocument
 import java.io.ByteArrayInputStream
 import java.io.EOFException
 import java.security.KeyStore
@@ -69,6 +70,21 @@ class IdentityCheck : Instrumentation() {
         val huge = ByteArrayInputStream(ByteArray(8192))
         check(runCatching { VpnProfile.setupDocument(huge, device) }.isFailure)
         check(huge.available() == 8192 - 323)
+        stage = "invitation-read"
+        val maximum = ByteArray(32768) { (it % 251).toByte() }
+        val chunks = object : ByteArrayInputStream(maximum) {
+            override fun read(bytes: ByteArray, offset: Int, count: Int) =
+                super.read(bytes, offset, minOf(51, count))
+        }
+        check(chunks.readDocument(32768).contentEquals(maximum))
+        val large = ByteArrayInputStream(ByteArray(65536))
+        check(runCatching { large.readDocument(32768) }.isFailure)
+        check(large.available() == 65536 - 32769)
+        val stalled = object : ByteArrayInputStream(maximum) {
+            override fun read(bytes: ByteArray, offset: Int, count: Int) = 0
+        }
+        check(runCatching { stalled.readDocument(32768) }.isFailure)
+        check(runCatching { "".byteInputStream().readDocument(32768) }.isFailure)
         check(prefs.all.isEmpty())
         stage = "tunnel-addresses"
         for (invalid in listOf(

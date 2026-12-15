@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.res.AssetFileDescriptor
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
@@ -45,9 +46,9 @@ import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
-// A provider can block even on a small local document. Keep at most one
-// read outstanding across Activity recreation, without retaining its UI.
-private val readingSetupFile = AtomicBoolean()
+// A provider may ignore cancellation. Bound outstanding work for all
+// document operations across Activity recreation.
+private val documentBusy = AtomicBoolean()
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
@@ -172,7 +173,7 @@ class MainActivity : Activity() {
     private var importTarget = ""
     private var importPin = ""
     private var choosingSetup = false
-    private var setupRead: CancellationSignal? = null
+    private var documentRequest: CancellationSignal? = null
     private var setupDevice: String? = null
     private lateinit var reviewSetup: (VpnProfile?) -> Unit
 
@@ -365,43 +366,55 @@ class MainActivity : Activity() {
             }.show()
     }
 
-    private fun readSetupFile(uri: Uri, device: String) {
-        if (!readingSetupFile.compareAndSet(false, true)) {
-            message(words("A file is still being read. You can paste the code instead.",
-                "Чтение файла ещё не завершено. Можно вставить код вручную."))
+    private fun <T : Any> transferDocument(uri: Uri, mode: String, work: (AssetFileDescriptor) -> T?,
+                                           display: MainActivity.(T?) -> Unit) {
+        if (!documentBusy.compareAndSet(false, true)) {
+            message(words("Another file operation is still in progress. You can enter a code manually.",
+                "Работа с другим файлом ещё не завершена. Код можно ввести вручную."))
             return
         }
         val request = CancellationSignal()
-        setupRead = request
+        documentRequest = request
         val resolver = applicationContext.contentResolver
         val owner = WeakReference(this)
         val main = handler
-        main.postDelayed({
-            val activity = owner.get() ?: return@postDelayed
-            if (activity.setupRead === request) {
-                activity.setupRead = null
+        val timeout = Runnable {
+            val activity = owner.get() ?: return@Runnable
+            if (activity.documentRequest === request) {
+                activity.documentRequest = null
                 request.cancel()
                 if (!activity.isFinishing && !activity.isDestroyed) {
-                    activity.message(activity.words("Reading the setup file timed out.",
-                        "Истекло время ожидания файла подключения."))
+                    activity.message(activity.words("The file operation timed out. Check the selected file.",
+                        "Истекло время ожидания. Проверьте выбранный файл."))
                 }
             }
-        }, 30_000)
+        }
+        main.postDelayed(timeout, 30_000)
         Thread {
-            val profile = runCatching {
+            // The implicit receiver overload captures MainActivity in the
+            // Runnable, keeping its entire view tree alive if a provider stalls.
+            val result = kotlin.runCatching {
                 require(uri.scheme == ContentResolver.SCHEME_CONTENT && !uri.authority.isNullOrBlank())
-                requireNotNull(resolver.openAssetFileDescriptor(uri, "r", request)).use { file ->
-                    file.createInputStream().use { VpnProfile.setupDocument(it, device) }
+                requireNotNull(resolver.openAssetFileDescriptor(uri, mode, request)).use { file ->
+                    request.throwIfCanceled()
+                    work(file)
                 }
             }.getOrNull()
-            readingSetupFile.set(false)
+            main.removeCallbacks(timeout)
+            documentBusy.set(false)
             main.post {
                 val activity = owner.get() ?: return@post
-                if (activity.setupRead !== request || activity.isFinishing || activity.isDestroyed) return@post
-                activity.setupRead = null
-                activity.reviewSetup(profile)
+                if (activity.documentRequest !== request || activity.isFinishing || activity.isDestroyed) return@post
+                activity.documentRequest = null
+                activity.display(result)
             }
         }.start()
+    }
+
+    private fun readSetupFile(uri: Uri, device: String) {
+        transferDocument(uri, "r", { file ->
+            file.createInputStream().use { VpnProfile.setupDocument(it, device) }
+        }) { reviewSetup(it) }
     }
 
     // A personal invitation supplies the first contact. Backup invitations
@@ -483,64 +496,56 @@ class MainActivity : Activity() {
             }.setNegativeButton(android.R.string.cancel, null).show()
     }
 
-    private fun importContact(uri: android.net.Uri, target: String?, pin: String) {
-        Thread {
-            val endpoint = runCatching {
-                require(uri.scheme == ContentResolver.SCHEME_CONTENT)
-                val bytes = ByteArray(32769)
-                val count = contentResolver.openInputStream(uri)!!.use { stream ->
-                    var n = 0
-                    while (n < bytes.size) {
-                        val read = stream.read(bytes, n, bytes.size - n)
-                        if (read < 0) break
-                        require(read > 0)
-                        n += read
+    private fun importContact(uri: Uri, target: String?, pin: String) {
+        transferDocument(uri, "r", { file ->
+            val bytes = file.createInputStream().use { it.readDocument(32768) }
+            Bridge.invitation(bytes, pin)
+        }) { endpoint -> reviewContact(target, pin, endpoint) }
+    }
+
+    private fun reviewContact(target: String?, pin: String, endpoint: String?) {
+        fun editableTarget() = hasKey && !local.active && currentStatus() == "Stopped" &&
+            if (target == null) !internetMode.isChecked else selectedTarget.text.toString().trim() == target
+        if (endpoint == null) {
+            message(words("Check the invitation signature, expiry, NodeId and TLS address.",
+                "Проверьте подпись, срок действия, NodeId и TLS-адрес приглашения."))
+        } else if (!editableTarget()) {
+            message(words("Check the connection and destination before importing the invitation again.",
+                "Проверьте подключение и назначение перед повторным импортом приглашения."))
+        } else if (target == null) {
+            AlertDialog.Builder(this).setTitle(words("Use this personal peer?", "Выбрать этот личный узел?"))
+                .setMessage("$pin\n$endpoint\n\n" + words(
+                    "This fills the peer and contact fields. Tap Connect to request the personal route. Internet and DNS keep using Android's routes.",
+                    "Будут заполнены поля узла и адреса. Для связи с узлом нажмите «Подключиться». Интернет и DNS сохранят маршруты Android."))
+                .setPositiveButton(words("Use peer", "Выбрать узел")) { _, _ ->
+                    if (editableTarget()) {
+                        selectedTarget.setText(pin)
+                        primaryEndpoint.setText(endpoint)
+                    } else {
+                        message(words("Disconnect and select personal peer mode first.",
+                            "Сначала отключитесь и выберите режим личного узла."))
                     }
-                    n
+                }.setNegativeButton(android.R.string.cancel, null).show()
+        } else {
+            AlertDialog.Builder(this).setTitle(words("Allow this neighbor?", "Разрешить этого соседа?"))
+                .setMessage("$pin\n$endpoint\n\n" + words("Destination", "Назначение") + "\n$target")
+                .setNeutralButton(words("Use as primary", "Сделать основным")) { _, _ ->
+                    if (editableTarget() && (pin == target.lowercase() || internetMode.isChecked)) {
+                        primaryEndpoint.setText(endpoint)
+                        primaryRelay.setText(if (pin == target.lowercase()) "" else pin)
+                    } else message(words("Check the selected destination and exit mode.", "Проверьте выбранное назначение и режим выхода."))
                 }
-                require(count in 1..32768)
-                Bridge.invitation(bytes.copyOf(count), pin)
-            }.getOrNull()
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                if (endpoint == null) {
-                    message(words("Check the invitation signature, expiry, NodeId and TLS address.",
-                        "Проверьте подпись, срок действия, NodeId и TLS-адрес приглашения."))
-                } else if (target == null) {
-                    AlertDialog.Builder(this).setTitle(words("Use this personal peer?", "Выбрать этот личный узел?"))
-                        .setMessage("$pin\n$endpoint\n\n" + words(
-                            "This fills the peer and contact fields. Tap Connect to request the personal route. Internet and DNS keep using Android's routes.",
-                            "Будут заполнены поля узла и адреса. Для связи с узлом нажмите «Подключиться». Интернет и DNS сохранят маршруты Android."))
-                        .setPositiveButton(words("Use peer", "Выбрать узел")) { _, _ ->
-                            if (hasKey && !local.active && currentStatus() == "Stopped" && !internetMode.isChecked) {
-                                selectedTarget.setText(pin)
-                                primaryEndpoint.setText(endpoint)
-                            } else {
-                                message(words("Disconnect and select personal peer mode first.",
-                                    "Сначала отключитесь и выберите режим личного узла."))
-                            }
-                        }.setNegativeButton(android.R.string.cancel, null).show()
-                } else {
-                    AlertDialog.Builder(this).setTitle(words("Allow this neighbor?", "Разрешить этого соседа?"))
-                        .setMessage("$pin\n$endpoint\n\n" + words("Destination", "Назначение") + "\n$target")
-                        .setNeutralButton(words("Use as primary", "Сделать основным")) { _, _ ->
-                            if (selectedTarget.text.toString().trim() == target && (pin == target.lowercase() || internetMode.isChecked)) {
-                                primaryEndpoint.setText(endpoint)
-                                primaryRelay.setText(if (pin == target.lowercase()) "" else pin)
-                            } else message(words("Check the selected destination and exit mode.", "Проверьте выбранное назначение и режим выхода."))
-                        }
-                        .setPositiveButton(words("Allow contact", "Разрешить")) { _, _ ->
-                            val prefs = getSharedPreferences("peer", MODE_PRIVATE)
-                            val saved = runCatching {
-                                val rows = VpnProfile.contacts(prefs, target)
-                                rows.size < 3 && VpnProfile.saveContacts(prefs, target, (rows + (pin to endpoint)).distinct())
-                            }.getOrDefault(false)
-                            if (!saved)
-                                message(words("Could not add this contact.", "Не удалось добавить контакт."))
-                        }.setNegativeButton(android.R.string.cancel, null).show()
-                }
-            }
-        }.start()
+                .setPositiveButton(words("Allow contact", "Разрешить")) { _, _ ->
+                    val prefs = getSharedPreferences("peer", MODE_PRIVATE)
+                    val saved = runCatching {
+                        require(editableTarget())
+                        val rows = VpnProfile.contacts(prefs, target)
+                        rows.size < 3 && VpnProfile.saveContacts(prefs, target, (rows + (pin to endpoint)).distinct())
+                    }.getOrDefault(false)
+                    if (!saved)
+                        message(words("Could not add this contact.", "Не удалось добавить контакт."))
+                }.setNegativeButton(android.R.string.cancel, null).show()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1181,18 +1186,13 @@ class MainActivity : Activity() {
             pendingExport = null
             if (resultCode == RESULT_OK && contents != null) {
                 val uri = data?.data ?: return
-                Thread {
-                    val saved = runCatching {
-                        require(uri.scheme == ContentResolver.SCHEME_CONTENT)
-                        requireNotNull(contentResolver.openOutputStream(uri, "wt")).use {
-                            it.write(contents.toByteArray(Charsets.UTF_8))
-                        }
-                    }.isSuccess
-                    runOnUiThread {
-                        if (!isDestroyed) message(if (saved) words("Diagnostics saved", "Диагностика сохранена")
-                                                   else words("Could not save diagnostics", "Ошибка сохранения диагностики"))
-                    }
-                }.start()
+                transferDocument(uri, "wt", { file ->
+                    file.createOutputStream().use { it.write(contents.toByteArray(Charsets.UTF_8)) }
+                    true
+                }) { saved ->
+                    message(if (saved == true) words("Diagnostics saved", "Диагностика сохранена")
+                        else words("Could not save diagnostics", "Ошибка сохранения диагностики"))
+                }
             }
             return
         }
@@ -1227,8 +1227,8 @@ class MainActivity : Activity() {
     override fun onResume() { super.onResume(); refresh.run() }
     override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
     override fun onStop() {
-        setupRead?.cancel()
-        setupRead = null
+        documentRequest?.cancel()
+        documentRequest = null
         local.stop()
         super.onStop()
     }

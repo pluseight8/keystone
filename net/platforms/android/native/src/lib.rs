@@ -31,11 +31,53 @@ struct Screen {
     details: String,
 }
 
+// The Activity asks for details every 1.5 s while visible. The service polls
+// status even with the screen off. Keep checking the authenticated path then,
+// but avoid walking the router, copying its history and building JSON for it.
+const DETAILS_WINDOW: Duration = Duration::from_secs(4);
+
+struct ScreenCache {
+    value: Screen,
+    details_until: std::time::Instant,
+}
+
+impl ScreenCache {
+    fn new(status: &'static str, now: std::time::Instant) -> Self {
+        Self {
+            value: Screen {
+                status,
+                details: String::new(),
+            },
+            details_until: now + DETAILS_WINDOW,
+        }
+    }
+
+    fn needs_details(&self, now: std::time::Instant) -> bool {
+        now < self.details_until
+    }
+
+    fn read(&mut self, details: bool, now: std::time::Instant) -> Screen {
+        if !details {
+            return Screen {
+                status: self.value.status,
+                details: String::new(),
+            };
+        }
+        // After a pause, never export counters from a previous display
+        // interval, even if the worker has not run its next tick yet.
+        if !self.needs_details(now) {
+            self.value.details.clear();
+        }
+        self.details_until = now + DETAILS_WINDOW;
+        self.value.clone()
+    }
+}
+
 struct Client {
     runtime: Runtime,
     node: KeystoneNode,
     tasks: [JoinHandle<()>; 4],
-    screen: Arc<Mutex<Screen>>,
+    screen: Arc<Mutex<ScreenCache>>,
     binding: watch::Sender<Binding>,
     policy: watch::Sender<UnderlayState>,
     internet: bool,
@@ -700,10 +742,10 @@ fn start(
 
     // Android's service/Activity threads read cached presentation state only.
     // They never wait for the Tokio scheduler, a path lock, or a disk reservation.
-    let screen = Arc::new(Mutex::new(Screen {
-        status: recovering,
-        details: String::new(),
-    }));
+    let screen = Arc::new(Mutex::new(ScreenCache::new(
+        recovering,
+        std::time::Instant::now(),
+    )));
     let presentation = screen.clone();
     let presentation_node = node.clone();
     let update_screen = runtime.spawn(async move {
@@ -712,13 +754,27 @@ fn start(
         loop {
             tick.tick().await;
             let mut shown = *status.lock().unwrap();
-            let snapshot = presentation_node.snapshot().await;
+            let collect = presentation
+                .lock()
+                .unwrap()
+                .needs_details(std::time::Instant::now());
+            let snapshot = if collect {
+                Some(presentation_node.snapshot().await)
+            } else {
+                None
+            };
             if internet
                 && shown == "Authenticated internet exit"
                 && !presentation_node.ip_exit_active().await
             {
                 shown = recovering;
             }
+            let Some(snapshot) = snapshot else {
+                let mut screen = presentation.lock().unwrap();
+                screen.value.status = shown;
+                screen.value.details.clear();
+                continue;
+            };
             let ledger = snapshot.accounting;
             let path_metric = if internet {
                 snapshot.active_exit_rtt
@@ -773,7 +829,7 @@ fn start(
                 "last_change": exit.last_change.map(|event| event.kind),
             })
             .to_string();
-            *presentation.lock().unwrap() = Screen {
+            presentation.lock().unwrap().value = Screen {
                 status: shown,
                 details,
             };
@@ -859,7 +915,12 @@ pub extern "system" fn Java_org_keystone_net_Bridge_underlay(
 
 // All four tasks must stay alive for cached verification and counters to be current.
 // Only the packet pump stopping implies that the retained internet TUN blocks traffic.
-fn current_screen(tasks: &[JoinHandle<()>; 4], cache: &Mutex<Screen>, internet: bool) -> Screen {
+fn current_screen(
+    tasks: &[JoinHandle<()>; 4],
+    cache: &Mutex<ScreenCache>,
+    internet: bool,
+    details: bool,
+) -> Screen {
     let status = if tasks[0].is_finished() {
         if internet {
             "Tunnel unavailable · internet traffic blocked"
@@ -868,8 +929,8 @@ fn current_screen(tasks: &[JoinHandle<()>; 4], cache: &Mutex<Screen>, internet: 
         }
     } else if tasks[1..].iter().any(JoinHandle::is_finished) {
         "Session status unavailable"
-    } else if let Ok(screen) = cache.lock() {
-        return screen.clone();
+    } else if let Ok(mut screen) = cache.lock() {
+        return screen.read(details, std::time::Instant::now());
     } else {
         "Session status unavailable"
     };
@@ -880,8 +941,8 @@ fn current_screen(tasks: &[JoinHandle<()>; 4], cache: &Mutex<Screen>, internet: 
 }
 
 impl Client {
-    fn current_screen(&self) -> Screen {
-        current_screen(&self.tasks, &self.screen, self.internet)
+    fn current_screen(&self, details: bool) -> Screen {
+        current_screen(&self.tasks, &self.screen, self.internet, details)
     }
 }
 
@@ -890,7 +951,7 @@ pub extern "system" fn Java_org_keystone_net_Bridge_status(env: JNIEnv, _: JObje
     let slot = CLIENT.lock().unwrap();
     let value = slot
         .as_ref()
-        .map_or("Stopped", |c| c.current_screen().status);
+        .map_or("Stopped", |c| c.current_screen(false).status);
     env.new_string(value)
         .map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
@@ -900,7 +961,7 @@ pub extern "system" fn Java_org_keystone_net_Bridge_details(env: JNIEnv, _: JObj
     let slot = CLIENT.lock().unwrap();
     let value = slot
         .as_ref()
-        .map_or_else(String::new, |c| c.current_screen().details);
+        .map_or_else(String::new, |c| c.current_screen(true).details);
     env.new_string(value)
         .map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
@@ -953,15 +1014,44 @@ mod tests {
         assert!(!usable_contact("[fd01::5%7]:443".parse().unwrap()));
     }
 
+    #[test]
+    fn notification_reads_do_not_extend_the_activity_refresh_window() {
+        let start = std::time::Instant::now();
+        let mut cached = ScreenCache::new("Authenticated internet exit", start);
+        cached.value.details = "old metrics".to_owned();
+        for second in 0..=3600 {
+            let now = start + Duration::from_secs(second);
+            assert_eq!(cached.needs_details(now), second < 4);
+            if second % 2 == 0 {
+                let notification = cached.read(false, now);
+                assert_eq!(notification.status, "Authenticated internet exit");
+                assert!(notification.details.is_empty());
+            }
+        }
+        let resume = start + Duration::from_secs(3601);
+        assert!(cached.read(true, resume).details.is_empty());
+        assert!(cached.read(true, resume).details.is_empty());
+        cached.value.details = "fresh metrics".to_owned();
+        for frame in 1..=100 {
+            let now = resume + Duration::from_millis(1500 * frame);
+            assert!(cached.needs_details(now));
+            assert_eq!(cached.read(true, now).details, "fresh metrics");
+        }
+        let expired = resume + Duration::from_secs(150) + DETAILS_WINDOW;
+        assert!(!cached.needs_details(expired));
+        assert!(cached.read(true, expired).details.is_empty());
+    }
+
     #[tokio::test]
     async fn stopped_tasks_cannot_keep_a_verified_screen_or_export_stale_metrics() {
-        let cached = Mutex::new(Screen {
-            status: "Authenticated internet exit",
-            details: "previous metrics".to_owned(),
-        });
+        let cached = Mutex::new(ScreenCache::new(
+            "Authenticated internet exit",
+            std::time::Instant::now(),
+        ));
+        cached.lock().unwrap().value.details = "previous metrics".to_owned();
         for index in 0..4 {
             let mut tasks = std::array::from_fn(|_| tokio::spawn(std::future::pending::<()>()));
-            let live = current_screen(&tasks, &cached, true);
+            let live = current_screen(&tasks, &cached, true, true);
             assert_eq!(live.status, "Authenticated internet exit");
             assert_eq!(live.details, "previous metrics");
             tasks[index].abort();
@@ -972,7 +1062,7 @@ mod tests {
                     (0, false) => "Interface stopped",
                     _ => "Session status unavailable",
                 };
-                let inactive = current_screen(&tasks, &cached, internet);
+                let inactive = current_screen(&tasks, &cached, internet, true);
                 assert_eq!(inactive.status, expected);
                 assert!(inactive.details.is_empty());
             }

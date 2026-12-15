@@ -10,6 +10,22 @@ import java.io.InputStream
 import java.net.Inet6Address
 import java.net.InetAddress
 
+// Document providers can return short reads or omit the size. Read at most
+// one byte beyond the limit so a valid prefix never hides a second record.
+internal fun InputStream.readDocument(limit: Int): ByteArray {
+    require(limit in 1..32768)
+    val bytes = ByteArray(limit + 1)
+    var used = 0
+    while (used < bytes.size) {
+        val count = read(bytes, used, bytes.size - used)
+        if (count < 0) break
+        require(count > 0)
+        used += count
+    }
+    require(used in 1..limit)
+    return bytes.copyOf(used)
+}
+
 data class VpnProfile(
     val internet: Boolean, val target: String, val firstHop: String, val endpoint: String,
     val assigned: List<InetAddress>, val resolvers: List<InetAddress>,
@@ -84,18 +100,8 @@ data class VpnProfile(
         // still need independent approval before it can become a profile.
         fun setupCode(raw: String, device: String) = setup(raw.trim(), device, false)
         fun setupDocument(stream: InputStream, device: String): VpnProfile {
-            // One 320-byte ASCII code with an optional LF or CRLF. A content
-            // provider may give short reads or omit the file size entirely.
-            val bytes = ByteArray(323)
-            var used = 0
-            while (used < bytes.size) {
-                val count = stream.read(bytes, used, bytes.size - used)
-                if (count < 0) break
-                require(count > 0)
-                used += count
-            }
-            require(used in 1..322)
-            val text = String(bytes, 0, used, Charsets.US_ASCII)
+            // One 320-byte ASCII code with an optional LF or CRLF.
+            val text = String(stream.readDocument(322), Charsets.US_ASCII)
             val code = if (text.endsWith("\r\n")) text.dropLast(2) else text.removeSuffix("\n")
             return setup(code, device, false)
         }
