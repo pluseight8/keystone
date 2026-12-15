@@ -1,0 +1,69 @@
+{
+  "date_utc": "2026-12-15",
+  "source_commit": "4793328c4ccb7fccc34c8cca56298ef63a2efc42",
+  "worker_sha256": "49e829f111283602a805e39fefc9d9cfb63226c841b668f4050f3ce09357a1fc",
+  "portable_sha256": "a8d0e7772a9f22127da94818e7ad377792d220a4af5c3fb60e24ba8e997b0731",
+  "system": "Bazzite GNOME 45.20261207 Silverblue x86-64, QEMU TCG, no external NIC, direct kernel boot",
+  "manifest_sha256": "74b8dba28381f7e40594d751bb66b590f7f1295dde177227f2e90fcd30e73049",
+  "kernel": "7.3.6-ogc4.1.fc45.x86_64",
+  "kernel_sha256": "bdf8e89daa152f482a73aadff4878cf89fe05e6ceab6716de732fe0fe7381562",
+  "selinux": "Enforcing",
+  "test_user": "standard PAM login session",
+  "doctor_host_unchanged": true,
+  "portable_verified": true,
+  "saved_profile_trial": {
+    "traffic": {
+      "v4.knp.test": {
+        "https_bytes": 2097152,
+        "seconds": 7.384172
+      },
+      "v6.knp.test": {
+        "https_bytes": 2097152,
+        "seconds": 7.166914
+      }
+    },
+    "recovery_seconds": {
+      "same-tcp": 0.934,
+      "destination-failed": 0.796,
+      "destination-recovered": 0.101,
+      "egress-failed": 2.904,
+      "egress-recovered": 0.283,
+      "partition-failed": 2.96,
+      "partition-recovered": 3.222,
+      "worker-recovered": 3.005,
+      "exit-failed": 2.887,
+      "exit-recovered": 7.701,
+      "pmtu": 0.111,
+      "tun-failed": 0.117
+    },
+    "status": {
+      "initial": "Connected",
+      "initial_external": "observed",
+      "egress_lost": "Connected",
+      "egress_lost_external": "observed",
+      "partition": "ProtectedTrafficStopped"
+    },
+    "saved_profile": true,
+    "held_tcp_seconds": 5.724,
+    "alternate_relay_verified": true,
+    "observed_ipv4_pmtu": 1100,
+    "service_observations": {
+      "dns": 10,
+      "doh": 2,
+      "https": 1,
+      "https-bulk": 2,
+      "tcp": 9,
+      "udp": 5
+    },
+    "plain_outer_service_packets": 0,
+    "underlay_capture_packets": 8703,
+    "capture_dropped_packets": 0
+  },
+  "guest_exit_status": 1,
+  "following_check": "X11 GTK fixture stopped before launch because Xvfb was absent",
+  "guest_limitations": [
+    "No physical user data or enrollment restored",
+    "Greenboot, bootloader update and hardware setup services failed on this disk",
+    "No tc utility for optional upload pacing"
+  ]
+}
