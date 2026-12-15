@@ -9,12 +9,19 @@ internal fun InetAddress.usableUnicast(): Boolean =
 
 internal data class MatchingRoute(val prefixLength: Int, val forwards: Boolean)
 
+// Ignore lease timestamps and unrelated flags when deciding whether a
+// protected socket needs a new binding. Keep all addresses for local checks.
+internal data class SourceAddress(val address: InetAddress, val prefixLength: Int, val ready: Boolean) {
+    fun serves(destination: InetAddress): Boolean =
+        ready && address.javaClass == destination.javaClass && address.usableUnicast()
+}
+
 // Check one pinned contact at a time. A backup of the other IP family
 // cannot supply the source address for this destination's route.
-internal fun coversContact(destination: InetAddress, sources: List<InetAddress>,
+internal fun coversContact(destination: InetAddress, sources: List<SourceAddress>,
                            matches: List<MatchingRoute>): Boolean {
-    if (!destination.usableUnicast() || destination in sources ||
-        sources.none { it.javaClass == destination.javaClass && it.usableUnicast() }) return false
+    if (!destination.usableUnicast() || sources.any { it.address == destination } ||
+        sources.none { it.serves(destination) }) return false
     val longest = matches.maxOfOrNull { it.prefixLength } ?: return false
     // A default route cannot undo an exclusion. Fail closed on a tie.
     return matches.none { it.prefixLength == longest && !it.forwards }

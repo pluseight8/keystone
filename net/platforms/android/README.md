@@ -1,6 +1,8 @@
 # Keystone for Android
 
-## One-button connection · 0.1.30-alpha-test (31)
+## One-button connection · 0.1.31-alpha-test (32)
+
+Before the VPN uses Wi-Fi, cellular or Ethernet, Keystone waits for Android to report that access is unblocked. It skips source addresses that are tentative or failed duplicate address detection. Losing the only usable path leaves the internet tunnel in recovery with its default routes in place. A renewal that only changes the lease timestamps keeps the current binding.
 
 Keystone shows **Opening device key…** while a worker reads Android Keystore or enrolls a fresh installation. A rotated screen shares the pending read. Only the public NodeId returns to the interface. If the key is unavailable, keep the app data. The client cannot connect using a replacement identity.
 

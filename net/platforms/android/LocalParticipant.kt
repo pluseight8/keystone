@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.system.OsConstants
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.Executors
@@ -21,14 +22,18 @@ internal fun ConnectivityManager.activeVpn(): Network? = activeNetwork?.takeIf {
     getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
 }
 
-internal fun LinkProperties.covers(destination: InetAddress): Boolean {
+internal fun LinkAddress.sourceAddress() = SourceAddress(address, prefixLength,
+    flags and (OsConstants.IFA_F_TENTATIVE or OsConstants.IFA_F_DADFAILED) == 0)
+
+internal fun LinkProperties.covers(destination: InetAddress,
+                                   sources: List<SourceAddress> = linkAddresses.map { it.sourceAddress() }): Boolean {
     val name = interfaceName?.takeIf { it.isNotBlank() } ?: return false
     val matches = routes.mapNotNull { route ->
         if (!route.matches(destination)) return@mapNotNull null
         MatchingRoute(route.destination.prefixLength, route.`interface` == name &&
             (Build.VERSION.SDK_INT < 33 || route.type == RouteInfo.RTN_UNICAST))
     }
-    return coversContact(destination, linkAddresses.map { it.address }, matches)
+    return coversContact(destination, sources, matches)
 }
 
 private fun VpnProfile.vpnHost(): InetAddress =
@@ -62,6 +67,7 @@ internal class LocalParticipant(context: Context, private val changed: () -> Uni
         val worker = Executors.newSingleThreadExecutor()
 
         fun subnet(entry: LinkAddress): String? {
+            if (!entry.sourceAddress().ready) return null
             val address = entry.address as? Inet4Address ?: return null
             val bytes = address.address.map { it.toInt() and 255 }
             val prefix = entry.prefixLength

@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.InetAddresses
-import android.net.LinkAddress
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -66,10 +65,11 @@ class KeystoneVpnService : VpnService() {
     private val handler = Handler(Looper.getMainLooper())
     private data class ObservedLink(
         var capabilities: NetworkCapabilities? = null,
-        var properties: LinkProperties? = null
+        var properties: LinkProperties? = null,
+        var blocked: Boolean? = null
     )
     private data class SocketPath(
-        val network: Network, val addresses: Set<LinkAddress>, val routes: Set<RouteInfo>,
+        val network: Network, val addresses: Set<SourceAddress>, val routes: Set<RouteInfo>,
         val destinations: Set<InetAddress>
     )
     private val available = LinkedHashMap<Network, ObservedLink>()
@@ -128,18 +128,20 @@ class KeystoneVpnService : VpnService() {
         if (endpoints.isEmpty()) return
         if (!running || stopping) return
         val choice = available.mapNotNull { (network, observed) ->
+            // API 29+ delivers the initial blocked status after the link
+            // properties. Wait for explicit access before selecting a path.
+            if (observed.blocked != false) return@mapNotNull null
             val caps = observed.capabilities ?: return@mapNotNull null
             val props = observed.properties ?: return@mapNotNull null
             if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
                 !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED) ||
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
             ) return@mapNotNull null
-            val destinations = endpoints.filterTo(mutableSetOf(), props::covers)
+            val sources = props.linkAddresses.map { it.sourceAddress() }
+            val destinations = endpoints.filterTo(mutableSetOf()) { props.covers(it, sources) }
             if (destinations.isEmpty()) return@mapNotNull null
             val routes = props.routes.filter { route -> destinations.any { route.matches(it) } }.toSet()
-            val addresses = props.linkAddresses.filter {
-                it.address.usableUnicast() && destinations.any { ep -> it.address.javaClass == ep.javaClass }
-            }.toSet()
+            val addresses = sources.filterTo(mutableSetOf()) { source -> destinations.any(source::serves) }
             SocketPath(network, addresses, routes, destinations) to caps
         }.maxByOrNull { (_, caps) ->
             (if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) 4 else 0) +
@@ -198,6 +200,11 @@ class KeystoneVpnService : VpnService() {
         override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
             if (!running || stopping) return
             available.getOrPut(network, ::ObservedLink).properties = properties
+            updateUnderlay()
+        }
+        override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+            if (!running || stopping) return
+            available.getOrPut(network, ::ObservedLink).blocked = blocked
             updateUnderlay()
         }
         override fun onLost(network: Network) {
