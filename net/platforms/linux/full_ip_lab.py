@@ -33,7 +33,7 @@ from internet_fixture import (
     certificate,
 )
 from ip_gateway import configure_gateway, worker_command
-from netns_lab import inside, make_namespace, read_exact, run
+from netns_lab import child_pids, inside, make_namespace, read_exact, run
 
 SCRIPT = Path(__file__).resolve()
 ASSIGNED = ("10.77.0.2", "fd42:77::2")
@@ -483,8 +483,7 @@ def routes(operation):
 
 
 def process_pid(launcher):
-    words = Path(f"/proc/{launcher}/task/{launcher}/children").read_text().split()
-    for pid in map(int, words):
+    for pid in child_pids(launcher):
         try:
             cmd = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
         except FileNotFoundError:

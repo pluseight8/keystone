@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import day_run as d
+from netns_lab import child_pids
 
 HERE = Path(__file__).resolve().parent
 
@@ -66,6 +67,35 @@ def sample(seconds=1):
             "underlay_recovery_pending": False,
         },
     }
+
+
+class ProcessTests(unittest.TestCase):
+    def test_children_from_every_thread(self):
+        with tempfile.TemporaryDirectory() as work:
+            proc = Path(work)
+            for tid, children in [(7, "9 "), (8, "10 11 "), (12, "")]:
+                task = proc / "7/task" / str(tid)
+                task.mkdir(parents=True)
+                (task / "children").write_text(children)
+            self.assertCountEqual(child_pids(7, proc), [9, 10, 11])
+
+    def test_without_proc_children(self):
+        with tempfile.TemporaryDirectory() as work:
+            proc = Path(work)
+            (proc / "self").mkdir()
+            (proc / "8").mkdir()  # Disappeared before reading stat.
+            for pid, ppid in [(7, 1), (9, 7), (10, 9), (11, 7), (12, 17)]:
+                path = proc / str(pid)
+                path.mkdir()
+                (path / "stat").write_bytes(
+                    b"%d (nested) S 7 \xff\n) R %d 1 2 3\n" % (pid, ppid)
+                )
+            self.assertCountEqual(child_pids(7, proc), [9, 11])
+
+    def test_real_child(self):
+        with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
+                              stdin=subprocess.PIPE) as child:
+            self.assertIn(child.pid, child_pids(os.getpid()))
 
 
 class RunTests(unittest.TestCase):

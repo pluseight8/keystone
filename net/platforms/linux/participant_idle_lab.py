@@ -20,6 +20,7 @@ from pathlib import Path
 
 import participant
 import participant_graph_lab as graph
+from netns_lab import child_pids
 from participant_lab import inside, network
 
 
@@ -39,9 +40,8 @@ def transmitted(ns):
 
 
 def monitor(worker, ip):
-    children = [child for file in worker.glob("task/*/children")
-                for child in file.read_text().split()]
-    [proc] = [Path("/proc") / child for child in children]
+    [child] = child_pids(int(worker.name))
+    proc = worker.parent / str(child)
     if (not (proc / "exe").samefile(ip) or
             (proc / "cmdline").read_bytes().split(b"\0")[1:] !=
             [b"monitor", b"link", b"address", b"route", b""]):
