@@ -1,18 +1,43 @@
 # Keystone for Android
 
-## One-button connection · 0.1.21-alpha-test (22)
+## One-button connection · 0.1.22-alpha-test (23)
+
+Before authorizing an internet exit, compare its full NodeId with the operator over a separate channel. The review shows the first relay if one is configured, the TLS endpoint, assigned IPv4 and IPv6 addresses and DNS. The service rechecks the saved approval on every launch, including Always-on and recovery after process loss. Changing one of these values or revoking consent requires another review. Reopen the app, verify the settings and use **Connect**. Previously confirmed profiles keep their existing record. Backup contacts have a separate approval step. Changing the resource mode alone preserves the approval.
 
 The source build now distinguishes **Low Latency** from its Normal base profile in the live settings. A separate message explains when Economy temporarily overrides the saved preference. In Russian the selector reads **Обычный**, **Экономия** and **Низкая задержка**. The app also translates VPN protection guidance and service notifications. The saved choices, permissions and diagnostic export schema are unchanged. The export still uses the base resource profile.
 
 If the packet pump stops, the app discards the cached details and stops offering them for export. Losing another required task reports unavailable status and clears the verification indicator. Android lockdown is still required to block traffic outside the VPN after process loss.
 
-Code 22 built with a temporary test certificate is for a clean test device. Preserve the existing installation and its data when the signer differs. The [phone guide](../../../docs/network-protocol/phone-stage-eight.ru.md) pins the separately signed code 21 APK.
+Codes 22 and 23 built with a temporary test certificate are for a clean test device. Preserve the existing installation and its data when the signer differs. The [phone guide](../../../docs/network-protocol/phone-stage-eight.ru.md) pins the separately signed code 21 APK.
 
 Code 21 introduced a distinct state for a running host with zero neighbors.
 
 [Local code 20 checks](../../../docs/network-protocol/evidence/android-v20-stage-eight.json) cover the same-signer upgrade and LAN participation. [Four hosted guests](../../../docs/network-protocol/evidence/android-v20-hosted-client-stage-eight.json) used another APK signed inside GitHub Actions. All 28 authenticated radio exchanges and four exit suites per profile passed. An open TCP connection closed on return to Wi-Fi. A new one worked in 5.63 seconds.
 
-For Android client or shared core changes, the hosted workflow runs [radio, setup and backup scenarios](emulator_regression.py) serially after the VPN contact test. Each uses a fresh guest without a host internet route. The radio guest exercises Wi-Fi cost, sleep, emulated cellular, diagnostics and reboot. The exit guests exercise ordinary applications, gateway loss, lockdown and revocation. The backup guest also [measures reconnection](../../../docs/network-protocol/android-handover-stage-eight.md) with an ordinary TCP socket and a second one explicitly bound to the active VPN. An interrupted original socket can coexist with a successful fresh connection. Only aggregate observations leave the private guest directory.
+For Android client or shared core changes, the hosted workflow runs [radio, setup, backup and idle scenarios](emulator_regression.py) serially after the VPN contact, identity, installation and nearby checks. Each uses a fresh guest without a host internet route. The radio guest exercises Wi-Fi cost, sleep, emulated cellular, diagnostics and reboot. The exit guests exercise ordinary applications, gateway loss, lockdown and revocation. The backup guest also [measures reconnection](../../../docs/network-protocol/android-handover-stage-eight.md) with an ordinary TCP socket and a second one explicitly bound to the active VPN. An interrupted original socket can coexist with a successful fresh connection. Only aggregate observations leave the private guest directory.
+
+The idle guest makes two fresh connections, then measures Economy, Normal and Low Latency separately on unmetered Wi-Fi with the screen asleep for 135 seconds each. It verifies one continuous TCP socket, an unchanged path, idle accounting and all four TCP/UDP IPv4/IPv6 echoes after each wake. Its report includes 20 verified exchanges and the tested APK and worker digests. These are emulator network counters. Battery use and time on a physical mobile radio need separate measurements.
+
+### Verify and install from Linux
+
+Use Python 3.11+, a JDK and Android SDK build-tools 35.0.0 under `ANDROID_HOME`. Obtain both expected SHA-256 values independently from the trusted builder. Deriving them from an unknown download would let a substituted APK supply its own expected values.
+
+```sh
+python3 -IB net/platforms/android/install.py "$APK" \
+    --sha256 "$EXPECTED_APK_SHA256" --signer-sha256 "$EXPECTED_SIGNER_SHA256"
+```
+
+The command above verifies a private copy offline. It checks the APK digest, certificate, v3 signature, package name, SDK levels, both native libraries and 16 KiB alignment. For installation, use recent SDK platform-tools and authorize only a trusted workstation on the test device. Identify its serial with `"$ANDROID_HOME/platform-tools/adb" devices`. Stop any active session first. An Android package update can interrupt the VPN. Use Android lockdown if applications must stay blocked during the update.
+
+```sh
+python3 -IB net/platforms/android/install.py "$APK" \
+    --sha256 "$EXPECTED_APK_SHA256" --signer-sha256 "$EXPECTED_SIGNER_SHA256" \
+    --install "$SERIAL"
+```
+
+The installer checks the active Android user and the existing APK before replacing it. It accepts identical bytes without reinstalling, rejects conflicting signers and non-increasing versions, then reads back the installed APK. It never uninstalls, clears data, grants permissions or starts a connection. It supports a single base APK in the ordinary internal app directory. If a profile, split installation or restricted device prevents verification, preserve the installation. Disable USB debugging after testing. Compare the original device ID and profiles before reconnecting.
+
+### Connect and inspect the session
 
 The main screen shows the current state, the scope of the selected connection and one **Connect** or **Disconnect** button. Opening the app does not start a connection. A saved profile is ready for one tap. Android may still require VPN approval. A changed exit requires a separate trust decision.
 
@@ -34,7 +59,7 @@ The [foreground participant](LocalParticipant.kt) accepts one usable IPv4 addres
 
 ### Verify mutual discovery with a Linux participant
 
-Run [the TAP fixture](emulator_nearby.py) from a regular Linux shell outside `unshare`. Use a clean code 21 APK without a packaged peer, a matching Linux worker, KVM, unprivileged user and network namespaces, `/dev/net/tun`, iproute2, dnsmasq and Python 3.12+. Set `ANDROID_HOME` to an SDK with platform tools, the emulator and the `system-images;android-35;default;x86_64` image. The test creates a fresh guest and starts its own ADB server. No existing AVD or physical device is needed.
+Run [the TAP fixture](emulator_nearby.py) from a regular Linux shell outside `unshare`. Use a clean APK from code 21 or later without a packaged peer, a matching Linux worker, KVM, unprivileged user and network namespaces, `/dev/net/tun`, iproute2, dnsmasq and Python 3.12+. Set `ANDROID_HOME` to an SDK with platform tools, the emulator and the `system-images;android-35;default;x86_64` image. The test creates a fresh guest and starts its own ADB server. No existing AVD or physical device is needed.
 
 ```bash
 cargo build --locked --release --manifest-path net/Cargo.toml -p keystone-node

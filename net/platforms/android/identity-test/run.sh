@@ -6,6 +6,12 @@ ulimit -c 0
 src=$(cd -- "$(dirname -- "$0")" && pwd)
 : "${JAVA_HOME:?JDK 17}" "${ANDROID_HOME:?Android SDK 35}" "${KOTLIN_LIB:?Gradle 8.13 lib directory}"
 out=$(realpath -m "${1:?Pass a new private output directory}")
+client=
+if [[ $# != 1 ]]; then
+    if [[ $# != 4 ]]; then echo "Expected OUTPUT [CLIENT_APK APK_SHA256 CERT_SHA256]" >&2; exit 2; fi
+    client=$(realpath -e "$2")
+    test -f "$client"
+fi
 mkdir -m 700 -- "$out"
 work=$(mktemp -d "$out/guest-XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -15,6 +21,7 @@ unshare_bin=$(type -P unshare)
 # No host adb socket, signing variables, previous AVD or inherited user profile.
 env -i HOME="$work/home" TMPDIR="$work/tmp" XDG_RUNTIME_DIR="$work/run" LANG=C.UTF-8 \
     ANDROID_HOME="$ANDROID_HOME" JAVA_HOME="$JAVA_HOME" KOTLIN_LIB="$KOTLIN_LIB" \
+    client="$client" apk_digest="${3:-}" client_cert="${4:-}" \
     PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:/usr/bin:/bin" \
     src="$src" out="$out" work="$work" outer="$(readlink /proc/self/ns/net)" \
     "$unshare_bin" -Urnpf --mount-proc --kill-child -- bash -euo pipefail /dev/fd/3 3<<'LAB' </dev/null
@@ -103,5 +110,26 @@ cmp DeviceKey.kt "$src/../DeviceKey.kt"
 cmp VpnProfile.kt "$src/../VpnProfile.kt"
 cp identity-test.apk "$out/"
 sha256sum DeviceKey.kt VpnProfile.kt identity-test.apk
+if [[ -n "$client" ]]; then
+    # The passing instrumentation is separate from the client. This AVD is
+    # still fresh for org.keystone.net and has no network outside loopback.
+    install_client() {
+        /usr/bin/python3 -IB "$src/../install.py" "$1" --sha256 "$2" --signer-sha256 "$3" \
+            --install emulator-5580 --adb-port 5183
+    }
+    install_client "$client" "$apk_digest" "$client_cert" | grep -Fx 'Installation verified.'
+    "$tools/apksigner" sign --ks disposable.p12 --ks-pass pass:android --out different.apk "$client"
+    other_cert=$("$tools/apksigner" verify --print-certs different.apk |
+        awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}')
+    test "$other_cert" != "$client_cert"
+    if install_client different.apk "$(sha256sum different.apk | cut -d ' ' -f 1)" "$other_cert" 2>refusal; then
+        echo "Installer accepted a foreign signer" >&2
+        exit 1
+    fi
+    grep -Fx 'Unexpected signing certificate. Keep the installed app and its data.' refusal
+    install_client "$client" "$apk_digest" "$client_cert" | grep -Fx 'Already installed. APK bytes match.'
+fi
+test -z "$(ip route show default)"
+test -z "$(ip -6 route show default)"
 LAB
 test -s "$out/identity-test.apk"
