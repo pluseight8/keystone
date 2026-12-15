@@ -81,7 +81,7 @@ gpu=off memory=1536 density=320 height=1280 width=720
 boot_limit=140 command_limit=45 property_limit=5
 if [[ "$accel" == off ]]; then
     export ANDROID_I_WANT_MY_TCG=yes
-    gpu=swiftshader memory=2048 density=213 height=854 width=480
+    gpu=swiftshader memory=3072 density=213 height=854 width=480
     boot_limit=1800 command_limit=300 property_limit=25
 fi
 cat >"$avd/config.ini" <<AVD
@@ -122,6 +122,8 @@ trap cleanup EXIT
 prop() { timeout "$property_limit" "${guest[@]}" shell getprop "$1" 2>/dev/null | tr -d '\r'; }
 until_boot=$((SECONDS + boot_limit))
 package_ready=0
+previous_server=
+server_pid() { timeout "$property_limit" "${guest[@]}" shell pidof system_server 2>/dev/null | tr -d '\r'; }
 while (( SECONDS < until_boot )); do
     if ! kill -0 "$emu" 2>/dev/null; then
         if grep -q 'Not enough space to create userdata partition' boot.log; then
@@ -131,10 +133,17 @@ while (( SECONDS < until_boot )); do
         fi
         exit 1
     fi
-    # Boot completion can precede a usable package manager on cold boots.
-    # Require two independent reads before the first mutating command.
-    if [[ $(prop sys.boot_completed) == 1 ]] &&
-            timeout "$property_limit" "${guest[@]}" shell pm path android 2>/dev/null | grep -q '^package:/'; then
+    # Android 16 can restart system_server after sys.boot_completed is set.
+    # PackageManager may already resolve packages while its storage service
+    # is still missing. Only retry reads, never a possibly successful install.
+    server=$(server_pid || true)
+    if [[ $server =~ ^[1-9][0-9]*$ && $(prop sys.boot_completed) == 1 ]] &&
+            timeout "$property_limit" "${guest[@]}" shell pm path android 2>/dev/null | grep -q '^package:/' &&
+            timeout "$property_limit" "${guest[@]}" shell sm list-volumes private 2>/dev/null | grep -q '^private mounted ' &&
+            timeout "$property_limit" "${guest[@]}" shell wm size 2>/dev/null | grep -q '^Physical size:' &&
+            [[ $(server_pid) == "$server" ]]; then
+        if [[ $server != "$previous_server" ]]; then package_ready=0; fi
+        previous_server=$server
         package_ready=$((package_ready + 1))
         if [[ "$package_ready" == 2 ]]; then break; fi
     else
@@ -147,6 +156,7 @@ test "$(prop sys.boot_completed)" = 1
 test "$(prop ro.kernel.qemu)" = 1
 test "$(prop ro.build.version.sdk)" = "$api"
 test "$(prop ro.product.cpu.abi)" = x86_64
+test "$(server_pid)" = "$previous_server"
 printf 'Android API %s x86_64 emulator %s acceleration %s\n' "$api" "$(prop ro.build.id)" "$accel"
 phase=instrumentation
 timeout "$command_limit" "${guest[@]}" install --no-incremental -t identity-test.apk
