@@ -1,0 +1,23 @@
+{
+  "apk_sha256": "1a4daf542ed9d68517bdb3ecd062c4af8fe07f1692127276f75d99ee79d5f936",
+  "library_sha256": "d0fc769f8f3fd14afdffc1442cfebaaf179c2d3ff17b0176cad8ca635b53d2aa",
+  "tests_sha256": "54111369d771a83e3e6a31c15c7215a5a4a1bbaff9afedf87bd94e16958a7ae4",
+  "rebuilt_library_matches": true,
+  "runtime_apex_sha256": "0a0c915eb302579fdeefd956bc3b042af0b08d19c3cc3e792607920dc705798a",
+  "guests": [
+    {
+      "kernel": "6.6.30-android15-8-gdd9c02ccfe27-ab11987101-4k",
+      "kernel_sha256": "3226eb09ec1d770c1d44e34493b95966c94d0312c0eb54f90acc893197c572a6",
+      "page_bytes": 4096,
+      "native_tests": 8,
+      "resolved_jni_symbols": 11
+    },
+    {
+      "kernel": "6.6.30-android15-8-gdd9c02ccfe27-ab11987101",
+      "kernel_sha256": "9be489e37c3966878c3c34fc3a910d34fa3c3d7c1ae4f7262907c69291121935",
+      "page_bytes": 16384,
+      "native_tests": 8,
+      "resolved_jni_symbols": 11
+    }
+  ]
+}

@@ -318,7 +318,7 @@ On 1 December 2026 the full profile carried both families on an AOSP API 35 x86_
 
 The same APK passed the basic split-mode consent, TCP/UDP socket, restart identity and route teardown checks. The split mode saw metered Wi-Fi and handled screen wake in one run. A subsequent immediate probe after wake encountered a timeout. The isolated virtual cellular transition did not complete on this build. Continued coverage needs carrier hardware or a stable virtual modem fixture.
 
-On a physical Android test device, repeat standard VPN consent, both destination families, DNS, screen sleep and network handover, system revocation, Always-on/lockdown, boot and measured interface traffic. Carrier switches, Doze, clock/battery and per-vendor VPN behavior need device measurements. The Android package includes a locally signed arm64 library. x86_64 emulator evidence is distinct from native arm64 verification.
+On a physical Android test device, repeat standard VPN consent, both destination families, DNS, screen sleep and network handover, system revocation, Always-on/lockdown, boot and measured interface traffic. Carrier switches, Doze, clock/battery and per-vendor VPN behavior need device measurements. The [ARM64 kernel check](arm64-test/README.md) loads the packaged library with Bionic and runs native tests on 4 KiB and 16 KiB pages. It does not exercise Android framework services.
 
 ## Stage-three handover fixture
 

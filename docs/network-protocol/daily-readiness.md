@@ -109,3 +109,14 @@ The idle scenario in the failed job passed independently. These are [job annotat
 | Economy | 135.0001 | 23 | 3,169 | 1,973 | 1 | 142.45 |
 | Normal | 135.0000 | 37 | 5,117 | 3,193 | 7 | 142.55 |
 | Low Latency | 135.0002 | 60 | 8,672 | 5,552 | 14 | 142.38 |
+
+## 15 December 2026 · ARM64 runtime
+
+The stock Android emulator declined the ARM64 system image on this x86-64 host. The [kernel check](../../net/platforms/android/arm64-test/README.md) used two networkless ARM64 QEMU guests with Android 15 kernels and a minimal Bionic ramdisk. The [code 26 receipt](evidence/android-arm64-v26.json) is for the same Preview APK as the Android 10 installation check. Rebuilding and stripping the ARM64 release library from the checkout reproduced the signed APK member byte for byte.
+
+| Page size | Kernel and Bionic agree | Packaged library | Separate release test executable |
+|---|---|---|---|
+| 4 KiB | Yes | Loaded, 11 JNI symbols resolved | 8 passed, 0 skipped |
+| 16 KiB | Yes | Loaded, 11 JNI symbols resolved | 8 passed, 0 skipped |
+
+Two complete executions produced byte-identical receipts. Substituting the main package with the Preview digest, passing the main package as Preview under its own digest and using the 4 KiB kernel in the 16 KiB slot all failed without creating output. An existing receipt was preserved. Testing with ART, real Keystore and VPN callbacks on ARM hardware remains open.
