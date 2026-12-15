@@ -166,3 +166,24 @@ Code 28 (0.1.27-alpha-test) opens one local plain-text KNP1 code via Android's s
 | Packages | Main SHA-256 `2acd63b9097e2d3806b75243b01f279b2997012c66d845519238a2a547930fd6` and Preview SHA-256 `5231402ebdeb7a040f53362aa871f02d2edd4ca853e637611f3a82b54f1b65ef` passed the offline checks with the same local signer as codes 26 and 27. Identical DEX and libraries, distinct manifests, no packaged contact. Swapped installer modes were refused. | Verify an in-place update and both identities on Android. |
 | ARM64 | The [Preview 28 check](evidence/android-arm64-v28.json) reproduced the ARM64 library. Both Bionic loads and all nine tests passed on both page sizes. All hashes other than the APK match the code 27 receipt. | Android framework and hardware remain separate. |
 | File selection | The instrumentation DEX built with SHA-256 `059ff69efa3b08ddbc696cf2111109448b4585413afe6e598d1dbc26a2383c0c`. Twenty-two installer tests and 40 emulator helper or receipt tests passed. The picker helper distinguishes package names and rejects ambiguous matches. | Run the instrumented parser and the new DocumentsUI trial with rejection, cancellation, approval and real traffic. |
+
+## 15 December 2026 · First complete hosted Android regression on this branch
+
+[Job 152927090418](https://github.com/pluseight8/keystone/actions/runs/49652011473/job/152927090418) passed the full API 35 suite on `ab3936c8e7ee1046c1b3c0d1f3ae78bd814dafa2` (code 26). It covered the existing VPN, identity, consent, installer, nearby, radio, typed setup, backup, handover, lockdown, revocation, offline boot and idle checks. Both macOS jobs were cancelled before acquiring a runner. A retry is pending. This job predates the code 27 contact checks and code 28 document picker.
+
+The five check annotations pin APK `7d65f104fcf097aa879b216360ebe44deee706c9293ffb8a19d522ca7ea90a02` and Linux debug worker `5d501314cd672e7fe80cc563545aab0221e15424e05465769c67f546f688ccaa`. For each family the separate app measured 24 TCP echoes before and 24 during verified HTTPS downloads through the default Normal profile. All times are milliseconds. One IPv6 echo (49.371 ms) ended outside its download and was excluded.
+
+| Address | Verified MiB | Idle p50 | Idle p95 | Idle max | Loaded p50 | Loaded p95 | Loaded max |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| IPv4 | 2 | 10.234 | 91.434 | 96.600 | 118.235 | 227.885 | 237.264 |
+| IPv6 | 4 | 3.212 | 85.169 | 255.634 | 124.224 | 214.747 | 215.112 |
+
+| Mode | Screen off, s | IP packets | IP bytes | TCP payload bytes | RTT observations | UI interval, s |
+|---|---:|---:|---:|---:|---:|---:|
+| Economy | 135.0006 | 23 | 3,169 | 1,973 | 1 | 142.72 |
+| Normal | 135.0007 | 40 | 5,578 | 3,498 | 7 | 143.42 |
+| Low Latency | 135.0007 | 64 | 9,185 | 5,857 | 14 | 143.21 |
+
+The loaded median exceeded 100 ms for both families. Separate the effect of the debug worker from the Android client and compare modes under load. The screen-off counts only describe idle peer traffic. They cannot establish battery life or physical device latency.
+
+The Bazzite development guest verified the frozen Rust metadata and installer tests. Its first source archive omitted the historical code 17 idle receipt and three tests failed. A new archive of `405581d` includes that fixture. In a fresh guest all 29,158 input checksums, frozen metadata and Python checks passed before compilation started. The guest build remains open.
