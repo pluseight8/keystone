@@ -12,8 +12,9 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emulator_internet import APP, Emulator
+from emulator_load import compare, live_mode
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
-from emulator_regression import failure_hint, idle_summary, load_summary, observations
+from emulator_regression import comparison_summary, failure_hint, idle_summary, load_summary, observations
 from emulator_handover import active_generation, paired_timing
 from emulator_smoke import check_asleep
 from emulator_existing_vpn import start_vpn
@@ -85,6 +86,45 @@ class LoadEvidenceTests(unittest.TestCase):
                  idle=dict(samples=24, p50_ms=12.0, p95_ms=23.0, max_ms=24.0),
                  loaded=dict(samples=24, p50_ms=2.0, p95_ms=2.0, max_ms=2.0))
             for family in ("v4", "v6")])
+
+    def test_compare_requires_confirmed_profiles_and_two_complete_baselines(self):
+        modes = ("Normal", "Low Latency", "Economy", "Normal")
+        records = [self.output() + b"private details\nKNP:measured:" + mode.encode() + b"\n" for mode in modes]
+        output = b"".join(records)
+        summary = comparison_summary(output)
+        self.assertEqual(summary, [
+            dict(run=i, mode=mode, **row)
+            for i, mode in enumerate(modes, 1) for row in load_summary(self.output())])
+        for invalid in (output + records[-1], output + self.output(), b"".join(records[:3]),
+                        output.replace(b"Economy", b"Normal"), output.replace(b"v6", b"v4", 1),
+                        output.replace(self.output(), b"", 1), output.replace(b"measured:", b"measured:extra ", 1)):
+            with self.assertRaises(ValueError):
+                comparison_summary(invalid)
+
+    def test_effective_mode_requires_worker_details_for_the_expected_network(self):
+        spinner = dict(package=APP, text="Low Latency")
+        metrics = dict(package=APP, text="Economy · Wifi · unmetered\nOther details")
+        self.assertEqual(live_mode([spinner, metrics], APP), "Economy")
+        for row in (spinner, dict(metrics, package=APP + ".preview"),
+                    dict(metrics, text="Economy · Wifi · metered"), dict(metrics, text="Normal · Cellular · unmetered"),
+                    dict(metrics, text="Normal · unknown · Wifi · unmetered")):
+            self.assertIsNone(live_mode([row], APP))
+        self.assertIsNone(live_mode([metrics, metrics], APP))
+
+    @patch("emulator_load.verify_mode")
+    @patch("emulator_load.switch")
+    @patch("builtins.print")
+    def test_guard_leak_or_late_mode_change_invalidates_round(self, log, switch, verify):
+        guest, fixture = Mock(), Mock()
+        fixture.direct_bytes, fixture.direct_connections = [1], [1, 2]
+        with self.assertRaisesRegex(RuntimeError, "direct traffic"):
+            compare(guest, fixture)
+        fixture.direct_connections = [1]
+        verify.side_effect = [None, RuntimeError("policy changed")]
+        with self.assertRaisesRegex(RuntimeError, "policy changed"):
+            compare(guest, fixture)
+        log.assert_not_called()
+        switch.assert_not_called()
 
     def test_both_families_and_one_terminal_record(self):
         output = self.output()

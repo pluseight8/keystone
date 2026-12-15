@@ -22,6 +22,7 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import idle_counters
+import emulator_load
 from emulator_existing_vpn import ADB_PORT, SERIAL, guest_device
 from emulator_nearby import AVD, IMAGE, command, require
 
@@ -31,6 +32,7 @@ SCENARIOS = {
               "--cost-settle-seconds", "35", "--check-diagnostics", "--check-sleep",
               "--check-emulated-cellular", "--check-reboot"],
     "setup": ["--check-setup-code", "--check-load", *EXIT],
+    "document": ["--check-setup-document", "--compare-load-modes"],
     "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
     "idle": ["--compare-idle"],
 }
@@ -239,6 +241,28 @@ def load_summary(output):
     return result
 
 
+def comparison_summary(output):
+    """Accept only one ordered set of pairs with a confirmed live mode after each."""
+    result, pending = [], []
+    measured = 0
+    for line in output.splitlines():
+        if line.startswith((b"LATENCY ", b"PASS load")):
+            pending.append(line)
+        elif line.startswith(b"KNP:measured:"):
+            if measured >= len(emulator_load.ORDER):
+                raise ValueError("extra profile measurement")
+            mode = emulator_load.ORDER[measured]
+            if line != f"KNP:measured:{mode}".encode():
+                raise ValueError("unexpected profile order")
+            for row in load_summary(b"\n".join(pending)):
+                result.append(dict(run=measured + 1, mode=mode, **row))
+            measured += 1
+            pending.clear()
+    if measured != len(emulator_load.ORDER) or pending:
+        raise ValueError("incomplete profile measurements")
+    return result
+
+
 def observations(output):
     """Return only counts and enumerated outcomes, even after a failed guest."""
     markers = {
@@ -340,9 +364,10 @@ def main():
                     log = boot.read_bytes().lower() if boot.is_file() else b""
                     result.update(boot_diagnostics(log, child.stdout))
                     result["free_mib"] = shutil.disk_usage(home).free // 2**20
-            elif args.scenario == "setup":
+            elif args.scenario in ("setup", "document"):
                 try:
-                    result["load"] = load_summary(child.stdout)
+                    reader = comparison_summary if args.scenario == "document" else load_summary
+                    result["load"] = reader(child.stdout)
                 except (ValueError, RecursionError):
                     result["hint"] = "Missing, inconsistent or incomplete Android load timings"
         except subprocess.TimeoutExpired as error:
@@ -368,6 +393,8 @@ def main():
                 result.setdefault("hint", "Missing paired handover results")
         if args.scenario in ("setup", "backup") and result.get("exit_suites") != 4:
             result.setdefault("hint", "Expected four complete application suites")
+        if args.scenario == "document" and result.get("exit_suites") != 2:
+            result.setdefault("hint", "Expected two complete application suites")
         if args.scenario == "radio" and result.get("authenticated_echoes") != 28:
             result.setdefault("hint", "Expected 28 authenticated radio exchanges")
         if args.scenario == "idle" and "hint" not in result:

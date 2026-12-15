@@ -776,8 +776,11 @@ def main():
     parser.add_argument("--preview", action="store_true", help="expect the separate Keystone Preview APK")
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--evidence", type=Path, required=True)
-    parser.add_argument("--check-load", action="store_true",
-                        help="measure ordinary TCP RTT during verified IPv4 and IPv6 HTTPS downloads")
+    load = parser.add_mutually_exclusive_group()
+    load.add_argument("--check-load", action="store_true",
+                      help="measure ordinary TCP RTT during verified IPv4 and IPv6 HTTPS downloads")
+    load.add_argument("--compare-load-modes", action="store_true",
+                      help="repeat the load test in Normal, Low Latency, Economy and again in Normal")
     parser.add_argument("--endurance-minutes", type=int,
                         help="repeat the application suite after gateway recovery for a fixed duration")
     parser.add_argument("--endurance-interval-seconds", type=int, choices=INTERVALS,
@@ -941,7 +944,11 @@ def main():
 
             print("KNP:phase:handover", flush=True)
             verify_handover(guest, fixture, args.evidence, args.compare_bound)
-        if args.check_load:
+        if args.compare_load_modes:
+            from emulator_load import compare
+            print("KNP:phase:load", flush=True)
+            compare(guest, fixture)
+        elif args.check_load:
             print("KNP:phase:load", flush=True)
             guest.probe("latency", "PASS load", timeout=180)
             guest.tunnel(True)

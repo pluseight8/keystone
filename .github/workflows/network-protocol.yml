@@ -425,20 +425,27 @@ jobs:
               failed=1
             fi
             echo "::endgroup::"
-            for scenario in radio setup backup idle; do
+            for scenario in radio setup backup idle document; do
               echo "::group::API 35 · $scenario"
+              binary="$PWD/net/target/debug/keystone-node"
+              if [[ "$scenario" == document ]]; then
+                # Retain the original debug-worker measurement in setup.
+                # All four comparisons use the same optimized Linux exit.
+                cargo build --locked --release --manifest-path net/Cargo.toml -p keystone-node --bin keystone-node
+                binary="$PWD/net/target/release/keystone-node"
+              fi
               check_guest_acceleration
               evidence="$RUNNER_TEMP/knp-$scenario"
               if ! timeout --foreground --kill-after=20s 1150s /usr/bin/python3 -IB net/platforms/android/emulator_regression.py \
-                --scenario "$scenario" --sdk "$ANDROID_HOME" --binary "$PWD/net/target/debug/keystone-node" \
+                --scenario "$scenario" --sdk "$ANDROID_HOME" --binary "$binary" \
                 --apk "$RUNNER_TEMP/keystone-debug.apk" --evidence "$evidence"; then
                 echo "::error::Failed isolated Android $scenario check"
                 if [[ -s "$evidence/summary.json" ]]; then
                   jq -r '"::notice title=Android \(.scenario)::\(.hint) · phase=\(.last_phase // "unknown") · suites=\(.exit_suites // 0) · step=\(.suite_step // "unknown") · error=\(.suite_error // "unknown") · handovers=\(.handovers | length) · echoes=\(.authenticated_echoes // 0)"' "$evidence/summary.json"
                 fi
                 failed=1
-              elif [[ "$scenario" == setup ]]; then
-                jq -er '. as $run | .load[] | "::notice title=Android TCP load::\(.family) · \(.verified_mib) MiB verified · idle=\(.idle | tojson) · loaded=\(.loaded | tojson) · outside_ms=\(.outside_window_ms | tojson) · APK=\($run.apk_sha256) · worker=\($run.binary_sha256)"' "$evidence/summary.json"
+              elif [[ "$scenario" == setup || "$scenario" == document ]]; then
+                jq -er '. as $run | .load[] | "::notice title=Android TCP load::\($run.scenario) #\(.run // 1) \(.mode // "default") · \(.family) · \(.verified_mib) MiB verified · idle=\(.idle | tojson) · loaded=\(.loaded | tojson) · outside_ms=\(.outside_window_ms | tojson) · APK=\($run.apk_sha256) · worker=\($run.binary_sha256)"' "$evidence/summary.json"
               elif [[ "$scenario" == idle ]]; then
                 jq -er '. as $run | .modes[] | "::notice title=Android idle::\(.mode) · \(.screen_off_seconds)s · \(.packets) IP packets · \(.ip_bytes) IP bytes · \(.tcp_payload_bytes) TCP payload bytes · \(.rtt_samples) RTT samples over \(.ui_seconds)s · APK=\($run.apk_sha256) · worker=\($run.binary_sha256)"' "$evidence/summary.json"
               fi
