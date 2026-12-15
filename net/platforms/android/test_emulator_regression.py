@@ -13,6 +13,13 @@ from emulator_handover import paired_timing
 
 
 class ObservationTests(unittest.TestCase):
+    def test_last_visible_mode_keeps_low_latency_and_excludes_other_text(self):
+        for mode in ("Economy", "Normal", "Low Latency"):
+            label = f"{mode} · Wifi · unmetered"
+            trace = f"RuntimeError: profile not observed: Economy, last visible: {label}\n"
+            self.assertEqual(observations(trace.encode())["last_profile"], label)
+        self.assertNotIn("last_profile", observations(b"last visible: unrecognized value"))
+
     def test_only_original_socket_in_handover_summary(self):
         prefix = (b"Handover 2: selected Wifi, generation 7, locked=False, "
                   b"KNP verified in 1.25s, fresh TCP in 2.50s; HOLD ")

@@ -28,6 +28,22 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.util.concurrent.Executors
 
+internal fun Context.words(en: String, ru: String): String =
+    if (resources.configuration.locales[0].language == "ru") ru else en
+
+internal fun Context.sessionLabel(state: String): String = when (state) {
+    "Starting" -> words(state, "Запуск")
+    "Stopped" -> words(state, "Не подключено")
+    "Authenticated internet exit" -> words(state, "Выход подтверждён")
+    "Authenticated peer route" -> words(state, "Связь с устройством подтверждена")
+    "Interface stopped" -> words(state, "Туннель остановлен")
+    "Recovering" -> words(state, "Восстановление связи")
+    "Recovering · internet traffic blocked" -> words(state, "Восстановление связи · интернет-трафик остановлен")
+    "Tunnel unavailable · internet traffic blocked" -> words(state, "Туннель недоступен · интернет-трафик остановлен")
+    "Session status unavailable" -> words(state, "Состояние подключения неизвестно")
+    else -> state
+}
+
 object Bridge {
     init { System.loadLibrary("keystone_android") }
     external fun identity(seed: ByteArray): String?
@@ -342,9 +358,12 @@ class KeystoneVpnService : VpnService() {
             }
             alwaysOn = isAlwaysOn
             systemPolicy = when {
-                isLockdownEnabled -> "Android blocks connections outside this VPN"
-                isAlwaysOn -> "Android Always-on is enabled · blocking outside VPN is off"
-                internet -> "Enable Always-on and Block connections without VPN in Android settings for process-loss protection"
+                isLockdownEnabled -> words("Android blocks connections outside this VPN",
+                    "Android блокирует соединения вне этого VPN")
+                isAlwaysOn -> words("Android Always-on is enabled · blocking outside VPN is off",
+                    "Постоянный VPN включён. Соединения вне VPN разрешены.")
+                internet -> words("Enable Always-on and Block connections without VPN in Android settings for process-loss protection",
+                    "Чтобы сохранить защиту при остановке приложения, включите постоянный VPN и блокировку соединений без VPN в настройках Android.")
                 else -> ""
             }
             updateUnderlay()
@@ -355,8 +374,12 @@ class KeystoneVpnService : VpnService() {
     private fun notification(state: String): Notification {
         val intent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, "keystone").setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle(if (internet) "Keystone · internet via exit" else "Keystone · peer routes")
-            .setContentText(state).setContentIntent(intent).setOngoing(true).build()
+            .setContentTitle(when {
+                state == "Starting" -> "Keystone"
+                internet -> words("Keystone · internet via exit", "Keystone · интернет через выход")
+                else -> words("Keystone · peer routes", "Keystone · связь с устройством")
+            })
+            .setContentText(sessionLabel(state)).setContentIntent(intent).setOngoing(true).build()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -371,7 +394,7 @@ class KeystoneVpnService : VpnService() {
         }
         if (running || stopping) return if (internet) START_STICKY else START_NOT_STICKY
         getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel("keystone", "Keystone tunnel", NotificationManager.IMPORTANCE_LOW))
+            .createNotificationChannel(NotificationChannel("keystone", words("Keystone tunnel", "Туннель Keystone"), NotificationManager.IMPORTANCE_LOW))
         startForeground(1, notification("Starting"))
         val profile = runCatching { VpnProfile.saved(prefs) }.getOrNull()
         // A VPN may have appeared after consent, or before a sticky restart.

@@ -107,7 +107,8 @@ def failure_hint(output):
     location = " at %s line %s" % tuple(v.decode() for v in frames[-1]) if frames else ""
     for detail in (b"code field did not match test input", b"verified setup code was rejected",
                    b"exit review omitted the identity, TLS contact or DNS", b"code field did not gain focus",
-                   b"code input did not settle", b"profile not observed: Economy", b"profile not observed: Normal"):
+                   b"code input did not settle", b"profile not observed: Economy", b"profile not observed: Normal",
+                   b"profile not observed: Low Latency"):
         if detail in output:
             return detail.decode() + location
     if b"guest Wi-Fi was not selected before VPN setup" in output:
@@ -194,7 +195,7 @@ def observations(output):
         rb"Handover (\d): selected (Cellular|Wifi), generation \d+, locked=(True|False), "
         rb"KNP verified in (\d+\.\d+)s, fresh TCP in (\d+\.\d+)s; HOLD (closed|interrupted|finished)"
         rb"[^\n]*, original socket replies before/after trigger=", output)
-    profile = re.search(rb"last visible: ((?:Economy|Normal) \xc2\xb7 "
+    profile = re.search(rb"last visible: ((?:Economy|Normal|Low Latency) \xc2\xb7 "
                         rb"(?:Wifi|Cellular|Unknown|Ethernet) \xc2\xb7 (?:metered|unmetered))", output)
     # A traceback includes the failing assertion and its expected text.
     # Only a complete probe line counts. A negative decoy check can also

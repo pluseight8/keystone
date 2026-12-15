@@ -10,7 +10,7 @@ use jni::sys::{jint, jlong, jstring};
 use jni::{JNIEnv, JavaVM};
 use keystone_node::ip_link::{drive_linux_tun, IpLink, IpPair};
 use keystone_node::{KeystoneNode, NodeConfig, ProtectionScope, Reachability};
-use keystone_policy::{SocketClass, UnderlayState};
+use keystone_policy::{ResourceProfile, SocketClass, UnderlayState};
 use keystone_proto::identity::{NodeId, NodeIdentity};
 use keystone_router::{PathCandidate, PathMetrics};
 use tokio::net::TcpSocket;
@@ -25,6 +25,7 @@ struct Binding {
     ready: bool,
 }
 
+#[derive(Clone)]
 struct Screen {
     status: &'static str,
     details: String,
@@ -33,7 +34,7 @@ struct Screen {
 struct Client {
     runtime: Runtime,
     node: KeystoneNode,
-    tasks: Vec<JoinHandle<()>>,
+    tasks: [JoinHandle<()>; 4],
     screen: Arc<Mutex<Screen>>,
     binding: watch::Sender<Binding>,
     policy: watch::Sender<UnderlayState>,
@@ -392,6 +393,30 @@ async fn wait_for_peer_probe(interval: &mut watch::Receiver<u64>) -> bool {
     }
 }
 
+fn participant_config(mode: &str) -> Result<NodeConfig> {
+    let mut cfg = NodeConfig::test_participant("Android");
+    match mode {
+        "" | "Normal" => {}
+        "Economy" => cfg.policy.preferred_profile = ResourceProfile::Economy,
+        "Low Latency" => cfg.policy.low_latency_mode = true,
+        _ => anyhow::bail!("unknown profile mode"),
+    }
+    cfg.router.low_latency_mode = cfg.policy.low_latency_mode;
+    cfg.initial_underlay = UnderlayState::unknown();
+    Ok(cfg)
+}
+
+// Low Latency shares the Normal resource profile. Only show it while
+// the link actually permits that profile, even when the preference persists.
+fn active_mode(profile: ResourceProfile, low_latency: bool) -> &'static str {
+    match profile {
+        ResourceProfile::Economy => "Economy",
+        ResourceProfile::Normal if low_latency => "Low Latency",
+        ResourceProfile::Normal => "Normal",
+        ResourceProfile::MaxAssist => "MaxAssist",
+    }
+}
+
 fn start(
     fd: File,
     id: NodeIdentity,
@@ -454,15 +479,7 @@ fn start(
         .worker_threads(2)
         .enable_all()
         .build()?;
-    let mut cfg = NodeConfig::test_participant("Android");
-    match profile.mode.as_str() {
-        "" | "Normal" => {}
-        "Economy" => cfg.policy.preferred_profile = keystone_policy::ResourceProfile::Economy,
-        "Low Latency" => cfg.policy.low_latency_mode = true,
-        _ => anyhow::bail!("unknown profile mode"),
-    }
-    cfg.router.low_latency_mode = cfg.policy.low_latency_mode;
-    cfg.initial_underlay = UnderlayState::unknown();
+    let mut cfg = participant_config(&profile.mode)?;
     cfg.ip_link = Some(link);
     if internet {
         cfg.protection_scope = ProtectionScope::AndroidSystem;
@@ -720,6 +737,8 @@ fn start(
                     "overhead_bytes": ledger.daily_overhead.total(),
                     "route_check_bytes": ledger.daily_path_maintenance.total(),
                 },
+                "active_mode": active_mode(snapshot.active_profile, snapshot.low_latency_mode),
+                "mode_limited": snapshot.active_profile != snapshot.preferred_profile,
                 "reply_age_s": age,
                 "last_change": exit.last_change.map(|event| event.kind),
             })
@@ -733,7 +752,7 @@ fn start(
     Ok(Client {
         runtime,
         node,
-        tasks: vec![pump, connect, apply_policy, update_screen],
+        tasks: [pump, connect, apply_policy, update_screen],
         screen,
         binding,
         policy,
@@ -808,20 +827,40 @@ pub extern "system" fn Java_org_keystone_net_Bridge_underlay(
     }
 }
 
+// All four tasks must stay alive for cached verification and counters to be current.
+// Only the packet pump stopping implies that the retained internet TUN blocks traffic.
+fn current_screen(tasks: &[JoinHandle<()>; 4], cache: &Mutex<Screen>, internet: bool) -> Screen {
+    let status = if tasks[0].is_finished() {
+        if internet {
+            "Tunnel unavailable · internet traffic blocked"
+        } else {
+            "Interface stopped"
+        }
+    } else if tasks[1..].iter().any(JoinHandle::is_finished) {
+        "Session status unavailable"
+    } else if let Ok(screen) = cache.lock() {
+        return screen.clone();
+    } else {
+        "Session status unavailable"
+    };
+    Screen {
+        status,
+        details: String::new(),
+    }
+}
+
+impl Client {
+    fn current_screen(&self) -> Screen {
+        current_screen(&self.tasks, &self.screen, self.internet)
+    }
+}
+
 #[no_mangle]
 pub extern "system" fn Java_org_keystone_net_Bridge_status(env: JNIEnv, _: JObject) -> jstring {
     let slot = CLIENT.lock().unwrap();
-    let value = slot.as_ref().map_or("Stopped", |c| {
-        if c.tasks[0].is_finished() {
-            if c.internet {
-                "Tunnel unavailable · internet traffic blocked"
-            } else {
-                "Interface stopped"
-            }
-        } else {
-            c.screen.lock().unwrap().status
-        }
-    });
+    let value = slot
+        .as_ref()
+        .map_or("Stopped", |c| c.current_screen().status);
     env.new_string(value)
         .map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
@@ -831,7 +870,7 @@ pub extern "system" fn Java_org_keystone_net_Bridge_details(env: JNIEnv, _: JObj
     let slot = CLIENT.lock().unwrap();
     let value = slot
         .as_ref()
-        .map_or_else(String::new, |c| c.screen.lock().unwrap().details.clone());
+        .map_or_else(String::new, |c| c.current_screen().details);
     env.new_string(value)
         .map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
@@ -855,6 +894,76 @@ pub extern "system" fn Java_org_keystone_net_Bridge_stop(_: JNIEnv, _: JObject) 
 mod tests {
     use super::*;
     use tokio::time::{timeout, Instant};
+
+    #[tokio::test]
+    async fn stopped_tasks_cannot_keep_a_verified_screen_or_export_stale_metrics() {
+        let cached = Mutex::new(Screen {
+            status: "Authenticated internet exit",
+            details: "previous metrics".to_owned(),
+        });
+        for index in 0..4 {
+            let mut tasks = std::array::from_fn(|_| tokio::spawn(std::future::pending::<()>()));
+            let live = current_screen(&tasks, &cached, true);
+            assert_eq!(live.status, "Authenticated internet exit");
+            assert_eq!(live.details, "previous metrics");
+            tasks[index].abort();
+            assert!((&mut tasks[index]).await.unwrap_err().is_cancelled());
+            for internet in [true, false] {
+                let expected = match (index, internet) {
+                    (0, true) => "Tunnel unavailable · internet traffic blocked",
+                    (0, false) => "Interface stopped",
+                    _ => "Session status unavailable",
+                };
+                let inactive = current_screen(&tasks, &cached, internet);
+                assert_eq!(inactive.status, expected);
+                assert!(inactive.details.is_empty());
+            }
+            for task in tasks {
+                task.abort();
+            }
+        }
+    }
+
+    #[test]
+    fn modes_follow_actual_policy_and_restore_after_cost_changes() {
+        for (requested, interval) in [("Normal", 20), ("Low Latency", 10), ("Economy", 120)] {
+            let config = participant_config(requested).unwrap();
+            let check = |link: &UnderlayState, expected, seconds| {
+                let effective = config.policy.evaluate(link, 0, 0);
+                assert_eq!(
+                    active_mode(effective.active_profile, config.policy.low_latency_mode),
+                    expected
+                );
+                assert_eq!(effective.probe_interval_secs, seconds);
+                assert!(!effective.exit_allowed && !effective.transit.allowed);
+            };
+            check(&config.initial_underlay, "Economy", 120);
+            check(&UnderlayState::default(), requested, interval);
+            for link in [
+                UnderlayState::cellular_metered(),
+                UnderlayState {
+                    metered: true,
+                    ..Default::default()
+                },
+                UnderlayState {
+                    roaming: true,
+                    ..Default::default()
+                },
+                UnderlayState {
+                    os_data_saver: true,
+                    ..Default::default()
+                },
+                UnderlayState {
+                    captive_portal: true,
+                    ..Default::default()
+                },
+            ] {
+                check(&link, "Economy", 120);
+            }
+            check(&UnderlayState::default(), requested, interval);
+        }
+        assert!(participant_config("MaxAssist").is_err());
+    }
 
     #[test]
     fn a_live_neighbor_without_a_route_retires_only_after_three_inactive_checks() {

@@ -118,7 +118,7 @@ def main():
                 if fragment in text:
                     bounds(node)
                     return
-                match = re.match(r"(Economy|Normal) · (Wifi|Cellular|Unknown|Ethernet) · (metered|unmetered)", text)
+                match = re.match(r"(Economy|Normal|Low Latency) · (Wifi|Cellular|Unknown|Ethernet) · (metered|unmetered)", text)
                 if match:
                     last = match.group()
                     time.sleep(.5)
@@ -249,8 +249,8 @@ def main():
         def ui_counters(mode):
             settings(True)
             text = find_visible(lambda n: "Peer RTT" in n.get("text", ""), True, "peer counters").get("text")
-            # Low Latency uses the Normal profile. Verify the spinner separately.
-            profile = "Economy" if mode == "Economy" else "Normal"
+            # Before code 22 the detail row only showed the base resource profile.
+            profile = "Normal" if initial_version < 22 and mode == "Low Latency" else mode
             if (profile + " · Wifi · unmetered" not in text or
                     'Wifi is connected to "AndroidWifi"' not in shell("cmd", "wifi", "status").splitlines()):
                 raise RuntimeError(f"{mode}: expected unmetered AndroidWifi and profile {profile}")

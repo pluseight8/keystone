@@ -104,17 +104,11 @@ class MainActivity : Activity() {
         val result = Bridge.details().takeIf { it.isNotEmpty() }?.let { JSONObject(it) }
         val metrics = result?.getJSONObject("metrics")
         val verifiedExit = raw == "Authenticated internet exit" && metrics?.optBoolean("exit_verified") == true
-        val verifiedPeer = raw == "Authenticated peer route"
-        val displayed = when (raw) {
-            "Stopped" -> words("Stopped", "Не подключено")
-            "Authenticated internet exit" -> if (verifiedExit) words(raw, "Выход подтверждён")
-                else words("Verifying exit…", "Проверка выхода…")
-            "Authenticated peer route" -> words(raw, "Связь с устройством подтверждена")
-            "Interface stopped" -> words(raw, "Туннель остановлен")
-            "Recovering" -> words(raw, "Восстановление связи")
-            "Recovering · internet traffic blocked" -> words(raw, "Восстановление связи · интернет-трафик остановлен")
-            "Tunnel unavailable · internet traffic blocked" -> words(raw, "Туннель недоступен · интернет-трафик остановлен")
-            else -> raw
+        val verifiedPeer = raw == "Authenticated peer route" && metrics?.optBoolean("internet_profile") == false
+        val displayed = when {
+            raw == "Authenticated internet exit" && !verifiedExit -> words("Verifying exit…", "Проверка выхода…")
+            raw == "Authenticated peer route" && !verifiedPeer -> sessionLabel("Recovering")
+            else -> sessionLabel(raw)
         }
         val title = when {
             !hasKey && stopped -> words("Device key unavailable", "Ключ недоступен")
@@ -167,8 +161,6 @@ class MainActivity : Activity() {
     private lateinit var internetMode: CheckBox
     private var importTarget = ""
     private var importPin = ""
-    private fun words(en: String, ru: String): String =
-        if (resources.configuration.locales[0].language == "ru") ru else en
 
     private fun peerDraft() = listOf(nearby.isChecked.toString(), internetMode.isChecked.toString(),
         selectedTarget.text.toString(), primaryEndpoint.text.toString())
@@ -242,12 +234,15 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setMessage(text).setPositiveButton(android.R.string.ok, null).show()
     }
 
+    private fun modeLabel(mode: String): String = when (mode) {
+        "Economy" -> words("Economy", "Экономия")
+        "Normal" -> words("Normal", "Обычный")
+        "Low Latency" -> words("Low Latency", "Низкая задержка")
+        else -> mode
+    }
+
     private fun describe(snapshot: JSONObject, metrics: JSONObject): String {
-        val profile = when (metrics.getString("profile")) {
-            "Economy" -> words("Economy", "Экономный")
-            "Normal" -> words("Normal", "Обычный")
-            else -> metrics.getString("profile")
-        }
+        val profile = modeLabel(snapshot.optString("active_mode", metrics.getString("profile")))
         val network = when (metrics.getString("underlay")) {
             "Cellular" -> words("Cellular", "Мобильная сеть")
             "Wifi" -> words("Wifi", "Wi-Fi")
@@ -257,6 +252,10 @@ class MainActivity : Activity() {
         val cost = if (metrics.getBoolean("metered")) words("metered", "тарифицируемая")
                    else words("unmetered", "безлимитная")
         val rows = mutableListOf("$profile · $network · $cost")
+        if (snapshot.optBoolean("mode_limited")) {
+            rows += words("Economy is automatic on this network. Your selected mode is saved.",
+                "В этой сети автоматически действует экономия. Ваш выбор сохранён.")
+        }
         val internet = metrics.getBoolean("internet_profile")
         if (internet) {
             rows += if (metrics.getBoolean("neighbor_reachable")) words("Neighbor reachable", "Сосед доступен")
@@ -619,11 +618,11 @@ class MainActivity : Activity() {
         val local6 = input(words("Assigned tunnel IPv6", "Назначенный IPv6"), "IPv6 from exit operator", "local6", settings)
         val dns = input(words("Tunnel DNS addresses", "DNS-адреса туннеля"), "One or two numeric IPs, comma-separated", "dns", settings)
         val modes = listOf("Normal", "Economy", "Low Latency")
-        val modeLabel = label(words("Resource mode", "Режим расхода ресурсов"), form)
+        val modePrompt = label(words("Resource mode", "Режим расхода ресурсов"), form)
         resourceMode = Spinner(this).apply {
             id = View.generateViewId()
-            modeLabel.labelFor = id
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, modes)
+            modePrompt.labelFor = id
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, modes.map(::modeLabel))
             setSelection(modes.indexOf(prefs.getString("resource_mode", "Normal")).coerceAtLeast(0))
         }
         form.addView(resourceMode)

@@ -1,8 +1,14 @@
 # Keystone for Android
 
-## One-button connection · 0.1.20-alpha-test (21)
+## One-button connection · 0.1.21-alpha-test (22)
 
-Code 21 adds a distinct state for a running host with zero neighbors. The [phone guide](../../../docs/network-protocol/phone-stage-eight.ru.md) identifies the separately signed test APK by its exact version and hash.
+The source build now distinguishes **Low Latency** from its Normal base profile in the live settings. A separate message explains when Economy temporarily overrides the saved preference. In Russian the selector reads **Обычный**, **Экономия** and **Низкая задержка**. The app also translates VPN protection guidance and service notifications. The saved choices, permissions and diagnostic export schema are unchanged. The export still uses the base resource profile.
+
+If the packet pump stops, the app discards the cached details and stops offering them for export. Losing another required task reports unavailable status and clears the verification indicator. Android lockdown is still required to block traffic outside the VPN after process loss.
+
+Code 22 built with a temporary test certificate is for a clean test device. Preserve the existing installation and its data when the signer differs. The [phone guide](../../../docs/network-protocol/phone-stage-eight.ru.md) pins the separately signed code 21 APK.
+
+Code 21 introduced a distinct state for a running host with zero neighbors.
 
 [Local code 20 checks](../../../docs/network-protocol/evidence/android-v20-stage-eight.json) cover the same-signer upgrade and LAN participation. [Four hosted guests](../../../docs/network-protocol/evidence/android-v20-hosted-client-stage-eight.json) used another APK signed inside GitHub Actions. All 28 authenticated radio exchanges and four exit suites per profile passed. An open TCP connection closed on return to Wi-Fi. A new one worked in 5.63 seconds.
 
