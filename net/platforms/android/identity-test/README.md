@@ -29,12 +29,15 @@ net/platforms/android/identity-test/run.sh "$out/parallel" \
   "$PREVIEW_APK" "$PREVIEW_SHA256" "$PREVIEW_CERT_SHA256"
 ```
 
+For a real in-place upgrade, append `"$OLD_PREVIEW_APK" "$OLD_PREVIEW_SHA256"` to that command. Both Preview APKs must have the same trusted signer. The test installs the older one first, records its identity, updates it through the installer and checks the UID and identity. It then requires a specific downgrade refusal and verifies both apps again. It runs entirely in the disposable guest.
+
 The instrumentation stage runs the following checks.
 
 * Before enrollment, read-only loading fails and leaves the no-backup directory and the app's Keystore empty.
 * Each of five independent remnants prevents enrollment even when no key exists. The test checks an unfinished `identity.gcm.new`, a `bytes.json` ledger marker and entries in the `peer`, `named-profiles` and `vpn-peer` preferences. The last case covers a remembered contact on an existing VPN with no other saved profile.
 * The production profile reader checks Android SharedPreferences before any enrollment. A missing or revoked approval, changed exit, first hop, endpoint, either assigned address, DNS or an unknown mode must prevent an internet start. The test also covers the prior approval format, three resource modes, a separately saved backup and the peer-only path.
 * For code 25 the test checks IPv4 and IPv6 address conflicts, including an expanded IPv6 literal and saved backup contacts. It rejects limited broadcast addresses and a local NodeId in the UI's remote contact check. A peer on an existing VPN can still use addresses reserved only when Keystone establishes its own TUN.
+* Code 27 checks the same address restrictions on manual and packaged contacts. A saved list with a legacy loopback address must block connection and stay unchanged on review. Saving only the usable entries must retain the valid backup and previous exit consent.
 * [UnderlayCheck.kt](UnderlayCheck.kt) supplies controlled registration errors and network changes to the production selection logic. It checks rejection, retry timing, retirement of a stale path and cleanup after a lost callback. Android network and TUN behavior are tested separately.
 * With no remnants, enrollment creates one identity. Both entry points reopen it. The test compares all 32 bytes in memory and clears the arrays after comparison.
 * The test moves its encrypted file aside within the same private directory. Both entry points refuse the missing file, a truncated copy and a copy with a changed authentication tag. Each refusal must preserve the fixture and the original encrypted file. After each restoration, both entry points must read the same identity and leave the encrypted file unchanged.

@@ -10,17 +10,21 @@ api=${KNP_TEST_API:-35}
 accel=${KNP_TEST_ACCEL:-on}
 case "$api" in 29|35|36) ;; *) echo "Expected KNP_TEST_API=29, 35 or 36" >&2; exit 2 ;; esac
 case "$accel" in on|off) ;; *) echo "Expected KNP_TEST_ACCEL=on or off" >&2; exit 2 ;; esac
-client= preview=
+client= preview= previous=
 if [[ $# != 1 ]]; then
-    if [[ $# != 4 && $# != 7 ]]; then
-        echo "Expected OUTPUT [CLIENT_APK APK_SHA256 CERT_SHA256 [PREVIEW_APK APK_SHA256 CERT_SHA256]]" >&2
+    if [[ $# != 4 && $# != 7 && $# != 9 ]]; then
+        echo "Expected OUTPUT [CLIENT_APK APK_SHA256 CERT_SHA256 [PREVIEW_APK APK_SHA256 CERT_SHA256 [OLD_PREVIEW_APK OLD_SHA256]]]" >&2
         exit 2
     fi
     client=$(realpath -e "$2")
     test -f "$client"
-    if [[ $# == 7 ]]; then
+    if [[ $# -ge 7 ]]; then
         preview=$(realpath -e "$5")
         test -f "$preview"
+    fi
+    if [[ $# == 9 ]]; then
+        previous=$(realpath -e "$8")
+        test -f "$previous"
     fi
 fi
 mkdir -m 700 -- "$out"
@@ -34,6 +38,7 @@ env -i HOME="$work/home" TMPDIR="$work/tmp" XDG_RUNTIME_DIR="$work/run" LANG=C.U
     ANDROID_HOME="$ANDROID_HOME" JAVA_HOME="$JAVA_HOME" KOTLIN_LIB="$KOTLIN_LIB" \
     api="$api" accel="$accel" client="$client" apk_digest="${3:-}" client_cert="${4:-}" \
     preview="$preview" preview_digest="${6:-}" preview_cert="${7:-}" \
+    previous="$previous" previous_digest="${9:-}" \
     PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:/usr/bin:/bin" \
     src="$src" out="$out" work="$work" outer="$(readlink /proc/self/ns/net)" \
     "$unshare_bin" -Urnpf --mount-proc --kill-child -- bash -euo pipefail /dev/fd/3 3<<'LAB' </dev/null

@@ -108,6 +108,24 @@ def identity(package):
         shell("rm", "-f", path)
 
 
+def install_command(variant):
+    installer = Path(__file__).resolve().parents[1] / "install.py"
+    return [sys.executable, "-IB", installer, os.environ[variant], "--preview",
+            "--sha256", os.environ[variant + "_digest"], "--signer-sha256", os.environ["preview_cert"],
+            "--install", SERIAL, "--adb-port", PORT]
+
+
+def verify_upgrade(command, previous, expected_users, expected_id):
+    result = subprocess.check_output(command, text=True)
+    require("Update installed and verified." in result.splitlines(), "Expected an in-place Preview upgrade")
+    require(user_ids() == expected_users and identity(PREVIEW) == expected_id, "Preview identity changed on update")
+    downgrade = subprocess.run(previous, capture_output=True, text=True, timeout=240)
+    require(downgrade.returncode == 1 and
+            "Refusing a downgrade or different bytes at the same version." in downgrade.stderr.splitlines(),
+            "Expected a specific Preview downgrade refusal")
+    print("In-place Preview upgrade preserved its UID and identity. Downgrade refused.", flush=True)
+
+
 def main():
     require(os.geteuid() == 0 and os.environ["outer"] != os.readlink("/proc/self/ns/net")
             and os.environ["ANDROID_ADB_SERVER_PORT"] == PORT and shell("getprop", "ro.kernel.qemu") == "1",
@@ -116,17 +134,17 @@ def main():
     require(set(before) == {MAIN}, "Expected only the fresh ordinary app")
     original = identity(MAIN)
     print("Verified the original device identity", flush=True)
-    installer = Path(__file__).resolve().parents[1] / "install.py"
-    command = [sys.executable, "-IB", installer, os.environ["preview"], "--preview",
-               "--sha256", os.environ["preview_digest"], "--signer-sha256", os.environ["preview_cert"],
-               "--install", SERIAL, "--adb-port", PORT]
-    result = subprocess.check_output(command, text=True)
+    command = install_command("preview")
+    previous = install_command("previous") if os.environ.get("previous") else None
+    result = subprocess.check_output(previous or command, text=True)
     require("Installation verified." in result.splitlines(), "Expected a fresh Preview installation")
     after = user_ids()
     require(after.get(MAIN) == before[MAIN] and after.get(PREVIEW) not in (None, before[MAIN]),
             "Expected separate Android UIDs for the two applications")
     separate = identity(PREVIEW)
     require(separate != original, "Preview reused the original identity")
+    if previous:
+        verify_upgrade(command, previous, after, separate)
     require(identity(MAIN) == original, "Main identity changed after installing Preview")
     result = subprocess.check_output(command, text=True)
     require("Already installed. APK bytes match." in result.splitlines(), "Preview readback failed")

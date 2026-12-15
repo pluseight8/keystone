@@ -18,7 +18,7 @@ from emulator_handover import active_generation, paired_timing
 from emulator_smoke import check_asleep
 from emulator_existing_vpn import start_vpn
 sys.path.insert(0, str(Path(__file__).resolve().parent / "identity-test"))
-from preview_check import system_ui_wait
+from preview_check import system_ui_wait, verify_upgrade
 
 
 class StateBoundaryTests(unittest.TestCase):
@@ -286,6 +286,32 @@ class EnduranceTests(unittest.TestCase):
 
 
 class GuestInputTests(unittest.TestCase):
+    def test_upgrade_requires_a_stable_identity_and_an_explicit_downgrade_refusal(self):
+        users = {APP: "10", APP + ".preview": "11"}
+        refusal = "Refusing a downgrade or different bytes at the same version."
+        with patch("preview_check.subprocess.check_output", return_value="Update installed and verified.\n") as install, \
+                patch("preview_check.user_ids", return_value=users) as ids, \
+                patch("preview_check.identity", return_value="original") as identity, \
+                patch("preview_check.subprocess.run") as run, patch("builtins.print"):
+            run.return_value = Mock(returncode=1, stderr=refusal)
+            verify_upgrade(["new"], ["old"], users, "original")
+            install.assert_called_once_with(["new"], text=True)
+            run.assert_called_once_with(["old"], capture_output=True, text=True, timeout=240)
+            for code, error in ((0, refusal), (2, refusal), (1, "Device offline")):
+                run.return_value = Mock(returncode=code, stderr=error)
+                with self.assertRaisesRegex(RuntimeError, "downgrade refusal"):
+                    verify_upgrade(["new"], ["old"], users, "original")
+            identity.return_value = "replaced"
+            with self.assertRaisesRegex(RuntimeError, "identity changed"):
+                verify_upgrade(["new"], ["old"], users, "original")
+            identity.return_value = "original"
+            ids.return_value = {APP: "10", APP + ".preview": "12"}
+            with self.assertRaisesRegex(RuntimeError, "identity changed"):
+                verify_upgrade(["new"], ["old"], users, "original")
+            install.return_value = "Installation verified."
+            with self.assertRaisesRegex(RuntimeError, "in-place"):
+                verify_upgrade(["new"], ["old"], users, "original")
+
     def test_code_prompt_accepts_leaf_fields_and_checks_each_line(self):
         for hint, values in (("Setup code", ["KNP1|test"]), ("Peer code", ["KNPPEER1|a", "KNPPEER1|b"])):
             guest = Emulator([])
