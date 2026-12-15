@@ -3,10 +3,45 @@ package org.keystone.identitytest
 
 import org.keystone.net.UnderlayTracker
 import org.keystone.net.UnderlayTracker.Change
+import org.keystone.net.MatchingRoute
+import org.keystone.net.coversContact
+import java.net.InetAddress
+
+private fun checkContacts() {
+    // Numeric literals only. The instrumentation has no network permission.
+    fun ip(value: String) = InetAddress.getByName(value)
+    val v4 = ip("192.0.2.10")
+    val v6 = ip("2001:db8::10")
+    val local4 = ip("192.0.2.1")
+    val local6 = ip("2001:db8::1")
+    val default = MatchingRoute(0, true)
+    val excluded = MatchingRoute(24, false)
+    val sources = listOf(local4, local6)
+    for (destination in listOf(v4, v6)) {
+        check(coversContact(destination, sources, listOf(default)))
+        check(!coversContact(destination, sources, emptyList()))
+        check(!coversContact(destination, sources + destination, listOf(default)))
+        check(!coversContact(destination, emptyList(), listOf(default)))
+        check(!coversContact(destination, sources, listOf(default, excluded)))
+        check(!coversContact(destination, sources, listOf(excluded, default, MatchingRoute(24, true))))
+        check(coversContact(destination, sources, listOf(excluded, MatchingRoute(32, true))))
+    }
+    // Mixed primary/backup. The IPv4 route and IPv6 source cannot be joined.
+    check(!coversContact(v4, listOf(local6), listOf(default)))
+    check(!coversContact(v6, listOf(local4), listOf(default)))
+    check(coversContact(v6, listOf(local6), listOf(default)))
+    for (value in listOf("0.0.0.0", "127.0.0.1", "169.254.1.2", "224.0.0.1", "255.255.255.255",
+                         "::", "::1", "fe80::1", "ff02::1")) {
+        val address = ip(value)
+        check(!coversContact(address, sources, listOf(default)))
+        check(!coversContact(if (':' in value) v6 else v4, listOf(address), listOf(default)))
+    }
+}
 
 // Uses the production selection and retry logic without any real network.
 // AOSP tests separately exercise the framework and the protected sockets.
 internal fun checkUnderlay() {
+    checkContacts()
     val paths = UnderlayTracker<String>()
     var calls = 0
     fun unavailable(): Unit {

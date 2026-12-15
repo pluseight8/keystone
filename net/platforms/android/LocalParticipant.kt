@@ -21,18 +21,14 @@ internal fun ConnectivityManager.activeVpn(): Network? = activeNetwork?.takeIf {
     getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
 }
 
-private fun LinkProperties.covers(destination: InetAddress): Boolean {
-    if (interfaceName.isNullOrBlank() || destination.isLoopbackAddress || destination.isLinkLocalAddress ||
-        destination.isAnyLocalAddress || destination.isMulticastAddress ||
-        linkAddresses.any { it.address == destination } ||
-        linkAddresses.none { it.address.javaClass == destination.javaClass && !it.address.isLinkLocalAddress }) return false
-    // A broad default route must not override a more specific exclusion.
-    val matches = routes.filter { it.matches(destination) }
-    val prefix = matches.maxOfOrNull { it.destination.prefixLength } ?: return false
-    return matches.filter { it.destination.prefixLength == prefix }.all {
-        it.`interface` == interfaceName &&
-            (Build.VERSION.SDK_INT < 33 || it.type == RouteInfo.RTN_UNICAST)
+internal fun LinkProperties.covers(destination: InetAddress): Boolean {
+    val name = interfaceName?.takeIf { it.isNotBlank() } ?: return false
+    val matches = routes.mapNotNull { route ->
+        if (!route.matches(destination)) return@mapNotNull null
+        MatchingRoute(route.destination.prefixLength, route.`interface` == name &&
+            (Build.VERSION.SDK_INT < 33 || route.type == RouteInfo.RTN_UNICAST))
     }
+    return coversContact(destination, linkAddresses.map { it.address }, matches)
 }
 
 private fun VpnProfile.vpnHost(): InetAddress =

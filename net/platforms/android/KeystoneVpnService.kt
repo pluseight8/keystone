@@ -23,7 +23,6 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import org.json.JSONObject
-import java.net.Inet6Address
 import java.net.InetAddress
 import java.util.concurrent.Executors
 
@@ -70,7 +69,8 @@ class KeystoneVpnService : VpnService() {
         var properties: LinkProperties? = null
     )
     private data class SocketPath(
-        val network: Network, val addresses: Set<LinkAddress>, val routes: Set<RouteInfo>
+        val network: Network, val addresses: Set<LinkAddress>, val routes: Set<RouteInfo>,
+        val destinations: Set<InetAddress>
     )
     private val available = LinkedHashMap<Network, ObservedLink>()
     private val tracker = UnderlayTracker<SocketPath>()
@@ -101,8 +101,7 @@ class KeystoneVpnService : VpnService() {
     fun protectTransport(fd: Int, expectedGeneration: Long, contactIndex: Int): Boolean {
         val selected = tracker.selected ?: return false
         val destination = endpoints.getOrNull(contactIndex) ?: return false
-        if (selected.generation != expectedGeneration ||
-            selected.path.routes.none { it.matches(destination) }) return false
+        if (selected.generation != expectedGeneration || destination !in selected.path.destinations) return false
         return try {
             if (!protect(fd)) return false
             ParcelFileDescriptor.fromFd(fd).use { selected.path.network.bindSocket(it.fileDescriptor) }
@@ -134,12 +133,13 @@ class KeystoneVpnService : VpnService() {
                 !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED) ||
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
             ) return@mapNotNull null
-            val routes = props.routes.filter { route -> endpoints.any { route.matches(it) } }.toSet()
+            val destinations = endpoints.filterTo(mutableSetOf(), props::covers)
+            if (destinations.isEmpty()) return@mapNotNull null
+            val routes = props.routes.filter { route -> destinations.any { route.matches(it) } }.toSet()
             val addresses = props.linkAddresses.filter {
-                !it.address.isLinkLocalAddress && endpoints.any { ep -> (it.address is Inet6Address) == (ep is Inet6Address) }
+                it.address.usableUnicast() && destinations.any { ep -> it.address.javaClass == ep.javaClass }
             }.toSet()
-            if (routes.isEmpty() || addresses.isEmpty()) return@mapNotNull null
-            SocketPath(network, addresses, routes) to caps
+            SocketPath(network, addresses, routes, destinations) to caps
         }.maxByOrNull { (_, caps) ->
             (if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) 4 else 0) +
                 when (networkType(caps)) {

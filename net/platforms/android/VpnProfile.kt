@@ -33,10 +33,7 @@ data class VpnProfile(
             // Android normalizes IPv4-mapped IPv6 to Inet4Address. Never
             // silently change the family the operator submitted.
             require((':' in value) == (addr is Inet6Address)) { "Use an unmapped IP address" }
-            require(!addr.isAnyLocalAddress && !addr.isLoopbackAddress && !addr.isMulticastAddress &&
-                    !addr.isLinkLocalAddress && addr.hostAddress != "255.255.255.255") {
-                "Choose a usable unicast address"
-            }
+            require(addr.usableUnicast()) { "Choose a usable unicast address" }
             return addr
         }
         private fun endpoint(value: String): String {

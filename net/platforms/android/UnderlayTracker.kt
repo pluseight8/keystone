@@ -1,6 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 package org.keystone.net
 
+import java.net.InetAddress
+
+internal fun InetAddress.usableUnicast(): Boolean =
+    !isAnyLocalAddress && !isLoopbackAddress && !isMulticastAddress &&
+        !isLinkLocalAddress && hostAddress != "255.255.255.255"
+
+internal data class MatchingRoute(val prefixLength: Int, val forwards: Boolean)
+
+// Check one pinned contact at a time. A backup of the other IP family
+// cannot supply the source address for this destination's route.
+internal fun coversContact(destination: InetAddress, sources: List<InetAddress>,
+                           matches: List<MatchingRoute>): Boolean {
+    if (!destination.usableUnicast() || destination in sources ||
+        sources.none { it.javaClass == destination.javaClass && it.usableUnicast() }) return false
+    val longest = matches.maxOfOrNull { it.prefixLength } ?: return false
+    // A default route cannot undo an exclusion. Fail closed on a tie.
+    return matches.none { it.prefixLength == longest && !it.forwards }
+}
+
 // Only the service looper mutates this state. The transport threads may
 // read the immutable selection before and after binding a protected socket.
 internal class UnderlayTracker<P : Any> {
