@@ -389,7 +389,7 @@ class Emulator:
                 return tree
             return None
 
-        def review(values):
+        def review(values, *, operator_file=False):
             self.click("Enter setup code", scroll=True, package=self.app)
             code = "|".join(values)
             if not document:
@@ -398,7 +398,13 @@ class Emulator:
                 return ExitFixture.wait(response, 12)
             with tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp, f"exit-{uuid.uuid4().hex[:8]}.txt")
-                path.write_bytes((code + "\r\n").encode("ascii"))
+                if operator_file:
+                    # Use the operator's writer for the final approval. The
+                    # preceding valid document also exercises CRLF on cancel.
+                    from connection_code import write_document
+                    write_document(path, *values[1:])
+                else:
+                    path.write_bytes((code + "\r\n").encode("ascii"))
                 remote = "/sdcard/Download/" + path.name
                 self.run("push", str(path), remote)
                 try:
@@ -426,7 +432,7 @@ class Emulator:
             self.click("OK")
             still_stopped()
         for cancel in (True, False):
-            tree = review(fields)
+            tree = review(fields, operator_file=document and not cancel)
             if not any(n.get("text") == "Use the selected exit?" for n in tree):
                 raise RuntimeError("verified setup code was rejected")
             review_text = next(n.get("text") for n in tree if n.get("resource-id") == "android:id/message")

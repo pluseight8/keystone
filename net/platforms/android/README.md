@@ -1,6 +1,6 @@
 # Keystone for Android
 
-## One-button connection · 0.1.28-alpha-test (29)
+## One-button connection · 0.1.29-alpha-test (30)
 
 Use [Keystone Preview](#test-alongside-an-existing-installation) to try the client without replacing the installed Keystone package. The Android launcher, VPN session, settings screen and notification identify this build as **Keystone Preview**.
 
@@ -16,11 +16,15 @@ Keystone waits for Android to accept a network change before using the new path 
 
 The stopped screen explains failed profile checks, missing VPN permission and tunnel creation failures. Connection fields request no autofill, predictive text or personalized keyboard learning. Use a trusted keyboard. The app still keeps the manual form draft across rotation. Android's document picker supplies content URIs for invitations and diagnostic files.
 
+Setup, signed invitation and diagnostic transfers share one worker slot across screen rotations. Keystone requests cancellation when the screen stops or after 30 seconds and discards a late result. A provider may finish a write after cancellation or keep the slot busy until it returns. Check the file before retrying an export. Code entry remains available while a file operation is pending. Signed invitations are limited to 32 KiB.
+
 Before authorizing an internet exit, compare its full NodeId with the operator over a separate channel. The review shows the first relay if one is configured, the TLS endpoint, assigned IPv4 and IPv6 addresses and DNS. The service rechecks the saved approval on every launch, including Always-on and recovery after process loss. Changing one of these values or revoking consent requires another review. Reopen the app, verify the settings and use **Connect**. Previously confirmed profiles keep their existing record. Backup contacts have a separate approval step. Changing the resource mode alone preserves the approval.
 
 The source build now distinguishes **Low Latency** from its Normal base profile in the live settings. A separate message explains when Economy temporarily overrides the saved preference. In Russian the selector reads **Обычный**, **Экономия** and **Низкая задержка**. The app also translates VPN protection guidance and service notifications. The saved choices, permissions and diagnostic export schema are unchanged. The export still uses the base resource profile.
 
 If the packet pump stops, the app discards the cached details and stops offering them for export. Losing another required task reports unavailable status and clears the verification indicator. Android lockdown is still required to block traffic outside the VPN after process loss.
+
+When the Activity stops asking for details, the worker stops preparing full snapshots and diagnostic JSON after four seconds. The notification and authenticated path checks continue. Reopening the app can briefly show verification in progress while fresh metrics arrive.
 
 Main packages built with a temporary test certificate are for a clean test device. Preserve the existing installation and its data when the signer differs. The [phone guide](../../../docs/network-protocol/phone-stage-eight.ru.md) pins the separately signed code 21 APK.
 
@@ -149,6 +153,19 @@ KNP1|client_id|exit_id|host|port|ipv4|ipv6|dns
 ```
 
 Both IDs are 64 lowercase hexadecimal digits. The first must match this device and the second must differ. Use numeric addresses without brackets or zone identifiers. The assigned IPv4 and IPv6 addresses belong to the client. Supply one DNS address distinct from both. The decimal port is 1–65535 with no leading zero. The [profile parser](VpnProfile.kt) rejects loopback, unspecified, multicast, link-local and IPv4-mapped literals in setup codes. A rejected or cancelled review preserves the existing profile. Manual entry remains available for an independently pinned relay or a second DNS server.
+
+#### Prepare a setup file on Linux
+
+An operator who has already authorized the client can use the [offline writer](../linux/connection_code.py). Run from the repository root with public IDs and addresses from the approved assignment. Both the TLS host and the DNS resolver must differ from the client addresses. Limited broadcast addresses are rejected.
+
+```sh
+python3 -IB net/platforms/linux/connection_code.py \
+  --client "$CLIENT_ID" --exit "$EXIT_ID" --host "$TLS_IP" --port "$TLS_PORT" \
+  --v4 "$CLIENT_IPV4" --v6 "$CLIENT_IPV6" --dns "$RESOLVER_IP" \
+  --output "$PRIVATE_DIR/keystone.txt"
+```
+
+The private directory must exist and support hard links. The writer creates a new mode-0600 file without printing the code. Existing files and symlinks are preserved. Transfer the document privately to the intended device, then verify the exit separately. Generating the file neither enrolls a client nor opens a network listener.
 
 ## VPN profiles
 

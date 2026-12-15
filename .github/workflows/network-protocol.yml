@@ -367,7 +367,7 @@ jobs:
           # A multi-commit push or absent base defaults to the full suite.
           if [[ "$GITHUB_EVENT_NAME" == push && "$PREVIOUS" == "$(git rev-parse HEAD^)" ]] &&
              git diff --quiet "$PREVIOUS" HEAD -- net/platforms/android net/crates net/Cargo.toml net/Cargo.lock \
-               net/platforms/linux/internet_fixture.py net/platforms/linux/ip_gateway.py \
+               net/platforms/linux/internet_fixture.py net/platforms/linux/ip_gateway.py net/platforms/linux/connection_code.py \
                net/platforms/linux/netns_lab.py .github/scripts/isolated-network.sh .github/workflows/network-protocol.yml; then
             deep=0
           fi

@@ -79,6 +79,8 @@ On the two Linux devices chosen to link the networks, connect locally once and d
 
    The code carries a direct TLS endpoint, both assigned addresses and a resolver. Use lowercase 64-digit hexadecimal IDs and unbracketed numeric addresses. The code does not establish trust. The CLI also supports multiple contacts, relays, QUIC or invitations.
 
+   The operator can [create an Android setup document](../android/README.md#prepare-a-setup-file-on-linux) using the same validator. With `--output` the writer saves one private text file and refuses to overwrite existing files. Without that option it prints the code.
+
 3. When installed, native GNOME Web opens a private instance on a separate D-Bus session. Otherwise choose a local executable that starts a fresh process. A window handed to an already running application can use that application's ordinary connection. The scope covers only the newly launched application. **Disconnect** closes it.
 4. Choose **Connect**. Verify the full exit ID through a separate trusted channel, check the address and DNS, and approve or cancel. Keystone asks again if the profile changes. The next launch can use **Connect** directly. A private mode-0600 file at `$XDG_CONFIG_HOME/keystone/launcher/last.json` remembers the approved profile path and digest, application selection and mode. Manual commands and their arguments are never saved. Switching to nearby mode preserves the selected exit.
 
