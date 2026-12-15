@@ -5,7 +5,9 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Context
 import android.os.Bundle
+import org.json.JSONArray
 import org.keystone.net.DeviceKey
+import org.keystone.net.VpnProfile
 import java.io.EOFException
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -40,6 +42,56 @@ class IdentityCheck : Instrumentation() {
         error("Unexpected success")
     }
 
+    private fun checkApproval(ctx: Context) {
+        stage = "exit-review"
+        val prefs = ctx.getSharedPreferences("peer", Context.MODE_PRIVATE)
+        check(prefs.all.isEmpty())
+        val device = "a".repeat(64)
+        val exit = "b".repeat(64)
+        val relay = "c".repeat(64)
+        val code = "KNP1|$device|$exit|192.0.2.1|443|198.51.100.2|2001:db8::2|198.51.100.53"
+        val profile = VpnProfile.setupCode(code, device)
+        // Code 22 persisted the original wire string followed by the DNS list.
+        val prior = profile.wire() + JSONArray(profile.resolvers.map { it.hostAddress }).toString()
+        check(prior == profile.approvalRecord())
+        val values = mapOf("id" to exit, "first_hop" to "", "endpoint" to profile.endpoint,
+            "local4" to "198.51.100.2", "local6" to "2001:db8::2", "dns" to "198.51.100.53")
+        val editor = prefs.edit().putBoolean("internet", true)
+        values.forEach { (key, value) -> editor.putString(key, value) }
+        check(editor.commit())
+        fun denied() {
+            check(runCatching { VpnProfile.saved(prefs) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        denied()
+        check(prefs.edit().putString("approved_profile", prior).commit())
+        check(VpnProfile.saved(prefs) == profile)
+        for ((key, replacement) in mapOf("id" to relay, "first_hop" to relay, "endpoint" to "192.0.2.1:444",
+                "local4" to "198.51.100.3", "local6" to "2001:db8::3", "dns" to "198.51.100.54")) {
+            stage = "changed-$key"
+            check(prefs.edit().putString(key, replacement).commit())
+            denied()
+            check(prefs.edit().putString(key, values.getValue(key)).commit())
+            check(VpnProfile.saved(prefs) == profile)
+        }
+        stage = "exit-resource-mode"
+        check(prefs.edit().putString("resource_mode", "unexpected").commit())
+        denied()
+        val backup = relay to "192.0.2.3:443"
+        check(VpnProfile.saveContacts(prefs, exit, listOf(backup)))
+        for (mode in VpnProfile.MODES) {
+            check(prefs.edit().putString("resource_mode", mode).commit())
+            val saved = VpnProfile.saved(prefs)
+            check(saved.mode == mode && saved.backups == listOf(backup) && saved.approvalRecord() == prior)
+        }
+        stage = "revoked-exit"
+        check(prefs.edit().remove("approved_profile").putBoolean("resume", true).commit())
+        denied()
+        check(prefs.edit().putBoolean("internet", false).commit())
+        val peer = VpnProfile.saved(prefs)
+        check(!peer.internet && peer.resolvers.isEmpty() && peer.backups.isEmpty())
+        check(prefs.edit().clear().commit())
+    }
+
     private fun runChecks(ctx: Context) {
         check(ctx.packageName == "org.keystone.identitytest")
         val dir = ctx.noBackupFilesDir
@@ -71,6 +123,8 @@ class IdentityCheck : Instrumentation() {
             fresh()
         }
 
+        checkApproval(ctx)
+        fresh()
         stage = "enroll"
         val original = DeviceKey.loadOrCreate(ctx)
         try {

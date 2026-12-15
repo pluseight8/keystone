@@ -356,6 +356,7 @@ class Emulator:
                 raise RuntimeError("invalid setup code accepted")
             self.click("OK")
             still_stopped()
+        version = int(re.search(r"\bversionCode=(\d+)\b", self.shell("dumpsys", "package", APP))[1])
         for cancel in (True, False):
             tree = review(fields)
             if not any(n.get("text") == "Use the selected exit?" for n in tree):
@@ -364,6 +365,12 @@ class Emulator:
             if (fixture.pin not in review_text.splitlines() or f"{host}:{port}" not in review_text
                     or "DNS  " + SERVICE4 not in review_text):
                 raise RuntimeError("exit review omitted the identity, TLS contact or DNS")
+            if version >= 23:
+                assignments = [line[4:] for line in review_text.splitlines() if line.startswith("IP  ")]
+                if len(assignments) != 1 or [ipaddress.ip_address(value) for value in assignments[0].split(", ")] != [
+                    ipaddress.ip_address(LOCAL4), ipaddress.ip_address(LOCAL6)
+                ]:
+                    raise RuntimeError("exit review omitted the assigned tunnel addresses")
             if cancel:
                 self.click("Cancel")
                 still_stopped()

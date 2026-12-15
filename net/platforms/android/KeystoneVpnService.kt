@@ -6,7 +6,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.InetAddresses
 import android.net.LinkAddress
@@ -22,7 +21,6 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.util.Log
-import org.json.JSONArray
 import org.json.JSONObject
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -57,154 +55,6 @@ object Bridge {
     external fun joinVpnPeer(seed: ByteArray, pin: String, endpoint: String, session: Any): Int
     external fun localNeighbors(): Int
     external fun leaveLocal()
-}
-
-data class VpnProfile(
-    val internet: Boolean, val target: String, val firstHop: String, val endpoint: String,
-    val assigned: List<InetAddress>, val resolvers: List<InetAddress>,
-    val backups: List<Pair<String, String>> = emptyList(), val mode: String = "Normal"
-) {
-    companion object {
-        private fun id(pin: String): String {
-            require(pin.matches(Regex("[a-fA-F0-9]{64}"))) { "Enter a full 64-digit NodeId" }
-            return pin.lowercase(java.util.Locale.ROOT)
-        }
-        private fun address(value: String): InetAddress {
-            require(value.isNotEmpty() && '%' !in value) { "Enter a numeric, unscoped address" }
-            val addr = InetAddresses.parseNumericAddress(value)
-            require(!addr.isAnyLocalAddress && !addr.isLoopbackAddress && !addr.isMulticastAddress && !addr.isLinkLocalAddress) {
-                "Choose a usable unicast address"
-            }
-            return addr
-        }
-        private fun endpoint(value: String): String {
-            val delimiter = value.lastIndexOf(':')
-            require(delimiter > 0) { "Enter a numeric TLS address and port" }
-            val port = value.substring(delimiter + 1).toIntOrNull()
-            require(port != null && port in 1..65535) { "TLS port must be between 1 and 65535" }
-            val host = value.substring(0, delimiter)
-            val addr = InetAddresses.parseNumericAddress(host.removeSurrounding("[", "]"))
-            require(!addr.isAnyLocalAddress && !addr.isMulticastAddress && '%' !in host) {
-                "Choose a usable TLS endpoint"
-            }
-            val numeric = requireNotNull(addr.hostAddress)
-            return if (addr is Inet6Address) "[$numeric]:$port" else "$numeric:$port"
-        }
-        fun parse(internet: Boolean, target: String, firstHop: String, endpoint: String,
-                  local4: String, local6: String, dns: String): VpnProfile {
-            val pin = id(target)
-            val contact = endpoint(endpoint)
-            if (!internet) return VpnProfile(false, pin, pin, contact, emptyList(), emptyList())
-            val v4 = address(local4)
-            val v6 = address(local6)
-            require(v4 !is Inet6Address && v6 is Inet6Address) { "Enter an assigned IPv4 and IPv6 address" }
-            val resolvers = dns.split(',').map(String::trim).filter(String::isNotEmpty).map(::address).distinct()
-            require(resolvers.size in 1..2 && resolvers.none { it == v4 || it == v6 }) {
-                "Enter one or two numeric DNS resolver addresses"
-            }
-            return VpnProfile(true, pin, if (firstHop.isBlank()) pin else id(firstHop), contact, listOf(v4, v6), resolvers)
-        }
-        private fun setup(code: String, device: String, peer: Boolean): VpnProfile {
-            require(code.length <= 320 && code.all { it.code in 33..126 })
-            val parts = code.split('|')
-            val pin = Regex("[0-9a-f]{64}")
-            require(pin.matches(device))
-            if (peer) require(parts.size == 4 && parts[0] == "KNPPEER1")
-            else require(parts.size == 8 && parts[0] == "KNP1" && parts[1] == device)
-            val fields = parts.drop(if (peer) 1 else 2)
-            require(pin.matches(fields[0]) && fields[0] != device)
-            require(fields[2].matches(Regex("[1-9][0-9]{0,4}")) && fields[2].toInt() <= 65535)
-            for (value in listOf(fields[1]) + fields.drop(3)) {
-                require(value.matches(Regex("[0-9A-Fa-f:.]+")))
-                val addr = address(value)
-                // Android turns an IPv4-mapped IPv6 literal into an Inet4Address.
-                require((':' in value) == (addr is Inet6Address))
-            }
-            val host = if (':' in fields[1]) "[${fields[1]}]" else fields[1]
-            val contact = "$host:${fields[2]}"
-            return if (peer) parse(false, fields[0], "", contact, "", "", "")
-                else parse(true, fields[0], "", contact, fields[3], fields[4], fields[5])
-        }
-        // A setup code describes a direct exit. Its source and public pin
-        // still need independent approval before it can become a profile.
-        fun setupCode(raw: String, device: String) = setup(raw.trim(), device, false)
-        fun packagedPeer(raw: String, device: String) = setup(raw.removeSuffix("\n"), device, true)
-        fun contacts(prefs: SharedPreferences, target: String): List<Pair<String, String>> {
-            val data = JSONArray(prefs.getString("contacts-" + id(target), "[]"))
-            require(data.length() <= 3) { "Too many backup contacts" }
-            return List(data.length()) { i ->
-                val row = data.getJSONObject(i)
-                id(row.getString("pin")) to endpoint(row.getString("endpoint"))
-            }.distinct()
-        }
-        fun saveContacts(prefs: SharedPreferences, target: String, rows: List<Pair<String, String>>): Boolean {
-            require(rows.size <= 3)
-            val array = JSONArray()
-            rows.forEach { (pin, addr) -> array.put(JSONObject().put("pin", id(pin)).put("endpoint", endpoint(addr))) }
-            return prefs.edit().putString("contacts-" + id(target), array.toString()).commit()
-        }
-        fun saved(prefs: SharedPreferences): VpnProfile = parse(
-            prefs.getBoolean("internet", false), prefs.getString("id", "") ?: "",
-            prefs.getString("first_hop", "") ?: "", prefs.getString("endpoint", "") ?: "",
-            prefs.getString("local4", "") ?: "", prefs.getString("local6", "") ?: "",
-            prefs.getString("dns", "") ?: ""
-        ).let { profile ->
-            profile.copy(backups = contacts(prefs, profile.target).filter { (pin, addr) ->
-                (profile.internet || pin == profile.target) && (pin != profile.firstHop || addr != profile.endpoint)
-            }, mode = prefs.getString("resource_mode", "Normal") ?: "Normal")
-        }
-    }
-
-    fun wire(): String = JSONObject().apply {
-        put("target", target)
-        put("first_hop", firstHop)
-        put("endpoint", endpoint)
-        put("internet", internet)
-        put("mode", mode)
-        put("backups", JSONArray().apply {
-            backups.forEach { (pin, addr) -> put(JSONObject().put("pin", pin).put("endpoint", addr)) }
-        })
-        put("assigned", JSONArray(assigned.map { it.hostAddress }))
-    }.toString()
-}
-
-// This choice only authorizes foreground peers through an active VPN.
-// Never merge it with the tunnel profile, exit consent or restart flag.
-internal class VpnPeerChoice(context: Context) {
-    private val prefs = context.getSharedPreferences("vpn-peer", Context.MODE_PRIVATE)
-    val selected get() = prefs.all.isNotEmpty()
-
-    companion object {
-        const val MAX_PEERS = 8
-
-        // A v19 choice is already a one-line list. Never silently truncate a
-        // pasted list or ignore a malformed contact during revalidation.
-        fun parse(raw: String, device: String): List<VpnProfile> {
-            require(raw.length <= MAX_PEERS * 322)
-            val rows = raw.trim().lines()
-            require(rows.size in 1..MAX_PEERS)
-            val peers = rows.map { VpnProfile.packagedPeer(it.trim(), device) }
-            require(peers.distinct().size == peers.size)
-            return peers
-        }
-    }
-
-    fun read(device: String): List<VpnProfile>? = runCatching {
-        require(prefs.getString("device", null) == device)
-        parse(requireNotNull(prefs.getString("code", null)), device)
-    }.getOrNull()
-
-    fun remember(device: String, peers: List<VpnProfile>): Boolean = runCatching {
-        val code = peers.joinToString("\n") { peer ->
-            val host = peer.endpoint.substringBeforeLast(':').removeSurrounding("[", "]")
-            val port = peer.endpoint.substringAfterLast(':')
-            "KNPPEER1|${peer.target}|$host|$port"
-        }
-        require(parse(code, device) == peers)
-        prefs.edit().putString("device", device).putString("code", code).commit()
-    }.getOrDefault(false)
-
-    fun forget() = prefs.edit().clear().commit()
 }
 
 class KeystoneVpnService : VpnService() {

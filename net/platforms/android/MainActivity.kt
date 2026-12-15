@@ -617,7 +617,7 @@ class MainActivity : Activity() {
         val local4 = input(words("Assigned tunnel IPv4", "Назначенный IPv4"), "IPv4 from exit operator", "local4", settings)
         val local6 = input(words("Assigned tunnel IPv6", "Назначенный IPv6"), "IPv6 from exit operator", "local6", settings)
         val dns = input(words("Tunnel DNS addresses", "DNS-адреса туннеля"), "One or two numeric IPs, comma-separated", "dns", settings)
-        val modes = listOf("Normal", "Economy", "Low Latency")
+        val modes = VpnProfile.MODES
         val modePrompt = label(words("Resource mode", "Режим расхода ресурсов"), form)
         resourceMode = Spinner(this).apply {
             id = View.generateViewId()
@@ -733,7 +733,7 @@ class MainActivity : Activity() {
         showSettings(savedInstanceState?.getBoolean("expanded") == true)
 
         fun submit(selected: VpnProfile, fromCode: Boolean) {
-            val approval = selected.wire() + org.json.JSONArray(selected.resolvers.map { it.hostAddress }).toString()
+            val approval = selected.approvalRecord()
             fun save() {
                 if (currentStatus() != "Stopped" || local.active || !hasKey) return
                 if (vpnChoice.selected || cm.activeVpn() != null) return vpnChanged()
@@ -761,9 +761,12 @@ class MainActivity : Activity() {
                 if (intent != null) startActivityForResult(intent, 31) else startTunnel()
             }
             if (selected.internet && (fromCode || prefs.getString("approved_profile", "") != approval)) {
+                val relay = if (selected.firstHop == selected.target) "" else
+                    "\n\n" + words("First relay", "Первый ретранслятор") + "\n" + selected.firstHop
                 val review = words("Check the exit NodeId independently with its operator.",
                     "Сверьте NodeId выхода с оператором по другому каналу.") +
-                    "\n" + selected.target + "\n\nTLS  " + selected.endpoint +
+                    "\n" + selected.target + relay + "\n\nTLS  " + selected.endpoint +
+                    "\nIP  " + selected.assigned.joinToString(", ") { it.hostAddress.orEmpty() } +
                     "\nDNS  " + selected.resolvers.joinToString(", ") { it.hostAddress.orEmpty() } +
                     "\n\n" + words("All internet traffic and system DNS go through this exit. Its operator can read unencrypted traffic.",
                         "Интернет и системный DNS пойдут через этот выход. Оператор сможет читать незашифрованный трафик.")
@@ -970,10 +973,29 @@ class MainActivity : Activity() {
     private fun startTunnel() {
         if (local.active || currentStatus() != "Stopped") return
         if (vpnChoice.selected || cm.activeVpn() != null) return vpnChanged()
+        val prefs = getSharedPreferences("peer", MODE_PRIVATE)
+        if (runCatching { VpnProfile.saved(prefs) }.isFailure) {
+            message(words("Check the saved profile and review the exit again.",
+                "Проверьте сохранённый профиль и заново подтвердите выход."))
+            return
+        }
+        if (!prefs.edit().putBoolean("resume", true).commit()) {
+            prefs.edit().putBoolean("resume", false).commit()
+            message(words("Could not save the connection. Check available storage.",
+                "Не удалось сохранить подключение. Проверьте свободное место."))
+            return
+        }
         action.isEnabled = false
         showSettings(false)
-        getSharedPreferences("peer", MODE_PRIVATE).edit().putBoolean("resume", true).commit()
-        startForegroundService(Intent(this, KeystoneVpnService::class.java).setAction(KeystoneVpnService.CONNECT))
+        val started = runCatching {
+            startForegroundService(Intent(this, KeystoneVpnService::class.java).setAction(KeystoneVpnService.CONNECT))
+        }.getOrNull()
+        if (started == null) {
+            prefs.edit().putBoolean("resume", false).commit()
+            render()
+            message(words("Android could not start the VPN. Check the VPN settings.",
+                "Android не удалось запустить VPN. Проверьте настройки VPN."))
+        }
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)

@@ -10,13 +10,15 @@ mkdir -m 700 -- "$out"
 work=$(mktemp -d "$out/guest-XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work"/{home,tmp,run}
+unshare_bin=$(type -P unshare)
 
 # No host adb socket, signing variables, previous AVD or inherited user profile.
 env -i HOME="$work/home" TMPDIR="$work/tmp" XDG_RUNTIME_DIR="$work/run" LANG=C.UTF-8 \
     ANDROID_HOME="$ANDROID_HOME" JAVA_HOME="$JAVA_HOME" KOTLIN_LIB="$KOTLIN_LIB" \
     PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:/usr/bin:/bin" \
     src="$src" out="$out" work="$work" outer="$(readlink /proc/self/ns/net)" \
-    unshare -Urn bash -euo pipefail /dev/fd/3 3<<'LAB' </dev/null
+    "$unshare_bin" -Urnpf --mount-proc --kill-child -- bash -euo pipefail /dev/fd/3 3<<'LAB' </dev/null
+test "$$" = 1
 test "$(readlink /proc/self/ns/net)" != "$outer"
 ip link set lo up
 test "$(awk -F: 'NR > 2 {print $1}' /proc/net/dev | xargs)" = lo
@@ -31,9 +33,10 @@ android="$ANDROID_HOME/platforms/android-35/android.jar"
 stdlib="$KOTLIN_LIB/kotlin-stdlib-2.0.21.jar"
 test -r "$ANDROID_HOME/system-images/android-35/default/x86_64/system.img"
 cp "$src/../DeviceKey.kt" DeviceKey.kt
+cp "$src/../VpnProfile.kt" VpnProfile.kt
 java -cp "$KOTLIN_LIB/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
     -no-jdk -no-stdlib -no-reflect -jvm-target 1.8 -classpath "$android:$stdlib" \
-    -d classes.jar DeviceKey.kt "$src/IdentityCheck.kt"
+    -d classes.jar DeviceKey.kt VpnProfile.kt "$src/IdentityCheck.kt"
 "$tools/d8" --min-api 29 --lib "$android" --output . classes.jar "$stdlib"
 "$tools/aapt2" link -I "$android" --manifest "$src/AndroidManifest.xml" -o unsigned.apk
 zip -q -0 unsigned.apk classes.dex
@@ -90,14 +93,15 @@ test "$(prop ro.kernel.qemu)" = 1
 test "$(prop ro.build.version.sdk)" = 35
 test "$(prop ro.product.cpu.abi)" = x86_64
 printf 'Android API 35 x86_64 emulator %s\n' "$(prop ro.build.id)"
-timeout 45 "${guest[@]}" install -t identity-test.apk
+timeout 45 "${guest[@]}" install --no-incremental -t identity-test.apk
 timeout 45 "${guest[@]}" shell am instrument -w -r org.keystone.identitytest/.IdentityCheck \
     | tr -d '\r' >result
 grep -E '^INSTRUMENTATION_RESULT: (identity|failed)=|^INSTRUMENTATION_CODE: ' result
 grep -qx 'INSTRUMENTATION_RESULT: identity=passed' result
 grep -qx 'INSTRUMENTATION_CODE: -1' result
 cmp DeviceKey.kt "$src/../DeviceKey.kt"
+cmp VpnProfile.kt "$src/../VpnProfile.kt"
 cp identity-test.apk "$out/"
-sha256sum DeviceKey.kt identity-test.apk
+sha256sum DeviceKey.kt VpnProfile.kt identity-test.apk
 LAB
 test -s "$out/identity-test.apk"
