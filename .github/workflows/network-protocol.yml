@@ -417,8 +417,10 @@ jobs:
                   jq -r '"::notice title=Android \(.scenario)::\(.hint) · phase=\(.last_phase // "unknown") · suites=\(.exit_suites // 0) · step=\(.suite_step // "unknown") · error=\(.suite_error // "unknown") · handovers=\(.handovers | length) · echoes=\(.authenticated_echoes // 0)"' "$evidence/summary.json"
                 fi
                 failed=1
+              elif [[ "$scenario" == setup ]]; then
+                jq -er '. as $run | .load[] | "::notice title=Android TCP load::\(.family) · \(.verified_mib) MiB verified · idle=\(.idle | tojson) · loaded=\(.loaded | tojson) · outside_ms=\(.outside_window_ms | tojson) · APK=\($run.apk_sha256) · worker=\($run.binary_sha256)"' "$evidence/summary.json"
               elif [[ "$scenario" == idle ]]; then
-                jq -er '.modes[] | "::notice title=Android idle::\(.mode) · \(.screen_off_seconds)s · \(.packets) IP packets · \(.ip_bytes) IP bytes · \(.tcp_payload_bytes) TCP payload bytes · \(.rtt_samples) RTT samples over \(.ui_seconds)s"' "$evidence/summary.json"
+                jq -er '. as $run | .modes[] | "::notice title=Android idle::\(.mode) · \(.screen_off_seconds)s · \(.packets) IP packets · \(.ip_bytes) IP bytes · \(.tcp_payload_bytes) TCP payload bytes · \(.rtt_samples) RTT samples over \(.ui_seconds)s · APK=\($run.apk_sha256) · worker=\($run.binary_sha256)"' "$evidence/summary.json"
               fi
               echo "::endgroup::"
             done

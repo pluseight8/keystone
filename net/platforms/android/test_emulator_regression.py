@@ -11,8 +11,105 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emulator_internet import APP, Emulator
-from emulator_regression import failure_hint, idle_summary, observations
-from emulator_handover import paired_timing
+from emulator_regression import failure_hint, idle_summary, load_summary, observations
+from emulator_handover import active_generation, paired_timing
+from emulator_smoke import check_asleep
+from emulator_existing_vpn import start_vpn
+
+
+class StateBoundaryTests(unittest.TestCase):
+    def test_sleep_entry_can_settle_but_end_cannot_retry(self):
+        shell = Mock(side_effect=["mWakefulness=Dozing", "mWakefulness=Asleep"])
+        with patch("emulator_smoke.time.sleep"):
+            self.assertEqual(check_asleep(shell, entering=True), "Asleep")
+        self.assertEqual(shell.call_count, 2)
+        for state in ("Awake", "Dozing", "AsleepPending", "unknown"):
+            shell = Mock(side_effect=["mWakefulness=" + state, "mWakefulness=Asleep"])
+            with self.assertRaisesRegex(RuntimeError, "end of the sample"):
+                check_asleep(shell, entering=False)
+            self.assertEqual(shell.call_count, 1)
+
+    def test_sleep_entry_deadline(self):
+        with patch("emulator_smoke.time.monotonic", side_effect=[0, 16]):
+            with self.assertRaisesRegex(RuntimeError, "before the sample"):
+                check_asleep(Mock(return_value="mWakefulness=Dozing"), entering=True)
+
+    def test_latest_selection_must_still_be_authenticated(self):
+        wifi = [(1, "underlay-Wifi", ""), (1, "authenticated", "")]
+        self.assertEqual(active_generation(wifi, "Wifi"), 1)
+        for change in ("underlay-Cellular", "underlay-update-rejected", "underlay-Unknown", "underlay-Wifi"):
+            self.assertIsNone(active_generation(wifi + [(2, change, "")], "Wifi"))
+        self.assertIsNone(active_generation(wifi + [(1, "authenticated-path-lost", "")], "Wifi"))
+        cell = wifi + [(2, "underlay-Cellular", ""), (1, "retired-for-network-change", "")]
+        self.assertIsNone(active_generation(cell, "Cellular"))
+        self.assertEqual(active_generation(cell + [(2, "authenticated", "")], "Cellular"), 2)
+        down = wifi + [(3, "underlay-Unknown", ""), (1, "retired-for-network-change", "")]
+        self.assertEqual(active_generation(down, "Unknown"), 3)
+
+    def test_wait_for_system_vpn_consent(self):
+        guest = Mock()
+        button = {"package": "com.android.vpndialogs", "enabled": "true",
+                  "text": "OK", "resource-id": "android:id/button1"}
+        guest.nodes.side_effect = [[dict(button, package=APP)], [dict(button, enabled="false")], [button]]
+        with patch("emulator_existing_vpn.vpn_route", return_value="tun1"), patch("emulator_nearby.time.sleep"):
+            self.assertEqual(start_vpn(guest), "tun1")
+        guest.tap.assert_called_once_with(button)
+
+    def test_existing_consent_never_taps_an_unrelated_button(self):
+        guest = Mock()
+        guest.nodes.return_value = [{"package": APP, "text": "OK"}]
+        with patch("emulator_existing_vpn.vpn_route", return_value="tun1"):
+            self.assertEqual(start_vpn(guest, previous="tun0"), "tun1")
+        guest.tap.assert_not_called()
+
+
+class LoadEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.idle = [i * 1_000_000 for i in range(24, 0, -1)]
+        self.first = [[i * 2_000_000, (i + 1) * 2_000_000] for i in range(13)]
+        self.second = self.first[:-1]
+        self.record = [self.idle, [[25_000_000, self.first], [24_000_000, self.second]]]
+
+    def output(self):
+        return b"\n".join([b"LATENCY " + f + b" " + json.dumps(self.record).encode()
+                           for f in (b"v4", b"v6")]) + b"\nPASS load\n"
+
+    def test_overlap_percentiles_and_only_aggregates(self):
+        result = load_summary(b"private logs\n" + self.output())
+        self.assertEqual(result, [
+            dict(family=family, verified_mib=4, outside_window_ms=[2.0],
+                 idle=dict(samples=24, p50_ms=12.0, p95_ms=23.0, max_ms=24.0),
+                 loaded=dict(samples=24, p50_ms=2.0, p95_ms=2.0, max_ms=2.0))
+            for family in ("v4", "v6")])
+
+    def test_both_families_and_one_terminal_record(self):
+        output = self.output()
+        for invalid in (output.replace(b"v6", b"v4"), output.split(b"PASS")[0],
+                        output + output, output.replace(b"PASS load", b"PASS load error"),
+                        output.replace(b"LATENCY", b"prefix LATENCY")):
+            with self.assertRaises(ValueError):
+                load_summary(invalid)
+
+    def test_incomplete_or_ambiguous_samples(self):
+        for invalid in (False, -1, 0, 0.1, 180_000_000_001, "1", None, {}):
+            self.idle[0] = invalid
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                load_summary(self.output())
+        self.idle.pop()
+        with self.assertRaises(ValueError):
+            load_summary(self.output())
+
+    def test_overlapping_or_reversed_echoes_and_extra_tails(self):
+        for invalid in ([True, 6_000_000], [-1, 1], [3_000_000, 6_000_000],
+                        [4_000_000, 4_000_000], [4_000_000, 30_000_000], [1, 2, 3]):
+            self.first[2] = invalid
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                load_summary(self.output())
+
+    def test_crossing_last_byte_cannot_complete_the_set(self):
+        self.record[1][-1][0] -= 1
+        with self.assertRaises(ValueError):
+            load_summary(self.output())
 
 
 class IdleEvidenceTests(unittest.TestCase):

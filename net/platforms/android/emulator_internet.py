@@ -277,8 +277,14 @@ class Emulator:
 
     def device_id(self):
         self.open_form()
-        return next(n.get("text") for n in self.nodes() if n.get("class") == "android.widget.TextView"
-                    and re.fullmatch("[a-f0-9]{64}", n.get("text", "")))
+        def read():
+            matches = [n.get("text") for n in self.nodes() if n.get("package") == APP
+                       and n.get("class") == "android.widget.TextView"
+                       and re.fullmatch("[a-f0-9]{64}", n.get("text", ""))]
+            if len(matches) > 1:
+                raise RuntimeError("ambiguous Android device identity")
+            return matches[0] if matches else None
+        return ExitFixture.wait(read, 12)
 
     def choose_exit(self):
         self.open_form()
@@ -290,8 +296,10 @@ class Emulator:
     def enter_codes(self, hint, codes):
         # Avoid injecting a long contact list during the keyboard transition.
         # Back would close the prompt if the soft keyboard has already gone.
-        field = next(n for n in self.nodes() if n.get("package") == APP
-                     and n.get("class") == "android.widget.EditText" and n.get("text") in ("", hint))
+        field = ExitFixture.wait(
+            lambda: next((n for n in self.nodes() if n.get("package") == APP
+                          and n.get("enabled") != "false" and n.get("class") == "android.widget.EditText"
+                          and n.get("text") in ("", hint)), None), 12)
         self.tap(field)
 
         def ready():
@@ -352,8 +360,12 @@ class Emulator:
 
             return ExitFixture.wait(response, 12)
 
-        for index, value in [(1, fixture.pin), (2, fixture.node_id), (3, "::ffff:10.0.2.2"),
-                             (4, "0" + port), (6, LOCAL4), (7, "localhost")]:
+        version = int(re.search(r"\bversionCode=(\d+)\b", self.shell("dumpsys", "package", APP))[1])
+        rejected = [(1, fixture.pin), (2, fixture.node_id), (3, "::ffff:10.0.2.2"),
+                    (4, "0" + port), (6, LOCAL4), (7, "localhost")]
+        if version >= 25:
+            rejected.extend([(3, LOCAL4), (3, ipaddress.ip_address(LOCAL6).exploded), (7, "255.255.255.255")])
+        for index, value in rejected:
             invalid = fields.copy()
             invalid[index] = value
             if not any(n.get("text") == "Invalid setup code or wrong device. Check with the operator."
@@ -361,7 +373,6 @@ class Emulator:
                 raise RuntimeError("invalid setup code accepted")
             self.click("OK")
             still_stopped()
-        version = int(re.search(r"\bversionCode=(\d+)\b", self.shell("dumpsys", "package", APP))[1])
         for cancel in (True, False):
             tree = review(fields)
             if not any(n.get("text") == "Use the selected exit?" for n in tree):
@@ -711,6 +722,8 @@ def main():
     parser.add_argument("--apk", type=Path, required=True)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--evidence", type=Path, required=True)
+    parser.add_argument("--check-load", action="store_true",
+                        help="measure ordinary TCP RTT during verified IPv4 and IPv6 HTTPS downloads")
     parser.add_argument(
         "--check-lockdown",
         action="store_true",
@@ -856,6 +869,13 @@ def main():
 
             print("KNP:phase:handover", flush=True)
             verify_handover(guest, fixture, args.evidence, args.compare_bound)
+        if args.check_load:
+            print("KNP:phase:load", flush=True)
+            guest.probe("latency", "PASS load", timeout=180)
+            guest.tunnel(True)
+            assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
+                "direct traffic during load measurement"
+            )
         if not args.focus_lockdown:
             print("KNP:phase:applications", flush=True)
             guest.probe("suite", "PASS suite", timeout=60)

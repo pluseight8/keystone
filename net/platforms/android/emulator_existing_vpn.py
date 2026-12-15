@@ -34,6 +34,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emulator_nearby import AVD, IMAGE, command, make_avd, require, wait, wait_for_device
@@ -258,9 +259,16 @@ def verify_no_own_vpn(guest):
 
 def start_vpn(guest, *, previous=None):
     guest.shell("am", "start", "-W", "-n", VPN + "/.Consent")
-    consent = next((n for n in guest.nodes() if n.get("package") == "com.android.vpndialogs"
-                    and n.get("resource-id") == "android:id/button1" and n.get("text", "").lower() == "ok"), None)
-    require(consent is not None or previous is not None, "expected Android consent for the fixture VPN")
+    consent = None
+
+    def prompt_or_route():
+        nonlocal consent
+        consent = next((n for n in guest.nodes() if n.get("package") == "com.android.vpndialogs"
+                        and n.get("resource-id") == "android:id/button1" and n.get("enabled") == "true"
+                        and n.get("text", "").lower() == "ok"), None)
+        return consent is not None or (previous is not None and vpn_route(guest))
+
+    wait(prompt_or_route, "expected Android consent for the fixture VPN", 12)
     if consent is not None:
         guest.tap(consent)
     wait(lambda: vpn_route(guest), "test VPN route missing", 10)
@@ -594,8 +602,21 @@ def main():
         return
     isolated()
     command("ip", "link", "set", "lo", "up")
-    with guest_device(args) as guest:
-        result = exercise(args, guest)
+    try:
+        with guest_device(args) as guest:
+            result = exercise(args, guest)
+    except Exception as error:
+        # Everything in the guest, including command arguments and exception
+        # messages, is private. Emit source locations from fixed modules only.
+        modules = {"emulator_existing_vpn.py", "emulator_internet.py", "emulator_nearby.py"}
+        frames = [(Path(f.filename).name, f.lineno) for f in traceback.extract_tb(error.__traceback__)
+                  if Path(f.filename).name in modules]
+        location = " → ".join(f"{name} line {line}" for name, line in frames[-4:])
+        kind = next((e.__name__ for e in (TimeoutError, subprocess.TimeoutExpired, subprocess.CalledProcessError,
+                                         AssertionError, RuntimeError, ValueError, OSError)
+                     if isinstance(error, e)), "other")
+        print(f"::notice title=Android VPN contact::{kind} at {location}", flush=True)
+        raise SystemExit(1) from None
     isolated()
     result.update(android_api=35, apk_sha256=digest(args.apk), vpn_apk_sha256=digest(args.vpn_apk),
                   binary_sha256=digest(args.binary))

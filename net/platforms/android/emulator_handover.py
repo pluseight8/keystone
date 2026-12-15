@@ -39,27 +39,33 @@ def select_radio(guest, radio):
         guest.shell("svc", "data", "disable")
 
 
+def active_generation(events, expected):
+    # The route may have changed during setup or while opening both sockets.
+    # A previous selection and authentication do not establish the current path.
+    state = {}
+    for generation, stage, _ in reversed(events):
+        if stage.startswith("underlay-"):
+            if stage == f"underlay-{expected}" and (expected == "Unknown" or state.get(generation)):
+                return generation
+            return None
+        if stage in ("authenticated", "authenticated-path-lost", "retired-for-network-change"):
+            state.setdefault(generation, stage == "authenticated")
+    return None
+
+
 def wait_radio(guest, expected, cursor):
     def matching():
-        after = stage_events(guest)[cursor:]
-        selected = [
-            (generation, stage)
-            for generation, stage, _ in after
-            if stage == f"underlay-{expected}"
-        ]
-        if not selected:
-            return None
-        generation = selected[-1][0]
-        if expected == "Unknown":
-            return generation
-        if any(
-            event_gen == generation and stage == "authenticated"
-            for event_gen, stage, _ in after
-        ):
-            return generation
-        return None
+        return active_generation(stage_events(guest)[cursor:], expected)
 
-    return ExitFixture.wait(matching, 40)
+    try:
+        return ExitFixture.wait(matching, 40)
+    except TimeoutError:
+        after = stage_events(guest)[cursor:]
+        if not any(stage == f"underlay-{expected}" for _, stage, _ in after):
+            raise RuntimeError("requested underlay was not selected") from None
+        if not any(stage == "dial" for _, stage, _ in after):
+            raise RuntimeError("no dial after underlay selection") from None
+        raise RuntimeError("new underlay did not retain an authenticated path") from None
 
 
 def blocked(guest, fixture, expected_decoys):
@@ -134,9 +140,9 @@ def verify_handover(guest, fixture, evidence, compare_bound=False):
     try:
         # Start on real guest Wi-Fi. This is separate from route reachability.
         events = stage_events(guest)
-        if not any(stage == "underlay-Wifi" for _, stage, _ in events):
+        if active_generation(events, "Wifi") is None:
             select_radio(guest, "Wifi")
-            wait_radio(guest, "Wifi", len(events))
+            wait_radio(guest, "Wifi", 0)
         for index, (radio, locked) in enumerate(
             [
                 ("Cellular", False),
@@ -152,10 +158,12 @@ def verify_handover(guest, fixture, evidence, compare_bound=False):
                     modes.reverse()
             sockets = {}
             for kind, mode in modes:
+                print(f"KNP:phase:switch-{index}-{mode}", flush=True)
                 record = guest.probe_start(mode, reset=not sockets)
                 guest.probe_result(record, "HOLD opened before transition", timeout=12)
                 sockets[kind] = record
             if locked:
+                print(f"KNP:phase:switch-{index}-sleep", flush=True)
                 guest.shell("input", "keyevent", "KEYCODE_SLEEP")
                 ExitFixture.wait(
                     lambda: any(
@@ -164,9 +172,13 @@ def verify_handover(guest, fixture, evidence, compare_bound=False):
                     ),
                     10,
                 )
-            cursor = len(stage_events(guest))
             before = {kind: sum(row.startswith("HOLD exchange ") for row in guest.probe_rows(rec))
                       for kind, rec in sockets.items()}
+            events = stage_events(guest)
+            if active_generation(events, "Wifi" if radio == "Cellular" else "Cellular") is None:
+                raise RuntimeError("radio changed before the recorded handover")
+            cursor = len(events)
+            print(f"KNP:phase:switch-{index}-select", flush=True)
             if compare_bound:
                 guest.shell("log", "-p", "i", "-t", "KeystoneProbe", f"KnpSwitch{index}")
             started = time.monotonic()
@@ -180,9 +192,11 @@ def verify_handover(guest, fixture, evidence, compare_bound=False):
                 guest.shell("wm", "dismiss-keyguard")
             # Leave the original Activity process running when verifying fresh
             # TCP, so a separate app start cannot cause its first connection to fail.
+            print(f"KNP:phase:switch-{index}-fresh", flush=True)
             fresh = guest.probe_start("ready", reset=False)
             guest.probe_result(fresh, "PASS exit ready", timeout=16)
             fresh_elapsed = time.monotonic() - started
+            print(f"KNP:phase:switch-{index}-outcome", flush=True)
             for kind, record in sockets.items():
                 try:
 

@@ -14,6 +14,21 @@ import time
 import xml.etree.ElementTree as ET
 
 
+def check_asleep(shell, *, entering):
+    # AOSP goes through Dozing before Asleep. Wait only before the window.
+    # At the far boundary a single non-Asleep reading invalidates the sample.
+    deadline = time.monotonic() + 15
+    while True:
+        power = shell("dumpsys", "power")
+        if re.search(r"\bmWakefulness=Asleep\b", power):
+            return "Asleep"
+        if not entering:
+            raise RuntimeError("guest was not asleep at the end of the sample")
+        if time.monotonic() >= deadline:
+            raise RuntimeError("guest did not reach Asleep before the sample")
+        time.sleep(.25)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
@@ -270,11 +285,6 @@ def main():
             log = run("logcat", "-v", "epoch", "-d", "-s", "KeystonePath:I")
             return re.findall(r"^(.+\bstage=)([\w-]+)\b", log, re.MULTILINE)
 
-        def asleep():
-            if not re.search(r"\bmWakefulness=Asleep\b", shell("dumpsys", "power")):
-                raise RuntimeError("expected Asleep at measurement boundary")
-            return "Asleep"
-
         def measure_mode(position, mode):
             settings(True)
             spinner = find_visible(lambda n: n.get("text") in idle_counters.MODES, True, "resource mode")
@@ -293,15 +303,17 @@ def main():
             shell("input", "keyevent", "KEYCODE_HOME")
             try:
                 shell("input", "keyevent", "KEYCODE_SLEEP")
-                time.sleep(1)
-                screen_start = asleep()
+                print("KNP:phase:sleep-entry", flush=True)
+                screen_start = check_asleep(shell, entering=True)
                 print(f"{mode}: sampling peer traffic for 135 s without ADB", flush=True)
+                print("KNP:phase:idle-measurement", flush=True)
                 row = idle_counters.measure(port)
-                screen_end = asleep()
+                screen_end = check_asleep(shell, entering=False)
             finally:
                 shell("input", "keyevent", "KEYCODE_WAKEUP")
                 shell("wm", "dismiss-keyguard")
                 shell("am", "start", "-W", "-n", app+"/.MainActivity")
+            print("KNP:phase:idle-wake", flush=True)
             time.sleep(2)
             after = ui_counters(mode)
             elapsed = time.monotonic() - start

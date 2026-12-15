@@ -20,14 +20,13 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.Arrays;
 import javax.net.ssl.HttpsURLConnection;
+import org.json.JSONArray;
 
 /** Acceptance fixture in a separate ordinary application UID. */
 public final class VpnProbe extends Activity {
     private static final String TAG = "KeystoneProbe";
-    private static final String BULK_SHA = "91d3beb88a9b2f778a6c44a1c53b63d3c79931845a9aef84b3fb414610bd1938";
     private String record;
     private static void check(boolean value, String reason) {
         if (!value) throw new IllegalStateException(reason);
@@ -54,6 +53,10 @@ public final class VpnProbe extends Activity {
             try {
                 if (holding) {
                     hold("bound".equals(action));
+                } else if ("latency".equals(action)) {
+                    latency("v4.knp.test", 4);
+                    latency("v6.knp.test", 16);
+                    report("PASS load");
                 } else if ("ready".equals(action)) {
                     try (Socket conn = new Socket()) {
                         conn.connect(new InetSocketAddress("11.77.0.10", 15000), 1500);
@@ -171,6 +174,14 @@ public final class VpnProbe extends Activity {
         }
     }
 
+    private void latency(String domain, int addressBytes) throws Exception {
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        Network vpn = activeVpn(cm);
+        check(vpn != null, "VPN required");
+        JSONArray samples = new JSONArray(LoadProbe.measure(domain, addressBytes, () -> vpn.equals(activeVpn(cm))));
+        report("LATENCY " + domain.substring(0, 2) + " " + samples);
+    }
+
     private void suite() throws Exception {
         byte[] text = "KNP connected UDP".getBytes(StandardCharsets.US_ASCII);
         for (String domain : new String[] {"v4.knp.test", "v6.knp.test"}) {
@@ -206,21 +217,7 @@ public final class VpnProbe extends Activity {
             }
             report("TCP held 5 seconds " + address.getHostAddress());
             report("STEP https-" + family);
-            HttpsURLConnection file = open(domain, "/bulk");
-            try (InputStream source = file.getInputStream()) {
-                MessageDigest hash = MessageDigest.getInstance("SHA-256");
-                byte[] buffer = new byte[8192];
-                int read;
-                long total = 0;
-                while ((read = source.read(buffer)) != -1) {
-                    total += read;
-                    hash.update(buffer, 0, read);
-                }
-                check(total == 2097152, "wrong file size");
-                StringBuilder hex = new StringBuilder();
-                for (byte b : hash.digest()) hex.append(String.format("%02x", b & 255));
-                check(BULK_SHA.equals(hex.toString()), "wrong HTTPS SHA-256");
-            } finally { file.disconnect(); }
+            LoadProbe.download(domain);
             report("HTTPS 2 MiB SHA-256 " + address.getHostAddress());
         }
         byte[] query = {0, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,

@@ -1,6 +1,8 @@
 # Keystone for Android
 
-## One-button connection · 0.1.23-alpha-test (24)
+## One-button connection · 0.1.24-alpha-test (25)
+
+Before saving a tunnel profile, Keystone checks that its destination, first hop and selected backup contacts refer to other devices. Their TLS addresses must differ from the tunnel addresses. An internet setup code also rejects the IPv4 limited broadcast address. A rejected submission leaves the previous saved profile intact. Check **Settings → Manage backup contacts** if an older contact conflicts with a new assignment. The separate foreground peer mode over an existing VPN uses that VPN's routes.
 
 Keystone waits for Android to accept a network change before using the new path for a transport socket. A rejected switch retires the old selection. The service retries the choice, including a request to clear a lost path. If Android temporarily refuses to register a network observer, retries start at two seconds and back off to one minute. During recovery the service keeps the full tunnel interface open. Enable Android lockdown for protection if the process itself stops.
 
@@ -12,7 +14,7 @@ The source build now distinguishes **Low Latency** from its Normal base profile 
 
 If the packet pump stops, the app discards the cached details and stops offering them for export. Losing another required task reports unavailable status and clears the verification indicator. Android lockdown is still required to block traffic outside the VPN after process loss.
 
-Codes 22 through 24 built with a temporary test certificate are for a clean test device. Preserve the existing installation and its data when the signer differs. The [phone guide](../../../docs/network-protocol/phone-stage-eight.ru.md) pins the separately signed code 21 APK.
+Codes 22 through 25 built with a temporary test certificate are for a clean test device. Preserve the existing installation and its data when the signer differs. The [phone guide](../../../docs/network-protocol/phone-stage-eight.ru.md) pins the separately signed code 21 APK.
 
 Code 21 introduced a distinct state for a running host with zero neighbors.
 
@@ -21,6 +23,10 @@ Code 21 introduced a distinct state for a running host with zero neighbors.
 For Android client or shared core changes, the hosted workflow runs [radio, setup, backup and idle scenarios](emulator_regression.py) serially after the VPN contact, identity, installation and nearby checks. Each uses a fresh guest without a host internet route. The radio guest exercises Wi-Fi cost, sleep, emulated cellular, diagnostics and reboot. The exit guests exercise ordinary applications, gateway loss, lockdown and revocation. The backup guest also [measures reconnection](../../../docs/network-protocol/android-handover-stage-eight.md) with an ordinary TCP socket and a second one explicitly bound to the active VPN. An interrupted original socket can coexist with a successful fresh connection. Only aggregate observations leave the private guest directory.
 
 The idle guest makes two fresh connections, then measures Economy, Normal and Low Latency separately on unmetered Wi-Fi with the screen asleep for 135 seconds each. It verifies one continuous TCP socket, an unchanged path, idle accounting and all four TCP/UDP IPv4/IPv6 echoes after each wake. Its report includes 20 verified exchanges and the tested APK and worker digests. These are emulator network counters. Battery use and time on a physical mobile radio need separate measurements.
+
+The setup guest also runs [an ordinary application TCP test](probe/LoadProbe.java) through the accepted internet exit. For each IP family it measures 24 numbered, verified 64-byte echoes on one connection before load, followed by 24 during one or more concurrent 2 MiB HTTPS downloads. Each file must match its SHA-256. The Android probe checks the active VPN before the test and after each download. These snapshots cannot rule out a brief change in between. The test accepts at most eight downloads per family.
+
+The [report reader](emulator_regression.py) checks each exchange against the first and last observed body bytes on the same monotonic clock. A reply crossing the last byte is listed separately and cannot count toward 24. The report uses nearest-rank p50 and p95 in milliseconds and includes each maximum. For a standalone isolated exit test add `--check-load` to `emulator_internet.py`. A successful `emulator_regression.py --scenario setup` checks both families, four application suites and the installed APK digest before publishing the summary.
 
 ### Verify and install from Linux
 
@@ -93,7 +99,7 @@ The direct TLS exit code has eight ASCII fields and a 320-byte limit after trimm
 KNP1|client_id|exit_id|host|port|ipv4|ipv6|dns
 ```
 
-Both IDs are 64 lowercase hexadecimal digits. The first must match this device and the second must differ. Use numeric addresses without brackets or zone identifiers. The assigned IPv4 and IPv6 addresses belong to the client. Supply one DNS address distinct from both. The decimal port is 1–65535 with no leading zero. The [profile parser](KeystoneVpnService.kt) rejects loopback, unspecified, multicast, link-local and IPv4-mapped literals in setup codes. A rejected or cancelled review preserves the existing profile. Manual entry remains available for an independently pinned relay or a second DNS server.
+Both IDs are 64 lowercase hexadecimal digits. The first must match this device and the second must differ. Use numeric addresses without brackets or zone identifiers. The assigned IPv4 and IPv6 addresses belong to the client. Supply one DNS address distinct from both. The decimal port is 1–65535 with no leading zero. The [profile parser](VpnProfile.kt) rejects loopback, unspecified, multicast, link-local and IPv4-mapped literals in setup codes. A rejected or cancelled review preserves the existing profile. Manual entry remains available for an independently pinned relay or a second DNS server.
 
 ## VPN profiles
 

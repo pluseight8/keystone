@@ -30,7 +30,7 @@ SCENARIOS = {
     "radio": ["--check-nearby", "--check-first-invitation", "--check-metered-wifi",
               "--cost-settle-seconds", "35", "--check-diagnostics", "--check-sleep",
               "--check-emulated-cellular", "--check-reboot"],
-    "setup": ["--check-setup-code", *EXIT],
+    "setup": ["--check-setup-code", "--check-load", *EXIT],
     "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
     "idle": ["--compare-idle"],
 }
@@ -121,12 +121,16 @@ def failure_hint(output):
     if b"KNP:verify" in output:
         return "Check the installed APK digest and final network isolation"
     frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer)\.py)", line (\d{1,5})', output)
-    location = " at %s line %s" % tuple(v.decode() for v in frames[-1]) if frames else ""
+    location = " at " + " → ".join(f"{name.decode()} line {number.decode()}"
+                                    for name, number in frames[-3:]) if frames else ""
     for detail in (b"code field did not match test input", b"verified setup code was rejected",
                    b"exit review omitted the identity, TLS contact or DNS", b"code field did not gain focus",
                    b"exit review omitted the assigned tunnel addresses", b"fresh UI dump unavailable",
                    b"profile field did not gain focus", b"profile field did not match test input",
-                   b"profile keyboard did not close",
+                   b"profile keyboard did not close", b"guest did not reach Asleep before the sample",
+                   b"guest was not asleep at the end of the sample",
+                   b"requested underlay was not selected", b"no dial after underlay selection",
+                   b"new underlay did not retain an authenticated path", b"radio changed before the recorded handover",
                    b"code input did not settle", b"profile not observed: Economy", b"profile not observed: Normal",
                    b"profile not observed: Low Latency"):
         if detail in output:
@@ -139,6 +143,8 @@ def failure_hint(output):
         return "Direct TCP control failed after VPN teardown"
     if b"RuntimeError: probe missing 'PASS suite'" in output:
         return "Application suite did not complete" + location
+    if b"RuntimeError: probe missing 'PASS load'" in output:
+        return "TCP latency and HTTPS transfer did not complete" + location
     if b"TUN handoff failed" in output:
         return "Check nested user namespaces and TUN access" + location
     if b"probe/build.sh" in output:
@@ -193,6 +199,49 @@ def boot_diagnostics(log, output):
     return result
 
 
+def load_summary(output):
+    """Read only complete timed echo records, recomputing overlap and nearest-rank percentiles."""
+    def check(value):
+        if not value:
+            raise ValueError("invalid Android load measurement")
+
+    def time_ns(value):
+        return type(value) is int and 0 < value <= 180_000_000_000
+
+    def stats(values):
+        check(len(values) == 24 and all(time_ns(v) for v in values))
+        values = sorted(values)
+        return dict(samples=len(values), p50_ms=round(values[11] / 1e6, 3),
+                    p95_ms=round(values[22] / 1e6, 3), max_ms=round(values[-1] / 1e6, 3))
+
+    records = [line for line in output.splitlines() if line.startswith((b"LATENCY ", b"PASS load"))]
+    check(len(records) == 3 and records[-1] == b"PASS load")
+    result = []
+    for family, line in zip(("v4", "v6"), records[:2]):
+        prefix = f"LATENCY {family} ".encode()
+        check(line.startswith(prefix) and len(line) <= 4000)
+        data = json.loads(line[len(prefix):])
+        check(type(data) is list and len(data) == 2)
+        idle, rounds = data
+        check(type(idle) is list and type(rounds) is list and 1 <= len(rounds) <= 8)
+        baseline = stats(idle)
+        loaded, outside = [], []
+        for row in rounds:
+            check(type(row) is list and len(row) == 2 and len(loaded) < 24)
+            duration, samples = row
+            check(time_ns(duration) and type(samples) is list and len(samples) <= 24 - len(loaded))
+            previous = 0
+            for sample in samples:
+                check(type(sample) is list and len(sample) == 2)
+                start, end = sample
+                check(type(start) is int and time_ns(end) and previous <= start < end and previous <= duration)
+                (loaded if end <= duration else outside).append(end - start)
+                previous = end
+        result.append(dict(family=family, verified_mib=2 * len(rounds), idle=baseline, loaded=stats(loaded),
+                           outside_window_ms=[round(v / 1e6, 3) for v in outside]))
+    return result
+
+
 def observations(output):
     """Return only counts and enumerated outcomes, even after a failed guest."""
     markers = {
@@ -236,7 +285,8 @@ def observations(output):
             failure = {"suite_step": active, "suite_error": category[1].decode() if category else "other"}
             active = None
     phases = re.findall(rb"^KNP:phase:(setup-code|manual-profile|profile-restore|backup-invitation|file-picker|"
-                        rb"exit-consent|initial-route|handover|applications|gateway-loss|lockdown|disconnect|revoke)$",
+                        rb"sleep-entry|idle-measurement|idle-wake|switch-[123]-(?:hold|bound|sleep|select|fresh|outcome)|"
+                        rb"exit-consent|initial-route|handover|load|applications|gateway-loss|lockdown|disconnect|revoke)$",
                         output, re.M)
     return dict(observed=[key for key, pattern in markers.items() if any(line.startswith(pattern) for line in lines)],
                 **({"last_phase": phases[-1].decode()} if phases else {}),
@@ -293,6 +343,11 @@ def main():
                     log = boot.read_bytes().lower() if boot.is_file() else b""
                     result.update(boot_diagnostics(log, child.stdout))
                     result["free_mib"] = shutil.disk_usage(home).free // 2**20
+            elif args.scenario == "setup":
+                try:
+                    result["load"] = load_summary(child.stdout)
+                except (ValueError, RecursionError):
+                    result["hint"] = "Missing, inconsistent or incomplete Android load timings"
         except subprocess.TimeoutExpired as error:
             result.update(observations(error.stdout or b""))
             result["hint"] = "Time limit exceeded. " + failure_hint(error.stdout or b"")
