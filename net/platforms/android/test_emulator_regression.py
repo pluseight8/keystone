@@ -12,10 +12,13 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emulator_internet import APP, Emulator
+from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
 from emulator_regression import failure_hint, idle_summary, load_summary, observations
 from emulator_handover import active_generation, paired_timing
 from emulator_smoke import check_asleep
 from emulator_existing_vpn import start_vpn
+sys.path.insert(0, str(Path(__file__).resolve().parent / "identity-test"))
+from preview_check import system_ui_wait
 
 
 class StateBoundaryTests(unittest.TestCase):
@@ -209,7 +212,143 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual((failure["suite_step"], failure["suite_error"]), ("udp-v6", "SocketTimeoutException"))
 
 
+class EnduranceTests(unittest.TestCase):
+    @staticmethod
+    def stat(*, pid=120, start=1400, user=12, resident=2000):
+        fields = ["S"] + ["0"] * 49
+        for i, value in ((14, user), (15, 8), (20, 21), (22, start), (23, 100 << 20), (24, resident)):
+            fields[i - 3] = str(value)
+        return f"{pid} (client) name) " + " ".join(fields)
+
+    @staticmethod
+    def suite():
+        return STEPS + ["HTTPS 2 MiB SHA-256 v4", "HTTPS 2 MiB SHA-256 v6",
+                        "DoH with server certificate verification",
+                        "Rejected test certificate outside its explicit name scope", "PASS suite"]
+
+    def test_process_counter_units_and_ambiguous_or_invalid_data(self):
+        guest = Emulator([])
+        guest.shell = Mock(side_effect=["120", self.stat()])
+        identity, sample = process_sample(guest, 16384)
+        self.assertEqual(identity, ("120", 1400))
+        self.assertEqual(sample, dict(cpu_ticks=20, threads=21, rss_kib=32000, virtual_kib=102400))
+        for pid, result in [("120 124", self.stat()), ("120", self.stat(pid=123)),
+                            ("120", "120 (app) S 1"), ("120", self.stat(resident=0))]:
+            guest.shell = Mock(side_effect=[pid, result])
+            with self.assertRaises(RuntimeError):
+                process_sample(guest, 4096)
+
+    def test_suite_requires_both_families_and_clean_completion(self):
+        rows = self.suite()
+        check_suite(rows)
+        for invalid in ([], rows[1:], rows[:-2] + ["PASS suite"], rows + ["PASS suite"],
+                        rows[:-5] + rows[-4:], ["FAIL"] + rows):
+            with self.assertRaises(RuntimeError):
+                check_suite(invalid)
+
+    def run_interval(self, last, *, routes=(True, True), direct=1, overrun=False):
+        guest = Emulator([])
+        guest.shell = Mock(side_effect=["4096", "100", "120", self.stat(), "120", self.stat(), "120", last])
+        guest.tunnel_routes = Mock(return_value=routes)
+        guest.probe = Mock(return_value=self.suite())
+        fixture = Mock(direct_connections=[0] * direct, direct_bytes=[0])
+        times = [0, 0, 0, 120 if overrun else 11, 11, 120, 120, 131]
+        with patch("emulator_endurance.time.monotonic", side_effect=times), \
+                patch("emulator_endurance.time.sleep") as pause:
+            report = measure(guest, fixture, 2)
+        pause.assert_called_once_with(109)
+        return report
+
+    def test_absolute_schedule_and_complete_trial(self):
+        result = self.run_interval(self.stat(user=20))
+        self.assertEqual([s["start_ms"] for s in result["samples"]], [0, 120000])
+        self.assertEqual(result["verified_https_mib"], 8)
+        self.assertNotIn("pid", json.dumps(result))
+        result.update(package=APP, android_api=35, apk_sha256="a" * 64, probe_sha256="b" * 64,
+                      worker_sha256="c" * 64)
+        self.assertEqual(summarize(result)["cpu_seconds"], 0.08)
+        self.assertEqual(summarize(result)["peak_rss_kib"], 8000)
+        first, last = result["samples"]
+        for update in (dict(samples=[first]), dict(samples=[first, first]), dict(samples=[last, first]),
+                       dict(samples=[first, dict(last, cpu_ticks=0)]), dict(samples=[first, dict(last, start_ms=151000)]),
+                       dict(duration_seconds=180), dict(apk_sha256="unknown"), dict(verified_https_mib=4),
+                       dict(threads=True), dict(private_note="unexpected")):
+            with self.subTest(update=update), self.assertRaises(RuntimeError):
+                summarize(dict(result, **update))
+
+    def test_process_restart_counter_reset_route_loss_and_missed_deadline(self):
+        for last in (self.stat(start=1401), self.stat(user=10)):
+            with self.assertRaisesRegex(RuntimeError, "process changed"):
+                self.run_interval(last)
+        for error in (dict(routes=(True, False)), dict(direct=2), dict(overrun=True)):
+            with self.assertRaises(RuntimeError):
+                self.run_interval(self.stat(), **error)
+
+
 class GuestInputTests(unittest.TestCase):
+    def test_code_prompt_accepts_leaf_fields_and_checks_each_line(self):
+        for hint, values in (("Setup code", ["KNP1|test"]), ("Peer code", ["KNPPEER1|a", "KNPPEER1|b"])):
+            guest = Emulator([])
+            def field(text, focused):
+                return ET.Element("node", {"class": "android.widget.EditText", "package": APP,
+                                           "text": text, "focused": focused})
+            prompt = field(hint, "false")
+            guest.nodes = Mock(side_effect=[[prompt], [field("", "true")]] +
+                               [[field("\n".join(values[:i + 1]), "true")] for i in range(len(values))])
+            guest.tap = Mock()
+            guest.shell = Mock(return_value="mInputShown=false")
+            guest.enter_codes(hint, values)
+            guest.tap.assert_called_once_with(prompt)
+            keys = [c.args[2] for c in guest.shell.call_args_list if c.args[:2] == ("input", "keyevent")]
+            self.assertEqual(keys, ["KEYCODE_ENTER"] * (len(values) - 1))
+
+    def test_two_matching_code_fields_are_never_selected(self):
+        guest = Emulator([])
+        guest.nodes = Mock(return_value=[ET.Element("node", {"class": "android.widget.EditText", "package": APP,
+                                                              "text": "Peer code"}) for _ in range(2)])
+        guest.tap = Mock()
+        with self.assertRaisesRegex(RuntimeError, "ambiguous code input"):
+            guest.enter_codes("Peer code", ["test"])
+        guest.tap.assert_not_called()
+
+    def test_system_ui_dialog_is_never_used_to_hide_client_hangs(self):
+        tree = ET.Element("hierarchy")
+        title = ET.SubElement(tree, "node", package="android", text="System UI isn’t responding")
+        self.assertIsNone(system_ui_wait(tree, True))
+        button = ET.SubElement(tree, "node", {"package": "android", "resource-id": "android:id/aerr_wait",
+                                              "enabled": "true", "text": "Wait"})
+        self.assertIs(system_ui_wait(tree, True), button)
+        with self.assertRaisesRegex(RuntimeError, "Unresponsive"):
+            system_ui_wait(tree, False)
+        for text in ("Keystone isn't responding", "Keystone Preview isn’t responding", "unknown", ""):
+            title.set("text", text)
+            with self.assertRaisesRegex(RuntimeError, "Unresponsive"):
+                system_ui_wait(tree, True)
+
+    def test_launch_variant_with_original_class_and_distinct_application_id(self):
+        for preview in (False, True):
+            guest = Emulator([], preview=preview)
+            guest.shell = Mock()
+            guest.start_app()
+            package = APP + ".preview" if preview else APP
+            self.assertEqual(guest.app, package)
+            guest.shell.assert_called_with("am", "start", "-W", "-n", package + "/" + APP + ".MainActivity")
+
+    def test_require_one_installed_apk_matching_input(self):
+        guest = Emulator([], preview=True)
+        path = "package:/data/app/~~path/org.keystone.net.preview-Ab==/base.apk"
+        guest.shell = Mock(side_effect=[path, "a" * 64 + "  base.apk"])
+        guest.verify_apk(guest.app, "a" * 64)
+        guest.shell.assert_called_with("sha256sum", path.removeprefix("package:"))
+        for invalid in ("", path + "\npackage:/split.apk", path + " | invalid"):
+            guest.shell = Mock(return_value=invalid)
+            with self.assertRaisesRegex(RuntimeError, "one installed APK"):
+                guest.verify_apk(guest.app, "a" * 64)
+            self.assertEqual(guest.shell.call_count, 1)
+        guest.shell = Mock(side_effect=[path, "b" * 64 + "  base.apk"])
+        with self.assertRaisesRegex(RuntimeError, "differs"):
+            guest.verify_apk(guest.app, "a" * 64)
+
     def test_input_is_bounded_and_each_fragment_is_shell_quoted(self):
         guest = Emulator([])
         guest.shell = Mock()

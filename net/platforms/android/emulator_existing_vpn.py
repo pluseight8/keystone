@@ -90,10 +90,7 @@ def guest_device(args, *, install_fixture=True, before_boot=None, avd=AVD):
             installs = ((args.apk, APP), (args.vpn_apk, VPN)) if install_fixture else ()
             for apk, package in installs:
                 guest.run("install", "-t", str(apk), timeout=55)
-                path = guest.shell("pm", "path", package).strip()
-                require(path.startswith("package:") and "\n" not in path, "expected one installed APK")
-                require(guest.shell("sha256sum", path.removeprefix("package:")).split()[0] == digest(apk),
-                        "installed APK differs from input")
+                guest.verify_apk(package, digest(apk))
             yield guest
         finally:
             if proc.poll() is None:

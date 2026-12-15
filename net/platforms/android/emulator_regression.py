@@ -83,10 +83,7 @@ def run_guest(args):
         if status:
             return 1
         print("KNP:verify", flush=True)
-        installed = guest.shell("pm", "path", "org.keystone.net").strip()
-        require(installed.startswith("package:") and "\n" not in installed, "expected one installed APK")
-        actual = guest.shell("sha256sum", installed.removeprefix("package:")).split()[0]
-        require(actual == digest(args.apk), "installed APK differs")
+        guest.verify_apk(guest.app, digest(args.apk))
         check_network(isolated)
         print("KNP:passed", flush=True)
         return 0

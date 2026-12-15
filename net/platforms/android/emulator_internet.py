@@ -3,6 +3,7 @@
 
 import argparse
 import contextlib
+import hashlib
 import ipaddress
 import json
 import os
@@ -221,8 +222,10 @@ class ExitFixture:
 
 
 class Emulator:
-    def __init__(self, adb):
+    def __init__(self, adb, *, preview=False):
         self.adb = adb
+        self.app = APP + ".preview" if preview else APP
+        self.label = "Keystone Preview" if preview else "Keystone"
 
     def run(self, *args, timeout=16):
         return subprocess.check_output(
@@ -231,6 +234,14 @@ class Emulator:
 
     def shell(self, *args):
         return self.run("shell", *args)
+
+    def verify_apk(self, package, expected):
+        path = self.shell("pm", "path", package).strip()
+        if not re.fullmatch(r"package:/data/app/[-=~a-zA-Z0-9_.]+/(?:[-=~a-zA-Z0-9_.]+/)?base\.apk", path):
+            raise RuntimeError("expected one installed APK")
+        result = self.shell("sha256sum", path.removeprefix("package:")).split()
+        if not result or result[0] != expected:
+            raise RuntimeError("installed APK differs from input")
 
     def default_wifi(self):
         # Boot completion can precede both DHCP and selection of the default
@@ -258,7 +269,7 @@ class Emulator:
 
     def start_app(self):
         self.shell("wm", "dismiss-keyguard")
-        return self.shell("am", "start", "-W", "-n", APP + "/.MainActivity")
+        return self.shell("am", "start", "-W", "-n", self.app + "/" + APP + ".MainActivity")
 
     def nodes(self):
         path = "/data/local/tmp/keystone-internet-ui.xml"
@@ -271,14 +282,14 @@ class Emulator:
         raise RuntimeError("fresh UI dump unavailable")
 
     def open_form(self):
-        toggle = next((n for n in self.nodes() if n.get("package") == APP and n.get("text") == "Settings"), None)
+        toggle = next((n for n in self.nodes() if n.get("package") == self.app and n.get("text") == "Settings"), None)
         if toggle is not None:
             self.tap(toggle)
 
     def device_id(self):
         self.open_form()
         def read():
-            matches = [n.get("text") for n in self.nodes() if n.get("package") == APP
+            matches = [n.get("text") for n in self.nodes() if n.get("package") == self.app
                        and n.get("class") == "android.widget.TextView"
                        and re.fullmatch("[a-f0-9]{64}", n.get("text", ""))]
             if len(matches) > 1:
@@ -303,15 +314,19 @@ class Emulator:
     def enter_codes(self, hint, codes):
         # Avoid injecting a long contact list during the keyboard transition.
         # Back would close the prompt if the soft keyboard has already gone.
-        field = ExitFixture.wait(
-            lambda: next((n for n in self.nodes() if n.get("package") == APP
-                          and n.get("enabled") != "false" and n.get("class") == "android.widget.EditText"
-                          and n.get("text") in ("", hint)), None), 12)
-        self.tap(field)
+        # An ElementTree leaf is false in a Boolean context, even when it
+        # represents a visible field. Wait for a non-empty collection.
+        fields = ExitFixture.wait(
+            lambda: [n for n in self.nodes() if n.get("package") == self.app
+                     and n.get("enabled") != "false" and n.get("class") == "android.widget.EditText"
+                     and n.get("text") in ("", hint) and n.get("hint") in (None, "", hint)], 12)
+        if len(fields) != 1:
+            raise RuntimeError("ambiguous code input")
+        self.tap(fields[0])
 
         def ready():
             return any(n.get("class") == "android.widget.EditText" and n.get("focused") == "true"
-                       and n.get("package") == APP for n in self.nodes())
+                       and n.get("package") == self.app for n in self.nodes())
 
         wait(ready, "code field did not gain focus", 10)
         if "mInputShown=true" in self.shell("dumpsys", "input_method"):
@@ -323,7 +338,7 @@ class Emulator:
         # another shifted prefix in one burst. Check each line before continuing.
         def entered():
             return next((n.get("text", "").split() for n in self.nodes()
-                         if n.get("class") == "android.widget.EditText" and n.get("package") == APP), [])
+                         if n.get("class") == "android.widget.EditText" and n.get("package") == self.app), [])
 
         for index, code in enumerate(codes):
             if index:
@@ -359,13 +374,13 @@ class Emulator:
                 tree = self.nodes()
                 if any(n.get("text") in ("Use the selected exit?",
                                          "Invalid setup code or wrong device. Check with the operator.")
-                       for n in tree if n.get("package") == APP):
+                       for n in tree if n.get("package") == self.app):
                     return tree
                 return None
 
             return ExitFixture.wait(response, 12)
 
-        version = int(re.search(r"\bversionCode=(\d+)\b", self.shell("dumpsys", "package", APP))[1])
+        version = int(re.search(r"\bversionCode=(\d+)\b", self.shell("dumpsys", "package", self.app))[1])
         rejected = [(1, fixture.pin), (2, fixture.node_id), (3, "::ffff:10.0.2.2"),
                     (4, "0" + port), (6, LOCAL4), (7, "localhost")]
         if version >= 25:
@@ -423,7 +438,7 @@ class Emulator:
 
     def swipe(self):
         view = ExitFixture.wait(lambda: [n for n in self.nodes() if n.get("class") == "android.widget.ScrollView"
-                                         and n.get("package") == APP], 10)[0]
+                                         and n.get("package") == self.app], 10)[0]
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", view.get("bounds")))
         x = str((x1 + x2) // 2)
         margin = (y2 - y1) // 6
@@ -432,7 +447,7 @@ class Emulator:
     def enter(self, label, value):
         def focused():
             return [n for n in self.nodes() if n.get("class") == "android.widget.EditText"
-                    and n.get("package") == APP and n.get("focused") == "true"]
+                    and n.get("package") == self.app and n.get("focused") == "true"]
 
         for _ in range(3):
             tree = self.nodes()
@@ -441,7 +456,7 @@ class Emulator:
                     node
                     for node in tree
                     if label in (node.get("text"), node.get("hint"))
-                    and node.get("package") == APP
+                    and node.get("package") == self.app
                     and node.get("class") == "android.widget.EditText"
                 ),
                 None,
@@ -538,9 +553,9 @@ class Emulator:
                              and n.get("resource-id") == "android:id/" + resource
                              and n.get("text", "").casefold() == label), None)
 
-            exit_approval = button(APP, "button1", "use internet exit")
+            exit_approval = button(self.app, "button1", "use internet exit")
             if exit_approval is not None:
-                if not any(n.get("package") == APP and
+                if not any(n.get("package") == self.app and
                            pin in n.get("text", "").splitlines() for n in tree):
                     raise RuntimeError("exit approval did not identify the expected fixture")
                 if "exit" not in actions:
@@ -557,7 +572,7 @@ class Emulator:
                     actions.add("android")
                 return False
             if after_forget:
-                return "android" in actions and any(n.get("package") == APP for n in tree)
+                return "android" in actions and any(n.get("package") == self.app for n in tree)
             return all(routes)
 
         try:
@@ -580,7 +595,7 @@ class Emulator:
         )
         tree = self.nodes()
         if any(n.get("text") == "Always-on VPN" for n in tree) and any(
-            n.get("content-desc") == "Keystone" for n in tree
+            n.get("content-desc") == self.label for n in tree
         ):
             return
         gears = [
@@ -612,7 +627,7 @@ class Emulator:
         if enable:
             self.click("Block connections without VPN")
             self.confirm_settings()
-        expected_app = APP if enable else "null"
+        expected_app = self.app if enable else "null"
         expected_lock = "1" if enable else "0"
         ExitFixture.wait(
             lambda: (
@@ -656,7 +671,7 @@ class Emulator:
         self.tunnel(True)
         self.ready()
         self.probe("socket", "FAIL", fixture.direct_port)
-        self.shell("am", "force-stop", APP)
+        self.shell("am", "force-stop", self.app)
         self.probe("socket", "FAIL", fixture.direct_port)
         assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
             "lockdown leaked when the VPN app was forcibly stopped"
@@ -725,10 +740,13 @@ def main():
     parser.add_argument("--serial", required=True)
     parser.add_argument("--adb-port", type=int, default=5049)
     parser.add_argument("--apk", type=Path, required=True)
+    parser.add_argument("--preview", action="store_true", help="expect the separate Keystone Preview APK")
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--evidence", type=Path, required=True)
     parser.add_argument("--check-load", action="store_true",
                         help="measure ordinary TCP RTT during verified IPv4 and IPv6 HTTPS downloads")
+    parser.add_argument("--endurance-minutes", type=int,
+                        help="repeat the application suite every two minutes after gateway recovery")
     parser.add_argument(
         "--check-lockdown",
         action="store_true",
@@ -758,6 +776,13 @@ def main():
                         help="import a signed alternative using DocumentsUI and recover from an unreachable primary")
     parser.add_argument("--offline-boot", action="store_true", help="boot under lockdown with both virtual radios off, then restore fixture Wi-Fi")
     args = parser.parse_args()
+    report = args.evidence / "android-endurance.json"
+    if args.endurance_minutes is not None:
+        if not 2 <= args.endurance_minutes <= 1440 or args.endurance_minutes % 2 or args.focus_lockdown:
+            parser.error("endurance requires 2–1440 even minutes and the gateway restart test")
+        if report.exists():
+            parser.error("use an evidence directory without an existing endurance result")
+        worker_hash = hashlib.sha256(args.binary.read_bytes()).hexdigest()
     if args.compare_bound and not args.check_handover:
         parser.error("--compare-bound requires --check-handover")
     if args.offline_boot and not args.check_lockdown:
@@ -769,20 +794,22 @@ def main():
     if default4 or default6:
         parser.error("run in the emulator's isolated host network namespace")
     args.evidence.mkdir(exist_ok=True, parents=True)
-    guest = Emulator(["adb", "-P", str(args.adb_port), "-s", args.serial])
+    guest = Emulator(["adb", "-P", str(args.adb_port), "-s", args.serial], preview=args.preview)
     if (
         not args.serial.startswith("emulator-")
         or guest.shell("getprop", "ro.kernel.qemu").strip() != "1"
     ):
         parser.error("requires a disposable emulator")
-    for package in (APP, PROBE):
+    for package in (APP, APP + ".preview", PROBE):
         if subprocess.run(
             guest.adb + ["shell", "pm", "path", package],
             capture_output=True,
             check=False,
         ).stdout.strip():
             parser.error("requires a fresh emulator without the VPN and probe APKs")
+    client_hash = hashlib.sha256(args.apk.read_bytes()).hexdigest()
     guest.run("install", str(args.apk.resolve()))
+    guest.verify_apk(guest.app, client_hash)
     guest.start_app()
     node = guest.device_id()
     with (
@@ -796,7 +823,9 @@ def main():
     ):
         probe = Path(work, "probe.apk")
         run(Path(__file__).parent / "probe/build.sh", fixture.ca, probe)
+        probe_hash = hashlib.sha256(probe.read_bytes()).hexdigest()
         guest.run("install", "-r", str(probe))
+        guest.verify_apk(PROBE, probe_hash)
         guest.await_fixture_wifi()
         guest.probe("socket", "PASS direct socket", fixture.direct_port)
         print("Direct control passed before VPN setup", flush=True)
@@ -845,13 +874,13 @@ def main():
                 guest.tap(chooser[0])
                 guest.click("Downloads")
             guest.click("keystone-approved.json")
-            guest.click("Allow contact", package=APP)
+            guest.click("Allow contact", package=guest.app)
         print("KNP:phase:exit-consent", flush=True)
         if args.check_handover:
             fixture.stop(fixture.node)
         if not args.check_setup_code:
             guest.click("Connect", scroll=True)
-        guest.click("Use internet exit", package=APP)
+        guest.click("Use internet exit", package=guest.app)
         guest.click("OK", package="com.android.vpndialogs")
         guest.tunnel(True)
         print("KNP:phase:initial-route", flush=True)
@@ -903,6 +932,13 @@ def main():
             fixture.start_gateway()
             guest.ready()
             guest.probe("suite", "PASS suite", timeout=60)
+            if args.endurance_minutes is not None:
+                from emulator_endurance import measure, summarize
+                print("KNP:phase:endurance", flush=True)
+                endurance = measure(guest, fixture, args.endurance_minutes)
+                guest.probe("socket", "FAIL", fixture.direct_port)
+                if len(fixture.direct_connections) != 1 or len(fixture.direct_bytes) != 1:
+                    raise RuntimeError("Direct traffic after the Android endurance interval")
         if args.check_lockdown:
             print("KNP:phase:lockdown", flush=True)
             guest.verify_lockdown(fixture, args.offline_boot)
@@ -917,7 +953,7 @@ def main():
             # The readiness probe runs in its own foreground Activity.
             guest.start_app()
         guest.tunnel(True)
-        ExitFixture.wait(lambda: any(n.get("package") == APP and n.get("text") == "Disconnect"
+        ExitFixture.wait(lambda: any(n.get("package") == guest.app and n.get("text") == "Disconnect"
                                      and n.get("enabled") == "true" for n in guest.nodes()), 15)
         guest.click("Disconnect")
         guest.tunnel(False)
@@ -933,6 +969,20 @@ def main():
             print("KNP:phase:revoke", flush=True)
             guest.verify_revoke(fixture.direct_port, fixture.pin)
             assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 3
+    if args.endurance_minutes is not None:
+        guest.verify_apk(guest.app, client_hash)
+        guest.verify_apk(PROBE, probe_hash)
+        if hashlib.sha256(args.binary.read_bytes()).hexdigest() != worker_hash:
+            raise RuntimeError("Linux worker bytes changed during the trial")
+        for family in ("-4", "-6"):
+            if subprocess.check_output(["ip", family, "route", "show", "default"]):
+                raise RuntimeError("Host network isolation changed")
+        endurance.update(package=guest.app, android_api=int(guest.shell("getprop", "ro.build.version.sdk")),
+                         apk_sha256=client_hash, probe_sha256=probe_hash, worker_sha256=worker_hash)
+        print(json.dumps(summarize(endurance)), flush=True)
+        with report.open("x") as output:
+            json.dump(endurance, output, indent=2)
+            output.write("\n")
 
 
 if __name__ == "__main__":
