@@ -44,4 +44,4 @@ Every set with a UDP retry overlapped an induced outage. The timing figures incl
 
 The first and last 60-sample windows after the restart had the same median descriptor, socket and thread counts on each listed worker. Peak RSS and cumulative CPU cover the sampled worker. The scheduler was empty at the sample points. Its occupancy between samples remains unknown. Observed epoch advances use the current session mechanism. The workload does not test automatic fresh session replacement.
 
-The other workers, including the installed r147 binary, are still under observation. Each requires its own terminal verification.
+The other four mixed runs, including the installed r147 binary, stopped at the [reinstallation checkpoint](verification-stage-eight.md#14-december-2026--reinstallation-checkpoint). None produced a terminal day receipt. Any replacement starts at zero. See the [current verification log](daily-readiness.md).

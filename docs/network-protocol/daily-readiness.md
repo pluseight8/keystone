@@ -1,0 +1,21 @@
+# Daily-use verification log
+
+Keystone remains a controlled alpha. This log continues the [reinstallation checkpoint](verification-stage-eight.md#14-december-2026--reinstallation-checkpoint). All network fixtures use isolated links and disposable identities. No test authorizes a public relay, exit or system-wide installation.
+
+## 15 December 2026 · Recovery and baseline
+
+The source checkout matched main at `d7e6963d483a7bb4c415aefeef0e71aeed56554f`. The [previous workflow](https://github.com/pluseight8/keystone/actions/runs/49265301247) passed eight jobs, including the corrected Apple app build. GitHub cancelled the macOS Rust job before any steps ran because a hosted runner was unavailable. The overall run failed. The five interrupted endurance runs remain excluded.
+
+| Task | Status and evidence | Remaining work |
+|---|---|---|
+| Bazzite recovery | The encrypted bundle on the recovery branch matched its published SHA-256. The cloud checkout runs Debian 13 on x86-64 with four CPU cores of quota and 32 GiB of RAM. | The owner must restore the matching enrollment record and identity together on the original machine before connecting. The archive was never decrypted here. Verify installed bytes, GNOME, SELinux and route restoration on Bazzite. |
+| Dependencies | Rust 1.99.1 and locked release builds succeeded. Cargo Audit 0.23.0 reported withdrawn versions of serde and pin-project-lite. [dc02de6](https://github.com/pluseight8/keystone/commit/dc02de628985fba3532e14a9e3485c7703748dca) moves the affected locks to 1.0.230 and 0.2.19. All three audits passed against [RustSec 08315c0](https://github.com/RustSec/advisory-db/commit/08315c0b07ae3f8e37f2f7190b85db060a972f18). | Independent review remains open. The registry warnings alone do not establish an exploitable defect. |
+| Worker and installation | [9592555](https://github.com/pluseight8/keystone/commit/9592555e1735f635fd002f4aa0802b70601c28a8) uses the updated locks. The Rust workspace passed 134 tests with one VM-input generator ignored. Local portable builds 1 and 2 passed eight installation, rollback, recovery and removal checks with disposable homes. | Repeat with the installed graphical client and in the Fedora packaging job. |
+| Endurance | A missing optional Linux procfs children file stopped the first idle trial before measurement. The harness now reads parent IDs from procfs when necessary. Fourteen supervisor tests and a ten-second three-host trial passed. A separate 82,800-second run started at zero on 9592555. | Count only a completed receipt. Record mixed traffic, resources and loss recovery separately. |
+| Applications and protection | The host allows private network namespaces and TUN. It denied the mixed fixture's private mount operation. No successful mixed result came from that attempt. | Exercise normal applications, IPv4, IPv6, DNS, protection, loss and restart in a disconnected guest. Keep the system guard in a dedicated VM. |
+| Performance and modes | Historical [load measurements](flow-latency-stage-eight.md) cover other builds. | Repeat under load. Check Economy, Normal, Low Latency and automatic cost selection. |
+| Android | API 35 and both supported Rust targets are selected. | Verify packaging, device enrollment, routing, connection changes and a same-signer upgrade. A physical phone and its private signer are unavailable in this environment. |
+| Windows, macOS and iOS | Historical jobs cover the previous worker. | Rebuild native adapters and exercise available hosted checks. Signed extensions and driver acceptance require provisioned systems. |
+| Publication | Source changes and aggregate evidence only. | Verify the pushed revision and check every job before recording CI success. |
+
+The frozen Linux worker has SHA-256 `ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca`. It was built from the 9592555 code with `cargo build --locked --release --manifest-path net/Cargo.toml -p keystone-node -p keystone-ffi`. The worker and fixture files were copied to a separate read-only directory before the long trial. The local Rust update tests use an owner-controlled temporary directory because this host's system temporary directory belongs to an unmapped user.
