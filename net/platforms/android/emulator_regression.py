@@ -122,12 +122,17 @@ def failure_hint(output):
     frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer)\.py)", line (\d{1,5})', output)
     location = " at " + " → ".join(f"{name.decode()} line {number.decode()}"
                                     for name, number in frames[-3:]) if frames else ""
+    echo = re.search(rb"^RuntimeError: (peer echo (?:TCP|UDP) v[46] (?:empty|payload|timeout|command) "
+                     rb"binding (?:unknown|same|absent|changed))$", output, re.M)
+    if echo:
+        return echo[1].decode() + location
     for detail in (b"code field did not match test input", b"verified setup code was rejected",
                    b"exit review omitted the identity, TLS contact or DNS", b"code field did not gain focus",
                    b"exit review omitted the assigned tunnel addresses", b"fresh UI dump unavailable",
                    b"profile field did not gain focus", b"profile field did not match test input",
                    b"profile keyboard did not close", b"guest did not reach Asleep before the sample",
                    b"guest was not asleep at the end of the sample",
+                   b"no stable authenticated echo after underlay change",
                    b"requested underlay was not selected", b"no dial after underlay selection",
                    b"new underlay did not retain an authenticated path", b"radio changed before the recorded handover",
                    b"code input did not settle", b"profile not observed: Economy", b"profile not observed: Normal",
@@ -312,6 +317,7 @@ def observations(output):
             failure = {"suite_step": active, "suite_error": category[1].decode() if category else "other"}
             active = None
     phases = re.findall(rb"^KNP:phase:(setup-code|manual-profile|profile-restore|backup-invitation|file-picker|"
+                        rb"(?:initial|metered|wake|cellular|wifi|restart|reboot)-echo|"
                         rb"sleep-entry|idle-measurement|idle-wake|switch-[123]-(?:hold|bound|sleep|select|fresh|outcome)|"
                         rb"exit-consent|initial-route|handover|load|applications|gateway-loss|endurance|lockdown|disconnect|revoke)$",
                         output, re.M)

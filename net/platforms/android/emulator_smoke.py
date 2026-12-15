@@ -15,6 +15,65 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emulator_nearby import fresh_nodes
+from emulator_handover import active_generation, read_stage_events
+
+
+def reconnect_echo(adb, radio):
+    """Only the read-only ready marker may be retried during handover."""
+    started = time.monotonic()
+    attempts = 0
+    while attempts < 12 and time.monotonic() - started < 42:
+        before = read_stage_events(adb)
+        generation = active_generation(before, radio)
+        if generation is not None:
+            attempts += 1
+            probe = subprocess.run(adb + ["shell", "printf ready | timeout 3 nc -w 2 192.0.2.2 9000"],
+                                   capture_output=True, timeout=6)
+            if probe.stdout == b"TCP peer: ready":
+                after = read_stage_events(adb)
+                # A lost path can be authenticated again in the same generation.
+                # logcat may reformat its monotonic timestamps on each read.
+                if ([row[:2] for row in after[:len(before)]] == [row[:2] for row in before]
+                        and active_generation(after, radio) == generation
+                        and not any(g == generation and stage in ("authenticated-path-lost", "retired-for-network-change")
+                                    for g, stage, _ in after[len(before):])):
+                    print(f"Fresh TCP echo after observing profile: {time.monotonic()-started:.1f}s, "
+                          f"{attempts} attempt(s)", flush=True)
+                    return generation
+        time.sleep(.5)
+    raise RuntimeError("no stable authenticated echo after underlay change")
+
+
+def check_data(adb, radio=None, generation=None):
+    verified = {}
+    for addr, family in (("192.0.2.2", "v4"), ("2001:db8:1::2", "v6")):
+        for proto, flags in (("TCP", ""), ("UDP", "-u")):
+            # Toybox nc may leave its datagram socket open after a correct reply.
+            cmd = f"printf ks-verify | timeout 3 nc {flags} -w 2 {addr} 9000"
+            try:
+                result = subprocess.run(adb + ["shell", cmd], capture_output=True, timeout=6)
+            except subprocess.TimeoutExpired:
+                error = "timeout"
+            else:
+                if result.stdout == f"{proto} peer: ks-verify".encode():
+                    verified[proto + "_" + family] = True
+                    print(f"{proto} to {addr}: authenticated peer returned test payload", flush=True)
+                    continue
+                if result.stdout:
+                    error = "payload"
+                elif result.returncode in (124, 137, 143):
+                    error = "timeout"
+                else:
+                    error = "command" if result.returncode else "empty"
+            binding = "unknown"
+            if radio is not None:
+                try:
+                    current = active_generation(read_stage_events(adb), radio)
+                    binding = "absent" if current is None else "same" if current == generation else "changed"
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            raise RuntimeError(f"peer echo {proto} {family} {error} binding {binding}")
+    return verified
 
 
 def check_asleep(shell, *, entering):
@@ -196,23 +255,6 @@ def main():
         if keyboard_visible():
             shell("input", "keyevent", "KEYCODE_BACK")
 
-    def reconnect_echo():
-        started = time.monotonic()
-        for attempt in range(12):
-            probe = subprocess.run(adb+["shell", "printf ready | timeout 3 nc -w 2 192.0.2.2 9000"],
-                                   capture_output=True, text=True, timeout=6)
-            if probe.stdout == "TCP peer: ready":
-                print(f"Fresh TCP echo after observing profile: {time.monotonic()-started:.1f}s, {attempt+1} attempt(s)", flush=True)
-                return
-            time.sleep(.5)
-        raise RuntimeError("no own path after underlay change")
-
-    def binding_generation():
-        values = re.findall(r"gen=(\d+) stage=authenticated", run("logcat", "-d", "-s", "KeystonePath:I"))
-        if not values:
-            raise RuntimeError("no authenticated binding generation in the disposable emulator log")
-        return int(values[-1])
-
     def select_fixture_wifi(metered=False):
         # This isolated SSID has no public Internet. Android may require an explicit
         # association after leaving it, even when the Wi-Fi radio is enabled.
@@ -229,19 +271,6 @@ def main():
         records = shell("cmd", "netpolicy", "list", "wifi-networks").splitlines()
         if "AndroidWifi;" + expected not in records:
             raise RuntimeError(f"AndroidWifi policy update failed: {result.stdout} {result.stderr}")
-
-    def check_data():
-        verified = {}
-        for addr in ["192.0.2.2", "2001:db8:1::2"]:
-            for proto, flags in [("TCP", ""), ("UDP", "-u")]:
-                # Toybox nc can keep the receiving datagram socket open after delivering the reply.
-                cmd = f"printf ks-verify | timeout 3 nc {flags} -w 2 {addr} 9000"
-                result = subprocess.run(adb+["shell", cmd], capture_output=True, text=True, timeout=6)
-                if result.stdout != proto + " peer: ks-verify":
-                    raise RuntimeError(f"{proto} {addr}: {result.stdout!r} {result.stderr!r}")
-                verified[proto + ("_v6" if ":" in addr else "_v4")] = True
-                print(f"{proto} to {addr}: authenticated peer returned test payload", flush=True)
-        return verified
 
     def disconnect():
         tree = nodes()
@@ -330,7 +359,7 @@ def main():
                        ui_observation_window_s=round(elapsed, 2),
                        ui_deltas={k: after[k] - before[k] for k in before},
                        path_event_deltas={k: delta.count(k) for k in idle_counters.PATH_EVENTS})
-            row["fresh_transactions_after_wake"] = check_data()
+            row["fresh_transactions_after_wake"] = check_data(adb)
             disconnect()
             if "dev tun0" in shell("ip", "-6", "route", "show", "table", "all"):
                 raise RuntimeError("guest IPv6 TUN routes survived manual disconnect")
@@ -575,7 +604,8 @@ def main():
         if compact:
             home(nodes(), connected=True)
         print("System consent, pinned TLS connection and authenticated E2E probe succeeded", flush=True)
-        check_data()
+        print("KNP:phase:initial-echo", flush=True)
+        check_data(adb)
         if args.check_diagnostics:
             settings(True)
             location = "/sdcard/Download/keystone-diagnostics.json"
@@ -622,8 +652,7 @@ def main():
                 wait_profile("Normal · Wifi · unmetered")
                 if args.cost_settle_seconds:
                     time.sleep(args.cost_settle_seconds)
-                reconnect_echo()
-                before = binding_generation()
+                before = reconnect_echo(adb, "Wifi")
                 set_metered("true")
                 try:
                     wait_profile("Economy · Wifi · metered")
@@ -635,9 +664,12 @@ def main():
                     wait_profile("Economy · Wifi · metered")
                 print("Same emulator Wi-Fi changed to metered: Economy active", flush=True)
                 # Reconnect checks use fresh, read-only echo transactions.
-                reconnect_echo()
-                check_data()
-                after = binding_generation()
+                print("KNP:phase:metered-echo", flush=True)
+                generation = reconnect_echo(adb, "Wifi")
+                check_data(adb, "Wifi", generation)
+                after = active_generation(read_stage_events(adb), "Wifi")
+                if after is None:
+                    raise RuntimeError("new underlay did not retain an authenticated path")
                 if after != before:
                     print("Wi-Fi billing override was followed by an authenticated rebind", flush=True)
                     if args.expect_cost_generation_stable:
@@ -665,7 +697,8 @@ def main():
                 shell("input", "keyevent", "KEYCODE_WAKEUP")
                 shell("wm", "dismiss-keyguard")
             wait_text("Authenticated peer route")
-            check_data()
+            print("KNP:phase:wake-echo", flush=True)
+            check_data(adb)
             print("Emulator screen sleep/wake: fresh TCP/UDP requests succeeded", flush=True)
         if args.check_emulated_cellular:
             data_setting = mobile_data_setting()
@@ -674,8 +707,9 @@ def main():
                 shell("svc", "wifi", "disable")
                 wait_profile("Economy · Cellular")
                 print("Android default underlay moved to emulated cellular", flush=True)
-                reconnect_echo()
-                check_data()
+                print("KNP:phase:cellular-echo", flush=True)
+                generation = reconnect_echo(adb, "Cellular")
+                check_data(adb, "Cellular", generation)
             finally:
                 try:
                     select_fixture_wifi()
@@ -683,8 +717,9 @@ def main():
                     if data_setting == "0":
                         shell("svc", "data", "disable")
             wait_profile("Normal · Wifi")
-            reconnect_echo()
-            check_data()
+            print("KNP:phase:wifi-echo", flush=True)
+            generation = reconnect_echo(adb, "Wifi")
+            check_data(adb, "Wifi", generation)
             print("Restored emulator Wi-Fi: new requests succeeded without manual Connect", flush=True)
         disconnect()
         shell("am", "force-stop", app)
@@ -712,7 +747,8 @@ def main():
             home(nodes())
         tap(text_node(nodes(), "Connect"))
         wait_text("Authenticated peer route")
-        check_data()
+        print("KNP:phase:restart-echo", flush=True)
+        check_data(adb)
         print("Same NodeId after process restart and second connection", flush=True)
         if args.check_reboot:
             boot = shell("cat", "/proc/sys/kernel/random/boot_id").strip()
@@ -738,7 +774,8 @@ def main():
             settings(False)
             tap(text_node(nodes(), "Connect"))
             wait_text("Authenticated peer route")
-            check_data()
+            print("KNP:phase:reboot-echo", flush=True)
+            check_data(adb)
             print("Emulator reboot: retained identity and pin, stopped until manual reconnect", flush=True)
         disconnect()
         if args.compare_idle:

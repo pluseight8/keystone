@@ -1,9 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
-"""Offline checks for the Android regression summaries, using synthetic logs."""
+"""Offline checks for the Android regression summaries and isolated fixtures."""
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 from pathlib import Path
+import selectors
 import shlex
+import socket
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -16,13 +21,122 @@ from emulator_load import compare, live_mode
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
 from emulator_regression import comparison_summary, failure_hint, idle_summary, load_summary, observations
 from emulator_handover import active_generation, paired_timing
-from emulator_smoke import check_asleep
+from emulator_peer import serve_echoes
+from emulator_smoke import check_asleep, check_data, reconnect_echo
 from emulator_existing_vpn import start_vpn
 sys.path.insert(0, str(Path(__file__).resolve().parent / "identity-test"))
 from preview_check import check_launch, system_ui_wait, verify_recreation, verify_upgrade
 
 
+class PeerFixtureTests(unittest.TestCase):
+    @contextmanager
+    def listener(self, **kwargs):
+        stop, handoff = socket.socketpair()
+        with (stop, handoff, socket.socket() as listener,
+              socket.socket(type=socket.SOCK_DGRAM) as datagrams,
+              selectors.DefaultSelector() as sel, ThreadPoolExecutor(1) as pool):
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(8)
+            datagrams.bind(listener.getsockname())
+            sel.register(handoff, selectors.EVENT_READ)
+            sel.register(listener, selectors.EVENT_READ, socket.SOCK_STREAM)
+            sel.register(datagrams, selectors.EVENT_READ, socket.SOCK_DGRAM)
+            serving = pool.submit(serve_echoes, sel, handoff, **kwargs)
+            try:
+                yield listener.getsockname()
+            finally:
+                stop.shutdown(socket.SHUT_WR)
+                serving.result(timeout=2)
+                self.assertEqual(len(sel.get_map()), 3)
+
+    def test_abandoned_probe_and_split_request_do_not_block_either_protocol(self):
+        with (self.listener(sources=("127.0.0.1",)) as addr,
+              socket.create_connection(addr, timeout=1) as old,
+              socket.create_connection(addr, timeout=1) as fresh,
+              socket.socket(type=socket.SOCK_DGRAM) as udp):
+            old.sendall(b"r")
+            fresh.sendall(b"ks-")
+            udp.settimeout(1)
+            udp.sendto(b"ks-verify", addr)
+            self.assertEqual(udp.recv(128), b"UDP peer: ks-verify")
+            with socket.create_connection(addr, timeout=1) as ready:
+                ready.sendall(b"ready")
+                self.assertEqual(ready.recv(128), b"TCP peer: ready")
+            fresh.sendall(b"verify")
+            with fresh.makefile("rb") as stream:
+                self.assertEqual(stream.read(), b"TCP peer: ks-verify")
+            old.sendall(b"eady")
+            self.assertEqual(old.recv(128), b"TCP peer: ready")
+
+    def test_bad_markers_and_expired_prefix_do_not_stop_the_peer(self):
+        with self.listener(sources=("127.0.0.1",), lifetime=.25) as addr:
+            for data in (b"wrong", b"ready!", b"ks-"):
+                with socket.create_connection(addr, timeout=2) as client:
+                    client.sendall(data)
+                    self.assertEqual(client.recv(128), b"")
+            with socket.create_connection(addr, timeout=2) as client:
+                client.sendall(b"ready")
+                self.assertEqual(client.recv(128), b"TCP peer: ready")
+
+    def test_loopback_is_not_a_guest_source_by_default(self):
+        with self.listener() as addr, socket.create_connection(addr, timeout=1) as client:
+            self.assertEqual(client.recv(128), b"")
+
+
 class StateBoundaryTests(unittest.TestCase):
+    def test_ready_marker_must_span_one_uninterrupted_authenticated_path(self):
+        first = [(1, "underlay-Cellular", ""), (1, "authenticated", "")]
+        changed = first + [(2, "underlay-Cellular", ""), (2, "authenticated", "")]
+        restored = first + [(1, "authenticated-path-lost", ""), (1, "authenticated", "")]
+        for second in (changed, restored):
+            later = [(gen, stage, "other timestamp") for gen, stage, _ in second]
+            with (self.subTest(second=second), patch("emulator_smoke.time.sleep"),
+                  patch("emulator_smoke.read_stage_events", side_effect=[[], first, second, second, later]),
+                  patch("emulator_smoke.subprocess.run", return_value=Mock(stdout=b"TCP peer: ready")) as send):
+                self.assertEqual(reconnect_echo([], "Cellular"), second[-1][0])
+                self.assertEqual(send.call_count, 2)
+
+    def test_ready_attempt_limit(self):
+        events = [(2, "underlay-Wifi", ""), (2, "authenticated", "")]
+        with (patch("emulator_smoke.time.sleep"),
+              patch("emulator_smoke.read_stage_events", return_value=events),
+              patch("emulator_smoke.subprocess.run", return_value=Mock(stdout=b"other")) as send,
+              self.assertRaisesRegex(RuntimeError, "no stable authenticated echo")):
+            try:
+                reconnect_echo([], "Wifi")
+            finally:
+                self.assertEqual(send.call_count, 12)
+
+    def test_mandatory_echo_is_never_retried_or_logged_verbatim(self):
+        prefix = b"KNP:modem\nKNP:boot\nKNP:scenario\nKNP:phase:cellular-echo\n"
+        for case, error, binding, current in [
+            (Mock(stdout=b"secret", returncode=0), "payload", "changed", 4),
+            (Mock(stdout=b"", returncode=0), "empty", "same", 3),
+            (Mock(stdout=b"", returncode=1), "command", "absent", None),
+            (Mock(stdout=b"", returncode=124), "timeout", "same", 3),
+            (subprocess.TimeoutExpired("secret", 6), "timeout", "absent", None),
+        ]:
+            events = [] if current is None else [(current, "underlay-Cellular", ""), (current, "authenticated", "")]
+            with (self.subTest(error=error, binding=binding),
+                  patch("emulator_smoke.read_stage_events", return_value=events),
+                  patch("emulator_smoke.subprocess.run", side_effect=[case]) as send,
+                  self.assertRaises(RuntimeError) as caught):
+                check_data([], "Cellular", 3)
+            self.assertEqual(send.call_count, 1)
+            expected = f"peer echo TCP v4 {error} binding {binding}"
+            self.assertEqual(str(caught.exception), expected)
+            output = prefix + b"RuntimeError: " + str(caught.exception).encode()
+            self.assertEqual(failure_hint(output), expected)
+            self.assertEqual(observations(output)["last_phase"], "cellular-echo")
+            self.assertNotIn("peer echo", failure_hint(output + b" secret"))
+
+    def test_all_four_echoes_and_toybox_udp_timeout_after_delivery(self):
+        response = [Mock(stdout=proto + b" peer: ks-verify", returncode=124 if proto == b"UDP" else 0)
+                    for proto in (b"TCP", b"UDP")] * 2
+        with patch("emulator_smoke.subprocess.run", side_effect=response) as send:
+            self.assertEqual(check_data([]), dict(TCP_v4=True, UDP_v4=True, TCP_v6=True, UDP_v6=True))
+            self.assertEqual(send.call_count, 4)
+
     def test_sleep_entry_can_settle_but_end_cannot_retry(self):
         shell = Mock(side_effect=["mWakefulness=Dozing", "mWakefulness=Asleep"])
         with patch("emulator_smoke.time.sleep"):

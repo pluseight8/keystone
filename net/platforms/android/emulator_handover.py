@@ -12,8 +12,12 @@ from emulator_internet import APP, Emulator, ExitFixture
 
 
 def stage_events(guest):
+    return read_stage_events(guest.adb)
+
+
+def read_stage_events(adb):
     rows = subprocess.check_output(
-        guest.adb + ["logcat", "-d", "-v", "monotonic", "-s", "KeystonePath:I"],
+        adb + ["logcat", "-d", "-v", "monotonic", "-s", "KeystonePath:I"],
         stderr=subprocess.DEVNULL,
         text=True,
         timeout=8,
