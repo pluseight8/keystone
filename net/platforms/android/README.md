@@ -92,6 +92,8 @@ python3 -IB net/platforms/android/install.py "$APK" \
 
 The installer checks the active Android user and the existing APK before replacing it. It accepts identical bytes without reinstalling, rejects conflicting signers and non-increasing versions, then reads back the installed APK. Android shares the base APK across users. The installer refuses an update when another account or work profile has Keystone, or when it cannot verify the profile list. It never uninstalls, clears data, grants permissions or starts a connection. It supports a single base APK in the ordinary internal app directory. If a profile, split installation or restricted device prevents verification, preserve the installation. Disable USB debugging after testing. Compare the original device ID and profiles before reconnecting.
 
+An ADB error identifies the failed step. If installation or readback times out, the package may already have changed. Check the device and rerun the same command with the same expected hashes. Matching bytes pass without another write. The installer never repeats a failed operation automatically or prints raw device output.
+
 ### Connect and inspect the session
 
 The main screen shows the current state, the scope of the selected connection and one **Connect** or **Disconnect** button. Opening the app does not start a connection. A saved profile is ready for one tap. Android may still require VPN approval. A changed exit requires a separate trust decision.

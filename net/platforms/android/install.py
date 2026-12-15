@@ -34,13 +34,56 @@ def fingerprint(value):
     return value.lower()
 
 
+def adb_failure(command, error):
+    # Never include command arguments, Android's package paths, device
+    # identifiers or raw exception text in diagnostics.
+    stages = {
+        ("get-state",): "device connection",
+        ("shell", "getprop"): "device capabilities",
+        ("shell", "am", "get-current-user"): "active user check",
+        ("shell", "pm", "list", "users"): "profile check",
+        ("shell", "pm", "list", "packages"): "installed package check",
+        ("shell", "pm", "path"): "installed APK lookup",
+        ("pull",): "installed APK readback",
+        ("install",): "APK installation",
+    }
+    stage = next((label for prefix, label in stages.items() if command[:len(prefix)] == prefix),
+                 "device verification")
+    reason = "Check SDK tools, device access and available storage."
+    if isinstance(error, subprocess.TimeoutExpired):
+        reason = "The device did not respond in time. Check its current state before retrying."
+    elif isinstance(error, subprocess.CalledProcessError):
+        output = "\n".join(part for part in (error.stdout, error.stderr) if isinstance(part, str))
+        # Only translate fixed, known reasons. A package manager response
+        # may be supplied by a device outside the operator's control.
+        causes = {
+            "INSTALL_FAILED_INSUFFICIENT_STORAGE": "Free space on the device and retry.",
+            "INSTALL_FAILED_USER_RESTRICTED": "Android user policy blocked the installation.",
+            "INSTALL_FAILED_ALREADY_EXISTS": "Keep the existing installation and verify it again.",
+            "INSTALL_FAILED_UPDATE_INCOMPATIBLE": "Keep the installed app and check its signing key.",
+            "INSTALL_FAILED_VERSION_DOWNGRADE": "Android refused the older version.",
+            "INSTALL_FAILED_NO_MATCHING_ABIS": "Android could not load the packaged CPU architectures.",
+            "INSTALL_FAILED_VERIFICATION_FAILURE": "Android could not verify the package.",
+            "Unknown option": "Android rejected an installation or verification option.",
+            "Can't find service": "Android services are still starting. Wait for the device to finish booting.",
+            "device offline": "The ADB device went offline.",
+            "device unauthorized": "The device has not authorized this computer.",
+            "device still authorizing": "The device has not finished authorizing this computer.",
+        }
+        reason = next((detail for token, detail in causes.items() if token in output), reason)
+    return f"ADB failed during {stage}. {reason}"
+
+
 def run(program, *args):
     try:
         env = {k: v for k, v in os.environ.items() if k not in
                {"ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_SERIAL"}}
         return subprocess.run([program, *args], env=env, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=240, check=True).stdout.strip()
-    except (subprocess.SubprocessError, OSError, UnicodeError):
+    except (subprocess.SubprocessError, OSError, UnicodeError) as error:
+        if program.name == "adb":
+            # Skip the fixed -P PORT -s SERIAL selector supplied by install().
+            raise Refused(adb_failure(args[4:], error)) from None
         raise Refused(f"{program.name} failed. Check SDK tools, device access and available storage.") from None
 
 

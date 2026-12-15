@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -20,6 +21,35 @@ CERT = ("Verified using v3 scheme (APK Signature Scheme v3): true\n"
         "Signer #1 certificate SHA-256 digest: " + SIGNER)
 INFO = ("package: name='org.keystone.net' versionCode='23' versionName='test'\n"
         "minSdkVersion:'29'\ntargetSdkVersion:'35'")
+
+
+class AdbDiagnostics(unittest.TestCase):
+    def test_errors_are_bounded_and_do_not_replay_an_install(self):
+        command = ("-P", "5037", "-s", "private-serial", "install", "/private-dir/file.apk")
+        for failure, detail in (
+            (subprocess.CalledProcessError(1, command, stderr="private data INSTALL_FAILED_USER_RESTRICTED"),
+             "Android user policy blocked the installation."),
+            (subprocess.CalledProcessError(1, command, output="INSTALL_FAILED_INSUFFICIENT_STORAGE: private"),
+             "Free space on the device and retry."),
+            (subprocess.CalledProcessError(1, command, stderr="private details"),
+             "Check SDK tools, device access and available storage."),
+            (subprocess.TimeoutExpired(command, 240, stderr=b"private"),
+             "The device did not respond in time. Check its current state before retrying."),
+        ):
+            with patch.object(installer.subprocess, "run", side_effect=failure) as run:
+                with self.assertRaises(installer.Refused) as caught:
+                    installer.run(Path("/private-sdk/adb"), *command)
+                run.assert_called_once()
+                self.assertEqual(str(caught.exception), "ADB failed during APK installation. " + detail)
+
+    def test_installer_can_distinguish_service_and_readback_errors(self):
+        error = subprocess.CalledProcessError(1, [], stderr="cmd: Can't find service: package")
+        message = installer.adb_failure(("shell", "pm", "list", "packages", "--user", "123"), error)
+        self.assertIn("installed package check. Android services are still starting.", message)
+        self.assertNotIn("123", message)
+        message = installer.adb_failure(("pull", "/private"), OSError("private"))
+        self.assertIn("installed APK readback", message)
+        self.assertNotIn("private", message)
 
 
 def library(abi, *, alignment=16384, flags=5, stack=6, relro=1, position=0):
