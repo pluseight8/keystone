@@ -1,15 +1,66 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 """Offline checks for the Android regression summaries, using synthetic logs."""
 
+import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emulator_internet import Emulator
-from emulator_regression import failure_hint, observations
+from emulator_regression import failure_hint, idle_summary, observations
 from emulator_handover import paired_timing
+
+
+class IdleEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        # Exercise the reader on a previously checked aggregate, never a device log.
+        fixture = (Path(__file__).resolve().parents[3] / "docs/network-protocol/evidence"
+                   / "android-idle-v17-stage-eight.json")
+        self.data = json.loads(fixture.read_text())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "idle.json"
+
+    def read(self):
+        return idle_summary(self.path, self.data["apk_sha256"], self.data["worker_sha256"])
+
+    def test_only_approved_metrics_and_both_digests(self):
+        self.data["modes"][0]["extra"] = "private"
+        self.path.write_text(json.dumps(self.data))
+        modes = self.read()
+        self.assertEqual([m["mode"] for m in modes], ["Economy", "Normal", "Low Latency"])
+        self.assertNotIn("private", json.dumps(modes))
+        for field in ("apk_sha256", "worker_sha256"):
+            with patch.dict(self.data, {field: "f" * 64}), self.assertRaises(ValueError):
+                self.read()
+
+    def test_incomplete_or_incoherent_samples(self):
+        row = self.data["modes"][0]
+        for target, key, value in [
+            (row, "position", True),
+            (row, "screen_end", "Awake"),
+            (row, "ui_observation_window_s", float("inf")),
+            (row, "screen_off_window_s", 120),
+            (row, "same_tcp_socket_at_5s_checks", 1),
+            (row["path_event_deltas"], "dial", False),
+            (row["path_event_deltas"], "unreported", 1),
+            (row["ui_deltas"], "overhead", -1),
+            (row["ui_deltas"], "own", False),
+            (row["fresh_transactions_after_wake"], "UDP_v6", False),
+            (row["isolated_loopback_ip"], "client_to_peer_packets", 10**8),
+            (row["encrypted_socket_payload_bytes"], "peer_to_client", 0),
+        ]:
+            with self.subTest(field=key), patch.dict(target, {key: value}), self.assertRaises(ValueError):
+                self.path.write_text(json.dumps(self.data))
+                self.read()
+
+    def test_duplicate_nested_fields(self):
+        self.path.write_text(json.dumps(self.data).replace('"dial": 0', '"dial": 1, "dial": 0', 1))
+        with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+            self.read()
 
 
 class ObservationTests(unittest.TestCase):

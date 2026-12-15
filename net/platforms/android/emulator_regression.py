@@ -21,6 +21,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import idle_counters
 from emulator_existing_vpn import ADB_PORT, SERIAL, guest_device
 from emulator_nearby import AVD, IMAGE, command, require
 
@@ -31,6 +32,7 @@ SCENARIOS = {
               "--check-emulated-cellular", "--check-reboot"],
     "setup": ["--check-setup-code", *EXIT],
     "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
+    "idle": ["--compare-idle"],
 }
 
 
@@ -67,10 +69,12 @@ def run_guest(args):
         # Allow Android's virtual Wi-Fi and cellular services to settle after first boot.
         time.sleep(3)
         check_network(isolated)
-        script = "emulator_smoke.py" if args.scenario == "radio" else "emulator_internet.py"
+        script = "emulator_smoke.py" if args.scenario in ("radio", "idle") else "emulator_internet.py"
         checks = [sys.executable, "-Bu", HERE / script, "--serial", SERIAL, "--adb-port", ADB_PORT,
                   "--apk", args.apk, "--binary", args.binary, *SCENARIOS[args.scenario]]
-        if args.scenario != "radio":
+        if args.scenario == "idle":
+            checks.append(Path.home() / "idle.json")
+        elif args.scenario != "radio":
             checks.extend(["--evidence", Path.home() / "private-exit"])
         print("KNP:scenario", flush=True)
         # Only the probe build needs the Java runtime options.
@@ -91,6 +95,19 @@ def run_guest(args):
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def idle_summary(path, apk, worker):
+    # Keep all guest paths, socket identifiers and extra JSON fields private.
+    rows = idle_counters.check(path, apk=apk, worker=worker)
+    modes = []
+    for row in rows:
+        total, packets, payload = idle_counters.checked_totals(row)
+        modes.append(dict(mode=row["mode"], screen_off_seconds=row["screen_off_window_s"],
+                          ip_bytes=total, packets=packets, tcp_payload_bytes=payload,
+                          rtt_samples=row["ui_deltas"]["rtt_samples"],
+                          ui_seconds=row["ui_observation_window_s"]))
+    return modes
 
 
 def failure_hint(output):
@@ -294,6 +311,17 @@ def main():
             result.setdefault("hint", "Expected four complete application suites")
         if args.scenario == "radio" and result.get("authenticated_echoes") != 28:
             result.setdefault("hint", "Expected 28 authenticated radio exchanges")
+        if args.scenario == "idle" and "hint" not in result:
+            # Four echoes on each of the initial and restarted connections,
+            # then four more on waking after each of three idle windows.
+            if result.get("authenticated_echoes") != 20:
+                result["hint"] = "Expected 20 authenticated idle-scenario exchanges"
+            else:
+                try:
+                    result["modes"] = idle_summary(Path(home) / "idle.json", result["apk_sha256"],
+                                                   result["binary_sha256"])
+                except (KeyError, OSError, ValueError, TypeError, OverflowError):
+                    result["hint"] = "Missing, inconsistent or incomplete idle counters"
     result.update(passed="hint" not in result, elapsed_seconds=round(time.monotonic() - start, 1))
     summary = json.dumps(result, indent=2) + "\n"
     (args.evidence / "summary.json").write_text(summary)
