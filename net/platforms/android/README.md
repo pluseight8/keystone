@@ -1,6 +1,8 @@
 # Keystone for Android
 
-## One-button connection · 0.1.24-alpha-test (25)
+## One-button connection · 0.1.25-alpha-test (26)
+
+Use [Keystone Preview](#test-alongside-an-existing-installation) to try the client without replacing the installed Keystone package. The Android launcher, VPN session, settings screen and notification identify this build as **Keystone Preview**.
 
 Before saving a tunnel profile, Keystone checks that its destination, first hop and selected backup contacts refer to other devices. Their TLS addresses must differ from the tunnel addresses. An internet setup code also rejects the IPv4 limited broadcast address. A rejected submission leaves the previous saved profile intact. Check **Settings → Manage backup contacts** if an older contact conflicts with a new assignment. The separate foreground peer mode over an existing VPN uses that VPN's routes.
 
@@ -14,7 +16,21 @@ The source build now distinguishes **Low Latency** from its Normal base profile 
 
 If the packet pump stops, the app discards the cached details and stops offering them for export. Losing another required task reports unavailable status and clears the verification indicator. Android lockdown is still required to block traffic outside the VPN after process loss.
 
-Codes 22 through 25 built with a temporary test certificate are for a clean test device. Preserve the existing installation and its data when the signer differs. The [phone guide](../../../docs/network-protocol/phone-stage-eight.ru.md) pins the separately signed code 21 APK.
+Main packages built with a temporary test certificate are for a clean test device. Preserve the existing installation and its data when the signer differs. The [phone guide](../../../docs/network-protocol/phone-stage-eight.ru.md) pins the separately signed code 21 APK.
+
+### Test alongside an existing installation
+
+With the [build prerequisites](#build), run `net/platforms/android/build.sh --preview "$PREVIEW_APK"`. The installer requires the same explicit option for a Preview APK. Omit `--install` to check the file offline.
+
+```sh
+python3 -IB net/platforms/android/install.py "$PREVIEW_APK" --preview \
+  --sha256 "$EXPECTED_PREVIEW_SHA256" --signer-sha256 "$EXPECTED_PREVIEW_SIGNER_SHA256" \
+  --install "$SERIAL"
+```
+
+Preview uses `org.keystone.net.preview`. Android assigns a separate UID, data directory and Keystore namespace. The [parallel installation check](identity-test/README.md#checks) compares both device identities across app restarts. Keep the original `org.keystone.net` and its data. Updating Preview in place also requires the original Preview signer. Use a controlled signing key for tests that must span builds.
+
+Open **Keystone Preview → Settings**. Send its own public NodeId privately to the test operator. A setup code bound to the original app will be rejected. Do not copy the original app's private data. Launching Preview does not request VPN permission. Android allows only one active VPN per user. Preserve existing Always-on and blocking settings. Use a separate test device for an exit connection if another VPN must stay active.
 
 Code 21 introduced a distinct state for a running host with zero neighbors.
 
@@ -27,6 +43,23 @@ The idle guest makes two fresh connections, then measures Economy, Normal and Lo
 The setup guest also runs [an ordinary application TCP test](probe/LoadProbe.java) through the accepted internet exit. For each IP family it measures 24 numbered, verified 64-byte echoes on one connection before load, followed by 24 during one or more concurrent 2 MiB HTTPS downloads. Each file must match its SHA-256. The Android probe checks the active VPN before the test and after each download. These snapshots cannot rule out a brief change in between. The test accepts at most eight downloads per family.
 
 The [report reader](emulator_regression.py) checks each exchange against the first and last observed body bytes on the same monotonic clock. A reply crossing the last byte is listed separately and cannot count toward 24. The report uses nearest-rank p50 and p95 in milliseconds and includes each maximum. For a standalone isolated exit test add `--check-load` to `emulator_internet.py`. A successful `emulator_regression.py --scenario setup` checks both families, four application suites and the installed APK digest before publishing the summary.
+
+### Resource use during repeated application traffic
+
+Use the same fresh, private AOSP guest and isolated Linux exit fixture as the standalone exit test. The host namespace must have no default route. For a Preview APK include `--preview`. The runner checks the installed client and probe bytes before use.
+
+```sh
+python3 -B net/platforms/android/emulator_internet.py \
+  --serial "$SERIAL" --adb-port "$ADB_PORT" --apk "$PREVIEW_APK" --preview \
+  --binary "$NODE" --evidence "$PRIVATE_RESULTS" --endurance-minutes 60
+python3 -IB net/platforms/android/emulator_endurance.py "$PRIVATE_RESULTS/android-endurance.json"
+```
+
+Choose an even duration from 2 to 1,440 minutes. The interval starts after the gateway restart and recovery check. A fresh probe runs immediately and every 120 seconds through the end of the requested interval. Each suite checks system name resolution, TCP and UDP echoes and one verified 2 MiB TLS download per IP family. It also checks DNS over HTTPS and rejection of the fixture certificate outside its approved names.
+
+The [measurement code](emulator_endurance.py) requires the same VPN process and start time, nondecreasing CPU ticks, both default routes at the sample boundaries and no new direct control connection. A suite starting 30 seconds late or still running at the next deadline invalidates the trial. Only a complete disconnect and readback of both APKs and the worker digest allow a receipt. Keep the other files private. The receipt excludes process IDs and raw device logs.
+
+The summary compares median resident memory in the first and last windows of up to ten completed suites. Peak RSS and thread counts are sampled, so a short peak between samples can escape observation. Guest CPU time does not predict battery drain or performance on physical hardware. A device that restricts process statistics cannot provide this result without a different measurement method. Leave its access controls intact.
 
 ### Verify and install from Linux
 
