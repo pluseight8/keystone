@@ -442,13 +442,18 @@ class Emulator:
                 still_stopped()
         print("Wrong-device and malformed setup codes rejected. Exit identity, DNS and cancellation verified.", flush=True)
 
+    @staticmethod
+    def bounds(node):
+        match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+        if not match:
+            raise RuntimeError("Invalid Android control bounds")
+        x1, y1, x2, y2 = map(int, match.groups())
+        if x1 >= x2 or y1 >= y2:
+            raise RuntimeError("Empty Android control bounds")
+        return x1, y1, x2, y2
+
     def tap(self, node):
-        x1, y1, x2, y2 = map(
-            int,
-            re.findall(
-                r"\d+", node["bounds"] if isinstance(node, dict) else node.get("bounds")
-            ),
-        )
+        x1, y1, x2, y2 = self.bounds(node)
         self.shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
     def click(self, label, scroll=False, package=None):
@@ -466,20 +471,38 @@ class Emulator:
                 self.swipe()
         self.tap(ExitFixture.wait(matches, 10)[0])
 
-    def swipe(self):
+    def swipe(self, *, reverse=False):
         view = ExitFixture.wait(lambda: [n for n in self.nodes() if n.get("class") == "android.widget.ScrollView"
                                          and n.get("package") == self.app], 10)[0]
-        x1, y1, x2, y2 = map(int, re.findall(r"\d+", view.get("bounds")))
+        x1, y1, x2, y2 = self.bounds(view)
         x = str((x1 + x2) // 2)
         margin = (y2 - y1) // 6
-        self.shell("input", "swipe", x, str(y2 - margin), x, str(y1 + margin), "450")
+        start, end = y2 - margin, y1 + margin
+        if reverse:
+            start, end = end, start
+        self.shell("input", "swipe", x, str(start), x, str(end), "450")
+
+    def reveal_field(self, tree, field):
+        # A short Preview display can expose just a few pixels of the next
+        # input. Scroll before the first tap, never replay entered text.
+        view = next((n for n in tree if n.get("class") == "android.widget.ScrollView"
+                     and n.get("package") == self.app), None)
+        if view is None:
+            return True  # e.g. the profile name dialog
+        _, top, _, bottom = self.bounds(view)
+        _, first, _, last = self.bounds(field)
+        visible = min(last, bottom) - max(first, top)
+        if (top < first and last < bottom) or visible >= max(1, min(64, (bottom - top) // 20)):
+            return True
+        self.swipe(reverse=first <= top)
+        return False
 
     def enter(self, label, value):
         def focused():
             return [n for n in self.nodes() if n.get("class") == "android.widget.EditText"
                     and n.get("package") == self.app and n.get("focused") == "true"]
 
-        for _ in range(3):
+        for _ in range(5):
             tree = self.nodes()
             field = next(
                 (
@@ -492,6 +515,10 @@ class Emulator:
                 None,
             )
             if field is not None:
+                if field.get("enabled") == "false" or field.get("focusable") == "false":
+                    raise RuntimeError("Profile field is not editable")
+                if not self.reveal_field(tree, field):
+                    continue
                 self.tap(field)
                 wait(lambda: any(n.get("text") in ("", label) and n.get("hint") in (None, "", label)
                                  for n in focused()),

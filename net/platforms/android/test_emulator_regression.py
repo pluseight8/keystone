@@ -744,6 +744,35 @@ class GuestInputTests(unittest.TestCase):
         self.assertEqual([c.args for c in guest.shell.call_args_list],
                          [("input", "text", "Fixture"), ("dumpsys", "input_method")])
 
+    def test_scroll_past_clipped_profile_field_before_one_tap(self):
+        view = {"class": "android.widget.ScrollView", "package": APP, "bounds": "[0,100][480,720]"}
+        field = {"class": "android.widget.EditText", "package": APP, "text": "Numeric IP and port",
+                 "bounds": "[20,354][460,416]"}
+        for bounds, swipe in (("[20,716][460,720]", ("617", "203")), ("[20,100][460,108]", ("203", "617"))):
+            guest = Emulator([])
+            guest.nodes = Mock(side_effect=[[view, dict(field, bounds=bounds)], [view], [view, field],
+                                            [dict(field, focused="true")],
+                                            [dict(field, text="192.0.2.5:443", focused="true")]])
+            guest.shell = Mock(return_value="mInputShown=false")
+            guest.enter(field["text"], "192.0.2.5:443")
+            self.assertEqual([c.args for c in guest.shell.call_args_list], [
+                ("input", "swipe", "240", swipe[0], "240", swipe[1], "450"),
+                ("input", "tap", "240", "385"), ("input", "text", "192.0.2.5:443"),
+                ("dumpsys", "input_method")])
+
+    def test_no_input_events_for_invalid_bounds_or_disabled_controls(self):
+        guest = Emulator([])
+        guest.shell = Mock()
+        for bounds in ("[-20,20][140,80]", "[-21,-51][-1,-10]", "unused", "[0,0][0,0]", "[1,3][4,3]"):
+            with self.assertRaises(RuntimeError):
+                guest.tap({"bounds": bounds})
+        for flag in ("enabled", "focusable"):
+            guest.nodes = Mock(return_value=[{"class": "android.widget.EditText", "package": APP,
+                                              "text": "Profile name", flag: "false"}])
+            with self.assertRaisesRegex(RuntimeError, "editable"):
+                guest.enter("Profile name", "Fixture")
+        guest.shell.assert_not_called()
+
 
 class DefaultNetworkTests(unittest.TestCase):
     def test_require_the_fixture_wifi_as_default(self):
