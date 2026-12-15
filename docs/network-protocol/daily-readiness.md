@@ -126,3 +126,13 @@ Two complete executions produced byte-identical receipts. Substituting the main 
 A fresh Bazzite 45.20261207 guest used the same verified r175 portable archive and a PAM login with SELinux Enforcing. The [second guest receipt](evidence/bazzite-4793328.json) covers the doctor, saved profile and Cage Wayland GTK runs including the existing-VPN case. The independent capture recorded 8,699 packets with no plain service packets and no capture drops. Removal, reinstallation and byte checks passed. The complete guest job returned 0. A private copy of the tested portable archive and installer was packed with Russian instructions. Both digests matched after extraction.
 
 The VM used a directly booted kernel without an external NIC. Bootloader and hardware checks, Secure Boot, the user's encrypted identity and their physical Bazzite session remain unverified. The installation only scopes selected applications. It does not change the system's resolver, routes or firewall.
+
+## 15 December 2026 · Mixed workload on the frozen Linux worker
+
+The [9,000-second trial](evidence/mixed-9000-9592555.json) used the same worker and fixture manifest as the 300-second run. The controller and status verifier both completed successfully. Two in-guest evidence exports matched. Two independent replays from the powered-off disk reproduced the receipt byte for byte, including the worker and four journal hashes.
+
+* The workload ran for 9,000.006 active seconds. All 900 sets completed with TCP and dual-stack UDP. Neither UDP family needed a retry. Fifty induced losses had fifty verified recoveries. Maximum measured recovery was 7,724.843 ms. There was one relay failover, one verified worker restart and two epoch changes.
+* Of 169,776 captured packets, none exposed the plain test service. Capture drops were zero. The run verified 62,981,550 HTTPS bytes. In this emulated fixture the UDP p99 was 60.245 ms for IPv4 and 83.303 ms for IPv6.
+* Across 8,334 worker samples the peak RSS was 10,968 KiB. The first and last 60-sample windows after restart had median RSS of 10,456 and 10,968 KiB. Both had medians of 15 descriptors, three threads and eight sockets. Longer observation is still needed.
+
+A new disconnected guest started a separate 86,400-second run on these frozen inputs at 21:53 UTC. The 82,800-second three-host idle trial continues separately. Only a complete terminal receipt and independent verification qualify either run. Neither substitutes for Android measurements.
