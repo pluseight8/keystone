@@ -62,7 +62,7 @@ class IdentityCheck : Instrumentation() {
             check(marker.length() == 0L && marker.delete())
             fresh()
         }
-        for (name in listOf("peer", "named-profiles")) {
+        for (name in listOf("peer", "named-profiles", "vpn-peer")) {
             stage = name
             val prefs = ctx.getSharedPreferences(name, Context.MODE_PRIVATE)
             check(prefs.all.isEmpty() && prefs.edit().putBoolean("test-entry", true).commit())

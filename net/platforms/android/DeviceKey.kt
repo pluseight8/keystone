@@ -45,7 +45,7 @@ object DeviceKey {
         // Leave interrupted writes, previous enrollment and profiles intact.
         check(enroll && key == null && !store.containsAlias(ALIAS))
         check(checkNotNull(dir.list()).none { it.startsWith(FILE) || it.startsWith("bytes.json") })
-        for (name in listOf("peer", "named-profiles")) {
+        for (name in listOf("peer", "named-profiles", "vpn-peer")) {
             check(ctx.getSharedPreferences(name, Context.MODE_PRIVATE).all.isEmpty())
         }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")

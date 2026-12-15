@@ -18,7 +18,7 @@ The runner starts with an empty environment apart from the supplied tool paths a
 ## Checks
 
 * Before enrollment, read-only loading fails and leaves the no-backup directory and the app's Keystore empty.
-* Each of four independent remnants prevents enrollment even when no key exists. The test checks an unfinished `identity.gcm.new`, a `bytes.json` ledger marker and entries in the `peer` and `named-profiles` preferences.
+* Each of five independent remnants prevents enrollment even when no key exists. The test checks an unfinished `identity.gcm.new`, a `bytes.json` ledger marker and entries in the `peer`, `named-profiles` and `vpn-peer` preferences. The last case covers a remembered contact on an existing VPN with no other saved profile.
 * With no remnants, enrollment creates one identity. Both entry points reopen it. The test compares all 32 bytes in memory and clears the arrays after comparison.
 * The test moves its encrypted file aside within the same private directory. Both entry points refuse the missing file, a truncated copy and a copy with a changed authentication tag. Each refusal must preserve the fixture and the original encrypted file. After each restoration, both entry points must read the same identity and leave the encrypted file unchanged.
 
