@@ -57,7 +57,7 @@ done
 java -cp "$KOTLIN_LIB/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
     -no-jdk -no-stdlib -no-reflect -jvm-target 1.8 -classpath "$android:$stdlib" \
     -d "$work/classes.jar" "$src"/DeviceKey.kt "$src"/VpnProfile.kt "$src"/KeystoneVpnService.kt \
-    "$src"/LocalParticipant.kt "$src"/MainActivity.kt
+    "$src"/UnderlayTracker.kt "$src"/LocalParticipant.kt "$src"/MainActivity.kt
 "$tools/d8" --min-api 29 --lib "$android" --output "$work" "$work/classes.jar" "$stdlib"
 "$tools/aapt2" link -I "$android" --manifest "$src/AndroidManifest.xml" -o "$work/unsigned.apk"
 (cd "$work" && zip -q -0 -r unsigned.apk classes.dex lib)

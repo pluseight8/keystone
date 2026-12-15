@@ -20,6 +20,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import org.json.JSONObject
 import java.net.Inet6Address
@@ -58,6 +59,7 @@ object Bridge {
 }
 
 class KeystoneVpnService : VpnService() {
+    internal enum class StartIssue { PROFILE, PERMISSION, INTERFACE, SESSION }
     private val cm by lazy { getSystemService(ConnectivityManager::class.java) }
     private val handler = Handler(Looper.getMainLooper())
     private data class ObservedLink(
@@ -67,14 +69,11 @@ class KeystoneVpnService : VpnService() {
     private data class SocketPath(
         val network: Network, val addresses: Set<LinkAddress>, val routes: Set<RouteInfo>
     )
-    private data class Binding(val path: SocketPath, val generation: Long)
     private val available = LinkedHashMap<Network, ObservedLink>()
-    @Volatile private var binding: Binding? = null
-    private var bindingGeneration = 0L
+    private val tracker = UnderlayTracker<SocketPath>()
     @Volatile private var endpoints = emptyList<InetAddress>()
     private var running = false
     private var stopping = false
-    private var registered = false
     private var internet = false
     private var statusText = ""
     private var underlayJson = ""
@@ -88,6 +87,8 @@ class KeystoneVpnService : VpnService() {
             private set
         @Volatile var serviceStatus: String? = null
             private set
+        @Volatile internal var startIssue: StartIssue? = null
+            private set
         @Volatile var alwaysOn = false
             private set
     }
@@ -95,13 +96,14 @@ class KeystoneVpnService : VpnService() {
     // Only the pinned TLS transport socket is exempt. Duplicating the descriptor
     // updates the shared socket without making Java responsible for Rust's descriptor.
     fun protectTransport(fd: Int, expectedGeneration: Long, contactIndex: Int): Boolean {
-        val selected = binding ?: return false
+        val selected = tracker.selected ?: return false
         val destination = endpoints.getOrNull(contactIndex) ?: return false
         if (selected.generation != expectedGeneration ||
-            selected.path.routes.none { it.matches(destination) } || !protect(fd)) return false
+            selected.path.routes.none { it.matches(destination) }) return false
         return try {
+            if (!protect(fd)) return false
             ParcelFileDescriptor.fromFd(fd).use { selected.path.network.bindSocket(it.fileDescriptor) }
-            binding?.generation == expectedGeneration
+            tracker.selected?.generation == expectedGeneration
         } catch (_: Exception) { false }
     }
 
@@ -144,14 +146,16 @@ class KeystoneVpnService : VpnService() {
                     else -> 0
                 }
         }
-        val path = choice?.first
-        val caps = choice?.second
+        val change = tracker.update(choice?.first) { path ->
+            setUnderlyingNetworks(path?.let { arrayOf(it.network) } ?: emptyArray())
+        }
+        val selected = tracker.selected
+        val caps = if (selected == null) null else choice?.second
         val type = networkType(caps)
-        if (path != binding?.path) {
-            val generation = ++bindingGeneration
-            binding = path?.let { Binding(it, generation) }
-            val updated = setUnderlyingNetworks(path?.let { arrayOf(it.network) } ?: emptyArray())
-            pathEvent(generation, if (!updated) "underlay-update-rejected" else "underlay-$type")
+        when (change) {
+            UnderlayTracker.Change.REJECTED -> pathEvent(tracker.generation, "underlay-update-rejected")
+            UnderlayTracker.Change.APPLIED -> pathEvent(tracker.generation, "underlay-$type")
+            UnderlayTracker.Change.UNCHANGED -> Unit
         }
         val metered = caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
         val bm = getSystemService(BatteryManager::class.java)
@@ -162,7 +166,7 @@ class KeystoneVpnService : VpnService() {
             put("roaming", caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING))
             put("os_data_saver", cm.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED)
             put("captive_portal", caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL))
-            put("interface_id", path?.let { bindingGeneration.toString() } ?: "")
+            put("interface_id", selected?.generation?.toString() ?: "")
             put("battery_percent", bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100))
             put("charging", bm.isCharging)
             put("thermal", when (pm.currentThermalStatus) {
@@ -175,7 +179,7 @@ class KeystoneVpnService : VpnService() {
         }.toString()
         if (json != underlayJson) {
             underlayJson = json
-            val generation = bindingGeneration
+            val generation = tracker.generation
             pathEvent(generation, if (metered) "cost-metered" else "cost-unmetered")
             worker.execute { Bridge.underlay(json, generation) }
         }
@@ -201,13 +205,18 @@ class KeystoneVpnService : VpnService() {
     private val statusTick = object : Runnable {
         override fun run() {
             if (!running || stopping) return
+            val watching = tracker.ensureRegistered(SystemClock.elapsedRealtime()) {
+                val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
+                cm.registerNetworkCallback(request, networkCallback, handler)
+            }
             val state = serviceStatus ?: Bridge.status()
             if (state != statusText) {
                 statusText = state
                 getSystemService(NotificationManager::class.java).notify(1, notification(state))
             }
             alwaysOn = isAlwaysOn
-            systemPolicy = when {
+            val policy = when {
                 isLockdownEnabled -> words("Android blocks connections outside this VPN",
                     "Android блокирует соединения вне этого VPN")
                 isAlwaysOn -> words("Android Always-on is enabled · blocking outside VPN is off",
@@ -216,6 +225,10 @@ class KeystoneVpnService : VpnService() {
                     "Чтобы сохранить защиту при остановке приложения, включите постоянный VPN и блокировку соединений без VPN в настройках Android.")
                 else -> ""
             }
+            systemPolicy = if (watching) policy else listOf(words(
+                "Waiting for Android network updates. Keystone will retry automatically.",
+                "Ожидаем сведения о сети от Android. Keystone повторит попытку автоматически."
+            ), policy).filter(String::isNotEmpty).joinToString("\n")
             updateUnderlay()
             handler.postDelayed(this, 2000)
         }
@@ -243,18 +256,24 @@ class KeystoneVpnService : VpnService() {
             return if (internet) START_STICKY else START_NOT_STICKY
         }
         if (running || stopping) return if (internet) START_STICKY else START_NOT_STICKY
-        getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel("keystone", words("Keystone tunnel", "Туннель Keystone"), NotificationManager.IMPORTANCE_LOW))
-        startForeground(1, notification("Starting"))
-        val profile = runCatching { VpnProfile.saved(prefs) }.getOrNull()
-        // A VPN may have appeared after consent, or before a sticky restart.
-        // Never ask Android to replace it. A running Keystone service returned above.
-        if (profile == null || cm.activeVpn() != null ||
-            (!isAlwaysOn && VpnPeerChoice(this).selected) || prepare(this) != null ||
-            (action != CONNECT && (!profile.internet || (!isAlwaysOn && !prefs.getBoolean("resume", false))))) {
+        startIssue = null
+        fun refused(reason: StartIssue? = null): Int {
+            startIssue = reason
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel("keystone", words("Keystone tunnel", "Туннель Keystone"), NotificationManager.IMPORTANCE_LOW))
+        startForeground(1, notification("Starting"))
+        if (action != CONNECT && !isAlwaysOn && !runCatching { prefs.getBoolean("resume", false) }.getOrDefault(false)) {
+            return refused()
+        }
+        val profile = runCatching { VpnProfile.saved(prefs) }.getOrNull() ?: return refused(StartIssue.PROFILE)
+        // A VPN may have appeared after consent, or before a sticky restart.
+        // Never ask Android to replace it. A running Keystone service returned above.
+        if ((action != CONNECT && !profile.internet) || cm.activeVpn() != null ||
+            (!isAlwaysOn && VpnPeerChoice(this).selected)) return refused()
+        if (!runCatching { prepare(this) == null }.getOrDefault(false)) return refused(StartIssue.PERMISSION)
         internet = profile.internet
         endpoints = (listOf(profile.endpoint) + profile.backups.map { it.second }).map { addr ->
             InetAddresses.parseNumericAddress(addr.substringBeforeLast(':').removeSurrounding("[", "]"))
@@ -273,20 +292,17 @@ class KeystoneVpnService : VpnService() {
             }
             if (cm.activeVpn() == null) builder.establish() else null
         } catch (_: Exception) { null }
-        if (tun == null) { stopSelf(startId); return START_NOT_STICKY }
+        if (tun == null) return refused(StartIssue.INTERFACE)
         // Keep the all-destination route during an unexpected packet-pump stop.
         // Android's optional lockdown protects the separate whole-process loss case.
         guardTun = if (internet) tun else null
         val input = try { if (internet) tun.dup() else tun } catch (_: Exception) {
             tun.close()
             guardTun = null
-            stopSelf(startId)
-            return START_NOT_STICKY
+            return refused(StartIssue.INTERFACE)
         }
         running = true
         serviceStatus = if (internet) "Recovering · internet traffic blocked" else "Recovering"
-        val underlayRequest = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
         worker.execute {
             var ok = false
             input.use {
@@ -306,11 +322,9 @@ class KeystoneVpnService : VpnService() {
                     updateUnderlay()
                     handler.removeCallbacks(statusTick)
                     statusTick.run()
-                } else stopSelf(startId)
+                } else refused(StartIssue.SESSION)
             }
         }
-        cm.registerNetworkCallback(underlayRequest, networkCallback, handler)
-        registered = true
         statusTick.run()
         return if (internet) START_STICKY else START_NOT_STICKY
     }
@@ -318,12 +332,8 @@ class KeystoneVpnService : VpnService() {
     private fun finishTunnel() {
         if (stopping) return
         stopping = true
-        binding = null
+        tracker.close { cm.unregisterNetworkCallback(networkCallback) }
         available.clear()
-        if (registered) {
-            cm.unregisterNetworkCallback(networkCallback)
-            registered = false
-        }
         handler.removeCallbacks(statusTick)
         if (running) {
             running = false

@@ -1,6 +1,10 @@
 # Keystone for Android
 
-## One-button connection · 0.1.22-alpha-test (23)
+## One-button connection · 0.1.23-alpha-test (24)
+
+Keystone waits for Android to accept a network change before using the new path for a transport socket. A rejected switch retires the old selection. The service retries the choice, including a request to clear a lost path. If Android temporarily refuses to register a network observer, retries start at two seconds and back off to one minute. During recovery the service keeps the full tunnel interface open. Enable Android lockdown for protection if the process itself stops.
+
+The stopped screen explains failed profile checks, missing VPN permission and tunnel creation failures. Connection fields request no autofill, predictive text or personalized keyboard learning. Use a trusted keyboard. The app still keeps the manual form draft across rotation. Android's document picker supplies content URIs for invitations and diagnostic files.
 
 Before authorizing an internet exit, compare its full NodeId with the operator over a separate channel. The review shows the first relay if one is configured, the TLS endpoint, assigned IPv4 and IPv6 addresses and DNS. The service rechecks the saved approval on every launch, including Always-on and recovery after process loss. Changing one of these values or revoking consent requires another review. Reopen the app, verify the settings and use **Connect**. Previously confirmed profiles keep their existing record. Backup contacts have a separate approval step. Changing the resource mode alone preserves the approval.
 
@@ -8,7 +12,7 @@ The source build now distinguishes **Low Latency** from its Normal base profile 
 
 If the packet pump stops, the app discards the cached details and stops offering them for export. Losing another required task reports unavailable status and clears the verification indicator. Android lockdown is still required to block traffic outside the VPN after process loss.
 
-Codes 22 and 23 built with a temporary test certificate are for a clean test device. Preserve the existing installation and its data when the signer differs. The [phone guide](../../../docs/network-protocol/phone-stage-eight.ru.md) pins the separately signed code 21 APK.
+Codes 22 through 24 built with a temporary test certificate are for a clean test device. Preserve the existing installation and its data when the signer differs. The [phone guide](../../../docs/network-protocol/phone-stage-eight.ru.md) pins the separately signed code 21 APK.
 
 Code 21 introduced a distinct state for a running host with zero neighbors.
 

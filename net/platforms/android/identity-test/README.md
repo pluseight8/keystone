@@ -1,6 +1,6 @@
 # Android identity recovery check
 
-The [runner](run.sh) compiles [DeviceKey.kt](../DeviceKey.kt), [VpnProfile.kt](../VpnProfile.kt) and a [self-instrumentation test](IdentityCheck.kt) into a separate test-only APK, `org.keystone.identitytest`. It requests no permissions. The package has its own Android Keystore namespace and private files. It contains no VPN, JNI library or launcher activity. A fresh test certificate signs each build.
+The [runner](run.sh) compiles [DeviceKey.kt](../DeviceKey.kt), [VpnProfile.kt](../VpnProfile.kt), [UnderlayTracker.kt](../UnderlayTracker.kt) and [self-instrumentation checks](IdentityCheck.kt) into a separate test-only APK, `org.keystone.identitytest`. It requests no permissions. The package has its own Android Keystore namespace and private files. It contains no VPN, JNI library or launcher activity. A fresh test certificate signs each build.
 
 ## Run on Linux
 
@@ -22,6 +22,7 @@ An optional second stage exercises [the installer](../install.py) against the sa
 * Before enrollment, read-only loading fails and leaves the no-backup directory and the app's Keystore empty.
 * Each of five independent remnants prevents enrollment even when no key exists. The test checks an unfinished `identity.gcm.new`, a `bytes.json` ledger marker and entries in the `peer`, `named-profiles` and `vpn-peer` preferences. The last case covers a remembered contact on an existing VPN with no other saved profile.
 * The production profile reader checks Android SharedPreferences before any enrollment. A missing or revoked approval, changed exit, first hop, endpoint, either assigned address, DNS or an unknown mode must prevent an internet start. The test also covers the prior approval format, three resource modes, a separately saved backup and the peer-only path.
+* [UnderlayCheck.kt](UnderlayCheck.kt) supplies controlled registration errors and network changes to the production selection logic. It checks rejection, retry timing, retirement of a stale path and cleanup after a lost callback. Android network and TUN behavior are tested separately.
 * With no remnants, enrollment creates one identity. Both entry points reopen it. The test compares all 32 bytes in memory and clears the arrays after comparison.
 * The test moves its encrypted file aside within the same private directory. Both entry points refuse the missing file, a truncated copy and a copy with a changed authentication tag. Each refusal must preserve the fixture and the original encrypted file. After each restoration, both entry points must read the same identity and leave the encrypted file unchanged.
 

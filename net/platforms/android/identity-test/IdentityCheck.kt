@@ -125,6 +125,8 @@ class IdentityCheck : Instrumentation() {
 
         checkApproval(ctx)
         fresh()
+        stage = "underlay"
+        checkUnderlay()
         stage = "enroll"
         val original = DeviceKey.loadOrCreate(ctx)
         try {

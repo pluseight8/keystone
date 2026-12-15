@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -27,6 +28,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.ScrollView
 import android.widget.ArrayAdapter
@@ -216,6 +218,8 @@ class MainActivity : Activity() {
             stopped && expanded -> words(
                 "Profile scope when connected: TCP and UDP to the paired device at 192.0.2.2 and 2001:db8:1::2. DNS uses system routes.",
                 "TCP и UDP к устройству по адресам 192.0.2.2 и 2001:db8:1::2. DNS использует маршруты Android.")
+            stopped && internet -> words("Connect to route IPv4, IPv6 and system DNS through the selected exit.",
+                "После подключения IPv4, IPv6 и системный DNS пойдут через выбранный выход.")
             internet -> words("Internet and system DNS via the selected exit", "Интернет и системный DNS через выбранный выход")
             else -> words("Paired device only. Other traffic and DNS follow Android routes.",
                 "Только выбранное устройство. Остальной трафик и DNS идут по маршрутам Android.") +
@@ -226,12 +230,53 @@ class MainActivity : Activity() {
         else words("\nExternal availability unconfirmed", "\nДоступ в интернет пока не подтверждён")
         val policy = if (!stopped && KeystoneVpnService.alwaysOn)
             words("\nManaged by Android Always-on", "\nПодключением управляет Android Always-on") else ""
-        val text = summary + reachability + policy
+        val issue = if (stopped && !local.active && hasKey && !nearby.isChecked &&
+            displayedVpn == null && !vpnChoice.selected) KeystoneVpnService.startIssue else null
+        val guidance = when (issue) {
+            KeystoneVpnService.StartIssue.PROFILE -> words(
+                "Check the saved profile in Settings. Confirm the exit again before connecting.",
+                "Проверьте профиль в настройках. Перед подключением заново подтвердите выход.")
+            KeystoneVpnService.StartIssue.PERMISSION -> words(
+                "Android VPN permission is required. Tap Connect to review it.",
+                "Нужно разрешение Android на VPN. Нажмите «Подключиться», чтобы проверить его.")
+            KeystoneVpnService.StartIssue.INTERFACE -> words(
+                "Android could not create the tunnel. Check Android VPN settings before retrying.",
+                "Android не удалось создать туннель. Проверьте настройки VPN в Android и повторите попытку.")
+            KeystoneVpnService.StartIssue.SESSION -> words(
+                "The session could not start. Keep app data and check the device key and peer settings.",
+                "Не удалось начать сеанс. Сохраните данные приложения и проверьте ключ устройства и параметры контакта.")
+            null -> ""
+        }
+        val text = (if (guidance.isEmpty()) "" else guidance + "\n\n") + summary + reachability + policy
         if (scope.text != text) scope.text = text
     }
 
     private fun message(text: String) {
         AlertDialog.Builder(this).setMessage(text).setPositiveButton(android.R.string.ok, null).show()
+    }
+
+    private fun connectionField(multiline: Boolean = false) = EditText(this).apply {
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+            (if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
+        imeOptions = imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        isSaveEnabled = false
+        if (!multiline) setSingleLine()
+    }
+
+    private fun openSystemScreen(intent: Intent, request: Int? = null): Boolean {
+        return try {
+            if (request == null) startActivity(intent) else startActivityForResult(intent, request)
+            true
+        } catch (_: android.content.ActivityNotFoundException) {
+            message(words("This Android system screen is unavailable on this device.",
+                "Этот системный экран Android недоступен на устройстве."))
+            false
+        } catch (_: SecurityException) {
+            message(words("Android denied access. Check device permissions.",
+                "Android запретил доступ. Проверьте разрешения на устройстве."))
+            false
+        }
     }
 
     private fun modeLabel(mode: String): String = when (mode) {
@@ -300,20 +345,19 @@ class MainActivity : Activity() {
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(words("Save", "Сохранить")) { _, _ ->
                 pendingExport = contents
-                startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                if (!openSystemScreen(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "application/json"
                     putExtra(Intent.EXTRA_TITLE, "keystone-diagnostics.json")
-                }, 33)
+                }, 33)) pendingExport = null
             }.show()
     }
 
     // A personal invitation supplies the first contact. Backup invitations
     // still require an independently selected destination.
     private fun chooseInvitation(target: String? = null) {
-        val pin = EditText(this).apply {
+        val pin = connectionField().apply {
             hint = words("Full NodeId from the operator", "Полный NodeId от владельца")
-            setSingleLine()
         }
         val dialog = AlertDialog.Builder(this)
             .setTitle(words("Verify the contact identity", "Проверка идентификатора контакта"))
@@ -329,11 +373,14 @@ class MainActivity : Activity() {
             } else {
                 importTarget = target.orEmpty()
                 importPin = expected
-                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                if (!openSystemScreen(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
                     if (target == null) putExtra(Intent.EXTRA_LOCAL_ONLY, true)
-                }, if (target == null) 34 else 32)
+                }, if (target == null) 34 else 32)) {
+                    importTarget = ""
+                    importPin = ""
+                }
             }
         }.setNegativeButton(android.R.string.cancel, null).show()
     }
@@ -364,6 +411,7 @@ class MainActivity : Activity() {
     private fun importContact(uri: android.net.Uri, target: String?, pin: String) {
         Thread {
             val endpoint = runCatching {
+                require(uri.scheme == ContentResolver.SCHEME_CONTENT)
                 val bytes = ByteArray(32769)
                 val count = contentResolver.openInputStream(uri)!!.use { stream ->
                     var n = 0
@@ -458,7 +506,11 @@ class MainActivity : Activity() {
         scroll.addView(overview)
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.setDecorFitsSystemWindows(false)
+            // Target SDK 35 uses edge-to-edge by default on Android 15.
+            if (Build.VERSION.SDK_INT < 35) {
+                @Suppress("DEPRECATION")
+                window.setDecorFitsSystemWindows(false)
+            }
             page.setOnApplyWindowInsetsListener { view, insets ->
                 val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                 val ime = insets.getInsets(WindowInsets.Type.ime())
@@ -470,11 +522,10 @@ class MainActivity : Activity() {
             TextView(this).also { it.text = text; container.addView(it) }
         fun input(title: String, hint: String, key: String, container: LinearLayout = column): EditText {
             val name = label(title, container)
-            return EditText(this).also {
+            return connectionField().also {
                 it.id = View.generateViewId()
                 name.labelFor = it.id
                 it.hint = hint
-                it.setSingleLine()
                 it.setText(prefs.getString(key, ""))
                 container.addView(it)
                 editable.add(it)
@@ -605,18 +656,24 @@ class MainActivity : Activity() {
             pairing.addView(invitation)
             editable.add(invitation)
         }
-        val peer = input(words("Peer or exit NodeId", "NodeId участника или выхода"), "64 hexadecimal digits", "id", form)
-        val endpoint = input(words("Contact TLS endpoint", "TLS-адрес контакта"), "Numeric IP and port", "endpoint", form)
+        val peer = input(words("Peer or exit NodeId", "NodeId участника или выхода"),
+            words("64 hexadecimal digits", "64 шестнадцатеричные цифры"), "id", form)
+        val endpoint = input(words("Contact TLS endpoint", "TLS-адрес контакта"),
+            words("Numeric IP and port", "IP-адрес и порт"), "endpoint", form)
         val settings = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         form.addView(settings)
-        val firstHop = input(words("Relay NodeId (optional)", "NodeId ретранслятора (необязательно)"), "Leave empty for direct exit", "first_hop", settings)
+        val firstHop = input(words("Relay NodeId (optional)", "NodeId ретранслятора (необязательно)"),
+            words("Leave empty for direct exit", "Оставьте пустым для прямого выхода"), "first_hop", settings)
         selectedTarget = peer
         primaryEndpoint = endpoint
         primaryRelay = firstHop
         internetMode = mode
-        val local4 = input(words("Assigned tunnel IPv4", "Назначенный IPv4"), "IPv4 from exit operator", "local4", settings)
-        val local6 = input(words("Assigned tunnel IPv6", "Назначенный IPv6"), "IPv6 from exit operator", "local6", settings)
-        val dns = input(words("Tunnel DNS addresses", "DNS-адреса туннеля"), "One or two numeric IPs, comma-separated", "dns", settings)
+        val local4 = input(words("Assigned tunnel IPv4", "Назначенный IPv4"),
+            words("IPv4 from exit operator", "IPv4 от оператора выхода"), "local4", settings)
+        val local6 = input(words("Assigned tunnel IPv6", "Назначенный IPv6"),
+            words("IPv6 from exit operator", "IPv6 от оператора выхода"), "local6", settings)
+        val dns = input(words("Tunnel DNS addresses", "DNS-адреса туннеля"),
+            words("One or two numeric IPs, comma-separated", "Один или два IP-адреса через запятую"), "dns", settings)
         val modes = VpnProfile.MODES
         val modePrompt = label(words("Resource mode", "Режим расхода ресурсов"), form)
         resourceMode = Spinner(this).apply {
@@ -757,8 +814,12 @@ class MainActivity : Activity() {
                     return
                 }
                 if (cm.activeVpn() != null) return vpnChanged()
-                val intent = VpnService.prepare(this)
-                if (intent != null) startActivityForResult(intent, 31) else startTunnel()
+                val intent = try { VpnService.prepare(this) } catch (_: RuntimeException) {
+                    message(words("Android could not request VPN permission. Check the VPN settings.",
+                        "Не удалось запросить разрешение. Проверьте настройки VPN в Android."))
+                    return
+                }
+                if (intent != null) openSystemScreen(intent, 31) else startTunnel()
             }
             if (selected.internet && (fromCode || prefs.getString("approved_profile", "") != approval)) {
                 val relay = if (selected.firstHop == selected.target) "" else
@@ -778,12 +839,8 @@ class MainActivity : Activity() {
         }
         fun promptCode() {
             if (own == null || local.active || currentStatus() != "Stopped") return
-            val code = EditText(this).apply {
+            val code = connectionField().apply {
                 hint = words("Setup code", "Код подключения")
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                isSaveEnabled = false
-                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-                setSingleLine()
             }
             AlertDialog.Builder(this).setTitle(words("Set up connection", "Настройка подключения"))
                 .setMessage(words("Send your public NodeId to a trusted operator. Paste the setup code they issue for this device.",
@@ -852,12 +909,8 @@ class MainActivity : Activity() {
         }
         fun promptVpnPeer(network: Network) {
             if (own == null || local.active || currentStatus() != "Stopped") return
-            val code = EditText(this).apply {
+            val code = connectionField(multiline = true).apply {
                 hint = words("Peer code", "Код контакта")
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
-                    InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                isSaveEnabled = false
-                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
                 minLines = 2
                 maxLines = 4
             }
@@ -936,7 +989,7 @@ class MainActivity : Activity() {
         }
         systemPolicy = label("")
         column.addView(Button(this).apply { text = words("Android VPN settings", "Настройки VPN Android"); setOnClickListener {
-            startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+            openSystemScreen(Intent(Settings.ACTION_VPN_SETTINGS))
         } })
         details = label("")
         export = Button(this).apply {
@@ -1006,6 +1059,7 @@ class MainActivity : Activity() {
                 val uri = data?.data ?: return
                 Thread {
                     val saved = runCatching {
+                        require(uri.scheme == ContentResolver.SCHEME_CONTENT)
                         requireNotNull(contentResolver.openOutputStream(uri, "wt")).use {
                             it.write(contents.toByteArray(Charsets.UTF_8))
                         }
