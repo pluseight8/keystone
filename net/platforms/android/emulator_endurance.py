@@ -2,6 +2,7 @@
 """Measure the Android VPN process while a separate app exercises the private exit."""
 
 import argparse
+import ipaddress
 import json
 from pathlib import Path
 import re
@@ -10,6 +11,7 @@ import time
 
 
 INTERVAL = 120
+INTERVALS = (INTERVAL, 300, 600)
 STEPS = [f"STEP {protocol}-{family}" for family in ("v4", "v6")
          for protocol in ("dns", "udp", "tcp", "https")] + ["STEP doh", "STEP ca-scope"]
 
@@ -39,18 +41,28 @@ def process_sample(guest, page_size):
 
 
 def check_suite(rows):
-    require([line for line in rows if line.startswith("STEP ")] == STEPS
-            and rows[-1] == "PASS suite" and rows.count("PASS suite") == 1
-            and not any(line.startswith("FAIL") for line in rows)
-            and sum(line.startswith("HTTPS 2 MiB SHA-256 ") for line in rows) == 2
-            and "DoH with server certificate verification" in rows
-            and "Rejected test certificate outside its explicit name scope" in rows,
-            "Incomplete Android application suite")
+    error = "Incomplete Android application suite"
+    require(len(rows) == 21 and rows[:-1:2] == STEPS and rows[-5:] == [
+        "STEP doh", "DoH with server certificate verification", "STEP ca-scope",
+        "Rejected test certificate outside its explicit name scope", "PASS suite",
+    ], error)
+    # A repeated IPv4 download cannot stand in for a missing IPv6 result.
+    for offset, family in ((0, 4), (8, 6)):
+        host = rows[offset + 1].removeprefix("DNS ")
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            raise RuntimeError(error) from None
+        require(ip.version == family and not getattr(ip, "ipv4_mapped", None) and "%" not in host
+                and rows[offset + 1:offset + 8:2] == [
+                    f"DNS {host}", f"UDP {host}", f"TCP held 5 seconds {host}", f"HTTPS 2 MiB SHA-256 {host}",
+                ], error)
 
 
-def measure(guest, fixture, minutes):
+def measure(guest, fixture, minutes, interval=INTERVAL):
     """Run to an absolute deadline. Missed intervals and restarted processes fail the trial."""
-    require(2 <= minutes <= 1440 and minutes % 2 == 0, "Expected an even number of minutes from 2 to 1440")
+    require(interval in INTERVALS and 2 <= minutes <= 1440 and minutes * 60 % interval == 0,
+            "Duration must contain a whole number of Android endurance intervals")
     pages = int(guest.shell("getconf", "PAGESIZE"))
     ticks = int(guest.shell("getconf", "CLK_TCK"))
     require(pages in (4096, 16384, 65536) and ticks > 0, "Unexpected Android kernel units")
@@ -58,14 +70,14 @@ def measure(guest, fixture, minutes):
     previous_cpu = initial["cpu_ticks"]
     samples = []
     started = time.monotonic()
-    for target in range(0, minutes * 60 + 1, INTERVAL):
+    for target in range(0, minutes * 60 + 1, interval):
         deadline = started + target
         while (delay := deadline - time.monotonic()) > 0:
             time.sleep(delay)
         elapsed = time.monotonic() - started
-        require(0 <= elapsed - target < INTERVAL / 4, "Android endurance interval missed")
+        require(0 <= elapsed - target < 30, "Android endurance interval missed")
         require(guest.tunnel_routes() == (True, True), "Android lost a default VPN route")
-        check_suite(guest.probe("suite", "PASS suite", timeout=90))
+        check_suite(guest.probe("suite", "PASS suite", timeout=interval - 30))
         current, sample = process_sample(guest, pages)
         require(current == identity and sample["cpu_ticks"] >= previous_cpu,
                 "Android VPN process changed or CPU counters reset")
@@ -73,10 +85,10 @@ def measure(guest, fixture, minutes):
         require(guest.tunnel_routes() == (True, True) and len(fixture.direct_connections) == len(fixture.direct_bytes) == 1,
                 "Unexpected routing or direct traffic during Android endurance run")
         finished = time.monotonic() - started
-        require(finished - target < INTERVAL, "Android endurance suite overran its interval")
+        require(finished - target < interval, "Android endurance suite overran its interval")
         samples.append(dict(start_ms=int(elapsed * 1000), end_ms=int(finished * 1000), **sample))
         print(f"Android endurance {target}s · {len(samples)} verified suites", flush=True)
-    return dict(duration_seconds=minutes * 60, interval_seconds=INTERVAL, page_bytes=pages,
+    return dict(duration_seconds=minutes * 60, interval_seconds=interval, page_bytes=pages,
                 ticks_per_second=ticks, initial=initial, samples=samples, verified_https_mib=4 * len(samples))
 
 
@@ -92,10 +104,11 @@ def summarize(report):
                  "android_api"):
         require(type(report[item]) is int and report[item] > 0, "Missing Android measurement metadata")
     duration = report["duration_seconds"]
+    interval = report["interval_seconds"]
     rows = report["samples"]
-    require(report["interval_seconds"] == INTERVAL and duration <= 86400 and duration % INTERVAL == 0
+    require(interval in INTERVALS and duration <= 86400 and duration % interval == 0
             and report["android_api"] >= 29 and report["page_bytes"] in (4096, 16384, 65536)
-            and isinstance(rows, list) and len(rows) == 1 + duration // INTERVAL
+            and isinstance(rows, list) and len(rows) == 1 + duration // interval
             and report["verified_https_mib"] == 4 * len(rows), "Incomplete Android endurance result")
     counters = {"cpu_ticks", "threads", "rss_kib", "virtual_kib"}
     previous = 0
@@ -105,14 +118,14 @@ def summarize(report):
                 and row["cpu_ticks"] >= previous and row["threads"] > 0 and row["virtual_kib"] >= row["rss_kib"] > 0,
                 "Invalid Android resource sample")
         if i:
-            target = (i - 1) * INTERVAL * 1000
-            require(target <= row["start_ms"] < target + INTERVAL * 250
-                    and row["start_ms"] < row["end_ms"] < target + INTERVAL * 1000,
+            target = (i - 1) * interval * 1000
+            require(target <= row["start_ms"] < target + 30_000
+                    and row["start_ms"] < row["end_ms"] < target + interval * 1000,
                     "Invalid Android endurance cadence")
         previous = row["cpu_ticks"]
     window = min(10, len(rows) // 2)
     rss = [s["rss_kib"] for s in rows]
-    return dict(suites=len(rows), verified_https_mib=report["verified_https_mib"],
+    return dict(interval_seconds=interval, suites=len(rows), verified_https_mib=report["verified_https_mib"],
                 elapsed_ms=rows[-1]["end_ms"], cpu_seconds=(previous - report["initial"]["cpu_ticks"]) /
                 report["ticks_per_second"], peak_threads=max(s["threads"] for s in rows),
                 peak_rss_kib=max(rss), window=window, first_median_rss_kib=statistics.median(rss[:window]),

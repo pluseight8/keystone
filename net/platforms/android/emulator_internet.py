@@ -736,6 +736,7 @@ class Emulator:
 
 
 def main():
+    from emulator_endurance import INTERVAL, INTERVALS
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--adb-port", type=int, default=5049)
@@ -746,7 +747,9 @@ def main():
     parser.add_argument("--check-load", action="store_true",
                         help="measure ordinary TCP RTT during verified IPv4 and IPv6 HTTPS downloads")
     parser.add_argument("--endurance-minutes", type=int,
-                        help="repeat the application suite every two minutes after gateway recovery")
+                        help="repeat the application suite after gateway recovery for a fixed duration")
+    parser.add_argument("--endurance-interval-seconds", type=int, choices=INTERVALS,
+                        help="schedule one complete suite per interval, default 120 seconds")
     parser.add_argument(
         "--check-lockdown",
         action="store_true",
@@ -777,9 +780,18 @@ def main():
     parser.add_argument("--offline-boot", action="store_true", help="boot under lockdown with both virtual radios off, then restore fixture Wi-Fi")
     args = parser.parse_args()
     report = args.evidence / "android-endurance.json"
+    interval = args.endurance_interval_seconds or INTERVAL
+    suite_timeout = 60
+    if args.endurance_interval_seconds is not None and args.endurance_minutes is None:
+        parser.error("--endurance-interval-seconds requires --endurance-minutes")
     if args.endurance_minutes is not None:
-        if not 2 <= args.endurance_minutes <= 1440 or args.endurance_minutes % 2 or args.focus_lockdown:
-            parser.error("endurance requires 2–1440 even minutes and the gateway restart test")
+        if (not 2 <= args.endurance_minutes <= 1440 or args.endurance_minutes * 60 % interval
+                or args.focus_lockdown):
+            parser.error("endurance requires 2–1440 minutes, whole intervals and the gateway restart test")
+        if interval > INTERVAL:
+            # Bound host-side observation on slower emulators. All socket,
+            # TLS and application timeouts in the probe APK stay unchanged.
+            suite_timeout = interval - 30
         if report.exists():
             parser.error("use an evidence directory without an existing endurance result")
         worker_hash = hashlib.sha256(args.binary.read_bytes()).hexdigest()
@@ -912,7 +924,7 @@ def main():
             )
         if not args.focus_lockdown:
             print("KNP:phase:applications", flush=True)
-            guest.probe("suite", "PASS suite", timeout=60)
+            guest.probe("suite", "PASS suite", timeout=suite_timeout)
             guest.probe("browser", "PASS WebView HTTPS")
             guest.probe("socket", "FAIL", fixture.direct_port)
             assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
@@ -931,11 +943,11 @@ def main():
             )
             fixture.start_gateway()
             guest.ready()
-            guest.probe("suite", "PASS suite", timeout=60)
+            guest.probe("suite", "PASS suite", timeout=suite_timeout)
             if args.endurance_minutes is not None:
                 from emulator_endurance import measure, summarize
                 print("KNP:phase:endurance", flush=True)
-                endurance = measure(guest, fixture, args.endurance_minutes)
+                endurance = measure(guest, fixture, args.endurance_minutes, interval)
                 guest.probe("socket", "FAIL", fixture.direct_port)
                 if len(fixture.direct_connections) != 1 or len(fixture.direct_bytes) != 1:
                     raise RuntimeError("Direct traffic after the Android endurance interval")

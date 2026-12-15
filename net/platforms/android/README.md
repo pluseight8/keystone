@@ -59,7 +59,9 @@ python3 -B net/platforms/android/emulator_internet.py \
 python3 -IB net/platforms/android/emulator_endurance.py "$PRIVATE_RESULTS/android-endurance.json"
 ```
 
-Choose an even duration from 2 to 1,440 minutes. The interval starts after the gateway restart and recovery check. A fresh probe runs immediately and every 120 seconds through the end of the requested interval. Each suite checks system name resolution, TCP and UDP echoes and one verified 2 MiB TLS download per IP family. It also checks DNS over HTTPS and rejection of the fixture certificate outside its approved names.
+Choose a duration up to 1,440 minutes containing at least one whole interval. The interval starts after the gateway restart and recovery check. A fresh probe runs immediately and every 120 seconds by default through the end of the requested time. Each suite checks system name resolution, TCP and UDP echoes and one verified 2 MiB TLS download per IP family. It also checks DNS over HTTPS and rejection of the fixture certificate outside its approved names.
+
+For a slower guest, select `--endurance-interval-seconds 300` or `--endurance-interval-seconds 600` before starting. For example, a 20-minute run at 600 seconds requires full suites at 0, 10 and 20 minutes. This gives the host longer to observe each suite. Socket and TLS timeouts in the Android APK stay fixed. The receipt includes the interval. Compare measurements only for equivalent workloads, cadence and guest configurations.
 
 The [measurement code](emulator_endurance.py) requires the same VPN process and start time, nondecreasing CPU ticks, both default routes at the sample boundaries and no new direct control connection. A suite starting 30 seconds late or still running at the next deadline invalidates the trial. Only a complete disconnect and readback of both APKs and the worker digest allow a receipt. Keep the other files private. The receipt excludes process IDs and raw device logs.
 

@@ -222,9 +222,12 @@ class EnduranceTests(unittest.TestCase):
 
     @staticmethod
     def suite():
-        return STEPS + ["HTTPS 2 MiB SHA-256 v4", "HTTPS 2 MiB SHA-256 v6",
-                        "DoH with server certificate verification",
-                        "Rejected test certificate outside its explicit name scope", "PASS suite"]
+        rows = []
+        for offset, host in ((0, "11.77.0.10"), (4, "2001:4860:fe:0:0:0:0:10")):
+            for step, result in zip(STEPS[offset:offset + 4], ("DNS", "UDP", "TCP held 5 seconds", "HTTPS 2 MiB SHA-256")):
+                rows.extend([step, f"{result} {host}"])
+        return rows + ["STEP doh", "DoH with server certificate verification", "STEP ca-scope",
+                       "Rejected test certificate outside its explicit name scope", "PASS suite"]
 
     def test_process_counter_units_and_ambiguous_or_invalid_data(self):
         guest = Emulator([])
@@ -242,22 +245,44 @@ class EnduranceTests(unittest.TestCase):
         rows = self.suite()
         check_suite(rows)
         for invalid in ([], rows[1:], rows[:-2] + ["PASS suite"], rows + ["PASS suite"],
-                        rows[:-5] + rows[-4:], ["FAIL"] + rows):
+                        rows[:-5] + rows[-4:], ["FAIL"] + rows, rows[:15] + [rows[7]] + rows[16:],
+                        [s.replace("11.77.0.10", "::1") for s in rows],
+                        [s.replace("2001:4860:fe:0:0:0:0:10", "::ffff:11.77.0.10") for s in rows],
+                        [s.replace("UDP 11.77.0.10", "UDP 11.77.0.11") for s in rows]):
             with self.assertRaises(RuntimeError):
                 check_suite(invalid)
 
-    def run_interval(self, last, *, routes=(True, True), direct=1, overrun=False):
+    def run_interval(self, last, *, routes=(True, True), direct=1, overrun=False, interval=120):
         guest = Emulator([])
         guest.shell = Mock(side_effect=["4096", "100", "120", self.stat(), "120", self.stat(), "120", last])
         guest.tunnel_routes = Mock(return_value=routes)
         guest.probe = Mock(return_value=self.suite())
         fixture = Mock(direct_connections=[0] * direct, direct_bytes=[0])
-        times = [0, 0, 0, 120 if overrun else 11, 11, 120, 120, 131]
+        times = [0, 0, 0, interval if overrun else 11, 11, interval, interval, interval + 11]
         with patch("emulator_endurance.time.monotonic", side_effect=times), \
                 patch("emulator_endurance.time.sleep") as pause:
-            report = measure(guest, fixture, 2)
-        pause.assert_called_once_with(109)
+            report = measure(guest, fixture, interval // 60, interval)
+        pause.assert_called_once_with(interval - 11)
+        guest.probe.assert_called_with("suite", "PASS suite", timeout=interval - 30)
         return report
+
+    def test_longer_intervals_cannot_mask_a_missed_sample_or_change_after_the_run(self):
+        for interval in (300, 600):
+            result = self.run_interval(self.stat(), interval=interval)
+            result.update(package=APP, android_api=35, apk_sha256="a" * 64, probe_sha256="b" * 64,
+                          worker_sha256="c" * 64)
+            self.assertEqual(summarize(result)["interval_seconds"], interval)
+            for changed in (120, 360):
+                with self.assertRaises(RuntimeError):
+                    summarize(dict(result, interval_seconds=changed))
+            result["samples"][-1].update(start_ms=interval * 1000 + 30000, end_ms=interval * 1000 + 31000)
+            with self.assertRaisesRegex(RuntimeError, "cadence"):
+                summarize(result)
+            with self.assertRaisesRegex(RuntimeError, "overran"):
+                self.run_interval(self.stat(), interval=interval, overrun=True)
+        for minutes, interval in ((2, 600), (5, 120), (6, 360), (1445, 300)):
+            with self.assertRaisesRegex(RuntimeError, "whole number"):
+                measure(None, None, minutes, interval)
 
     def test_absolute_schedule_and_complete_trial(self):
         result = self.run_interval(self.stat(user=20))
