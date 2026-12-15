@@ -18,6 +18,7 @@ worker=$(git rev-parse HEAD)
 digest=$(sha256sum "$binary" | cut -d' ' -f1)
 linux=net/platforms/linux
 python3 -B "$linux/fedora/test_modes.py"
+python3 -IB "$linux/fedora/test_setup.py"
 python3 -B "$linux/test_system_routing.py"
 python3 -B "$linux/fedora/test_guest_seed.py" "$binary"
 mkdir /tmp/packages

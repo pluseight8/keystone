@@ -2,6 +2,7 @@
 """Run Linux applications with dual-stack default routes to one pinned KNP exit."""
 
 import argparse
+import contextlib
 import ipaddress
 import os
 import re
@@ -130,12 +131,9 @@ def stop(child):
         child.wait()
 
 
-def supervise(args, app):
-    vpn = vpn_underlay.detect(args.vpn_interface, required=args.require_vpn)
-    if vpn:
-        vpn_underlay.require_contacts(vpn, args.contact)
-    assigned = [str(address) for address in args.assigned]
-    dns = [str(address) for address in args.dns]
+@contextlib.contextmanager
+def application_scope(assigned, dns, inner_kbit, app):
+    """Prepare a private network and resolver. The child waits for the caller's signal."""
     argv = [
         "unshare",
         "--user",
@@ -148,10 +146,46 @@ def supervise(args, app):
         sys.executable,
         "-EsB",
         __file__,
-        "--inner-kbit", str(args.inner_kbit),
+        "--inner-kbit", str(inner_kbit),
         *(v for address in assigned for v in ("--assigned", address)),
         *(v for address in dns for v in ("--dns", address)),
     ]
+    fd = None
+    scope = None
+    pair, child = socket.socketpair()
+    # Keep the source files linked until the scoped application exits. WebKit
+    # uses bubblewrap to bind them again in its own sandbox after exec.
+    with pair, child, tempfile.TemporaryDirectory(prefix="knp-resolver-") as work:
+        try:
+            scope = subprocess.Popen(
+                [*argv, "--child", str(child.fileno()), "--resolver-root", work, "--", *app],
+                pass_fds=(child.fileno(),),
+            )
+            child.close()
+            pair.settimeout(12)
+            message, fds, flags, _ = socket.recv_fds(pair, 64, 1)
+            if message != b"ready" or len(fds) != 1 or flags & socket.MSG_CTRUNC:
+                for unexpected in fds:
+                    os.close(unexpected)
+                raise RuntimeError(
+                    "application namespace did not return a TUN descriptor. "
+                    "Check user namespaces, TUN access, nftables and private resolver mounts"
+                )
+            (fd,) = fds
+            yield scope, pair, fd
+        finally:
+            if scope is not None:
+                stop(scope)
+            if fd is not None:
+                os.close(fd)
+
+
+def supervise(args, app):
+    vpn = vpn_underlay.detect(args.vpn_interface, required=args.require_vpn)
+    if vpn:
+        vpn_underlay.require_contacts(vpn, args.contact)
+    assigned = [str(address) for address in args.assigned]
+    dns = [str(address) for address in args.dns]
     command = worker_command(
         args.binary.resolve(),
         "ip-client",
@@ -173,29 +207,9 @@ def supervise(args, app):
             else ()
         ),
     )
-    fd = None
-    worker = None
-    scope = None
-    pair, child = socket.socketpair()
-    # Keep the source files linked until the scoped application exits. WebKit
-    # uses bubblewrap to bind them again in its own sandbox after exec.
-    with pair, child, tempfile.TemporaryDirectory(prefix="knp-resolver-") as work:
+    with application_scope(assigned, dns, args.inner_kbit, app) as (scope, pair, fd):
+        worker = subprocess.Popen(command, stdin=fd, stdout=args.worker_status_fd)
         try:
-            scope = subprocess.Popen(
-                [*argv, "--child", str(child.fileno()), "--resolver-root", work, "--", *app],
-                pass_fds=(child.fileno(),),
-            )
-            child.close()
-            pair.settimeout(12)
-            message, fds, flags, _ = socket.recv_fds(pair, 64, 1)
-            if message != b"ready" or len(fds) != 1 or flags & socket.MSG_CTRUNC:
-                for unexpected in fds:
-                    os.close(unexpected)
-                raise RuntimeError(
-                    "application namespace did not return a TUN descriptor"
-                )
-            (fd,) = fds
-            worker = subprocess.Popen(command, stdin=fd, stdout=args.worker_status_fd)
             pair.sendall(b"1")
             pair.close()
             restarts = 0
@@ -218,11 +232,7 @@ def supervise(args, app):
                     continue
             return scope.returncode
         finally:
-            for process in [worker, scope]:
-                if process is not None:
-                    stop(process)
-            if fd is not None:
-                os.close(fd)
+            stop(worker)
 
 
 def main():
@@ -290,7 +300,10 @@ def main():
     if args.child is not None:
         if args.save_profile:
             parser.error("invalid child profile operation")
-        return client_child(args.child, args.resolver_root, args.assigned, args.dns, app[1:], args.inner_kbit)
+        try:
+            return client_child(args.child, args.resolver_root, args.assigned, args.dns, app[1:], args.inner_kbit)
+        except (OSError, subprocess.SubprocessError):
+            parser.exit(1, "Could not start the isolated application. No direct launch was attempted.\n")
     if args.state_dir is None or not args.exit_id or not (args.contact or args.invite):
         parser.error(
             "--state-dir, --exit-id and at least one pinned contact are required"
