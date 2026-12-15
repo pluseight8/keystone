@@ -13,6 +13,8 @@ out=$(mktemp -d)
 net/platforms/android/identity-test/run.sh "$out/result"
 ```
 
+The default guest uses API 35 with KVM. Set `KNP_TEST_API=29` or `KNP_TEST_API=36` to exercise another installed AOSP x86_64 image. The compiler still uses platform 35. For functional checks on a Linux host without KVM, set `KNP_TEST_ACCEL=off`. This selects software CPU emulation and SwiftShader at 480 × 854, permits a 30-minute cold boot and waits for two package manager reads before installation. These guests cannot establish performance or battery use. The same network isolation and instrumentation assertions apply.
+
 The runner starts with an empty environment apart from the supplied tool paths and private scratch locations. It creates a new network namespace with only loopback, a new emulator home, a blank AVD and a private adb server. It checks the emulator build properties before installing the APK. A successful check prints `INSTRUMENTATION_RESULT: identity=passed`, `INSTRUMENTATION_CODE: -1` and the SHA-256 digests of the production source and test APK. The output directory retains only `identity-test.apk`. The test directory containing the AVD and temporary signing key is removed on exit.
 
 ## Checks
@@ -29,6 +31,8 @@ An optional second stage exercises [the installer](../install.py) against the sa
 The test emits only a pass marker or the name of the failed stage. It never outputs a seed, derived ID or encrypted file. These checks cover Android Keystore and AtomicFile in an emulator. They do not measure hardware-backed storage, phone upgrades, uninstall recovery or VPN behavior.
 
 ## Local result
+
+On 2026-12-15, a fresh Android 10 API 29 x86_64 guest (QSR1.210820.001, emulator 37.3.10 with software emulation) ran the code 24 sources. It returned `identity=passed` and `-1`. The permission-free test APK had SHA-256 `eb7ab950f343a5646fcee369f93a6678fbb4f329565831b71d1c4ed56bc7f61f`. The optional installer step verified a fresh code 24 APK by readback, rejected a different signer and skipped a repeated install. The host emulator process received SIGUSR1 during cleanup after these assertions. This trial does not establish a working network tunnel on API 29.
 
 On 2026-12-12, two clean AOSP API 35 x86_64 guests (AE3A.240806.019, emulator 37.3.10, KVM) returned `identity=passed` and code `-1`. Both ran `DeviceKey.kt` with SHA-256 `19028966cbd87cc34b435d9ae9ad7dd71dec34f8469fb76d461e2f1947af026a`. The two APKs had different verified test certificates and no requested permissions. An earlier runner attempt ended without an instrumentation result and was excluded. The runner now uses separate input for its script and requires both pass markers and an output APK.
 

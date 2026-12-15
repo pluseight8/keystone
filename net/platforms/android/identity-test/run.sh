@@ -6,6 +6,10 @@ ulimit -c 0
 src=$(cd -- "$(dirname -- "$0")" && pwd)
 : "${JAVA_HOME:?JDK 17}" "${ANDROID_HOME:?Android SDK 35}" "${KOTLIN_LIB:?Gradle 8.13 lib directory}"
 out=$(realpath -m "${1:?Pass a new private output directory}")
+api=${KNP_TEST_API:-35}
+accel=${KNP_TEST_ACCEL:-on}
+case "$api" in 29|35|36) ;; *) echo "Expected KNP_TEST_API=29, 35 or 36" >&2; exit 2 ;; esac
+case "$accel" in on|off) ;; *) echo "Expected KNP_TEST_ACCEL=on or off" >&2; exit 2 ;; esac
 client=
 if [[ $# != 1 ]]; then
     if [[ $# != 4 ]]; then echo "Expected OUTPUT [CLIENT_APK APK_SHA256 CERT_SHA256]" >&2; exit 2; fi
@@ -21,7 +25,7 @@ unshare_bin=$(type -P unshare)
 # No host adb socket, signing variables, previous AVD or inherited user profile.
 env -i HOME="$work/home" TMPDIR="$work/tmp" XDG_RUNTIME_DIR="$work/run" LANG=C.UTF-8 \
     ANDROID_HOME="$ANDROID_HOME" JAVA_HOME="$JAVA_HOME" KOTLIN_LIB="$KOTLIN_LIB" \
-    client="$client" apk_digest="${3:-}" client_cert="${4:-}" \
+    api="$api" accel="$accel" client="$client" apk_digest="${3:-}" client_cert="${4:-}" \
     PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:/usr/bin:/bin" \
     src="$src" out="$out" work="$work" outer="$(readlink /proc/self/ns/net)" \
     "$unshare_bin" -Urnpf --mount-proc --kill-child -- bash -euo pipefail /dev/fd/3 3<<'LAB' </dev/null
@@ -38,7 +42,7 @@ export JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -Xmx512m"
 tools="$ANDROID_HOME/build-tools/35.0.0"
 android="$ANDROID_HOME/platforms/android-35/android.jar"
 stdlib="$KOTLIN_LIB/kotlin-stdlib-2.0.21.jar"
-test -r "$ANDROID_HOME/system-images/android-35/default/x86_64/system.img"
+test -r "$ANDROID_HOME/system-images/android-$api/default/x86_64/system.img"
 cp "$src/../DeviceKey.kt" DeviceKey.kt
 cp "$src/../VpnProfile.kt" VpnProfile.kt
 cp "$src/../UnderlayTracker.kt" UnderlayTracker.kt
@@ -59,8 +63,15 @@ if grep -q '^uses-permission' permissions; then exit 1; fi
 
 avd="$ANDROID_AVD_HOME/KnpIdentityTest.avd"
 mkdir -p "$avd"
-printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd" >"$ANDROID_AVD_HOME/KnpIdentityTest.ini"
-cat >"$avd/config.ini" <<'AVD'
+printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n' "$avd" "$api" >"$ANDROID_AVD_HOME/KnpIdentityTest.ini"
+gpu=off memory=1536 density=320 height=1280 width=720
+boot_limit=140 command_limit=45 property_limit=5
+if [[ "$accel" == off ]]; then
+    export ANDROID_I_WANT_MY_TCG=yes
+    gpu=swiftshader memory=2048 density=213 height=854 width=480
+    boot_limit=1800 command_limit=300 property_limit=25
+fi
+cat >"$avd/config.ini" <<AVD
 AvdId = KnpIdentityTest
 PlayStore.enabled = false
 abi.type = x86_64
@@ -68,41 +79,52 @@ hw.cpu.arch = x86_64
 hw.camera.front = none
 hw.camera.back = none
 hw.audioInput = no
-hw.lcd.density = 320
-hw.lcd.height = 1280
-hw.lcd.width = 720
+hw.lcd.density = $density
+hw.lcd.height = $height
+hw.lcd.width = $width
 hw.sdCard = no
-image.sysdir.1 = system-images/android-35/default/x86_64/
+image.sysdir.1 = system-images/android-$api/default/x86_64/
 tag.id = default
 AVD
 test "$(emulator -list-avds)" = KnpIdentityTest
 adb -P 5183 start-server
 guest=(adb -P 5183 -s emulator-5580)
 nice -n 10 emulator -avd KnpIdentityTest -port 5580 -no-window -no-audio -no-snapshot \
-    -no-boot-anim -no-metrics -gpu off -feature -Vulkan -no-skin -cores 2 -memory 1536 \
-    -accel on >boot.log 2>&1 &
+    -no-boot-anim -no-metrics -gpu "$gpu" -feature -Vulkan -no-skin -cores 2 -memory "$memory" \
+    -accel "$accel" >boot.log 2>&1 &
 emu=$!
 cleanup() {
-    timeout 4 "${guest[@]}" emu kill >/dev/null 2>&1 || true
-    for i in {1..15}; do kill -0 "$emu" 2>/dev/null || break; sleep .4; done
+    timeout 12 "${guest[@]}" shell svc power shutdown >/dev/null 2>&1 || true
+    for i in {1..60}; do kill -0 "$emu" 2>/dev/null || break; sleep .4; done
     kill -TERM "$emu" 2>/dev/null || true
     wait "$emu" || true
     timeout 4 adb -P 5183 kill-server || true
 }
 trap cleanup EXIT
-prop() { timeout 5 "${guest[@]}" shell getprop "$1" 2>/dev/null | tr -d '\r'; }
-for i in {1..140}; do
+prop() { timeout "$property_limit" "${guest[@]}" shell getprop "$1" 2>/dev/null | tr -d '\r'; }
+until_boot=$((SECONDS + boot_limit))
+package_ready=0
+while (( SECONDS < until_boot )); do
     kill -0 "$emu" || exit 1
-    if [[ $(prop sys.boot_completed) == 1 ]]; then break; fi
+    # Boot completion can precede a usable package manager on cold boots.
+    # Require two independent reads before the first mutating command.
+    if [[ $(prop sys.boot_completed) == 1 ]] &&
+            timeout "$property_limit" "${guest[@]}" shell pm path android 2>/dev/null | grep -q '^package:/'; then
+        package_ready=$((package_ready + 1))
+        if [[ "$package_ready" == 2 ]]; then break; fi
+    else
+        package_ready=0
+    fi
     sleep 1
 done
+test "$package_ready" == 2
 test "$(prop sys.boot_completed)" = 1
 test "$(prop ro.kernel.qemu)" = 1
-test "$(prop ro.build.version.sdk)" = 35
+test "$(prop ro.build.version.sdk)" = "$api"
 test "$(prop ro.product.cpu.abi)" = x86_64
-printf 'Android API 35 x86_64 emulator %s\n' "$(prop ro.build.id)"
-timeout 45 "${guest[@]}" install --no-incremental -t identity-test.apk
-timeout 45 "${guest[@]}" shell am instrument -w -r org.keystone.identitytest/.IdentityCheck \
+printf 'Android API %s x86_64 emulator %s acceleration %s\n' "$api" "$(prop ro.build.id)" "$accel"
+timeout "$command_limit" "${guest[@]}" install --no-incremental -t identity-test.apk
+timeout "$command_limit" "${guest[@]}" shell am instrument -w -r org.keystone.identitytest/.IdentityCheck \
     | tr -d '\r' >result
 grep -E '^INSTRUMENTATION_RESULT: (identity|failed)=|^INSTRUMENTATION_CODE: ' result
 grep -qx 'INSTRUMENTATION_RESULT: identity=passed' result
