@@ -277,14 +277,16 @@ jobs:
   android:
     name: Android debug package (arm64-v8a and x86_64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 95
+    timeout-minutes: 115
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Check Android evidence parsing without an emulator
-        run: /usr/bin/python3 -B net/platforms/android/test_emulator_regression.py
+      - name: Check Android evidence and installer decisions without an emulator
+        run: |
+          /usr/bin/python3 -B net/platforms/android/test_emulator_regression.py
+          /usr/bin/python3 -IB net/platforms/android/test_install.py
       - name: Install exact Android toolchain and Kotlin distribution
         shell: bash
         run: |
@@ -315,6 +317,13 @@ jobs:
             grep -Fx "lib/$abi/libkeystone_android.so" "$RUNNER_TEMP/keystone-apk-entries.txt"
           done
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+          # This job just built the APK with an ephemeral signer. Check the
+          # installer's SDK integration without contacting a device.
+          cert=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" |
+            awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}')
+          /usr/bin/python3 -IB net/platforms/android/install.py "$apk" \
+            --sha256 "$(sha256sum "$apk" | cut -d ' ' -f 1)" --signer-sha256 "$cert"
+          printf 'CLIENT_CERT=%s\nCLIENT_SHA=%s\n' "$cert" "$(sha256sum "$apk" | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
       - name: Prepare an isolated AOSP guest and a Linux test peer
         timeout-minutes: 15
         shell: bash
@@ -332,7 +341,7 @@ jobs:
             sudo apt-get install -y --no-install-recommends acl
           fi
       - name: Verify Android VPN contacts and run fresh guest regressions for client changes
-        timeout-minutes: 73
+        timeout-minutes: 93
         env:
           PREVIOUS: ${{ github.event.before }}
         shell: bash
@@ -376,6 +385,15 @@ jobs:
             failed=1
           fi
           if [[ "$deep" == 1 ]]; then
+            echo "::group::API 35 · identity recovery, exit consent and installation"
+            check_guest_acceleration
+            export KOTLIN_LIB="$RUNNER_TEMP/gradle-8.13/lib"
+            if ! timeout --foreground --kill-after=20s 300s bash net/platforms/android/identity-test/run.sh \
+              "$RUNNER_TEMP/knp-identity" "$RUNNER_TEMP/keystone-debug.apk" "$CLIENT_SHA" "$CLIENT_CERT"; then
+              echo "::error::Failed isolated Android identity, consent or installer check"
+              failed=1
+            fi
+            echo "::endgroup::"
             echo "::group::API 35 · local hosting and automatic joins"
             check_guest_acceleration
             if /usr/bin/python3 -IB net/platforms/android/emulator_nearby.py \
@@ -387,7 +405,7 @@ jobs:
               failed=1
             fi
             echo "::endgroup::"
-            for scenario in radio setup backup; do
+            for scenario in radio setup backup idle; do
               echo "::group::API 35 · $scenario"
               check_guest_acceleration
               evidence="$RUNNER_TEMP/knp-$scenario"
@@ -396,6 +414,8 @@ jobs:
                 --apk "$RUNNER_TEMP/keystone-debug.apk" --evidence "$evidence"; then
                 echo "::error::Failed isolated Android $scenario check"
                 failed=1
+              elif [[ "$scenario" == idle ]]; then
+                jq -er '.modes[] | "::notice title=Android idle::\(.mode) · \(.screen_off_seconds)s · \(.packets) IP packets · \(.ip_bytes) IP bytes · \(.tcp_payload_bytes) TCP payload bytes · \(.rtt_samples) RTT samples over \(.ui_seconds)s"' "$evidence/summary.json"
               fi
               echo "::endgroup::"
             done
