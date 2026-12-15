@@ -120,3 +120,9 @@ The stock Android emulator declined the ARM64 system image on this x86-64 host. 
 | 16 KiB | Yes | Loaded, 11 JNI symbols resolved | 8 passed, 0 skipped |
 
 Two complete executions produced byte-identical receipts. Substituting the main package with the Preview digest, passing the main package as Preview under its own digest and using the 4 KiB kernel in the 16 KiB slot all failed without creating output. An existing receipt was preserved. Testing with ART, real Keystore and VPN callbacks on ARM hardware remains open.
+
+## 15 December 2026 · Bazzite Wayland
+
+A fresh Bazzite 45.20261207 guest used the same verified r175 portable archive and a PAM login with SELinux Enforcing. The [second guest receipt](evidence/bazzite-4793328.json) covers the doctor, saved profile and Cage Wayland GTK runs including the existing-VPN case. The independent capture recorded 8,699 packets with no plain service packets and no capture drops. Removal, reinstallation and byte checks passed. The complete guest job returned 0. A private copy of the tested portable archive and installer was packed with Russian instructions. Both digests matched after extraction.
+
+The VM used a directly booted kernel without an external NIC. Bootloader and hardware checks, Secure Boot, the user's encrypted identity and their physical Bazzite session remain unverified. The installation only scopes selected applications. It does not change the system's resolver, routes or firewall.
