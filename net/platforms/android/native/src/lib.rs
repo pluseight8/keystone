@@ -131,6 +131,24 @@ pub extern "system" fn Java_org_keystone_net_Bridge_joinLocal(
     }
 }
 
+// Match VpnProfile before using an address on an Android network. Link-local
+// endpoints require interface scope which these portable profiles lack.
+fn usable_address(ip: IpAddr) -> bool {
+    if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
+        return false;
+    }
+    match ip {
+        IpAddr::V4(v4) => !v4.is_broadcast() && !v4.is_link_local(),
+        IpAddr::V6(v6) => !v6.is_unicast_link_local() && v6.to_ipv4_mapped().is_none(),
+    }
+}
+
+fn usable_contact(addr: SocketAddr) -> bool {
+    addr.port() != 0
+        && usable_address(addr.ip())
+        && !matches!(addr, SocketAddr::V6(v6) if v6.scope_id() != 0)
+}
+
 // One attempt on the Android-selected VPN. No discovery, alternate sockets,
 // TUN, IP forwarding or reconnect. Rust keeps ownership of the socket.
 #[no_mangle]
@@ -148,7 +166,10 @@ pub extern "system" fn Java_org_keystone_net_Bridge_joinVpnPeer(
         let pin = NodeId::from_hex(&pin)?;
         let endpoint: String = env.get_string(&endpoint)?.into();
         let endpoint: SocketAddr = endpoint.parse()?;
-        ensure!(pin != id.node_id() && endpoint.port() != 0, "invalid peer");
+        ensure!(
+            pin != id.node_id() && usable_contact(endpoint),
+            "invalid peer"
+        );
         let vm = env.get_java_vm()?;
         let session = env.new_global_ref(session)?;
         let mut slot = LOCAL.lock().unwrap();
@@ -260,10 +281,11 @@ pub extern "system" fn Java_org_keystone_net_Bridge_invitation(
             NodeId::from_hex(&pin)?,
             SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
         )?;
-        Ok(contact
+        let addr = contact
             .tls_tcp_addr
-            .ok_or_else(|| anyhow::anyhow!("TLS endpoint required"))?
-            .to_string())
+            .ok_or_else(|| anyhow::anyhow!("TLS endpoint required"))?;
+        ensure!(usable_contact(addr), "unusable TLS endpoint");
+        Ok(addr.to_string())
     };
     parse(&mut env)
         .ok()
@@ -432,9 +454,7 @@ fn start(
         "remote identity required"
     );
     let endpoint = profile.endpoint;
-    ensure!(
-        endpoint.port() != 0 && !endpoint.ip().is_unspecified() && !endpoint.ip().is_multicast()
-    );
+    ensure!(usable_contact(endpoint), "unusable TLS endpoint");
     let internet = profile.internet;
     ensure!(profile.backups.len() <= 3, "too many backup contacts");
     let mut contacts = vec![(first_hop, endpoint)];
@@ -446,11 +466,15 @@ fn start(
             internet || pin == target,
             "personal routes require the selected peer"
         );
-        ensure!(addr.port() != 0 && !addr.ip().is_unspecified() && !addr.ip().is_multicast());
+        ensure!(usable_contact(addr), "unusable backup endpoint");
         ensure!(!contacts.contains(&(pin, addr)), "duplicate contact");
         contacts.push((pin, addr));
     }
     let (link, inbound) = if internet {
+        ensure!(
+            profile.assigned.iter().copied().all(usable_address),
+            "invalid tunnel address"
+        );
         ensure!(
             contacts
                 .iter()
@@ -900,6 +924,34 @@ pub extern "system" fn Java_org_keystone_net_Bridge_stop(_: JNIEnv, _: JObject) 
 mod tests {
     use super::*;
     use tokio::time::{timeout, Instant};
+
+    #[test]
+    fn portable_addresses_must_identify_unscoped_unicast_destinations() {
+        for text in [
+            "127.0.0.2",
+            "::1",
+            "0.0.0.0",
+            "::",
+            "255.255.255.255",
+            "224.0.0.1",
+            "ff02::1",
+            "169.254.31.9",
+            "fe80::3",
+            "febf::a",
+            "::ffff:10.0.2.2",
+        ] {
+            let ip = text.parse().unwrap();
+            assert!(!usable_address(ip), "{text}");
+            assert!(!usable_contact(SocketAddr::new(ip, 443)), "{text}");
+        }
+        for text in ["10.0.2.2", "192.0.2.3", "fd01::5", "2001:db8::1"] {
+            let ip = text.parse().unwrap();
+            assert!(usable_address(ip), "{text}");
+            assert!(usable_contact(SocketAddr::new(ip, 443)), "{text}");
+            assert!(!usable_contact(SocketAddr::new(ip, 0)), "{text}");
+        }
+        assert!(!usable_contact("[fd01::5%7]:443".parse().unwrap()));
+    }
 
     #[tokio::test]
     async fn stopped_tasks_cannot_keep_a_verified_screen_or_export_stale_metrics() {

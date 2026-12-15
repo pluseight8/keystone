@@ -1,10 +1,14 @@
 # Keystone for Android
 
-## One-button connection · 0.1.25-alpha-test (26)
+## One-button connection · 0.1.26-alpha-test (27)
 
 Use [Keystone Preview](#test-alongside-an-existing-installation) to try the client without replacing the installed Keystone package. The Android launcher, VPN session, settings screen and notification identify this build as **Keystone Preview**.
 
-Before saving a tunnel profile, Keystone checks that its destination, first hop and selected backup contacts refer to other devices. Their TLS addresses must differ from the tunnel addresses. An internet setup code also rejects the IPv4 limited broadcast address. A rejected submission leaves the previous saved profile intact. Check **Settings → Manage backup contacts** if an older contact conflicts with a new assignment. The separate foreground peer mode over an existing VPN uses that VPN's routes.
+Before saving a tunnel profile, Keystone checks that its destination, first hop and selected backup contacts refer to other devices. Their TLS addresses must differ from the tunnel addresses. The separate foreground peer mode over an existing VPN uses that VPN's routes.
+
+Use unscoped unicast IPs for TLS contacts, tunnel addresses and DNS. Manual input, setup codes, signed contacts and packaged peers reject loopback, link-local, unspecified, multicast, IPv4-mapped IPv6 and limited broadcast addresses. For an IPv6 contact use `[address]:port`. A rejected submission leaves the previous saved profile intact.
+
+If a backup saved by an older build has an unsupported address, connection stays blocked. In **Settings → Manage backup contacts** review the affected NodeIds and addresses. **Cancel** leaves the list untouched. **Remove listed** discards only the rejected entries. Valid backups and the existing exit approval are preserved. If needed, request a corrected signed invitation and verify the NodeId again.
 
 Keystone waits for Android to accept a network change before using the new path for a transport socket. A rejected switch retires the old selection. The service retries the choice, including a request to clear a lost path. If Android temporarily refuses to register a network observer, retries start at two seconds and back off to one minute. During recovery the service keeps the full tunnel interface open. Enable Android lockdown for protection if the process itself stops.
 

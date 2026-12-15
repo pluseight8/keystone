@@ -387,8 +387,28 @@ class MainActivity : Activity() {
 
     private fun manageContacts(target: String) {
         val prefs = getSharedPreferences("peer", MODE_PRIVATE)
-        val rows = runCatching { VpnProfile.contacts(prefs, target) }.getOrElse {
-            message(words("Enter the full destination identity first.", "Сначала укажите полный идентификатор назначения."))
+        val review = runCatching { VpnProfile.reviewContacts(prefs, target) }.getOrElse {
+            message(words("Check the destination NodeId and saved contacts.", "Проверьте NodeId назначения и сохранённые контакты."))
+            return
+        }
+        val rows = review.usable
+        if (review.rejected.isNotEmpty()) {
+            val invalid = review.rejected.joinToString("\n\n") { (pin, address) ->
+                val safe = address.takeIf { it.matches(Regex("[0-9a-fA-F.:\\[\\]]{1,64}")) }
+                if (safe == null) pin else "$pin\n$safe"
+            }
+            AlertDialog.Builder(this)
+                .setTitle(words("Unsupported backup addresses", "Недопустимые резервные адреса"))
+                .setMessage(invalid + "\n\n" + words(
+                    "These contacts block connection. Remove only those listed above? Other contacts will be kept.",
+                    "Эти контакты блокируют подключение. Удалить только указанные выше? Остальные контакты сохранятся."))
+                .setPositiveButton(words("Remove listed", "Удалить указанные")) { _, _ ->
+                    val saved = runCatching {
+                        VpnProfile.reviewContacts(prefs, target) == review && VpnProfile.saveContacts(prefs, target, rows)
+                    }.getOrDefault(false)
+                    if (saved) manageContacts(target)
+                    else message(words("Could not save contacts", "Не удалось сохранить контакты"))
+                }.setNegativeButton(android.R.string.cancel, null).show()
             return
         }
         val choices = rows.map { (id, addr) -> "${id.take(12)}…   $addr" } +
@@ -399,7 +419,11 @@ class MainActivity : Activity() {
                     val (id, addr) = rows[index]
                     AlertDialog.Builder(this).setMessage("$id\n$addr")
                         .setPositiveButton(words("Remove", "Удалить")) { _, _ ->
-                            if (!VpnProfile.saveContacts(prefs, target, rows.filterIndexed { i, _ -> i != index }))
+                            val saved = runCatching {
+                                VpnProfile.reviewContacts(prefs, target) == review &&
+                                    VpnProfile.saveContacts(prefs, target, rows.filterIndexed { i, _ -> i != index })
+                            }.getOrDefault(false)
+                            if (!saved)
                                 message(words("Could not save contacts", "Не удалось сохранить контакты"))
                         }.setNegativeButton(android.R.string.cancel, null).show()
                 } else {
@@ -456,8 +480,11 @@ class MainActivity : Activity() {
                         }
                         .setPositiveButton(words("Allow contact", "Разрешить")) { _, _ ->
                             val prefs = getSharedPreferences("peer", MODE_PRIVATE)
-                            val rows = VpnProfile.contacts(prefs, target)
-                            if (rows.size >= 3 || !VpnProfile.saveContacts(prefs, target, (rows + (pin to endpoint)).distinct()))
+                            val saved = runCatching {
+                                val rows = VpnProfile.contacts(prefs, target)
+                                rows.size < 3 && VpnProfile.saveContacts(prefs, target, (rows + (pin to endpoint)).distinct())
+                            }.getOrDefault(false)
+                            if (!saved)
                                 message(words("Could not add this contact.", "Не удалось добавить контакт."))
                         }.setNegativeButton(android.R.string.cancel, null).show()
                 }

@@ -136,3 +136,13 @@ The [9,000-second trial](evidence/mixed-9000-9592555.json) used the same worker 
 * Across 8,334 worker samples the peak RSS was 10,968 KiB. The first and last 60-sample windows after restart had median RSS of 10,456 and 10,968 KiB. Both had medians of 15 descriptors, three threads and eight sockets. Longer observation is still needed.
 
 A new disconnected guest started a separate 86,400-second run on these frozen inputs at 21:53 UTC. The 82,800-second three-host idle trial continues separately. Only a complete terminal receipt and independent verification qualify either run. Neither substitutes for Android measurements.
+
+## 15 December 2026 · Android code 27
+
+Manual TLS input and the native Android socket paths admitted some addresses that operator setup codes rejected. Version 0.1.26-alpha-test rejects unusable contacts consistently at input, invitation import and connection time. It checks manual assignments and DNS for address-family conversion. The bootstrap builder now refuses the IPv4 limited broadcast address. A saved unsupported endpoint blocks the connection. Its owner can review and remove only the rejected entries. The review checks the saved list again before writing.
+
+| Item | Verified result | Remaining work |
+|---|---|---|
+| Local packages | Main SHA-256 `52e77d19fb16102b3494dae8112e15ac431dd9aa98248f09b2c7a0d7482e9388`. Preview SHA-256 `98f327a122dd7ed191df2309a7a60f25e805e0e240180b4cbfe24363d09855ad`. The signer matches the local code 26 test builds. Both installations validated offline, including v3 signing and alignment. Main and Preview have identical DEX and both native libraries. Neither includes a bootstrap contact. | Exercise a real Preview update without the production phone signer. |
+| Contact checks | Rust formatting, Clippy and nine native tests passed. Ten invalid packaged addresses were refused before compilation. The new instrumentation DEX built with SHA-256 `3be626723b725ea13312973930670f221e6951d941dc027966b6e89bc96afb1e`. Twenty-two installer and 37 emulator control or receipt tests passed. | Run instrumentation on Android, including legacy contact removal and preservation of exit consent. |
+| [ARM64 receipt](evidence/android-arm64-v27.json) | Two byte-identical reports. Each reproduced the library in Preview, resolved all 11 exports and ran all nine tests on 4 KiB and 16 KiB kernels. | ARM Android services, battery and radio tests require a device. |

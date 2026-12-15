@@ -44,6 +44,7 @@ try:
 except ValueError:
     sys.exit("Expected a numeric KNPPEER1 address")
 if (addr.is_loopback or addr.is_unspecified or addr.is_multicast or addr.is_link_local
+        or str(addr) == "255.255.255.255"
         or getattr(addr, "ipv4_mapped", None)):
     sys.exit("Expected a usable KNPPEER1 address")
 Path(sys.argv[2]).write_bytes(data)

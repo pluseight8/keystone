@@ -6,6 +6,7 @@ import android.app.Instrumentation
 import android.content.Context
 import android.os.Bundle
 import org.json.JSONArray
+import org.json.JSONObject
 import org.keystone.net.DeviceKey
 import org.keystone.net.VpnProfile
 import java.io.EOFException
@@ -65,6 +66,22 @@ class IdentityCheck : Instrumentation() {
             val personal = VpnProfile.parse(false, exit, "", addr, "", "", "")
             check(runCatching { personal.withTunnelContacts(prefs) }.exceptionOrNull() is IllegalArgumentException)
         }
+        stage = "unusable-contact"
+        for (value in listOf("0.0.0.0", "::", "127.0.0.2", "::1", "169.254.0.4", "fe80::2",
+                "fe80::2%1", "ff02::2", "224.0.0.1", "255.255.255.255", "::ffff:198.51.100.3")) {
+            val endpoint = if (':' in value) "[$value]:443" else "$value:443"
+            check(runCatching { VpnProfile.parse(false, exit, "", endpoint, "", "", "") }.isFailure)
+            check(runCatching { VpnProfile.packagedPeer("KNPPEER1|$exit|$value|443", device) }.isFailure)
+            check(runCatching { VpnProfile.setupCode(code.replace("192.0.2.1", value), device) }.isFailure)
+            check(runCatching { VpnProfile.saveContacts(prefs, exit, listOf(relay to endpoint)) }.isFailure)
+            check(prefs.all.isEmpty())
+        }
+        check(runCatching { VpnProfile.parse(true, exit, "", profile.endpoint, "::ffff:198.51.100.2",
+            "2001:db8::2", "198.51.100.53") }.isFailure)
+        check(runCatching { VpnProfile.parse(true, exit, "", profile.endpoint, "198.51.100.2",
+            "2001:db8::2", "::ffff:198.51.100.53") }.isFailure)
+        check(runCatching { VpnProfile.setupCode(code + ",198.51.100.54", device) }.isFailure)
+        check(VpnProfile.parse(false, exit, "", "[fd00:1::2]:443", "", "", "").target == exit)
         // A peer on an existing VPN does not establish a Keystone TUN.
         check(VpnProfile.packagedPeer("KNPPEER1|$exit|192.0.2.2|443", device).target == exit)
         check(profile.hasRemoteContacts(device))
@@ -104,9 +121,20 @@ class IdentityCheck : Instrumentation() {
             denied()
             check(runCatching { profile.withTunnelContacts(prefs) }.exceptionOrNull() is IllegalArgumentException)
         }
-        stage = "exit-resource-mode"
         val backup = relay to "192.0.2.3:443"
-        check(VpnProfile.saveContacts(prefs, exit, listOf(backup)))
+        stage = "legacy-contacts"
+        val legacy = JSONArray().apply {
+            put(JSONObject().put("pin", relay).put("endpoint", backup.second))
+            put(JSONObject().put("pin", relay).put("endpoint", "127.0.0.1:443"))
+        }.toString()
+        check(prefs.edit().putString("contacts-$exit", legacy).commit())
+        denied()
+        val review = VpnProfile.reviewContacts(prefs, exit)
+        check(review.usable == listOf(backup) && review.rejected == listOf(relay to "127.0.0.1:443"))
+        check(prefs.getString("contacts-$exit", null) == legacy)
+        check(VpnProfile.saveContacts(prefs, exit, review.usable))
+        check(VpnProfile.saved(prefs).backups == listOf(backup))
+        stage = "exit-resource-mode"
         for (mode in VpnProfile.MODES) {
             check(prefs.edit().putString("resource_mode", mode).commit())
             val saved = VpnProfile.saved(prefs)

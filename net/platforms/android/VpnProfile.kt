@@ -14,6 +14,11 @@ data class VpnProfile(
     val assigned: List<InetAddress>, val resolvers: List<InetAddress>,
     val backups: List<Pair<String, String>> = emptyList(), val mode: String = "Normal"
 ) {
+    data class ContactReview(
+        val usable: List<Pair<String, String>>,
+        val rejected: List<Pair<String, String>>
+    )
+
     companion object {
         val MODES = listOf("Normal", "Economy", "Low Latency")
 
@@ -22,8 +27,11 @@ data class VpnProfile(
             return pin.lowercase(java.util.Locale.ROOT)
         }
         private fun address(value: String): InetAddress {
-            require(value.isNotEmpty() && '%' !in value) { "Enter a numeric, unscoped address" }
+            require(value.matches(Regex("[0-9A-Fa-f:.]+"))) { "Enter a numeric, unscoped address" }
             val addr = InetAddresses.parseNumericAddress(value)
+            // Android normalizes IPv4-mapped IPv6 to Inet4Address. Never
+            // silently change the family the operator submitted.
+            require((':' in value) == (addr is Inet6Address)) { "Use an unmapped IP address" }
             require(!addr.isAnyLocalAddress && !addr.isLoopbackAddress && !addr.isMulticastAddress &&
                     !addr.isLinkLocalAddress && addr.hostAddress != "255.255.255.255") {
                 "Choose a usable unicast address"
@@ -33,14 +41,10 @@ data class VpnProfile(
         private fun endpoint(value: String): String {
             val delimiter = value.lastIndexOf(':')
             require(delimiter > 0) { "Enter a numeric TLS address and port" }
-            val port = value.substring(delimiter + 1).toIntOrNull()
+            val port = value.substring(delimiter + 1).takeIf { s -> s.all { it in '0'..'9' } }?.toIntOrNull()
             require(port != null && port in 1..65535) { "TLS port must be between 1 and 65535" }
             val host = value.substring(0, delimiter)
-            val addr = InetAddresses.parseNumericAddress(host.removeSurrounding("[", "]"))
-            require(!addr.isAnyLocalAddress && !addr.isMulticastAddress &&
-                    addr.hostAddress != "255.255.255.255" && '%' !in host) {
-                "Choose a usable TLS endpoint"
-            }
+            val addr = address(host.removeSurrounding("[", "]"))
             val numeric = requireNotNull(addr.hostAddress)
             return if (addr is Inet6Address) "[$numeric]:$port" else "$numeric:$port"
         }
@@ -69,12 +73,10 @@ data class VpnProfile(
             val fields = parts.drop(if (peer) 1 else 2)
             require(pin.matches(fields[0]) && fields[0] != device)
             require(fields[2].matches(Regex("[1-9][0-9]{0,4}")) && fields[2].toInt() <= 65535)
-            for (value in listOf(fields[1]) + fields.drop(3)) {
-                require(value.matches(Regex("[0-9A-Fa-f:.]+")))
-                val addr = address(value)
-                // Android turns an IPv4-mapped IPv6 literal into an Inet4Address.
-                require((':' in value) == (addr is Inet6Address))
-            }
+            // Codes carry a bare host. parse() applies the same address
+            // checks to the contact, assignments and DNS as manual input.
+            require(fields[1].matches(Regex("[0-9A-Fa-f:.]+")))
+            if (!peer) require(fields[5].matches(Regex("[0-9A-Fa-f:.]+")))
             val host = if (':' in fields[1]) "[${fields[1]}]" else fields[1]
             val contact = "$host:${fields[2]}"
             return if (peer) parse(false, fields[0], "", contact, "", "", "")
@@ -84,13 +86,29 @@ data class VpnProfile(
         // still need independent approval before it can become a profile.
         fun setupCode(raw: String, device: String) = setup(raw.trim(), device, false)
         fun packagedPeer(raw: String, device: String) = setup(raw.removeSuffix("\n"), device, true)
-        fun contacts(prefs: SharedPreferences, target: String): List<Pair<String, String>> {
+        // Retain old, unsupported TLS contacts until the user explicitly
+        // removes them. Never silently skip one during a connection.
+        fun reviewContacts(prefs: SharedPreferences, target: String): ContactReview {
             val data = JSONArray(prefs.getString("contacts-" + id(target), "[]"))
             require(data.length() <= 3) { "Too many backup contacts" }
-            return List(data.length()) { i ->
+            val usable = mutableListOf<Pair<String, String>>()
+            val rejected = mutableListOf<Pair<String, String>>()
+            for (i in 0 until data.length()) {
                 val row = data.getJSONObject(i)
-                id(row.getString("pin")) to endpoint(row.getString("endpoint"))
-            }.distinct()
+                val pin = id(row.getString("pin"))
+                val raw = row.getString("endpoint")
+                try {
+                    usable.add(pin to endpoint(raw))
+                } catch (_: IllegalArgumentException) {
+                    rejected.add(pin to raw)
+                }
+            }
+            return ContactReview(usable.distinct(), rejected)
+        }
+        fun contacts(prefs: SharedPreferences, target: String): List<Pair<String, String>> {
+            val review = reviewContacts(prefs, target)
+            require(review.rejected.isEmpty()) { "Review invalid backup contact addresses" }
+            return review.usable
         }
         fun saveContacts(prefs: SharedPreferences, target: String, rows: List<Pair<String, String>>): Boolean {
             require(rows.size <= 3)
