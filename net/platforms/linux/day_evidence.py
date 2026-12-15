@@ -11,7 +11,7 @@ import re
 import statistics
 import sys
 
-from day_run import FIXTURE_FILES, STALL, number, read_json, reject_constant
+from day_run import FIXTURE_FILES, STALL, decode_record, number, read_json
 from public_day_status import public_status
 
 
@@ -31,25 +31,43 @@ def journal(directory, name, hashes):
         while line := stream.readline(16385):
             require(len(line) <= 16384 and line.endswith(b"\n"))
             checksum.update(line)
-            yield json.loads(line, parse_constant=reject_constant)
+            yield decode_record(line)
     hashes[name] = checksum.hexdigest()
 
 
-def loss_windows(events, count):
+def loss_windows(events, receipt):
+    # Independent faults may overlap. Each must still have its own matching
+    # completion, and the number of completed pairs must match the receipt.
+    pairs = {
+        "induced_loss_periods": ("outer_loss_started", "outer_loss_cleared"),
+        "transit_policy_cycles": ("relay_metered", "relay_unmetered"),
+        "relay_failovers": ("relay_failovers_started", "relay_failovers_verified"),
+        "worker_restarts": ("worker_restarts_started", "worker_restarts_verified"),
+    }
+    starts = {begin: field for field, (begin, _) in pairs.items()}
+    ends = {end: field for field, (_, end) in pairs.items()}
+    counts = Counter()
     windows = []
-    opened = None
+    opened = {}
     previous = 0
     for event in events:
         now = number(event, "monotonic_ns", previous)
         previous = now
-        if event["event"] == "outer_loss_started":
-            require(opened is None)
-            opened = now
-        elif event["event"] == "outer_loss_cleared":
-            require(opened is not None and opened < now)
-            windows.append((opened, now))
-            opened = None
-    require(opened is None and len(windows) == count)
+        kind = event["event"]
+        if kind in starts:
+            field = starts[kind]
+            require(field not in opened)
+            opened[field] = now
+        else:
+            require(kind in ends)
+            field = ends[kind]
+            require(field in opened and opened[field] < now)
+            began = opened.pop(field)
+            counts[field] += 1
+            require(counts[field] <= number(receipt, field))
+            if field == "induced_loss_periods":
+                windows.append((began, now))
+    require(not opened and all(counts[field] == number(receipt, field) for field in pairs))
     return windows
 
 
@@ -164,7 +182,7 @@ def report(directory, expected):
     hashes = {}
     summary = result["verified_workload"]
     require(summary["sets"] >= 1)
-    windows = loss_windows(journal(directory, "events", hashes), summary["induced_loss_periods"])
+    windows = loss_windows(journal(directory, "events", hashes), summary)
     result["udp_including_retries"] = udp_report(
         list(journal(directory, "transactions", hashes)),
         journal(directory, "udp-errors", hashes), windows, summary)
