@@ -7,9 +7,10 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emulator_internet import Emulator
+from emulator_internet import APP, Emulator
 from emulator_regression import failure_hint, idle_summary, observations
 from emulator_handover import paired_timing
 
@@ -64,6 +65,13 @@ class IdleEvidenceTests(unittest.TestCase):
 
 
 class ObservationTests(unittest.TestCase):
+    def test_phase_whitelist_excludes_untrusted_output(self):
+        trace = (b"KNP:phase:manual-profile\nKNP:phase:file-picker\nKNP:phase:private\n"
+                 b"error: KNP:phase:disconnect\nKNP:phase:handover private\n")
+        result = observations(trace)
+        self.assertEqual(result["last_phase"], "file-picker")
+        self.assertNotIn("private", json.dumps(result))
+
     def test_last_visible_mode_keeps_low_latency_and_excludes_other_text(self):
         for mode in ("Economy", "Normal", "Low Latency"):
             label = f"{mode} · Wifi · unmetered"
@@ -101,6 +109,39 @@ class ObservationTests(unittest.TestCase):
         self.assertNotIn("suite_error", observations(output))
         failure = observations(output + b"STEP udp-v6\nFAIL java.net.SocketTimeoutException\n")
         self.assertEqual((failure["suite_step"], failure["suite_error"]), ("udp-v6", "SocketTimeoutException"))
+
+
+class GuestInputTests(unittest.TestCase):
+    def test_failed_dump_cannot_reuse_previous_screen(self):
+        guest = Emulator([])
+        guest.shell = Mock(return_value="ERROR: could not get idle state")
+        with self.assertRaisesRegex(RuntimeError, "fresh UI dump"):
+            guest.nodes()
+        self.assertFalse(any(call.args[0] == "cat" for call in guest.shell.call_args_list))
+
+    def test_only_tap_expected_consent_dialog_once(self):
+        guest = Emulator([])
+        other = ET.Element("node", package=APP, text="OK")
+        expected = ET.Element("node", package="com.android.vpndialogs", text="OK")
+        guest.nodes = Mock(side_effect=[[other], [other, expected]])
+        guest.tap = Mock()
+        guest.click("OK", package="com.android.vpndialogs")
+        guest.tap.assert_called_once_with(expected)
+
+    def test_wait_for_focused_input_and_do_not_dismiss_dialog(self):
+        guest = Emulator([])
+
+        def field(text, focused):
+            return ET.Element("node", {"package": APP, "class": "android.widget.EditText",
+                                       "text": text, "focused": focused})
+
+        guest.nodes = Mock(side_effect=[[field("Profile name", "false")], [field("Profile name", "true")],
+                                        [field("Fixture", "true")]])
+        guest.tap = Mock()
+        guest.shell = Mock(return_value="mInputShown=false")
+        guest.enter("Profile name", "Fixture")
+        self.assertEqual([c.args for c in guest.shell.call_args_list],
+                         [("input", "text", "Fixture"), ("dumpsys", "input_method")])
 
 
 class DefaultNetworkTests(unittest.TestCase):

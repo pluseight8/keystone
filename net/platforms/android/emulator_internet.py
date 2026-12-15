@@ -262,8 +262,13 @@ class Emulator:
 
     def nodes(self):
         path = "/data/local/tmp/keystone-internet-ui.xml"
-        self.shell("uiautomator", "dump", path)
-        return list(ET.fromstring(self.shell("cat", path)).iter("node"))
+        # A busy window may return an error and leave the previous dump on
+        # disk. Read only a freshly completed dump. Never replay a tap.
+        for _ in range(2):
+            self.shell("rm", "-f", path)
+            if "dumped to: " + path in self.shell("uiautomator", "dump", path):
+                return list(ET.fromstring(self.shell("cat", path)).iter("node"))
+        raise RuntimeError("fresh UI dump unavailable")
 
     def open_form(self):
         toggle = next((n for n in self.nodes() if n.get("package") == APP and n.get("text") == "Settings"), None)
@@ -385,32 +390,34 @@ class Emulator:
         )
         self.shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
-    def click(self, label, scroll=False):
-        for _ in range(3 if scroll else 1):
-            found = next(
-                (
-                    node
-                    for node in self.nodes()
+    def click(self, label, scroll=False, package=None):
+        def matches():
+            return [node for node in self.nodes()
                     if node.get("text", "").casefold() == label.casefold()
-                ),
-                None,
-            )
-            if found is not None:
-                self.tap(found)
-                return
-            if scroll:
+                    and node.get("enabled") != "false"
+                    and (package is None or node.get("package") == package)]
+
+        if scroll:
+            for _ in range(3):
+                if found := matches():
+                    self.tap(found[0])
+                    return
                 self.swipe()
-        raise LookupError(f"button {label} not visible")
+        self.tap(ExitFixture.wait(matches, 10)[0])
 
     def swipe(self):
-        view = next(n for n in self.nodes() if n.get("class") == "android.widget.ScrollView"
-                    and n.get("package") == APP)
+        view = ExitFixture.wait(lambda: [n for n in self.nodes() if n.get("class") == "android.widget.ScrollView"
+                                         and n.get("package") == APP], 10)[0]
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", view.get("bounds")))
         x = str((x1 + x2) // 2)
         margin = (y2 - y1) // 6
         self.shell("input", "swipe", x, str(y2 - margin), x, str(y1 + margin), "450")
 
     def enter(self, label, value):
+        def focused():
+            return [n for n in self.nodes() if n.get("class") == "android.widget.EditText"
+                    and n.get("package") == APP and n.get("focused") == "true"]
+
         for _ in range(3):
             tree = self.nodes()
             field = next(
@@ -418,15 +425,23 @@ class Emulator:
                     node
                     for node in tree
                     if label in (node.get("text"), node.get("hint"))
+                    and node.get("package") == APP
                     and node.get("class") == "android.widget.EditText"
                 ),
                 None,
             )
             if field is not None:
                 self.tap(field)
-                self.shell("input", "text", value)
-                self.shell("input", "keyevent", "4")
-                time.sleep(0.65)
+                wait(lambda: any(n.get("text") in ("", label) and n.get("hint") in (None, "", label)
+                                 for n in focused()),
+                     "profile field did not gain focus", 10)
+                self.shell("input", "text", shlex.quote(value))
+                wait(lambda: any(n.get("text") == value for n in focused()),
+                     "profile field did not match test input", 10)
+                if "mInputShown=true" in self.shell("dumpsys", "input_method"):
+                    self.shell("input", "keyevent", "KEYCODE_BACK")
+                    wait(lambda: "mInputShown=true" not in self.shell("dumpsys", "input_method"),
+                         "profile keyboard did not close", 10)
                 return
             self.swipe()
         raise LookupError(f"input {label} not visible")
@@ -769,8 +784,10 @@ def main():
         print("Direct control passed before VPN setup", flush=True)
         guest.start_app()
         if args.check_setup_code:
+            print("KNP:phase:setup-code", flush=True)
             guest.setup_code(fixture)
         else:
+            print("KNP:phase:manual-profile", flush=True)
             guest.choose_exit()
             for label, value in (
                 ("64 hexadecimal digits", fixture.pin),
@@ -781,6 +798,7 @@ def main():
             ):
                 guest.enter(label, value)
         if args.check_backup:
+            print("KNP:phase:profile-restore", flush=True)
             guest.click("Saved profiles", scroll=True)
             guest.click("Save current settings…")
             guest.enter("Profile name", "Fixture")
@@ -793,25 +811,32 @@ def main():
                 "--tls-endpoint", f"10.0.2.2:{fixture.protected_port}", "--output", invite), text=True).strip()
             assert pin == fixture.pin
             guest.run("push", str(invite), "/sdcard/Download/keystone-approved.json")
+            print("KNP:phase:backup-invitation", flush=True)
             guest.click("Manage backup contacts", scroll=True)
             guest.click("Import signed invitation…")
             guest.enter("Full NodeId from the operator", pin)
             guest.click("Choose file")
-            # Open Downloads using the system file picker.
-            tree = guest.nodes()
-            if not any(n.get("text") == "keystone-approved.json" for n in tree):
-                menu = next(n for n in tree if n.get("content-desc") in ("Show roots", "Open navigation drawer"))
-                guest.tap(menu)
+            # Wait for DocumentsUI to replace the invitation prompt.
+            print("KNP:phase:file-picker", flush=True)
+            chooser = ExitFixture.wait(lambda: [
+                n for n in guest.nodes() if n.get("package") in ("com.android.documentsui", "com.google.android.documentsui")
+                and (n.get("text") == "keystone-approved.json"
+                     or n.get("content-desc") in ("Show roots", "Open navigation drawer"))
+            ], 12)
+            if not any(n.get("text") == "keystone-approved.json" for n in chooser):
+                guest.tap(chooser[0])
                 guest.click("Downloads")
             guest.click("keystone-approved.json")
-            guest.click("Allow contact")
+            guest.click("Allow contact", package=APP)
+        print("KNP:phase:exit-consent", flush=True)
         if args.check_handover:
             fixture.stop(fixture.node)
         if not args.check_setup_code:
             guest.click("Connect", scroll=True)
-        guest.click("Use internet exit")
-        guest.click("OK")
+        guest.click("Use internet exit", package=APP)
+        guest.click("OK", package="com.android.vpndialogs")
         guest.tunnel(True)
+        print("KNP:phase:initial-route", flush=True)
         if args.check_handover:
             guest.probe("socket", "FAIL", fixture.direct_port)
             assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
@@ -829,14 +854,17 @@ def main():
         if args.check_handover:
             from emulator_handover import verify_handover
 
+            print("KNP:phase:handover", flush=True)
             verify_handover(guest, fixture, args.evidence, args.compare_bound)
         if not args.focus_lockdown:
+            print("KNP:phase:applications", flush=True)
             guest.probe("suite", "PASS suite", timeout=60)
             guest.probe("browser", "PASS WebView HTTPS")
             guest.probe("socket", "FAIL", fixture.direct_port)
             assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
                 "full VPN leaked to underlay"
             )
+            print("KNP:phase:gateway-loss", flush=True)
             fixture.stop(fixture.node)
             guest.probe("socket", "FAIL", fixture.direct_port)
             guest.tunnel(True)
@@ -851,7 +879,9 @@ def main():
             guest.ready()
             guest.probe("suite", "PASS suite", timeout=60)
         if args.check_lockdown:
+            print("KNP:phase:lockdown", flush=True)
             guest.verify_lockdown(fixture, args.offline_boot)
+        print("KNP:phase:disconnect", flush=True)
         guest.start_app()
         # Android can tear down the VPN when the user turns Always-on off.
         # Exercise the actual manual stop action on a live dual-stack tunnel.
@@ -875,6 +905,7 @@ def main():
             flush=True,
         )
         if args.check_revoke:
+            print("KNP:phase:revoke", flush=True)
             guest.verify_revoke(fixture.direct_port, fixture.pin)
             assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 3
 

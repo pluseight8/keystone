@@ -124,6 +124,9 @@ def failure_hint(output):
     location = " at %s line %s" % tuple(v.decode() for v in frames[-1]) if frames else ""
     for detail in (b"code field did not match test input", b"verified setup code was rejected",
                    b"exit review omitted the identity, TLS contact or DNS", b"code field did not gain focus",
+                   b"exit review omitted the assigned tunnel addresses", b"fresh UI dump unavailable",
+                   b"profile field did not gain focus", b"profile field did not match test input",
+                   b"profile keyboard did not close",
                    b"code input did not settle", b"profile not observed: Economy", b"profile not observed: Normal",
                    b"profile not observed: Low Latency"):
         if detail in output:
@@ -232,7 +235,11 @@ def observations(output):
                                 rb"IllegalStateException|IOException)\b", line)
             failure = {"suite_step": active, "suite_error": category[1].decode() if category else "other"}
             active = None
+    phases = re.findall(rb"^KNP:phase:(setup-code|manual-profile|profile-restore|backup-invitation|file-picker|"
+                        rb"exit-consent|initial-route|handover|applications|gateway-loss|lockdown|disconnect|revoke)$",
+                        output, re.M)
     return dict(observed=[key for key, pattern in markers.items() if any(line.startswith(pattern) for line in lines)],
+                **({"last_phase": phases[-1].decode()} if phases else {}),
                 **({"last_profile": profile[1].decode()} if profile else {}),
                 authenticated_echoes=sum(line.endswith(b": authenticated peer returned test payload") for line in lines),
                 exit_suites=lines.count(b"PASS suite"), **failure,

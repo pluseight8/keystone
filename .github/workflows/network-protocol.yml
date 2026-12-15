@@ -413,6 +413,9 @@ jobs:
                 --scenario "$scenario" --sdk "$ANDROID_HOME" --binary "$PWD/net/target/debug/keystone-node" \
                 --apk "$RUNNER_TEMP/keystone-debug.apk" --evidence "$evidence"; then
                 echo "::error::Failed isolated Android $scenario check"
+                if [[ -s "$evidence/summary.json" ]]; then
+                  jq -r '"::notice title=Android \(.scenario)::\(.hint) · phase=\(.last_phase // "unknown") · suites=\(.exit_suites // 0) · step=\(.suite_step // "unknown") · error=\(.suite_error // "unknown") · handovers=\(.handovers | length) · echoes=\(.authenticated_echoes // 0)"' "$evidence/summary.json"
+                fi
                 failed=1
               elif [[ "$scenario" == idle ]]; then
                 jq -er '.modes[] | "::notice title=Android idle::\(.mode) · \(.screen_off_seconds)s · \(.packets) IP packets · \(.ip_bytes) IP bytes · \(.tcp_payload_bytes) TCP payload bytes · \(.rtt_samples) RTT samples over \(.ui_seconds)s"' "$evidence/summary.json"
