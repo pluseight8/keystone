@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,7 @@ import zipfile
 
 
 PACKAGE = "org.keystone.net"
-ABIS = {"arm64-v8a", "x86_64"}
+ABIS = {"arm64-v8a": 183, "x86_64": 62}  # ELF e_machine
 
 
 class Refused(Exception):
@@ -47,6 +48,40 @@ def digest(apk):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def inspect_library(archive, abi):
+    # zipalign checks ZIP offsets only. Android also maps the ELF segments
+    # inside each uncompressed library on 16 KiB page devices.
+    entry = archive.getinfo(f"lib/{abi}/libkeystone_android.so")
+    require(entry.compress_type == zipfile.ZIP_STORED, "Expected uncompressed Keystone libraries.")
+    with archive.open(entry) as stream:
+        header = stream.read(64)
+        require(len(header) == 64 and header.startswith(b"\x7fELF\x02\x01\x01")
+                and struct.unpack_from("<HHI", header, 16) == (3, ABIS[abi], 1),
+                "Expected a 64-bit shared library for the specified ABI.")
+        offset, = struct.unpack_from("<Q", header, 32)
+        header_size, stride, count = struct.unpack_from("<HHH", header, 52)
+        require(header_size == 64 and stride == 56 and 0 < count < 0xffff
+                and header_size <= offset <= entry.file_size - count * stride,
+                "Invalid ELF program header table.")
+        stream.seek(offset)
+        table = stream.read(count * stride)
+    require(len(table) == count * stride, "Incomplete ELF program headers.")
+    executable = relro = safe_stack = False
+    for kind, flags, start, address, _, size, memory, align in struct.iter_unpack("<II6Q", table):
+        if kind == 1:  # PT_LOAD
+            require(size <= memory and start + size <= entry.file_size
+                    and align >= 16384 and align & (align - 1) == 0 and start % align == address % align,
+                    "Invalid or misaligned ELF load segment.")
+            require(flags & 3 != 3, "Writable and executable ELF segment.")
+            executable |= bool(flags & 1 and size)
+        elif kind == 0x6474e552:  # PT_GNU_RELRO
+            relro |= memory > 0
+        elif kind == 0x6474e551:  # PT_GNU_STACK
+            require(not flags & 1, "Executable ELF stack.")
+            safe_stack = True
+    require(executable and relro and safe_stack, "Missing executable code, RELRO or stack protection.")
+
+
 def inspect(apk, tools, signer):
     report = run(tools / "apksigner", "verify", "--verbose", "--print-certs", apk)
     certs = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([A-Fa-f0-9]{64})$", report, re.M)
@@ -60,9 +95,12 @@ def inspect(apk, tools, signer):
     require(re.search(r"^(?:minSdkVersion|sdkVersion):'29'$", info, re.M)
             and "targetSdkVersion:'35'" in info.splitlines(), "Unexpected Android SDK levels.")
     with zipfile.ZipFile(apk) as archive:
+        require(len(set(archive.namelist())) == len(archive.namelist()), "Duplicate APK entry.")
         libraries = [name for name in archive.namelist() if name.startswith("lib/") and name.endswith(".so")]
         require(sorted(libraries) == sorted(f"lib/{abi}/libkeystone_android.so" for abi in ABIS),
                 "Expected exactly the arm64-v8a and x86_64 Keystone libraries.")
+        for abi in ABIS:
+            inspect_library(archive, abi)
     run(tools / "zipalign", "-c", "-P", "16", "4", apk)
     return int(code[1])
 
@@ -77,7 +115,7 @@ def install(apk, version, sha256, signer, sdk, serial, port):
     require(adb("get-state") == "device", "Expected one authorized Android device.")
     api = shell("getprop", "ro.build.version.sdk")
     require(re.fullmatch("[0-9]{2,3}", api) and int(api) >= 29, "Android 10 or newer is required.")
-    require(ABIS.intersection(shell("getprop", "ro.product.cpu.abilist").split(",")),
+    require(ABIS.keys() & set(shell("getprop", "ro.product.cpu.abilist").split(",")),
             "This device needs arm64-v8a or x86_64 support.")
     user = shell("am", "get-current-user")
     require(re.fullmatch("[0-9]{1,10}", user), "Could not determine the active Android user.")
@@ -91,15 +129,34 @@ def install(apk, version, sha256, signer, sdk, serial, port):
         require(target.is_file(), "Could not read the installed package.")
         return target
 
-    packages = shell("pm", "list", "packages", "--user", user).splitlines()
-    require("package:android" in packages, "Could not verify the Android package list.")
-    present = "package:" + PACKAGE in packages
+    def has_app(account):
+        packages = shell("pm", "list", "packages", "--user", account).splitlines()
+        require("package:android" in packages, "Could not verify the Android package list.")
+        return "package:" + PACKAGE in packages
+
+    def check_other_users():
+        # --user selects where the app is installed, but updating its base APK
+        # also changes the code run by other users and work profiles.
+        lines = shell("pm", "list", "users").splitlines()
+        message = "Could not verify all Android users. Keep the existing installation."
+        require(lines and lines[0].strip() == "Users:", message)
+        seen = set()
+        for line in lines[1:]:
+            match = re.fullmatch(r"UserInfo\{([0-9]{1,10}):.*:[0-9a-fA-F]+\}(?: running)?", line.strip())
+            require(match and match[1] not in seen, message)
+            seen.add(match[1])
+        require(user in seen, message)
+        require(not any(has_app(account) for account in seen if account != user),
+                "This update would also change Keystone for another Android user or profile.")
+
+    present = has_app(user)
     if present:
         old = read_back("before.apk")
         previous = inspect(old, sdk / "build-tools/35.0.0", signer)
         if digest(old) == sha256:
             return "Already installed. APK bytes match."
         require(version > previous, "Refusing a downgrade or different bytes at the same version.")
+        check_other_users()
     else:
         require(not shell("pm", "list", "packages", "-u", "--user", user, PACKAGE),
                 "Found a retained package or another profile. Keep its existing data.")

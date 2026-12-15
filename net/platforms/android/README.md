@@ -31,7 +31,9 @@ python3 -IB net/platforms/android/install.py "$APK" \
     --sha256 "$EXPECTED_APK_SHA256" --signer-sha256 "$EXPECTED_SIGNER_SHA256"
 ```
 
-The command above verifies a private copy offline. It checks the APK digest, certificate, v3 signature, package name, SDK levels, both native libraries and 16 KiB alignment. For installation, use recent SDK platform-tools and authorize only a trusted workstation on the test device. Identify its serial with `"$ANDROID_HOME/platform-tools/adb" devices`. Stop any active session first. An Android package update can interrupt the VPN. Use Android lockdown if applications must stay blocked during the update.
+The command above verifies a private copy offline. It checks the digest, certificate, v3 signature, package name, SDK levels and ZIP alignment. It inspects both uncompressed native libraries for the correct ELF architecture, load segments aligned for 16 KiB pages, a RELRO segment, a non-executable stack and absence of writable executable segments.
+
+For installation, use recent SDK platform-tools and authorize only a trusted workstation on the test device. Identify its serial with `"$ANDROID_HOME/platform-tools/adb" devices`. Stop any active session first. An Android package update can interrupt the VPN. Use Android lockdown if applications must stay blocked during the update.
 
 ```sh
 python3 -IB net/platforms/android/install.py "$APK" \
@@ -39,7 +41,7 @@ python3 -IB net/platforms/android/install.py "$APK" \
     --install "$SERIAL"
 ```
 
-The installer checks the active Android user and the existing APK before replacing it. It accepts identical bytes without reinstalling, rejects conflicting signers and non-increasing versions, then reads back the installed APK. It never uninstalls, clears data, grants permissions or starts a connection. It supports a single base APK in the ordinary internal app directory. If a profile, split installation or restricted device prevents verification, preserve the installation. Disable USB debugging after testing. Compare the original device ID and profiles before reconnecting.
+The installer checks the active Android user and the existing APK before replacing it. It accepts identical bytes without reinstalling, rejects conflicting signers and non-increasing versions, then reads back the installed APK. Android shares the base APK across users. The installer refuses an update when another account or work profile has Keystone, or when it cannot verify the profile list. It never uninstalls, clears data, grants permissions or starts a connection. It supports a single base APK in the ordinary internal app directory. If a profile, split installation or restricted device prevents verification, preserve the installation. Disable USB debugging after testing. Compare the original device ID and profiles before reconnecting.
 
 ### Connect and inspect the session
 

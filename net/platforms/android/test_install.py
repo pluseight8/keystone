@@ -4,6 +4,7 @@
 import hashlib
 import importlib.util
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -21,15 +22,27 @@ INFO = ("package: name='org.keystone.net' versionCode='23' versionName='test'\n"
         "minSdkVersion:'29'\ntargetSdkVersion:'35'")
 
 
+def library(abi, *, alignment=16384, flags=5, stack=6, relro=1, position=0):
+    header = struct.pack("<16sHHIQQQI6H", b"\x7fELF\x02\x01\x01", 3,
+                         {"arm64-v8a": 183, "x86_64": 62}[abi], 1, 0, 64, 0, 0, 64, 56, 3, 0, 0, 0)
+    return (header + struct.pack("<II6Q", 1, flags, 0, position, 0, 64, 64, alignment)
+            + struct.pack("<II6Q", 0x6474e552, 4, 0, 0, 0, 1, relro, 1)
+            + struct.pack("<II6Q", 0x6474e551, stack, 0, 0, 0, 0, 0, 16))
+
+
 class OfflineChecks(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.apk = self.root / "test.apk"
-        with zipfile.ZipFile(self.apk, "w") as archive:
+        self.package()
+
+    def package(self, arm=None, compression=zipfile.ZIP_STORED):
+        with zipfile.ZipFile(self.apk, "w", compression=compression) as archive:
             for abi in installer.ABIS:
-                archive.writestr(f"lib/{abi}/libkeystone_android.so", b"test")
+                data = arm if abi == "arm64-v8a" and arm is not None else library(abi)
+                archive.writestr(f"lib/{abi}/libkeystone_android.so", data)
 
     def inspect(self, cert=CERT, info=INFO):
         with patch.object(installer, "run", side_effect=[cert, info, ""]) as sdk:
@@ -39,6 +52,28 @@ class OfflineChecks(unittest.TestCase):
     def test_exact_package(self):
         self.inspect()
         self.inspect(info=INFO.replace("minSdkVersion", "sdkVersion"))
+
+    def test_elf_architecture_and_header_bounds(self):
+        good = library("arm64-v8a")
+        for invalid in [b"", good[:63], good[:-1], good[:4] + b"\x01" + good[5:],
+                        library("x86_64"), good[:32] + b"\xff" * 8 + good[40:]]:
+            self.package(arm=invalid)
+            with self.assertRaises(installer.Refused):
+                self.inspect()
+
+    def test_elf_page_alignment_and_protections(self):
+        for changes in [{"alignment": 4096}, {"alignment": 24576}, {"position": 1}, {"flags": 7},
+                        {"flags": 4}, {"stack": 7}, {"relro": 0}]:
+            self.package(arm=library("arm64-v8a", **changes))
+            with self.subTest(**changes), self.assertRaises(installer.Refused):
+                self.inspect()
+        self.package(arm=library("arm64-v8a", alignment=65536))
+        self.inspect()
+
+    def test_compressed_native_library(self):
+        self.package(compression=zipfile.ZIP_DEFLATED)
+        with self.assertRaises(installer.Refused):
+            self.inspect()
 
     def test_signer_and_v3_required(self):
         for cert in [CERT.replace(SIGNER, "c" * 64), CERT + "\n" + CERT, CERT.replace("true", "false")]:
@@ -86,6 +121,7 @@ class DeviceChecks(unittest.TestCase):
             ("shell", "getprop", "ro.build.version.sdk"): "35",
             ("shell", "getprop", "ro.product.cpu.abilist"): "arm64-v8a,armeabi-v7a",
             ("shell", "am", "get-current-user"): "10",
+            ("shell", "pm", "list", "users"): "Users:\n\tUserInfo{10:User:4c13} running",
             ("shell", "pm", "list", "packages", "--user", "10"): "package:android\npackage:org.keystone.net",
             ("shell", "pm", "list", "packages", "-u", "--user", "10", installer.PACKAGE): "",
             ("shell", "pm", "path", "--user", "10", installer.PACKAGE):
@@ -122,6 +158,29 @@ class DeviceChecks(unittest.TestCase):
     def test_explicit_upgrade(self):
         self.perform()
         self.assertEqual(self.calls, [("install", "--no-incremental", "-r", "--user", "10", self.apk)])
+
+    def test_other_profile_without_keystone(self):
+        self.output["shell", "pm", "list", "users"] += "\n\tUserInfo{12:Другой: портфель:1030}"
+        self.output["shell", "pm", "list", "packages", "--user", "12"] = "package:android"
+        self.perform()
+        self.assertEqual(len(self.calls), 1)
+
+    def test_other_profile_installed_or_inaccessible(self):
+        self.output["shell", "pm", "list", "users"] += "\n\tUserInfo{12:Work:1030}"
+        for apps in ["package:android\npackage:org.keystone.net", "", "Permission denied"]:
+            self.output["shell", "pm", "list", "packages", "--user", "12"] = apps
+            with self.assertRaises(installer.Refused):
+                self.perform()
+        self.assertFalse(self.calls)
+
+    def test_ambiguous_user_lists(self):
+        for users in ["", "Users:", "Users:\nUserInfo{9:Owner:13}",
+                      "Users:\nUserInfo{10:Owner:13}\nUnknown",
+                      "Users:\nUserInfo{10:Owner:13}\nUserInfo{10:Other:13}"]:
+            self.output["shell", "pm", "list", "users"] = users
+            with self.assertRaises(installer.Refused):
+                self.perform()
+        self.assertFalse(self.calls)
 
     def test_already_installed(self):
         self.old = self.after
