@@ -115,9 +115,16 @@ class IdentityCheck : Instrumentation() {
         stage = "revoked-exit"
         check(prefs.edit().remove("approved_profile").putBoolean("resume", true).commit())
         denied()
+        stage = "personal-overlap"
         check(prefs.edit().putBoolean("internet", false).commit())
+        // The exit's TLS host is the personal tunnel's local address.
+        // Switching modes must reject it even with the old approval gone.
+        denied()
+        stage = "personal-contact"
+        check(prefs.edit().putString("endpoint", "192.0.2.4:443").commit())
         val peer = VpnProfile.saved(prefs)
-        check(!peer.internet && peer.resolvers.isEmpty() && peer.backups.isEmpty())
+        check(!peer.internet && peer.endpoint == "192.0.2.4:443" &&
+                peer.resolvers.isEmpty() && peer.backups.isEmpty())
         check(prefs.edit().clear().commit())
     }
 
