@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.net.InetAddresses
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.InputStream
 import java.net.Inet6Address
 import java.net.InetAddress
 
@@ -85,6 +86,22 @@ data class VpnProfile(
         // A setup code describes a direct exit. Its source and public pin
         // still need independent approval before it can become a profile.
         fun setupCode(raw: String, device: String) = setup(raw.trim(), device, false)
+        fun setupDocument(stream: InputStream, device: String): VpnProfile {
+            // One 320-byte ASCII code with an optional LF or CRLF. A content
+            // provider may give short reads or omit the file size entirely.
+            val bytes = ByteArray(323)
+            var used = 0
+            while (used < bytes.size) {
+                val count = stream.read(bytes, used, bytes.size - used)
+                if (count < 0) break
+                require(count > 0)
+                used += count
+            }
+            require(used in 1..322)
+            val text = String(bytes, 0, used, Charsets.US_ASCII)
+            val code = if (text.endsWith("\r\n")) text.dropLast(2) else text.removeSuffix("\n")
+            return setup(code, device, false)
+        }
         fun packagedPeer(raw: String, device: String) = setup(raw.removeSuffix("\n"), device, true)
         // Retain old, unsupported TLS contacts until the user explicitly
         // removes them. Never silently skip one during a connection.

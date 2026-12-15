@@ -1,6 +1,6 @@
 # Keystone for Android
 
-## One-button connection · 0.1.26-alpha-test (27)
+## One-button connection · 0.1.27-alpha-test (28)
 
 Use [Keystone Preview](#test-alongside-an-existing-installation) to try the client without replacing the installed Keystone package. The Android launcher, VPN session, settings screen and notification identify this build as **Keystone Preview**.
 
@@ -128,11 +128,15 @@ Use a new evidence directory for each attempt. Keep the emulator, DHCP and worke
 ### Set up internet access
 
 1. Select **Settings → Copy public NodeId**. Send this public identifier to a trusted exit operator. The operator must authorize this device and assign its tunnel addresses.
-2. Select **Enter setup code** and paste the operator's code. Keystone never reads the clipboard automatically. With nearby mode off and empty settings, **Connect** on the main screen opens the same form.
-3. Select **Review**. Compare the full exit ID with the operator through a separate trusted channel. Check the TLS contact and DNS address. The code alone cannot establish trust. Cancel if any value is unexpected.
+2. Select **Enter setup code**. Paste the operator's code and choose **Review**, or choose **Open local .txt file…**. Keystone never reads the clipboard automatically. With nearby mode off and empty settings, **Connect** on the main screen opens the same form.
+3. Compare the full exit ID with the operator through a separate trusted channel. Check the TLS contact, both tunnel addresses and DNS. The code alone cannot establish trust. Cancel if any value is unexpected.
 4. Confirm **Use internet exit** and then Android's VPN prompt. The exit operator can read unencrypted traffic. **Authenticated internet exit** confirms the selected exit. The separate external reply indicator reports whether traffic has received an outside response.
 
-The direct TLS exit code has eight ASCII fields and a 320-byte limit after trimming surrounding whitespace.
+Use one ASCII line in a local plain-text file. The file may end with LF or CRLF. Spaces, blank lines, byte order marks and multiple codes are rejected. The system picker grants access to the selected document. Keystone does not request storage permission, retain the URI or keep a copy of the file. The original file remains in your storage. Both input methods require approval before saving or connecting. A file for the main app cannot enroll Preview.
+
+To check the file path on a fresh private emulator use `emulator_internet.py --check-setup-document` with the usual exit fixture arguments. It uses DocumentsUI to select test documents with a wrong device ID, multiple lines and a correct code. It requires cancellation to leave the initial profile and routing unchanged before proceeding to a fresh approval.
+
+The direct TLS exit code has eight ASCII fields and a 320-byte limit. Pasted codes allow surrounding whitespace.
 
 ```text
 KNP1|client_id|exit_id|host|port|ipv4|ipv6|dns

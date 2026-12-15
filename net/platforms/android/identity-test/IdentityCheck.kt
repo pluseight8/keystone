@@ -9,6 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.keystone.net.DeviceKey
 import org.keystone.net.VpnProfile
+import java.io.ByteArrayInputStream
 import java.io.EOFException
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -52,6 +53,23 @@ class IdentityCheck : Instrumentation() {
         val relay = "c".repeat(64)
         val code = "KNP1|$device|$exit|192.0.2.1|443|198.51.100.2|2001:db8::2|198.51.100.53"
         val profile = VpnProfile.setupCode(code, device)
+        stage = "setup-document"
+        for (ending in listOf("", "\n", "\r\n")) {
+            val input = object : ByteArrayInputStream((code + ending).toByteArray()) {
+                override fun read(bytes: ByteArray, offset: Int, count: Int) =
+                    super.read(bytes, offset, minOf(3, count))
+            }
+            check(VpnProfile.setupDocument(input, device) == profile)
+        }
+        for (invalid in listOf("", " $code", "$code\r", "$code\n\n", "$code\n$code", "$code\u0000",
+                "\ufeff$code", code.replace(device, relay), code.replace("192.0.2.1", "127.0.0.1"),
+                "KNPPEER1|$exit|198.51.100.12|443")) {
+            check(runCatching { VpnProfile.setupDocument(invalid.byteInputStream(), device) }.isFailure)
+        }
+        val huge = ByteArrayInputStream(ByteArray(8192))
+        check(runCatching { VpnProfile.setupDocument(huge, device) }.isFailure)
+        check(huge.available() == 8192 - 323)
+        check(prefs.all.isEmpty())
         stage = "tunnel-addresses"
         for (invalid in listOf(
             code.replace("192.0.2.1", "198.51.100.2"),

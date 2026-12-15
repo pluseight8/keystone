@@ -17,9 +17,11 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -40,6 +42,12 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
+import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
+
+// A provider can block even on a small local document. Keep at most one
+// read outstanding across Activity recreation, without retaining its UI.
+private val readingSetupFile = AtomicBoolean()
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
@@ -163,6 +171,10 @@ class MainActivity : Activity() {
     private lateinit var internetMode: CheckBox
     private var importTarget = ""
     private var importPin = ""
+    private var choosingSetup = false
+    private var setupRead: CancellationSignal? = null
+    private var setupDevice: String? = null
+    private lateinit var reviewSetup: (VpnProfile?) -> Unit
 
     private fun peerDraft() = listOf(nearby.isChecked.toString(), internetMode.isChecked.toString(),
         selectedTarget.text.toString(), primaryEndpoint.text.toString())
@@ -353,6 +365,45 @@ class MainActivity : Activity() {
             }.show()
     }
 
+    private fun readSetupFile(uri: Uri, device: String) {
+        if (!readingSetupFile.compareAndSet(false, true)) {
+            message(words("A file is still being read. You can paste the code instead.",
+                "Чтение файла ещё не завершено. Можно вставить код вручную."))
+            return
+        }
+        val request = CancellationSignal()
+        setupRead = request
+        val resolver = applicationContext.contentResolver
+        val owner = WeakReference(this)
+        val main = handler
+        main.postDelayed({
+            val activity = owner.get() ?: return@postDelayed
+            if (activity.setupRead === request) {
+                activity.setupRead = null
+                request.cancel()
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    activity.message(activity.words("Reading the setup file timed out.",
+                        "Истекло время ожидания файла подключения."))
+                }
+            }
+        }, 30_000)
+        Thread {
+            val profile = runCatching {
+                require(uri.scheme == ContentResolver.SCHEME_CONTENT && !uri.authority.isNullOrBlank())
+                requireNotNull(resolver.openAssetFileDescriptor(uri, "r", request)).use { file ->
+                    file.createInputStream().use { VpnProfile.setupDocument(it, device) }
+                }
+            }.getOrNull()
+            readingSetupFile.set(false)
+            main.post {
+                val activity = owner.get() ?: return@post
+                if (activity.setupRead !== request || activity.isFinishing || activity.isDestroyed) return@post
+                activity.setupRead = null
+                activity.reviewSetup(profile)
+            }
+        }.start()
+    }
+
     // A personal invitation supplies the first contact. Backup invitations
     // still require an independently selected destination.
     private fun chooseInvitation(target: String? = null) {
@@ -497,6 +548,7 @@ class MainActivity : Activity() {
         requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         importTarget = savedInstanceState?.getString("import_target").orEmpty()
         importPin = savedInstanceState?.getString("import_pin").orEmpty()
+        choosingSetup = savedInstanceState?.getBoolean("choosing_setup") == true
         val prefs = getSharedPreferences("peer", MODE_PRIVATE)
         fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
         val pad = dp(16)
@@ -642,6 +694,7 @@ class MainActivity : Activity() {
             try { Bridge.identity(seed) } finally { seed.fill(0) }
         }.getOrNull()
         hasKey = own != null
+        setupDevice = own
         rememberedVpnPeers = own?.let(vpnChoice::read)
         label(own ?: words(
             "Device key unavailable. Keep app data and restore the original identity before connecting.",
@@ -876,23 +929,46 @@ class MainActivity : Activity() {
                     .setNegativeButton(android.R.string.cancel, null).show()
             } else save()
         }
+        reviewSetup = { selected ->
+            when {
+                selected == null -> message(words("Invalid setup code or wrong device. Check with the operator.",
+                    "Код неверный или выдан другому устройству. Свяжитесь с оператором."))
+                vpnChoice.selected || cm.activeVpn() != null -> vpnChanged()
+                local.active || currentStatus() != "Stopped" || !hasKey ->
+                    message(words("Disconnect before changing the exit.", "Отключитесь перед сменой выхода."))
+                else -> submit(selected, true)
+            }
+        }
         fun promptCode() {
             if (own == null || local.active || currentStatus() != "Stopped") return
             val code = connectionField().apply {
                 hint = words("Setup code", "Код подключения")
             }
-            AlertDialog.Builder(this).setTitle(words("Set up connection", "Настройка подключения"))
-                .setMessage(words("Send your public NodeId to a trusted operator. Paste the setup code they issue for this device.",
-                    "Передайте публичный NodeId доверенному оператору. Вставьте полученный от него код для этого устройства."))
-                .setView(code)
+            val choose = Button(this).apply {
+                text = words("Open local .txt file…", "Открыть локальный файл .txt…")
+                isAllCaps = false
+            }
+            val dialog = AlertDialog.Builder(this).setTitle(words("Set up connection", "Настройка подключения"))
+                .setMessage(words("Send your public NodeId to a trusted operator. Paste their code or open a file with one code for this device.",
+                    "Передайте публичный NodeId доверенному оператору. Вставьте код или откройте файл с одним кодом для этого устройства."))
+                .setView(LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(code)
+                    addView(choose)
+                })
                 .setNeutralButton(words("Copy ID", "Копировать ID")) { _, _ -> copyIdentity() }
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(words("Review", "Проверить")) { _, _ ->
-                    val selected = runCatching { VpnProfile.setupCode(code.text.toString(), own) }.getOrNull()
-                    if (selected == null) message(words("Invalid setup code or wrong device. Check with the operator.",
-                        "Код неверный или выдан другому устройству. Свяжитесь с оператором."))
-                    else submit(selected, true)
+                    reviewSetup(runCatching { VpnProfile.setupCode(code.text.toString(), own) }.getOrNull())
                 }.show()
+            choose.setOnClickListener {
+                choosingSetup = openSystemScreen(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                }, 35)
+                if (choosingSetup) dialog.dismiss()
+            }
         }
         // Temporary consent follows this Activity, VPN and draft. Remembering
         // the approved list requires one successful pinned handshake.
@@ -1091,6 +1167,15 @@ class MainActivity : Activity() {
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 35) {
+            val expected = choosingSetup
+            choosingSetup = false
+            if (expected && resultCode == RESULT_OK) {
+                val device = setupDevice ?: return
+                readSetupFile(data?.data ?: return, device)
+            }
+            return
+        }
         if (requestCode == 33) {
             val contents = pendingExport
             pendingExport = null
@@ -1136,9 +1221,15 @@ class MainActivity : Activity() {
         out.putString("pending_export", pendingExport)
         out.putString("import_target", importTarget)
         out.putString("import_pin", importPin)
+        out.putBoolean("choosing_setup", choosingSetup)
         super.onSaveInstanceState(out)
     }
     override fun onResume() { super.onResume(); refresh.run() }
     override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
-    override fun onStop() { local.stop(); super.onStop() }
+    override fun onStop() {
+        setupRead?.cancel()
+        setupRead = null
+        local.stop()
+        super.onStop()
+    }
 }

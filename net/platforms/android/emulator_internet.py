@@ -350,7 +350,23 @@ class Emulator:
                 print("Code entry mismatch", index + 1, "line lengths", [len(s) for s in entered()], flush=True)
                 raise
 
-    def setup_code(self, fixture):
+    def pick_download(self, name):
+        # Wait for DocumentsUI, not a matching label in the previous app.
+        packages = ("com.android.documentsui", "com.google.android.documentsui")
+        def chooser():
+            return [n for n in self.nodes() if n.get("package") in packages
+                    and (n.get("text") == name or n.get("content-desc") in ("Show roots", "Open navigation drawer"))]
+
+        controls = ExitFixture.wait(chooser, 12)
+        if not any(n.get("text") == name for n in controls):
+            self.tap(controls[0])
+            self.click("Downloads", package=controls[0].get("package"))
+        selected = ExitFixture.wait(lambda: [n for n in chooser() if n.get("text") == name], 12)
+        if len(selected) != 1:
+            raise RuntimeError("Ambiguous file in Android document picker")
+        self.tap(selected[0])
+
+    def setup_code(self, fixture, *, document=False):
         self.open_form()
         host = "10.0.2.2"
         port = str(fixture.protected_port)
@@ -365,26 +381,42 @@ class Emulator:
             ):
                 raise RuntimeError("invalid or cancelled code changed the active profile")
 
+        def response():
+            tree = self.nodes()
+            if any(n.get("text") in ("Use the selected exit?",
+                                     "Invalid setup code or wrong device. Check with the operator.")
+                   for n in tree if n.get("package") == self.app):
+                return tree
+            return None
+
         def review(values):
-            self.click("Enter setup code", scroll=True)
-            self.enter_codes("Setup code", ["|".join(values)])
-            self.click("Review")
-
-            def response():
-                tree = self.nodes()
-                if any(n.get("text") in ("Use the selected exit?",
-                                         "Invalid setup code or wrong device. Check with the operator.")
-                       for n in tree if n.get("package") == self.app):
-                    return tree
-                return None
-
-            return ExitFixture.wait(response, 12)
+            self.click("Enter setup code", scroll=True, package=self.app)
+            code = "|".join(values)
+            if not document:
+                self.enter_codes("Setup code", [code])
+                self.click("Review", package=self.app)
+                return ExitFixture.wait(response, 12)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp, f"exit-{uuid.uuid4().hex[:8]}.txt")
+                path.write_bytes((code + "\r\n").encode("ascii"))
+                remote = "/sdcard/Download/" + path.name
+                self.run("push", str(path), remote)
+                try:
+                    self.click("Open local .txt file…", package=self.app)
+                    self.pick_download(path.name)
+                    return ExitFixture.wait(response, 35)
+                finally:
+                    self.shell("rm", "-f", remote)
 
         version = int(re.search(r"\bversionCode=(\d+)\b", self.shell("dumpsys", "package", self.app))[1])
         rejected = [(1, fixture.pin), (2, fixture.node_id), (3, "::ffff:10.0.2.2"),
                     (4, "0" + port), (6, LOCAL4), (7, "localhost")]
         if version >= 25:
             rejected.extend([(3, LOCAL4), (3, ipaddress.ip_address(LOCAL6).exploded), (7, "255.255.255.255")])
+        if document:
+            if version < 28:
+                raise RuntimeError("Setup document checks require Android client code 28 or newer")
+            rejected = [(1, fixture.pin), (7, SERVICE4 + "\n" + "|".join(fields))]
         for index, value in rejected:
             invalid = fields.copy()
             invalid[index] = value
@@ -775,6 +807,8 @@ def main():
     setup = parser.add_mutually_exclusive_group()
     setup.add_argument("--check-setup-code", action="store_true",
                         help="exercise direct TLS exit setup, wrong-device codes, cancellation and explicit approval")
+    setup.add_argument("--check-setup-document", action="store_true",
+                        help="exercise local code files, wrong-device and multiline rejection, cancellation and approval")
     setup.add_argument("--check-backup", action="store_true",
                         help="import a signed alternative using DocumentsUI and recover from an unreachable primary")
     parser.add_argument("--offline-boot", action="store_true", help="boot under lockdown with both virtual radios off, then restore fixture Wi-Fi")
@@ -842,9 +876,10 @@ def main():
         guest.probe("socket", "PASS direct socket", fixture.direct_port)
         print("Direct control passed before VPN setup", flush=True)
         guest.start_app()
-        if args.check_setup_code:
+        using_code = args.check_setup_code or args.check_setup_document
+        if using_code:
             print("KNP:phase:setup-code", flush=True)
-            guest.setup_code(fixture)
+            guest.setup_code(fixture, document=args.check_setup_document)
         else:
             print("KNP:phase:manual-profile", flush=True)
             guest.choose_exit()
@@ -875,22 +910,13 @@ def main():
             guest.click("Import signed invitation…")
             guest.enter("Full NodeId from the operator", pin)
             guest.click("Choose file")
-            # Wait for DocumentsUI to replace the invitation prompt.
             print("KNP:phase:file-picker", flush=True)
-            chooser = ExitFixture.wait(lambda: [
-                n for n in guest.nodes() if n.get("package") in ("com.android.documentsui", "com.google.android.documentsui")
-                and (n.get("text") == "keystone-approved.json"
-                     or n.get("content-desc") in ("Show roots", "Open navigation drawer"))
-            ], 12)
-            if not any(n.get("text") == "keystone-approved.json" for n in chooser):
-                guest.tap(chooser[0])
-                guest.click("Downloads")
-            guest.click("keystone-approved.json")
+            guest.pick_download("keystone-approved.json")
             guest.click("Allow contact", package=guest.app)
         print("KNP:phase:exit-consent", flush=True)
         if args.check_handover:
             fixture.stop(fixture.node)
-        if not args.check_setup_code:
+        if not using_code:
             guest.click("Connect", scroll=True)
         guest.click("Use internet exit", package=guest.app)
         guest.click("OK", package="com.android.vpndialogs")

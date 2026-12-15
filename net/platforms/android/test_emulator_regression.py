@@ -311,6 +311,23 @@ class EnduranceTests(unittest.TestCase):
 
 
 class GuestInputTests(unittest.TestCase):
+    def test_document_picker_uses_only_its_own_unique_file(self):
+        guest = Emulator([])
+        picker = "com.android.documentsui"
+        decoy = ET.Element("node", {"package": APP, "text": "exit.txt"})
+        drawer = ET.Element("node", {"package": picker, "content-desc": "Show roots"})
+        document = ET.Element("node", {"package": picker, "text": "exit.txt"})
+        guest.nodes = Mock(side_effect=[[decoy, drawer], [document, decoy]])
+        guest.tap, guest.click = Mock(), Mock()
+        guest.pick_download("exit.txt")
+        self.assertEqual([args.args[0] for args in guest.tap.call_args_list], [drawer, document])
+        guest.click.assert_called_once_with("Downloads", package=picker)
+        guest.nodes = Mock(return_value=[document, document])
+        guest.tap.reset_mock()
+        with self.assertRaisesRegex(RuntimeError, "Ambiguous"):
+            guest.pick_download("exit.txt")
+        guest.tap.assert_not_called()
+
     def test_upgrade_requires_a_stable_identity_and_an_explicit_downgrade_refusal(self):
         users = {APP: "10", APP + ".preview": "11"}
         refusal = "Refusing a downgrade or different bytes at the same version."
