@@ -95,8 +95,9 @@ def measure(guest, fixture, minutes, interval=INTERVAL):
 def summarize(report):
     """Validate a finished receipt before writing or publishing counters."""
     fields = {"duration_seconds", "interval_seconds", "page_bytes", "ticks_per_second", "verified_https_mib",
-              "android_api", "package", "apk_sha256", "probe_sha256", "worker_sha256", "initial", "samples"}
+              "webview", "android_api", "package", "apk_sha256", "probe_sha256", "worker_sha256", "initial", "samples"}
     require(isinstance(report, dict) and set(report) == fields, "Unexpected Android endurance fields")
+    require(report["webview"] in ("passed", "excluded"), "Missing Android WebView coverage")
     require(report["package"] in ("org.keystone.net", "org.keystone.net.preview"), "Unexpected package")
     for item in ("apk_sha256", "probe_sha256", "worker_sha256"):
         require(isinstance(report[item], str) and re.fullmatch("[0-9a-f]{64}", report[item]), "Missing digest")
@@ -125,7 +126,8 @@ def summarize(report):
         previous = row["cpu_ticks"]
     window = min(10, len(rows) // 2)
     rss = [s["rss_kib"] for s in rows]
-    return dict(interval_seconds=interval, suites=len(rows), verified_https_mib=report["verified_https_mib"],
+    return dict(webview=report["webview"], interval_seconds=interval, suites=len(rows),
+                verified_https_mib=report["verified_https_mib"],
                 elapsed_ms=rows[-1]["end_ms"], cpu_seconds=(previous - report["initial"]["cpu_ticks"]) /
                 report["ticks_per_second"], peak_threads=max(s["threads"] for s in rows),
                 peak_rss_kib=max(rss), window=window, first_median_rss_kib=statistics.median(rss[:window]),

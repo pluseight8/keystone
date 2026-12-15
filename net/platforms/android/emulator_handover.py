@@ -70,7 +70,7 @@ def wait_radio(guest, expected, cursor):
 
 def blocked(guest, fixture, expected_decoys):
     guest.tunnel(True)
-    guest.probe("socket", "FAIL", fixture.direct_port)
+    guest.probe("socket", "NO CONNECTION", fixture.direct_port)
     # The host listener is independent of the client. A successful direct TCP
     # handshake is visible even if the application never sends its marker.
     assert (
@@ -247,7 +247,7 @@ def verify_handover(guest, fixture, evidence, compare_bound=False):
         cursor = len(stage_events(guest))
         select_radio(guest, "Unknown")
         wait_radio(guest, "Unknown", cursor)
-        guest.probe("ready", "FAIL", timeout=12)
+        guest.probe("ready", "NO CONNECTION", timeout=12)
         blocked(guest, fixture, 1)
         print(
             "Both radios down: no new exit connection; both VPN defaults still installed",

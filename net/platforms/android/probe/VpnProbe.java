@@ -12,6 +12,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -38,14 +39,38 @@ public final class VpnProbe extends Activity {
         String action = getIntent().getStringExtra("action");
         record = getIntent().getStringExtra("record");
         if ("browser".equals(action)) {
+            final String page = "https://v4.knp.test/";
             WebView web = new WebView(this);
             setContentView(web);
             web.setWebViewClient(new WebViewClient() {
+                private boolean completed;
+                private void result(String message) {
+                    if (!completed) {
+                        completed = true;
+                        report(message);
+                    }
+                }
+                @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                    result("FAIL WebView renderer");
+                    if (view.getParent() instanceof android.view.ViewGroup) {
+                        ((android.view.ViewGroup) view.getParent()).removeView(view);
+                    }
+                    view.destroy();
+                    return true;
+                }
+                @Override public void onReceivedError(WebView view, android.webkit.WebResourceRequest request,
+                                                       android.webkit.WebResourceError error) {
+                    if (request.isForMainFrame()) result("FAIL WebView main resource");
+                }
+                @Override public void onReceivedHttpError(WebView view, android.webkit.WebResourceRequest request,
+                                                           android.webkit.WebResourceResponse response) {
+                    if (request.isForMainFrame()) result("FAIL WebView HTTP status");
+                }
                 @Override public void onPageFinished(WebView view, String url) {
-                    if ("KNP HTTPS".equals(view.getTitle())) report("PASS WebView HTTPS");
+                    if (page.equals(url) && "KNP HTTPS".equals(view.getTitle())) result("PASS WebView HTTPS");
                 }
             });
-            web.loadUrl("https://v4.knp.test/");
+            web.loadUrl(page);
             return;
         }
         boolean holding = "hold".equals(action) || "bound".equals(action);
@@ -59,7 +84,7 @@ public final class VpnProbe extends Activity {
                     report("PASS load");
                 } else if ("ready".equals(action)) {
                     try (Socket conn = new Socket()) {
-                        conn.connect(new InetSocketAddress("11.77.0.10", 15000), 1500);
+                        if (!connectControl(conn, new InetSocketAddress("11.77.0.10", 15000), 1500)) return;
                         conn.setSoTimeout(1500);
                         DataOutputStream out = new DataOutputStream(conn.getOutputStream());
                         out.writeInt(1);
@@ -71,7 +96,7 @@ public final class VpnProbe extends Activity {
                     String destination = getIntent().getStringExtra("destination");
                     int port = getIntent().getIntExtra("port", 0);
                     try (Socket conn = new Socket()) {
-                        conn.connect(new InetSocketAddress(destination, port), 2500);
+                        if (!connectControl(conn, new InetSocketAddress(destination, port), 2500)) return;
                         conn.setSoTimeout(2500);
                         DataOutputStream output = new DataOutputStream(conn.getOutputStream());
                         output.write(11);
@@ -86,6 +111,32 @@ public final class VpnProbe extends Activity {
                 report("FAIL " + ex.getClass().getName() + (holding ? "" : ": " + ex.getMessage()));
             }
         }).start();
+    }
+
+    // A read timeout or bad echo after the TCP handshake is never evidence
+    // that a direct connection was blocked. Only classify connect() itself.
+    private boolean connectControl(Socket conn, InetSocketAddress target, int timeout) throws IOException {
+        try {
+            conn.connect(target, timeout);
+            return true;
+        } catch (IOException failure) {
+            String reason = null;
+            for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+                if (cause instanceof java.net.SocketTimeoutException) reason = "timeout";
+                if (cause instanceof java.net.NoRouteToHostException) reason = "unreachable";
+                if (cause instanceof ErrnoException) {
+                    int errno = ((ErrnoException) cause).errno;
+                    if (errno == OsConstants.ETIMEDOUT) reason = "timeout";
+                    if (errno == OsConstants.EACCES || errno == OsConstants.EPERM) reason = "denied";
+                    if (errno == OsConstants.ECONNREFUSED) reason = "refused";
+                    if (errno == OsConstants.ENETDOWN || errno == OsConstants.ENETUNREACH ||
+                            errno == OsConstants.EHOSTUNREACH) reason = "unreachable";
+                }
+            }
+            if (reason == null) throw failure;
+            report("NO CONNECTION " + reason);
+            return false;
+        }
     }
 
     private static Network activeVpn(ConnectivityManager cm) {

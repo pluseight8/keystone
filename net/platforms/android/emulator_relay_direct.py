@@ -59,7 +59,7 @@ def outage(guest, fixture, primary, backup, cut):
                 break
             at = elapsed()
             if action == "direct":
-                guest.probe("socket", "FAIL java.net.SocketTimeoutException: failed to connect",
+                guest.probe("socket", "NO CONNECTION timeout",
                             fixture.direct_port)
             else:
                 assert relay.echo(guest) == "timeout", "expected an unreachable test exit"

@@ -239,7 +239,7 @@ class ObservationTests(unittest.TestCase):
                  b'    guest.probe("suite", "PASS suite", timeout=60)\n'
                  b'    guest.probe("browser", "PASS WebView HTTPS")\n'
                  b'    print("test: authenticated peer returned test payload")\n'
-                 b'AssertionError: expected PASS suite\n PASS suite\nPASS suite extra\n')
+                 b'AssertionError: expected PASS suite\n PASS suite\nPASS suite extra\nPASS WebView HTTPS suffix\n')
         self.assertEqual(observations(trace), observations(b""))
         result = observations(trace + b"PASS suite\nPASS WebView HTTPS\nPASS suite\r\n")
         self.assertEqual(result["exit_suites"], 2)
@@ -250,6 +250,13 @@ class ObservationTests(unittest.TestCase):
         self.assertNotIn("suite_error", observations(output))
         failure = observations(output + b"STEP udp-v6\nFAIL java.net.SocketTimeoutException\n")
         self.assertEqual((failure["suite_step"], failure["suite_error"]), ("udp-v6", "SocketTimeoutException"))
+
+    def test_browser_failure_hint_contains_no_guest_details(self):
+        trace = (b"KNP:modem\nKNP:boot\nKNP:scenario\nKNP:phase:applications\n"
+                 b"FAIL WebView renderer\nprivate crash data\n")
+        self.assertIn("Android WebView renderer exited", failure_hint(trace))
+        self.assertNotIn("private", failure_hint(trace))
+        self.assertNotIn("webview_https", observations(trace)["observed"])
 
 
 class EnduranceTests(unittest.TestCase):
@@ -309,9 +316,10 @@ class EnduranceTests(unittest.TestCase):
     def test_longer_intervals_cannot_mask_a_missed_sample_or_change_after_the_run(self):
         for interval in (300, 600):
             result = self.run_interval(self.stat(), interval=interval)
-            result.update(package=APP, android_api=35, apk_sha256="a" * 64, probe_sha256="b" * 64,
+            result.update(webview="excluded", package=APP, android_api=35, apk_sha256="a" * 64, probe_sha256="b" * 64,
                           worker_sha256="c" * 64)
             self.assertEqual(summarize(result)["interval_seconds"], interval)
+            self.assertEqual(summarize(result)["webview"], "excluded")
             for changed in (120, 360):
                 with self.assertRaises(RuntimeError):
                     summarize(dict(result, interval_seconds=changed))
@@ -329,15 +337,16 @@ class EnduranceTests(unittest.TestCase):
         self.assertEqual([s["start_ms"] for s in result["samples"]], [0, 120000])
         self.assertEqual(result["verified_https_mib"], 8)
         self.assertNotIn("pid", json.dumps(result))
-        result.update(package=APP, android_api=35, apk_sha256="a" * 64, probe_sha256="b" * 64,
+        result.update(webview="passed", package=APP, android_api=35, apk_sha256="a" * 64, probe_sha256="b" * 64,
                       worker_sha256="c" * 64)
+        self.assertEqual(summarize(result)["webview"], "passed")
         self.assertEqual(summarize(result)["cpu_seconds"], 0.08)
         self.assertEqual(summarize(result)["peak_rss_kib"], 8000)
         first, last = result["samples"]
         for update in (dict(samples=[first]), dict(samples=[first, first]), dict(samples=[last, first]),
                        dict(samples=[first, dict(last, cpu_ticks=0)]), dict(samples=[first, dict(last, start_ms=151000)]),
                        dict(duration_seconds=180), dict(apk_sha256="unknown"), dict(verified_https_mib=4),
-                       dict(threads=True), dict(private_note="unexpected")):
+                       dict(webview=True), dict(webview=""), dict(threads=True), dict(private_note="unexpected")):
             with self.subTest(update=update), self.assertRaises(RuntimeError):
                 summarize(dict(result, **update))
 
@@ -348,6 +357,45 @@ class EnduranceTests(unittest.TestCase):
         for error in (dict(routes=(True, False)), dict(direct=2), dict(overrun=True)):
             with self.assertRaises(RuntimeError):
                 self.run_interval(self.stat(), **error)
+
+
+class DirectControlTests(unittest.TestCase):
+    @patch("builtins.print")
+    def test_success_requires_the_exact_terminal_event_and_complete_suite(self, log):
+        guest = Emulator([])
+        for rows, expected in ((["PASS suite"], "PASS suite"), (["PASS exit ready suffix"], "PASS exit ready"),
+                               (["PASS direct socket", "PASS direct socket"], "PASS direct socket"),
+                               (["FAIL browser renderer", "PASS WebView HTTPS"], "PASS WebView HTTPS")):
+            guest.probe_rows = Mock(return_value=rows)
+            with self.subTest(rows=rows), self.assertRaises(RuntimeError):
+                guest.probe_result("rec", expected, timeout=1)
+
+    def test_only_rows_with_the_matching_probe_id_are_read(self):
+        guest = Emulator([])
+        guest.run = Mock(return_value="--------- beginning of main\nother id NO CONNECTION timeout\n"
+                                      "identity FAIL\nid PASS direct socket\n")
+        self.assertEqual(guest.probe_rows("id"), ["PASS direct socket"])
+        guest.run.assert_called_once_with("logcat", "-b", "main", "-d", "-v", "raw", "-s", "KeystoneProbe:I")
+
+    @patch("builtins.print")
+    def test_no_connection_requires_a_recognized_connect_error_without_other_events(self, log):
+        guest = Emulator([])
+        for cause in ("timeout", "unreachable", "denied", "refused"):
+            rows = ["NO CONNECTION " + cause]
+            guest.probe_rows = Mock(return_value=rows)
+            self.assertEqual(guest.probe_result("rec", "NO CONNECTION", timeout=1), rows)
+            with self.assertRaises(RuntimeError):
+                guest.probe_result("rec", "PASS direct socket", timeout=1)
+            if cause != "timeout":
+                with self.assertRaises(RuntimeError):
+                    guest.probe_result("rec", "NO CONNECTION timeout", timeout=1)
+        for rows in (["FAIL java.net.SocketTimeoutException: Read timed out"], ["FAIL java.lang.OutOfMemoryError"],
+                     ["PASS direct socket"], ["NO CONNECTION other"], ["NO CONNECTION timeout suffix"],
+                     ["NO CONNECTION timeout", "PASS direct socket"], ["NO CONNECTION timeout"] * 2,
+                     ["NO CONNECTION timeout", "FAIL"]):
+            guest.probe_rows = Mock(return_value=rows)
+            with self.subTest(rows=rows), self.assertRaises(RuntimeError):
+                guest.probe_result("rec", "NO CONNECTION", timeout=1)
 
 
 class GuestInputTests(unittest.TestCase):

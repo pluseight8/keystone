@@ -544,22 +544,36 @@ class Emulator:
         return record
 
     def probe_rows(self, record):
+        prefix = record + " "
         return [
-            line.partition(record + " ")[2]
-            for line in self.run("logcat", "-d", "-s", "KeystoneProbe:I").splitlines()
-            if record in line
+            line[len(prefix):]
+            for line in self.run("logcat", "-b", "main", "-d", "-v", "raw", "-s", "KeystoneProbe:I").splitlines()
+            if line.startswith(prefix)
         ]
 
     def probe_result(self, record, expected, timeout=35):
         def read():
             rows = self.probe_rows(record)
-            if any(line.startswith((expected, "FAIL")) for line in rows):
+            if any(line.startswith((expected, "FAIL", "NO CONNECTION", "PASS ")) for line in rows):
                 return rows
             return None
 
         rows = ExitFixture.wait(read, timeout)
         print("\n".join(rows), flush=True)
-        if not any(row.startswith(expected) for row in rows):
+        if expected.startswith("NO CONNECTION"):
+            valid = (len(rows) == 1 and re.fullmatch(r"NO CONNECTION (timeout|unreachable|denied|refused)", rows[0])
+                     and (expected == "NO CONNECTION" or rows[0] == expected))
+        elif expected == "PASS suite":
+            from emulator_endurance import check_suite
+            check_suite(rows)
+            return rows
+        elif expected.startswith("PASS "):
+            valid = (rows[-1:] == [expected]
+                     and not any(row.startswith(("FAIL", "NO CONNECTION", "PASS ")) for row in rows[:-1]))
+        else:
+            valid = (not any(row.startswith(("FAIL", "NO CONNECTION")) for row in rows)
+                     and expected in rows)
+        if not valid:
             raise RuntimeError(f"probe missing {expected!r}")
         return rows
 
@@ -708,9 +722,9 @@ class Emulator:
         self.lockdown(True)
         self.tunnel(True)
         self.ready()
-        self.probe("socket", "FAIL", fixture.direct_port)
+        self.probe("socket", "NO CONNECTION", fixture.direct_port)
         self.shell("am", "force-stop", self.app)
-        self.probe("socket", "FAIL", fixture.direct_port)
+        self.probe("socket", "NO CONNECTION", fixture.direct_port)
         assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
             "lockdown leaked when the VPN app was forcibly stopped"
         )
@@ -727,7 +741,7 @@ class Emulator:
         self.reboot()
         self.tunnel(True)
         if offline_boot:
-            self.probe("socket", "FAIL", fixture.direct_port)
+            self.probe("socket", "NO CONNECTION", fixture.direct_port)
             assert len(fixture.direct_connections) == 1
             select_radio(self, "Wifi")
             print("Always-on VPN armed after offline boot; restored the fixture Wi-Fi underlay", flush=True)
@@ -735,7 +749,7 @@ class Emulator:
         # connectivity detection settles. These are read-only readiness echoes.
         self.ready(stable_checks=3)
         self.probe("suite", "PASS suite", timeout=60)
-        self.probe("socket", "FAIL", fixture.direct_port)
+        self.probe("socket", "NO CONNECTION", fixture.direct_port)
         assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
             "reboot with lockdown leaked to the ordinary network"
         )
@@ -748,7 +762,7 @@ class Emulator:
     def verify_revoke(self, direct_port, pin):
         self.start_app()
         self.reconnect(pin)
-        self.probe("socket", "FAIL", direct_port)
+        self.probe("socket", "NO CONNECTION", direct_port)
         self.settings()
         self.click("Forget VPN")
         button = next(
@@ -791,6 +805,8 @@ def main():
                         help="repeat the application suite after gateway recovery for a fixed duration")
     parser.add_argument("--endurance-interval-seconds", type=int, choices=INTERVALS,
                         help="schedule one complete suite per interval, default 120 seconds")
+    parser.add_argument("--endurance-without-webview", action="store_true",
+                        help="measure the ordinary socket and HTTPS app on guests without a working WebView")
     parser.add_argument(
         "--check-lockdown",
         action="store_true",
@@ -827,6 +843,8 @@ def main():
     suite_timeout = 60
     if args.endurance_interval_seconds is not None and args.endurance_minutes is None:
         parser.error("--endurance-interval-seconds requires --endurance-minutes")
+    if args.endurance_without_webview and args.endurance_minutes is None:
+        parser.error("--endurance-without-webview requires --endurance-minutes")
     if args.endurance_minutes is not None:
         if (not 2 <= args.endurance_minutes <= 1440 or args.endurance_minutes * 60 % interval
                 or args.focus_lockdown):
@@ -932,7 +950,7 @@ def main():
         guest.tunnel(True)
         print("KNP:phase:initial-route", flush=True)
         if args.check_handover:
-            guest.probe("socket", "FAIL", fixture.direct_port)
+            guest.probe("socket", "NO CONNECTION", fixture.direct_port)
             assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
                 "direct connection during VPN initial setup before authentication"
             )
@@ -964,14 +982,17 @@ def main():
         if not args.focus_lockdown:
             print("KNP:phase:applications", flush=True)
             guest.probe("suite", "PASS suite", timeout=suite_timeout)
-            guest.probe("browser", "PASS WebView HTTPS")
-            guest.probe("socket", "FAIL", fixture.direct_port)
+            if args.endurance_without_webview:
+                print("KNP:coverage:WebView excluded from this endurance run", flush=True)
+            else:
+                guest.probe("browser", "PASS WebView HTTPS")
+            guest.probe("socket", "NO CONNECTION", fixture.direct_port)
             assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
                 "full VPN leaked to underlay"
             )
             print("KNP:phase:gateway-loss", flush=True)
             fixture.stop(fixture.node)
-            guest.probe("socket", "FAIL", fixture.direct_port)
+            guest.probe("socket", "NO CONNECTION", fixture.direct_port)
             guest.tunnel(True)
             assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
                 "VPN leaked when the gateway stopped"
@@ -987,7 +1008,7 @@ def main():
                 from emulator_endurance import measure, summarize
                 print("KNP:phase:endurance", flush=True)
                 endurance = measure(guest, fixture, args.endurance_minutes, interval)
-                guest.probe("socket", "FAIL", fixture.direct_port)
+                guest.probe("socket", "NO CONNECTION", fixture.direct_port)
                 if len(fixture.direct_connections) != 1 or len(fixture.direct_bytes) != 1:
                     raise RuntimeError("Direct traffic after the Android endurance interval")
         if args.check_lockdown:
@@ -1028,7 +1049,8 @@ def main():
         for family in ("-4", "-6"):
             if subprocess.check_output(["ip", family, "route", "show", "default"]):
                 raise RuntimeError("Host network isolation changed")
-        endurance.update(package=guest.app, android_api=int(guest.shell("getprop", "ro.build.version.sdk")),
+        endurance.update(webview="excluded" if args.endurance_without_webview else "passed",
+                         package=guest.app, android_api=int(guest.shell("getprop", "ro.build.version.sdk")),
                          apk_sha256=client_hash, probe_sha256=probe_hash, worker_sha256=worker_hash)
         print(json.dumps(summarize(endurance)), flush=True)
         with report.open("x") as output:

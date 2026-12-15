@@ -140,8 +140,14 @@ def failure_hint(output):
         if b"Direct control passed before VPN setup" not in output:
             return "Direct TCP control failed before VPN setup"
         return "Direct TCP control failed after VPN teardown"
-    if b"RuntimeError: probe missing 'PASS suite'" in output:
+    if b"RuntimeError: probe missing 'PASS suite'" in output or b"Incomplete Android application suite" in output:
         return "Application suite did not complete" + location
+    if b"FAIL WebView renderer" in output:
+        return "Android WebView renderer exited" + location
+    if b"RuntimeError: probe missing 'PASS WebView HTTPS'" in output:
+        return "Android WebView could not load the test page" + location
+    if b"RuntimeError: probe missing 'NO CONNECTION" in output:
+        return "Direct socket blocking was not verified" + location
     if b"RuntimeError: probe missing 'PASS load'" in output:
         return "TCP latency and HTTPS transfer did not complete" + location
     if b"TUN handoff failed" in output:
@@ -288,8 +294,8 @@ def observations(output):
     profile = re.search(rb"last visible: ((?:Economy|Normal|Low Latency) \xc2\xb7 "
                         rb"(?:Wifi|Cellular|Unknown|Ethernet) \xc2\xb7 (?:metered|unmetered))", output)
     # A traceback includes the failing assertion and its expected text.
-    # Only a complete probe line counts. A negative decoy check can also
-    # produce FAIL, so only classify it while an application suite is open.
+    # Only a complete probe line counts. Classify suite errors separately
+    # from failures during direct socket, browser and handover checks.
     active = None
     failure = {}
     lines = output.splitlines()
@@ -307,9 +313,10 @@ def observations(output):
             active = None
     phases = re.findall(rb"^KNP:phase:(setup-code|manual-profile|profile-restore|backup-invitation|file-picker|"
                         rb"sleep-entry|idle-measurement|idle-wake|switch-[123]-(?:hold|bound|sleep|select|fresh|outcome)|"
-                        rb"exit-consent|initial-route|handover|load|applications|gateway-loss|lockdown|disconnect|revoke)$",
+                        rb"exit-consent|initial-route|handover|load|applications|gateway-loss|endurance|lockdown|disconnect|revoke)$",
                         output, re.M)
-    return dict(observed=[key for key, pattern in markers.items() if any(line.startswith(pattern) for line in lines)],
+    return dict(observed=[key for key, pattern in markers.items()
+                          if (pattern in lines if key == "webview_https" else any(line.startswith(pattern) for line in lines))],
                 **({"last_phase": phases[-1].decode()} if phases else {}),
                 **({"last_profile": profile[1].decode()} if profile else {}),
                 authenticated_echoes=sum(line.endswith(b": authenticated peer returned test payload") for line in lines),
@@ -395,6 +402,8 @@ def main():
             result.setdefault("hint", "Expected four complete application suites")
         if args.scenario == "document" and result.get("exit_suites") != 2:
             result.setdefault("hint", "Expected two complete application suites")
+        if args.scenario in ("setup", "backup", "document") and "webview_https" not in result.get("observed", []):
+            result.setdefault("hint", "Expected a complete Android WebView HTTPS check")
         if args.scenario == "radio" and result.get("authenticated_echoes") != 28:
             result.setdefault("hint", "Expected 28 authenticated radio exchanges")
         if args.scenario == "idle" and "hint" not in result:

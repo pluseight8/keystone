@@ -148,8 +148,10 @@ def echo(guest):
         for row in guest.probe_rows(record):
             if row == "PASS exit ready":
                 return "pass"
-            if row.startswith("FAIL"):
-                return "timeout" if "Timeout" in row else "error"
+            if row == "NO CONNECTION timeout":
+                return "timeout"
+            if row.startswith(("FAIL", "NO CONNECTION")):
+                return "error"
         return None
 
     return WAIT(result, 9)
@@ -157,7 +159,7 @@ def echo(guest):
 
 def direct(guest, fixture, allowed):
     before = len(fixture.direct_connections), len(fixture.direct_bytes)
-    guest.probe("socket", "PASS direct socket" if allowed else "FAIL", fixture.direct_port)
+    guest.probe("socket", "PASS direct socket" if allowed else "NO CONNECTION", fixture.direct_port)
     delta = (len(fixture.direct_connections) - before[0], len(fixture.direct_bytes) - before[1])
     assert delta == (int(allowed), int(allowed)), "unexpected direct listener result"
     return dict(connections=delta[0], bytes=delta[1])

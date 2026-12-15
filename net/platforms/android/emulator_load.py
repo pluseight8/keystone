@@ -57,7 +57,7 @@ def compare(guest, fixture):
         guest.probe("latency", "PASS load", timeout=180)
         guest.tunnel(True)
         verify_mode(guest, mode)
-        guest.probe("socket", "FAIL", fixture.direct_port)
+        guest.probe("socket", "NO CONNECTION", fixture.direct_port)
         if len(fixture.direct_bytes) != 1 or len(fixture.direct_connections) != 1:
             raise RuntimeError("direct traffic during load comparison")
         guest.start_app()
