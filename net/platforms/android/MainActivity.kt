@@ -790,6 +790,13 @@ class MainActivity : Activity() {
         showSettings(savedInstanceState?.getBoolean("expanded") == true)
 
         fun submit(selected: VpnProfile, fromCode: Boolean) {
+            val route = runCatching { selected.withTunnelContacts(prefs) }.getOrNull()
+            if (own == null || route == null || !route.hasRemoteContacts(own)) {
+                message(words(
+                    "Check the destination and backup contacts. Use another device's NodeId and contact addresses different from the tunnel addresses.",
+                    "Проверьте назначение и резервные контакты. Укажите NodeId другого устройства. Адреса контактов не должны совпадать с адресами туннеля."))
+                return
+            }
             val approval = selected.approvalRecord()
             fun save() {
                 if (currentStatus() != "Stopped" || local.active || !hasKey) return

@@ -51,6 +51,27 @@ class IdentityCheck : Instrumentation() {
         val relay = "c".repeat(64)
         val code = "KNP1|$device|$exit|192.0.2.1|443|198.51.100.2|2001:db8::2|198.51.100.53"
         val profile = VpnProfile.setupCode(code, device)
+        stage = "tunnel-addresses"
+        for (invalid in listOf(
+            code.replace("192.0.2.1", "198.51.100.2"),
+            code.replace("192.0.2.1", "2001:db8:0:0:0:0:0:2"),
+            code.replace("198.51.100.53", "255.255.255.255"),
+            code.replace("198.51.100.2", "255.255.255.255"),
+            code.replace("192.0.2.1", "255.255.255.255")
+        )) {
+            check(runCatching { VpnProfile.setupCode(invalid, device) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        for (addr in listOf("192.0.2.1:443", "192.0.2.2:443", "[2001:db8:1::1]:443", "[2001:db8:1::2]:443")) {
+            val personal = VpnProfile.parse(false, exit, "", addr, "", "", "")
+            check(runCatching { personal.withTunnelContacts(prefs) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        // A peer on an existing VPN does not establish a Keystone TUN.
+        check(VpnProfile.packagedPeer("KNPPEER1|$exit|192.0.2.2|443", device).target == exit)
+        check(profile.hasRemoteContacts(device))
+        check(!profile.copy(target = device).hasRemoteContacts(device))
+        check(!profile.copy(firstHop = device).hasRemoteContacts(device))
+        check(!profile.copy(backups = listOf(device to profile.endpoint)).hasRemoteContacts(device))
+        stage = "exit-review"
         // Code 22 persisted the original wire string followed by the DNS list.
         val prior = profile.wire() + JSONArray(profile.resolvers.map { it.hostAddress }).toString()
         check(prior == profile.approvalRecord())
@@ -76,6 +97,14 @@ class IdentityCheck : Instrumentation() {
         stage = "exit-resource-mode"
         check(prefs.edit().putString("resource_mode", "unexpected").commit())
         denied()
+        stage = "backup-address"
+        check(prefs.edit().putString("resource_mode", "Normal").commit())
+        for (addr in listOf("198.51.100.2:443", "[2001:db8:0:0:0:0:0:2]:443")) {
+            check(VpnProfile.saveContacts(prefs, exit, listOf(relay to addr)))
+            denied()
+            check(runCatching { profile.withTunnelContacts(prefs) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        stage = "exit-resource-mode"
         val backup = relay to "192.0.2.3:443"
         check(VpnProfile.saveContacts(prefs, exit, listOf(backup)))
         for (mode in VpnProfile.MODES) {

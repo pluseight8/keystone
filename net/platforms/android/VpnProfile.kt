@@ -24,7 +24,8 @@ data class VpnProfile(
         private fun address(value: String): InetAddress {
             require(value.isNotEmpty() && '%' !in value) { "Enter a numeric, unscoped address" }
             val addr = InetAddresses.parseNumericAddress(value)
-            require(!addr.isAnyLocalAddress && !addr.isLoopbackAddress && !addr.isMulticastAddress && !addr.isLinkLocalAddress) {
+            require(!addr.isAnyLocalAddress && !addr.isLoopbackAddress && !addr.isMulticastAddress &&
+                    !addr.isLinkLocalAddress && addr.hostAddress != "255.255.255.255") {
                 "Choose a usable unicast address"
             }
             return addr
@@ -36,7 +37,8 @@ data class VpnProfile(
             require(port != null && port in 1..65535) { "TLS port must be between 1 and 65535" }
             val host = value.substring(0, delimiter)
             val addr = InetAddresses.parseNumericAddress(host.removeSurrounding("[", "]"))
-            require(!addr.isAnyLocalAddress && !addr.isMulticastAddress && '%' !in host) {
+            require(!addr.isAnyLocalAddress && !addr.isMulticastAddress &&
+                    addr.hostAddress != "255.255.255.255" && '%' !in host) {
                 "Choose a usable TLS endpoint"
             }
             val numeric = requireNotNull(addr.hostAddress)
@@ -55,6 +57,7 @@ data class VpnProfile(
                 "Enter one or two numeric DNS resolver addresses"
             }
             return VpnProfile(true, pin, if (firstHop.isBlank()) pin else id(firstHop), contact, listOf(v4, v6), resolvers)
+                .also { it.checkTunnelAddresses() }
         }
         private fun setup(code: String, device: String, peer: Boolean): VpnProfile {
             require(code.length <= 320 && code.all { it.code in 33..126 })
@@ -109,11 +112,33 @@ data class VpnProfile(
             }
             val mode = prefs.getString("resource_mode", "Normal") ?: "Normal"
             require(mode in MODES) { "Unknown resource mode" }
-            profile.copy(backups = contacts(prefs, profile.target).filter { (pin, addr) ->
-                (profile.internet || pin == profile.target) && (pin != profile.firstHop || addr != profile.endpoint)
-            }, mode = mode)
+            profile.withTunnelContacts(prefs).copy(mode = mode)
         }
     }
+
+    // Match the native packet pump before saving a profile or establishing a
+    // TUN. Foreground contacts over someone else's VPN never use our peer IPs.
+    private fun checkTunnelAddresses() {
+        val tunnel = if (internet) assigned else
+            listOf("192.0.2.1", "192.0.2.2", "2001:db8:1::1", "2001:db8:1::2")
+                .map(InetAddresses::parseNumericAddress)
+        for (contact in listOf(endpoint) + backups.map { it.second }) {
+            val host = contact.substringBeforeLast(':').removeSurrounding("[", "]")
+            require(InetAddresses.parseNumericAddress(host) !in tunnel) {
+                "Use a contact address different from the tunnel addresses"
+            }
+        }
+    }
+
+    fun withTunnelContacts(prefs: SharedPreferences): VpnProfile {
+        val rows = contacts(prefs, target).filter { (pin, addr) ->
+            (internet || pin == target) && (pin != firstHop || addr != endpoint)
+        }
+        return copy(backups = rows).also { it.checkTunnelAddresses() }
+    }
+
+    fun hasRemoteContacts(device: String): Boolean =
+        target != device && firstHop != device && backups.none { it.first == device }
 
     // Preserve the record written by earlier Activities. Contacts have their own
     // approval flow. Resource preferences do not change the authorized exit.

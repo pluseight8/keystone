@@ -426,6 +426,11 @@ fn start(
 ) -> Result<Client> {
     let target = NodeId::from_hex(&profile.target)?;
     let first_hop = NodeId::from_hex(&profile.first_hop)?;
+    let device = id.node_id();
+    ensure!(
+        target != device && first_hop != device,
+        "remote identity required"
+    );
     let endpoint = profile.endpoint;
     ensure!(
         endpoint.port() != 0 && !endpoint.ip().is_unspecified() && !endpoint.ip().is_multicast()
@@ -435,6 +440,7 @@ fn start(
     let mut contacts = vec![(first_hop, endpoint)];
     for backup in &profile.backups {
         let pin = NodeId::from_hex(&backup.pin)?;
+        ensure!(pin != device, "remote identity required");
         let addr = backup.endpoint;
         ensure!(
             internet || pin == target,
