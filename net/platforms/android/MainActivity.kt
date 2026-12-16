@@ -653,7 +653,9 @@ class MainActivity : Activity() {
         val screen = requests.screen
         requests.screen = null
         val lostDraft = requests.interrupted || (screen != null && screen.fields == null)
-        requests.interrupted = false
+        // Key loading may finish before onResume or while a system picker
+        // covers us. Keep the notice until it can actually be presented.
+        requests.interrupted = lostDraft
         val prefs = getSharedPreferences("peer", MODE_PRIVATE)
         fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
         val pad = dp(16)
@@ -1247,10 +1249,6 @@ class MainActivity : Activity() {
             }
         }
         page.requestApplyInsets()
-        if (lostDraft && foreground && currentStatus() == "Stopped" && requests.result?.request != 31) {
-            message(words("Only saved settings are available. Review them before connecting.",
-                "Доступны только сохранённые настройки. Проверьте их перед подключением."))
-        }
         if (foreground) resumeScreen()
     }
     private fun vpnChanged() {
@@ -1357,6 +1355,13 @@ class MainActivity : Activity() {
         if (!::action.isInitialized) return
         updateNotificationButton()
         refresh.run()
+        if (requests.interrupted) {
+            requests.interrupted = false
+            if (currentStatus() == "Stopped" && requests.result?.request != 31) {
+                message(words("Only saved settings are available. Review them before connecting.",
+                    "Доступны только сохранённые настройки. Проверьте их перед подключением."))
+            }
+        }
         deliverResult()
     }
     override fun onResume() {
