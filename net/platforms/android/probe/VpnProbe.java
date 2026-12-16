@@ -326,8 +326,21 @@ public final class VpnProbe extends Activity {
                     out.write(sent);
                     op = "read";
                     in.readFully(received);
-                    check(Arrays.equals(sent, received), "held echo changed");
-                    if (!opened || session) check("same".equals(vpnChange(cm, vpn)), "default VPN changed");
+                    boolean echoed = Arrays.equals(sent, received);
+                    if (session && !echoed) {
+                        report("HOLD echo mismatch");
+                        return;
+                    }
+                    check(echoed, "held echo changed");
+                    if (session) {
+                        String current = vpnChange(cm, vpn);
+                        if (!"same".equals(current)) {
+                            report("HOLD default VPN " + current);
+                            return;
+                        }
+                    } else if (!opened) {
+                        check("same".equals(vpnChange(cm, vpn)), "default VPN changed");
+                    }
                     if (!opened) {
                         report("HOLD opened before transition");
                         opened = true;

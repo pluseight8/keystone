@@ -8,6 +8,19 @@ from emulator_load import verify_mode
 from emulator_nearby import check_secure_windows, require, wait
 
 
+def interruption(row):
+    """Preserve only a fixed socket outcome. Never forward raw logcat or exception text."""
+    closed = re.fullmatch(r"HOLD (?:closed after \d{1,3} \([a-zA-Z]{1,60}\)|"
+                          r"interrupted by read timeout after \d{1,3}) "
+                          r"op=(read|write) cause=(timeout|reset|network|socket|eof|aborted|pipe|io) "
+                          r"vpn=(same|absent|changed)", row)
+    if closed:
+        return " ".join(closed.groups())
+    return {"HOLD default VPN absent": "vpn absent", "HOLD default VPN changed": "vpn changed",
+            "HOLD echo mismatch": "mismatch", "HOLD finished on original socket op=done cause=ok vpn=same": "finished",
+            "FAIL java.lang.IllegalStateException": "state"}.get(row, "unclassified")
+
+
 def progress(rows):
     """Only the original socket's contiguous successful exchanges count."""
     error = "Missing continuous TCP session across the mode switch"
@@ -16,7 +29,8 @@ def progress(rows):
     for index, row in enumerate(rows[1:], 1):
         match = re.fullmatch(r"HOLD exchange ([1-9][0-9]{0,2}) peak_ms=(0|[1-9][0-9]{0,4}) "
                              r"late=(0|[1-9][0-9]{0,2})", row)
-        require(match is not None, error)
+        if match is None:
+            raise RuntimeError(f"{error} (replies={index - 1}, {interruption(row)})")
         number, current, delayed = map(int, match.groups())
         require(number == index and current >= peak and late <= delayed <= late + 1
                 and (current > 3500) == (delayed > 0)

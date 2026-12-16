@@ -258,6 +258,17 @@ def failure_hint(output):
                      rb"binding (?:unknown|same|absent|changed))$", output, re.M)
     if echo:
         return echo[1].decode() + location
+    session = re.search(rb"^RuntimeError: (Missing continuous TCP session across the mode switch "
+                        rb"\(replies=[0-9]{1,3}, (?:(?:read|write) (?:timeout|reset|network|socket|eof|aborted|pipe|io) "
+                        rb"(?:same|absent|changed)|vpn (?:absent|changed)|mismatch|finished|state|unclassified)\))$",
+                        output, re.M)
+    if session:
+        return session[1].decode() + location
+    peer = re.search(rb"^RuntimeError: (Peer route missing UI (?:stopped|starting|recovering|interface|unavailable|hidden) "
+                     rb"path (?:underlay-(?:Wifi|Cellular|Unknown|update-rejected)|dial|authenticated|"
+                     rb"authenticated-path-lost|retired-for-network-change|unknown))$", output, re.M)
+    if peer:
+        return peer[1].decode() + location
     path = re.search(rb"^RuntimeError: (Unexpected Android direct path (?:traffic|result) for (?:TCP|UDP) v[46])$",
                      output, re.M)
     if path:
@@ -495,7 +506,7 @@ def observations(output):
                         rb"language-(?:switch|ui|notification|session)|"
                         rb"session-(?:start|switch|restore)|"
                         rb"battery-(?:start|enable|restore)|"
-                        rb"(?:initial|metered|wake|cellular|wifi|restart|reboot)-echo|"
+                        rb"peer-(?:consent|authentication)|(?:initial|metered|wake|cellular|wifi|restart|reboot)-echo|"
                         rb"sleep-entry|idle-measurement|idle-wake|switch-[123]-(?:hold|bound|sleep|select|fresh|outcome)|"
                         rb"exit-consent|initial-route|handover|load|applications|gateway-loss|endurance|lockdown|disconnect|revoke)$",
                         output, re.M)

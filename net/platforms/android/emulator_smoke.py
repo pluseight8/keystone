@@ -18,6 +18,32 @@ from emulator_nearby import check_layout_protection, fresh_nodes
 from emulator_handover import active_generation, read_stage_events
 
 
+def wait_peer_route(nodes, app, scroll_back, bounds, events, timeout=50):
+    """Observe authentication on the status screen without replaying Connect."""
+    end = time.monotonic() + timeout
+    states = {"Stopped": "stopped", "Starting": "starting", "Recovering": "recovering",
+              "Interface stopped": "interface", "Session status unavailable": "unavailable"}
+    last = "hidden"
+    while time.monotonic() < end:
+        tree = nodes()
+        own = [n for n in tree if n.get("package") == app]
+        confirmed = [n for n in own if n.get("text") == "Authenticated peer route"]
+        if len(confirmed) == 1:
+            bounds(confirmed[0])
+            return
+        last = next((states[n.get("text")] for n in own if n.get("text") in states), "hidden")
+        # The signed invitation leaves the manual form scrolled down.
+        # Once the status is visible, poll it in place as the link settles.
+        if last == "hidden" and any(n.get("class") == "android.widget.ScrollView" for n in own):
+            scroll_back(tree)
+        time.sleep(.5)
+    stages = [stage for _, stage, _ in events()]
+    known = {"underlay-Wifi", "underlay-Cellular", "underlay-Unknown", "underlay-update-rejected",
+             "dial", "authenticated", "authenticated-path-lost", "retired-for-network-change"}
+    stage = next((s for s in reversed(stages) if s in known), "unknown")
+    raise RuntimeError(f"Peer route missing UI {last} path {stage}")
+
+
 def reconnect_echo(adb, radio):
     """Only the read-only ready marker may be retried during handover."""
     started = time.monotonic()
@@ -177,6 +203,9 @@ def main():
         raise RuntimeError(f"Android UI never showed {description}")
 
     def wait_text(label):
+        if label == "Authenticated peer route":
+            wait_peer_route(nodes, app, lambda tree: swipe(tree, False), bounds, lambda: read_stage_events(adb))
+            return
         find_visible(lambda n: n.get("text") == label, False, repr(label))
 
     def wait_profile(fragment):
@@ -595,11 +624,15 @@ def main():
             tap(field(contact_hint))
             shell("input", "text", "10.0.2.2:" + cfg["tls"].split(":")[-1])
             hide_keyboard()
+        if args.check_metered_wifi:
+            select_fixture_wifi()
+        print("KNP:phase:peer-consent", flush=True)
         tap(text_node(nodes(), "Connect"))
         consent = nodes()
         if not any(n.get("package") == "com.android.vpndialogs" for n in consent):
             raise RuntimeError("expected the Android system VPN consent dialog")
         tap(text_node(consent, "OK"))
+        print("KNP:phase:peer-authentication", flush=True)
         wait_text("Authenticated peer route")
         action_row(nodes(), connected=True)
         if compact:

@@ -30,7 +30,7 @@ from emulator_regression import (
 )
 from emulator_handover import active_generation, paired_timing
 from emulator_peer import serve_echoes
-from emulator_smoke import check_asleep, check_data, reconnect_echo
+from emulator_smoke import check_asleep, check_data, reconnect_echo, wait_peer_route
 from emulator_existing_vpn import start_vpn, wait_for_android_services
 from emulator_nearby import check_layout_protection, make_avd, nearby_failure, require, system_image
 sys.path.insert(0, str(Path(__file__).resolve().parent / "identity-test"))
@@ -380,6 +380,34 @@ class IdleEvidenceTests(unittest.TestCase):
         self.path.write_text(json.dumps(self.data).replace('"dial": 0', '"dial": 1, "dial": 0', 1))
         with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
             self.read()
+
+
+class PeerStatusTests(unittest.TestCase):
+    def test_wait_for_authentication_scrolls_only_while_the_status_is_offscreen(self):
+        def page(label):
+            return [{"package": APP, "class": "android.widget.ScrollView"},
+                    {"package": APP, "text": label},
+                    {"package": "other.app", "text": "Authenticated peer route"}]
+
+        hidden = page("contact")
+        connected = page("Authenticated peer route")
+        reads = Mock(side_effect=[hidden, page("Starting"), *[page("Recovering")] * 9, connected])
+        scroll, bounds = Mock(), Mock()
+        with patch("emulator_smoke.time.sleep"):
+            wait_peer_route(reads, APP, scroll, bounds, Mock())
+        scroll.assert_called_once_with(hidden)
+        bounds.assert_called_once_with(connected[1])
+
+    def test_missing_peer_route_keeps_only_known_stage_and_state(self):
+        events = [(2, "underlay-Wifi", "private"), (2, "dial", "private"), (2, "private", "private")]
+        reads = Mock(return_value=[{"package": APP, "text": "Recovering"}])
+        with patch("emulator_smoke.time.monotonic", side_effect=[0, 1, 55]), patch("emulator_smoke.time.sleep"):
+            with self.assertRaises(RuntimeError) as raised:
+                wait_peer_route(reads, APP, Mock(), Mock(), lambda: events)
+        prefix = b"KNP:modem\nKNP:boot\nKNP:scenario\nKNP:phase:peer-authentication\nRuntimeError: "
+        self.assertEqual(failure_hint(prefix + str(raised.exception).encode()), "Peer route missing UI recovering path dial")
+        self.assertEqual(observations(prefix)["last_phase"], "peer-authentication")
+        self.assertNotIn("private", failure_hint(prefix + b"Peer route missing UI hidden path private"))
 
 
 class ObservationTests(unittest.TestCase):
@@ -912,6 +940,22 @@ class LiveModeTests(unittest.TestCase):
                      [opening, first.replace("late=0", "late=00")]):
             with self.assertRaisesRegex(RuntimeError, "continuous TCP"):
                 progress(rows)
+
+    def test_interrupted_session_always_fails_and_only_exposes_bounded_outcomes(self):
+        prefix = b"KNP:modem\nKNP:boot\nKNP:scenario\nKNP:phase:session-switch\nRuntimeError: "
+        rows = ["HOLD opened before transition", "HOLD exchange 1 peak_ms=240 late=0"]
+        for terminal, reason in (
+                ("HOLD closed after 1 (IOException) op=write cause=pipe vpn=same", "write pipe same"),
+                ("HOLD interrupted by read timeout after 1 op=read cause=timeout vpn=absent", "read timeout absent"),
+                ("HOLD default VPN changed", "vpn changed"), ("HOLD default VPN absent", "vpn absent"),
+                ("HOLD echo mismatch", "mismatch"), ("FAIL java.lang.IllegalStateException", "state"),
+                ("HOLD closed after 1 (PrivateType) op=read cause=private vpn=same", "unclassified"),
+                ("HOLD default VPN absent private", "unclassified")):
+            with self.subTest(reason=reason), self.assertRaises(RuntimeError) as raised:
+                progress(rows + [terminal])
+            hint = failure_hint(prefix + str(raised.exception).encode())
+            self.assertTrue(hint.endswith(f"(replies=1, {reason})"), hint)
+            self.assertNotIn("private", hint.lower())
 
     def test_live_mode_receipt_needs_two_new_exchanges_per_choice_and_a_real_reconnect(self):
         digest = b"KNP:probe-sha256:" + b"d" * 64
