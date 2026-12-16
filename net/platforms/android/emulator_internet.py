@@ -37,7 +37,7 @@ def check_consent_windows(report, package):
 
 
 class ExitFixture:
-    def __init__(self, binary, node_id, work, evidence, *, gateway_binary=None):
+    def __init__(self, binary, node_id, work, evidence, *, gateway_binary=None, bridge_nodelay=False):
         self.binary, self.node_id, self.work, self.evidence = (
             binary,
             node_id,
@@ -45,6 +45,7 @@ class ExitFixture:
             evidence,
         )
         self.gateway_binary = gateway_binary if gateway_binary is not None else binary
+        self.bridge_nodelay = bridge_nodelay
         self.stack = contextlib.ExitStack()
 
     def __enter__(self):
@@ -131,6 +132,12 @@ class ExitFixture:
                 with target, selectors.DefaultSelector() as sel:
                     try:
                         target.connect(("127.0.0.1", fixture.gateway_port))
+                        # Optional Linux diagnostic. The two transport endpoints
+                        # already request TCP_NODELAY. Measure the extra bridge
+                        # separately without changing the Android CI baseline.
+                        if fixture.bridge_nodelay:
+                            self.request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                            target.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                         sel.register(self.request, selectors.EVENT_READ, target)
                         sel.register(target, selectors.EVENT_READ, self.request)
                         while events := sel.select(50):

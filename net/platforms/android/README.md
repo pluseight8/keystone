@@ -402,6 +402,11 @@ On a Linux x86-64 KVM host, the AOSP Android 15/API 35 x86_64 image accepted the
 
 ## Full internet acceptance
 
+To investigate TCP latency separately from the Android emulator, run the
+[Linux JVM comparison](latency-test/README.md) with the same Java probe.
+It reports both families, HTTPS body windows and gateway TUN drops.
+Only the actual Android guest exercises the VPN service and mobile network selection.
+
 Use a fresh AOSP API 35 x86_64 emulator and its ADB server inside a dedicated Linux user and network namespace with no default routes. The runner rejects a host namespace with IPv4 or IPv6 default routes. Within that namespace the protected Android socket connects to the private host alias `10.0.2.2`, which relays TCP bytes into a further isolated Linux overlay gateway. The gateway sends application traffic over a single veth pair to an isolated DNS, TCP/UDP echo and TLS service. The local TCP bridge passes encrypted TLS records and holds no KNP keys. The service records the IPv4 or IPv6 gateway address that contacted it.
 
 ```bash

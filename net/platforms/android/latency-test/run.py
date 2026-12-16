@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+"""Run the Android TCP/HTTPS workload on a Linux JVM inside fresh private namespaces."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ANDROID = HERE.parent
+LINUX = ANDROID.parent / "linux"
+sys.path.insert(0, str(ANDROID))
+
+from emulator_internet import ExitFixture, LOCAL4, LOCAL6, SERVICE4, SERVICE6
+from emulator_regression import load_summary
+from idle_counters import require, require_isolation
+from netns_lab import inside
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def isolated():
+    require_isolation()
+    require(os.getpid() == 1 and os.geteuid() == 0, "requires fresh user and PID namespaces")
+    mapping = Path("/proc/self/uid_map").read_text().split()
+    require(len(mapping) == 3 and mapping[0] == "0" and int(mapping[1]) > 0 and mapping[2] == "1",
+            "use unshare -Ur as an unprivileged account")
+    links = json.loads(subprocess.check_output(["ip", "-j", "link", "show"]))
+    require([item["ifname"] for item in links] == ["lo"], "expected only loopback")
+
+
+def counters(fixture, queue=None):
+    with inside(fixture.gw):
+        rows = json.loads(subprocess.check_output(["ip", "-s", "-j", "link", "show", "dev", "ks0"]))
+    require(len(rows) == 1 and rows[0]["ifname"] == "ks0", "expected the exit's TUN device")
+    if queue is not None:
+        require(rows[0]["txqlen"] == queue, "exit link queue changed")
+    stats = rows[0]["stats64"]
+    values = {d + "_" + k: stats[d][k] for d in ("rx", "tx") for k in ("bytes", "packets", "dropped", "errors")}
+    require(all(type(v) is int and v >= 0 for v in values.values()), "invalid link counters")
+    return rows[0]["txqlen"], values
+
+
+def trial(args, work):
+    isolated()
+    subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
+    probe = ANDROID / "probe/LoadProbe.java"
+    driver = HERE / "PrivateLoad.java"
+    inputs = dict(client=args.client, gateway=args.gateway, driver=driver, probe=probe)
+    hashes = {name: digest(path) for name, path in inputs.items()}
+    java = args.jdk / "bin"
+    classes = work / "classes"
+    classes.mkdir()
+    subprocess.run([java / "javac", "-encoding", "UTF-8", "-proc:none", "-d", classes, driver, probe],
+                   timeout=120, check=True)
+    client = work / "client"
+    identity = json.loads(subprocess.check_output([args.client, "keygen", "--state-dir", client], timeout=30))
+    with ExitFixture(args.client, identity["node_id"], work, work / "fixture.jsonl",
+                     gateway_binary=args.gateway, bridge_nodelay=args.bridge_nodelay) as fixture:
+        # Only the JVM for this one test trusts the private server certificate.
+        trust = work / "test.p12"
+        subprocess.run([java / "keytool", "-importcert", "-noprompt", "-storepass", "changeit", "-alias", "lab",
+                        "-keystore", trust, "-file", fixture.ca], timeout=60, check=True)
+        initial, _ = counters(fixture)
+        if args.queue is not None:
+            with inside(fixture.gw):
+                subprocess.run(["ip", "link", "set", "dev", "ks0", "txqueuelen", str(args.queue)], check=True)
+        length, before = counters(fixture, args.queue or initial)
+        command = [
+            sys.executable, "-B", LINUX / "ip_client.py", "--binary", args.client, "--state-dir", client,
+            "--exit-id", fixture.pin, "--contact", f"{fixture.pin}@-,127.0.0.1:{fixture.protected_port}",
+            "--dns", SERVICE4, "--dns", SERVICE6, "--assigned", LOCAL4, "--assigned", LOCAL6,
+            "--restarts", "0", "--", java / "java", f"-Djavax.net.ssl.trustStore={trust}",
+            "-Djavax.net.ssl.trustStorePassword=changeit", "-cp", classes, "org.keystone.net.probe.PrivateLoad",
+        ]
+        result = subprocess.run(command, capture_output=True, check=True, timeout=380)
+        _, after = counters(fixture, length)
+        delta = {key: final - before[key] for key, final in after.items()}
+        require(all(n >= 0 for n in delta.values()), "exit counters moved backwards")
+        require(not fixture.direct_connections and not fixture.direct_bytes and fixture.node.poll() is None,
+                "unexpected direct traffic or gateway failure")
+        measurements = load_summary(result.stdout)
+        require(delta["tx_bytes"] >= sum(row["verified_mib"] * 1048576 for row in measurements),
+                "verified payload missing from the exit interface")
+    isolated()
+    require(hashes == {name: digest(path) for name, path in inputs.items()}, "inputs changed during measurement")
+    return dict(platform="Linux JVM", kernel=platform.release(), sha256=hashes, bridge_nodelay=args.bridge_nodelay,
+                original_queue=initial, queue_packets=length, ks0=delta, measurements=measurements)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--jdk", type=Path, required=True, help="JDK 17 or newer with java, javac and keytool")
+    parser.add_argument("--client", type=Path, required=True, help="Linux keystone-node binary")
+    parser.add_argument("--gateway", type=Path, help="second Linux build, defaults to the client")
+    parser.add_argument("--queue", type=int, choices=(16, 32, 64, 128, 256, 500),
+                        help="only change the private gateway's TUN queue for this run")
+    parser.add_argument("--bridge-nodelay", action="store_true", help="set TCP_NODELAY on the lab bridge")
+    args = parser.parse_args()
+    args.client = args.client.resolve(strict=True)
+    args.gateway = (args.gateway or args.client).resolve(strict=True)
+    args.jdk = args.jdk.resolve(strict=True)
+    isolated()
+    with tempfile.TemporaryDirectory(prefix="keystone-jvm-") as work:
+        result = trial(args, Path(work))
+    print(json.dumps(result, allow_nan=False, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    main()
