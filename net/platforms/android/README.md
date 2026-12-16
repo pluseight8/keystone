@@ -273,7 +273,9 @@ cmp "$FIRST_APK" "$SECOND_APK"
 
 The first command checks archive dates, Unix metadata, common local paths in both native libraries and the compiled Android backup rules with AAPT2 from `$ANDROID_HOME/build-tools/35.0.0`. Run the checker from the revision that produced the APK. The second command compares all signed bytes. The build uses a fixed ZIP order and timestamps and maps Rust paths to project-relative paths or public dependency names. Target-specific Cargo flags can override the path mappings. If the local path check fails, keep any required security flags and pass them in `CARGO_ENCODED_RUSTFLAGS` or `RUSTFLAGS` so the build can append its mappings.
 
-Independent signing keys change the signed bytes. On a different machine, verify each APK against its own trusted digest and certificate first. Then compare the extracted `AndroidManifest.xml`, `resources.arsc`, `res/xml/data_extraction_rules.xml`, `classes.dex`, both `lib/*/libkeystone_android.so` entries and any packaged peer asset for the same variant. A matching payload does not establish trust in a signing key.
+Independent signing keys change the signed bytes. On a different machine, verify each APK against its own trusted digest and certificate first. Then compare the extracted `AndroidManifest.xml`, `resources.arsc`, every compiled entry under `res/`, `classes.dex`, both `lib/*/libkeystone_android.so` entries and any packaged peer asset for the same variant. Verify the signing key independently even if the payloads match.
+
+After a successful full Android check on a push to `main`, CI keeps the compiled main UI for two days in `keystone-android-ui-<commit>`. The [exporter](ui_payload.py) rechecks the tested APK digest. Its 11 files include the manifest, resource table, bytecode, adaptive and monochrome launcher resources, backup policy and language configuration. It refuses configured builds, missing resources or a pre-existing output directory. The archive excludes native libraries and signing material. It cannot be installed on a phone.
 
 ### Optional packaged personal peer
 

@@ -2,12 +2,14 @@
 """Exercise compiler path mapping and inspect the two locally signed Android packages."""
 
 from io import BytesIO
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree
@@ -15,6 +17,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import native_build
+import ui_payload
 
 
 RULES = "res/xml/data_extraction_rules.xml"
@@ -140,6 +143,65 @@ class PathTests(unittest.TestCase):
     def test_control_characters_cannot_create_extra_compiler_arguments(self):
         with self.assertRaises(ValueError):
             native_build.path_flags([], Path("/private\x1fargument"))
+
+
+class UiPayloadTests(unittest.TestCase):
+    @staticmethod
+    def package(*, omit=(), changes=None):
+        stream = BytesIO()
+        entries = {key: key.encode() for key in ui_payload.UI | ui_payload.LIBRARIES}
+        entries["META-INF/TEST.SF"] = b"signature metadata"
+        entries.update(changes or {})
+        with zipfile.ZipFile(stream, "w") as apk:
+            for name, content in entries.items():
+                if name not in omit:
+                    apk.writestr(name, content)
+        return stream
+
+    def test_exports_exact_tested_ui_including_icons_and_language_config(self):
+        with tempfile.TemporaryDirectory() as root, patch("builtins.print"):
+            apk = Path(root) / "tested.apk"
+            destination = Path(root) / "ui"
+            apk.write_bytes(self.package().getvalue())
+            digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+            ui_payload.export_ui(apk, digest, destination)
+            saved = {str(p.relative_to(destination)): p.read_bytes() for p in destination.rglob("*") if p.is_file()}
+            self.assertEqual(saved, {name: name.encode() for name in ui_payload.UI})
+            self.assertIn(LOCALES, saved)
+            self.assertIn(RULES, saved)
+            self.assertIn("res/mipmap-anydpi-v33/keystone_preview.xml", saved)
+            self.assertIn("res/drawable/keystone_mark.xml", saved)
+            self.assertEqual(len(saved), 11)
+            with self.assertRaises(FileExistsError):
+                ui_payload.export_ui(apk, digest, destination)
+
+    def test_refuses_changed_incomplete_or_personalized_input_before_creating_artifact(self):
+        with tempfile.TemporaryDirectory() as root:
+            apk = Path(root) / "tested.apk"
+            destination = Path(root) / "ui"
+            apk.write_bytes(self.package().getvalue())
+            with self.assertRaisesRegex(ValueError, "changed"):
+                ui_payload.export_ui(apk, "a" * 64, destination)
+            for stream in (self.package(omit=[LOCALES]), self.package(changes={RULES: b""}),
+                           self.package(changes={"assets/keystone-peer.txt": b"contact"}),
+                           self.package(changes={"../file": b"outside"})):
+                apk.write_bytes(stream.getvalue())
+                with self.assertRaisesRegex(ValueError, "unconfigured"):
+                    ui_payload.export_ui(apk, hashlib.sha256(apk.read_bytes()).hexdigest(), destination)
+                self.assertFalse(destination.exists())
+
+    def test_re_signing_preserves_all_entries_and_variants_change_only_the_manifest(self):
+        main = self.package()
+        preview = self.package(changes={"AndroidManifest.xml": b"Preview"})
+        ui_payload.compare(main, preview, variants=True)
+        ui_payload.compare(main, self.package(changes={"META-INF/TEST.SF": b"new"}), variants=False)
+        with self.assertRaises(ValueError):
+            ui_payload.compare(main, preview, variants=False)
+        with self.assertRaises(ValueError):
+            ui_payload.compare(main, main, variants=True)
+        for name in (LOCALES, "res/drawable/keystone_mark.xml", "lib/arm64-v8a/libkeystone_android.so"):
+            with self.assertRaises(ValueError):
+                ui_payload.compare(main, self.package(changes={name: b"modified"}), variants=False)
 
 
 class ArchiveTests(unittest.TestCase):

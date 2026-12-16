@@ -11,12 +11,12 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
-import zipfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import install
 import preview_key as keys
+import ui_payload
 
 
 class PrivateKeyTests(unittest.TestCase):
@@ -139,6 +139,7 @@ class PrivateKeyTests(unittest.TestCase):
 
 def verify_pair(main, preview):
     tools = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
+    ui_payload.compare(main, preview, variants=True)
     with tempfile.TemporaryDirectory(dir="/tmp") as temp:
         root = Path(temp)
         key = keys.private_path(root / "test.p12", creating=True)
@@ -158,11 +159,7 @@ def verify_pair(main, preview):
             raise RuntimeError("Wrong package or signer accepted")
         keys.sign_preview(key, password, expected, tools, preview, signed)
         install.inspect(signed, tools, expected, install.PREVIEW)
-        with zipfile.ZipFile(preview) as before, zipfile.ZipFile(signed) as after:
-            for name in ("AndroidManifest.xml", "classes.dex", "resources.arsc", "res/xml/data_extraction_rules.xml",
-                         *(f"lib/{abi}/libkeystone_android.so" for abi in install.ABIS)):
-                if before.read(name) != after.read(name):
-                    raise RuntimeError("Preview payload changed during signing")
+        ui_payload.compare(preview, signed, variants=False)
         if original != install.digest(key):
             raise RuntimeError("Signing key changed")
     print("Disposable Preview signer, package boundaries and payload checks passed")
