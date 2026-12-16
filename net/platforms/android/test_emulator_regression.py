@@ -505,6 +505,10 @@ class ObservationTests(unittest.TestCase):
         result = observations(trace)
         self.assertEqual(result["last_phase"], "file-picker")
         self.assertNotIn("private", json.dumps(result))
+        for phase in ("session-background", "session-transfer"):
+            result = observations(f"KNP:phase:{phase}\nKNP:phase:{phase} private\n".encode())
+            self.assertEqual(result["last_phase"], phase)
+            self.assertNotIn("private", json.dumps(result))
 
     def test_last_visible_mode_keeps_low_latency_and_excludes_other_text(self):
         for mode in ("Economy", "Normal", "Low Latency"):

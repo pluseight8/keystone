@@ -615,7 +615,7 @@ def observations(output):
             active = None
     phases = re.findall(rb"^KNP:phase:(notifications|setup-code|manual-profile|profile-restore|backup-invitation|file-picker|"
                         rb"language-(?:switch|ui|notification|session)|"
-                        rb"session-(?:start|switch|restore)|"
+                        rb"session-(?:start|background|transfer|switch|restore)|"
                         rb"battery-(?:start|enable|restore)|"
                         rb"doze-(?:start|idle|wake)|"
                         rb"retry-(?:cancel|outage|guard|restore)|"
