@@ -338,6 +338,9 @@ jobs:
                   --sha256 "$preview_sha" --signer-sha256 "$preview_cert")
           "${bundle[@]}" --output-dir "$bundle_dir"
           "${bundle[@]}" --verify "$bundle_dir"/Keystone-Preview-*-Linux-*.zip
+          net/platforms/android/setup-linux.sh --list > "$bundle_dir/expected"
+          /usr/bin/python3 -IB "$bundle_dir"/Keystone-Preview-*-Linux-*.zip sdk --list > "$bundle_dir/actual"
+          cmp "$bundle_dir/expected" "$bundle_dir/actual"
           /usr/bin/python3 -IB "$bundle_dir"/Keystone-Preview-*-Linux-*.zip --help
           printf 'PREVIEW_CERT=%s\nPREVIEW_SHA=%s\n' "$preview_cert" "$preview_sha" >> "$GITHUB_ENV"
       - name: Prepare an isolated AOSP guest and a Linux test peer

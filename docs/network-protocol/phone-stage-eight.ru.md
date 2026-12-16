@@ -98,6 +98,8 @@ python3 -IB net/platforms/android/install.py "$APK" --preview \
 
 ### Инструменты Android на Bazzite
 
+Если в справке проверенного ZIP есть команда `sdk`, можно обойтись без репозитория. Воспользуйтесь [инструкцией для одного ZIP](../../net/platforms/android/preview-bundle.ru.txt). В комплектах для Preview 51 и 52 этой команды ещё нет.
+
 Если у вас уже есть JDK и Android SDK, переходите к [подписи](#собственная-подпись-preview-на-bazzite). Для отдельной установки на Linux x86-64 откройте Bash в корне репозитория от имени обычного пользователя. Нужны GNU coreutils, tar, gzip, unzip, curl и Python 3.11 или новее. До загрузки изучите [условия Android SDK](https://developer.android.com/studio/terms) и список архивов. Загружайте их, только если принимаете условия поставщиков.
 
 ```bash

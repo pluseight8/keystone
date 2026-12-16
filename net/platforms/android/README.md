@@ -116,6 +116,8 @@ Choose a signer **before first installing Preview**. An existing Preview needs i
 
 **One ZIP with Preview included.** On Linux, including Bazzite, first compare the SHA-256 of the complete ZIP against an independently trusted value. Python executes code from this archive. A checksum inside the ZIP cannot authenticate it. Read the [Russian walkthrough](preview-bundle.ru.txt) before installing on a test device. The bundle requires Python 3.11+, JDK 17 or 21 and Android SDK Build-Tools 35.0.0 in `ANDROID_HOME`. Device checks and installation also require Platform-Tools.
 
+For bundles whose `--help` lists `sdk`, you can [prepare the Android tools](#prepare-android-tools-on-linux) without a checkout. Read the SDK terms and review `python3 -IB "$BUNDLE" sdk --list` first. If you accept the terms, run `python3 -IB "$BUNDLE" sdk --download "$tools"` or `python3 -IB "$BUNDLE" sdk --offline "$ARCHIVES" "$tools"` with a new destination. Use `source "$tools/activate"` in Bash. Only the explicit download command fetches archives. The SDK action runs separately from APK preparation, signing and installation.
+
 ```sh
 python3 -IB "$BUNDLE" --help
 key="$HOME/.local/share/keystone-preview/preview.p12"
@@ -137,6 +139,8 @@ python3 -IB net/platforms/android/preview_kit.py --commit "$TRUSTED_COMMIT" --ap
 ```
 
 **Separate APK and tools.**
+
+Use the packaging script from the trusted source revision when checking historical kits. Recent kits include the pinned setup script for Linux. After verifying and extracting one, use `bash net/platforms/android/setup-linux.sh --list` to review the archives.
 
 The [Linux installation kit](preview-kit.ru.txt) contains the three Python tools, a Russian guide, license files, the source commit and a list of file digests. Obtain an independent SHA-256 for the entire ZIP before extracting it to a fresh directory. Run `sha256sum --check SHA256SUMS` inside the extracted folder. The kit supports `init`, `prepare` and `install.py` for a separately downloaded Preview APK. It includes no SDK, APK, configuration or signing key.
 
