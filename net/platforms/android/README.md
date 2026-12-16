@@ -182,6 +182,18 @@ A separate [Linux kernel test](session_lab.py) exercises the Android native poli
 
 The isolated application opens IPv4 and IPv6 TCP connections. It sends the first half of an 8 KiB request before each policy update and completes the transfer on the same socket afterward. It also tries a fresh connection on each family. The checks cover live modes, power and data saving, thermal limits, metered Wi-Fi and roaming. The whole sequence runs on both IPv4 and IPv6 TLS links. Android OS power management, process survival and user interface actions still require the separate emulator runs.
 
+For a sustained test of that native policy on Linux, use a fresh local output path. This example runs one 14-step cycle plus the closing exchange over an IPv6 TLS connection. Use `--tls-family 4` with a different file to test IPv4 transport. Both exercise IPv4 and IPv6 applications.
+
+```sh
+bash net/platforms/android/check_session.sh --endurance \
+  --tls-family 6 --cycles 1 --period-seconds 8 --output /tmp/keystone-policy-v6.json
+python3 -IB net/platforms/android/session_endurance.py check /tmp/keystone-policy-v6.json
+```
+
+The release test executable dials the authenticated exit once. Each step verifies 64 KiB of application data, checks the original neighbor on both ends and samples both processes. A missed period, missing reply, process exit, changed executable or incomplete shutdown fails the run. The report lists CPU ticks, RSS and its high-water mark in KiB, threads and open file descriptors. CPU time covers the interval between the first and last counter samples. Peak exchange time includes application I/O, the policy change and counter reads.
+
+Use `--cycles 104 --period-seconds 30` for 12 hours and 8 minutes with 1,457 exchanges. The [replay command](session_endurance.py) validates the schedule and process counters and recomputes the summary. Keep the executable digest and the controller revision with each result. The test injects policy inputs into the Linux build of the Android native library. It measures neither phone battery use nor Android process scheduling.
+
 [`--check-battery-saver`](emulator_saver.py) requires a fresh, powered Android emulator with Battery Saver off. It disconnects virtual charging and requests Battery Saver through the Android power service. The test reads the OS state machine, expects Normal → Economy → Normal on unmetered Wi-Fi, checks a new application socket and the blocked direct destination at each stage, and requires both VPN default routes, one TUN index and one process start time. It restores and verifies the initial virtual power source even after a failed check. This tests OS policy transitions. Physical battery usage and thermal behavior still require hardware.
 
 [`--check-exit-retry`](emulator_retry.py) cancels the protected confirmation once, then stops the private gateway and confirms the restart during the outage. A separate app watches the Android default VPN and sends UDP to the two emulator host aliases through fresh sockets about every 100 ms. Its report counts complete IPv4 and IPv6 pairs in groups of five and records the longest observed gap. The controller checks independent loopback listeners, requires the same process and TUN, tests blocked TCP and UDP on both families, restores the pinned gateway and requires fresh authentication and Low Latency. Sampling cannot rule out every brief interruption. The ordinary automatic recovery check runs separately.

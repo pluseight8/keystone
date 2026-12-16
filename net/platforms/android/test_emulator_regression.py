@@ -26,6 +26,7 @@ import emulator_doze
 import emulator_preview_upgrade as upgrade
 import emulator_resume
 import endurance_annotations
+import session_endurance as native_trials
 from emulator_controls import DirectControls, PATHS, STAGES, check_rows
 from emulator_dns import DnsControls, LOCKDOWN_STAGES, STAGES as DNS_STAGES, WAKE_STAGES, answer, stopped_and_blocked
 from internet_fixture import SERVICE4, SERVICE6, dns_answer
@@ -724,6 +725,51 @@ class ObservationTests(unittest.TestCase):
         self.assertIn("Android WebView renderer exited", failure_hint(trace))
         self.assertNotIn("private", failure_hint(trace))
         self.assertNotIn("webview_https", observations(trace)["observed"])
+
+
+class NativeTrialTests(unittest.TestCase):
+    @staticmethod
+    def record():
+        transitions = native_trials.TRANSITIONS
+        rows = [[i * 8000, i * 8000 + 60, [100 + i, 11000, 12000, 5, 11], [10 + i, 8000, 8500, 5, 12]]
+                for i in range(len(transitions) + 1)]
+        return dict(format="android-policy-tun/1", binary_sha256="a" * 64, tls_family=4, cycles=1,
+                    period_seconds=8, ticks_per_second=100, clean_shutdown=True,
+                    columns=["start_ms", "end_ms", "client", "exit"], process_columns=list(native_trials.COUNTERS),
+                    transitions=[[m, next(iter(limits), None), outcome] for m, limits, outcome in transitions],
+                    samples=rows)
+
+    def test_requires_complete_cycles_including_the_last_scheduled_exchange(self):
+        trial = self.record()
+        report = native_trials.summarize(trial)
+        self.assertEqual(report["exchanges"], 15)
+        self.assertEqual(report["client"]["cpu_seconds"], .14)
+        self.assertEqual(report["exit"]["open_fds"]["peak"], 12)
+        self.assertEqual(report["verified_bytes"], 15 * 65536)
+        for key, value in (("cycles", True), ("cycles", 2), ("period_seconds", 7),
+                           ("clean_shutdown", 1), ("samples", trial["samples"][:-1]),
+                           ("process_columns", []), ("transitions", trial["transitions"][::-1]),
+                           ("binary_sha256", "z" * 64), ("tls_family", 5)):
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                native_trials.summarize(dict(trial, **{key: value}))
+        with self.assertRaises(RuntimeError):
+            native_trials.unique([("cycles", 1), ("cycles", 2)])
+
+    def test_both_native_processes_require_valid_counters_and_bounded_timing(self):
+        for index, value in ((0, 7999), (1, 16000), (1, 7900), (1, 8100.0)):
+            trial = self.record()
+            trial["samples"][1][index] = value
+            with self.assertRaises(RuntimeError):
+                native_trials.summarize(trial)
+        for column in (2, 3):
+            for index, value in ((0, 0), (0, True), (1, 20000), (2, 19000), (3, 0), (4, -1)):
+                trial = self.record()
+                trial["samples"][1][column][index] = value
+                with self.subTest(column=column, index=index, value=value), self.assertRaises(RuntimeError):
+                    native_trials.summarize(trial)
+        for args in ((0, 30), (1, 0), (1, 60), (1000, 20)):
+            with self.assertRaises(RuntimeError):
+                native_trials.plan(*args)
 
 
 class EnduranceTests(unittest.TestCase):

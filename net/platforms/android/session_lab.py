@@ -20,6 +20,22 @@ from netns_lab import inside, make_namespace, read_exact, run, tun
 APP = ("10.77.0.2", "fd42:77::2")
 SITE = ("198.51.100.10", "2001:db8:20::2")
 PORT = 15000
+TRANSITIONS = (
+    ("Normal", {}, "Normal 20"),
+    ("Low Latency", {}, "Low Latency 10"),
+    ("Economy", {}, "Economy 120"),
+    ("Normal", {}, "Normal 20"),
+    ("Low Latency", {"os_power_saver": True}, "Economy 120"),
+    ("Low Latency", {}, "Low Latency 10"),
+    ("Low Latency", {"thermal": "Serious"}, "Economy 120"),
+    ("Low Latency", {}, "Low Latency 10"),
+    ("Normal", {"metered": True}, "Economy 120"),
+    ("Normal", {}, "Normal 20"),
+    ("Low Latency", {"os_data_saver": True}, "Economy 120"),
+    ("Low Latency", {}, "Low Latency 10"),
+    ("Normal", {"roaming": True}, "Economy 120"),
+    ("Normal", {}, "Normal 20"),
+)
 
 
 def require(ok, message):
@@ -116,22 +132,7 @@ def verify(binary, outer, *, schedule=None):
         settings = dict(link_type="Wifi", metered=False, roaming=False, os_data_saver=False,
                         os_power_saver=False, captive_portal=False, interface_id="wlan0",
                         battery_percent=100, charging=True, thermal="Nominal", own_app_active_load=False)
-        transitions = [
-            ("Normal", {}, "Normal 20"),
-            ("Low Latency", {}, "Low Latency 10"),
-            ("Economy", {}, "Economy 120"),
-            ("Normal", {}, "Normal 20"),
-            ("Low Latency", {"os_power_saver": True}, "Economy 120"),
-            ("Low Latency", {}, "Low Latency 10"),
-            ("Low Latency", {"thermal": "Serious"}, "Economy 120"),
-            ("Low Latency", {}, "Low Latency 10"),
-            ("Normal", {"metered": True}, "Economy 120"),
-            ("Normal", {}, "Normal 20"),
-            ("Low Latency", {"os_data_saver": True}, "Economy 120"),
-            ("Low Latency", {}, "Low Latency 10"),
-            ("Normal", {"roaming": True}, "Economy 120"),
-            ("Normal", {}, "Normal 20"),
-        ]
+        transitions = TRANSITIONS
         if schedule is not None:
             transitions = schedule(transitions, dict(zip(channels, workers, strict=True)))
         for mode, limits, expected in transitions:

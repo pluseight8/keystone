@@ -3,11 +3,13 @@
 # Run from the repository root on a Linux host with private user namespaces.
 set -euo pipefail
 profile=()
+mode=normal
 if [[ $# -gt 0 ]]; then
-    if [[ $1 != --load ]]; then
-        echo 'Use --load for the isolated JVM test, or omit all arguments.' >&2
+    if [[ $1 != --load && $1 != --endurance ]]; then
+        echo 'Use --load for the JVM test, --endurance for repeated policy changes, or omit all arguments.' >&2
         exit 2
     fi
+    mode=$1
     shift
     profile=(--release)
 fi
@@ -22,6 +24,10 @@ test -x "$driver"
 if (( ${#profile[@]} )); then
     export KNP_OUTER_NETNS
     KNP_OUTER_NETNS=$(readlink /proc/self/ns/net)
+    if [[ $mode == --endurance ]]; then
+        exec timeout --kill-after=5s 86600s unshare --user --map-root-user --net --pid --fork --mount-proc --kill-child -- \
+            /usr/bin/python3 -IB net/platforms/android/session_endurance.py run "$@" --test-binary "$driver"
+    fi
     exec timeout --kill-after=5s 420s unshare --user --map-root-user --net --pid --fork --mount-proc --kill-child -- \
         /usr/bin/python3 -IB net/platforms/android/latency-test/session_load.py "$@" --client "$driver"
 fi
