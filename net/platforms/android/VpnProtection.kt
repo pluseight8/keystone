@@ -64,8 +64,16 @@ internal class VpnRoutes(
     val ipv4: Boolean, val ipv6: Boolean, val dns: Boolean, val privateDns: Boolean
 ) {
     data class DefaultRoute(val addressBits: Int, val forwards: Boolean)
+    enum class Report { UNAVAILABLE, MISMATCH, PRIVATE_DNS, MATCH }
 
     companion object {
+        fun report(routes: VpnRoutes?): Report = when {
+            routes == null -> Report.UNAVAILABLE
+            !routes.ipv4 || !routes.ipv6 || !routes.dns -> Report.MISMATCH
+            routes.privateDns -> Report.PRIVATE_DNS
+            else -> Report.MATCH
+        }
+
         fun compare(assigned: List<InetAddress>, resolvers: List<InetAddress>,
                     sources: List<SourceAddress>, defaults: List<DefaultRoute>,
                     listedDns: List<InetAddress>, privateDns: Boolean): VpnRoutes {
@@ -80,6 +88,67 @@ internal class VpnRoutes(
             return VpnRoutes(matches(32), matches(128), resolvers.isNotEmpty() &&
                 resolvers.size == listedDns.size && listedDns.toSet() == resolvers.toSet(), privateDns)
         }
+    }
+}
+
+// An authenticated exit is independent of Android's current default route.
+// Include the report in notification equality so losing a route revokes the
+// lock icon even if the same authenticated transport survives.
+@ConsistentCopyVisibility
+internal data class VpnNotice private constructor(val state: String, val routes: VpnRoutes.Report?) {
+    val verified: Boolean get() = when (state) {
+        "Authenticated internet exit" -> routes == VpnRoutes.Report.MATCH
+        "Authenticated peer route" -> routes == null
+        else -> false
+    }
+
+    companion object {
+        fun forState(state: String, internet: Boolean, routes: VpnRoutes?): VpnNotice = when (state) {
+            "Authenticated internet exit" -> if (internet) VpnNotice(state, VpnRoutes.report(routes))
+                else VpnNotice("Session status unavailable", null)
+            "Authenticated peer route" -> if (!internet) VpnNotice(state, null)
+                else VpnNotice("Session status unavailable", null)
+            else -> VpnNotice(state, null)
+        }
+    }
+}
+
+// All calls run on the main looper. Never combine a previous default's
+// addresses with the new default's VPN capabilities or blocked status.
+internal class DefaultVpnRoutes<N : Any> {
+    private var current: N? = null
+    private var owned = false
+    private var allowed = false
+    private var link: VpnRoutes? = null
+    val routes: VpnRoutes? get() = if (owned && allowed) link else null
+
+    fun available(network: N) {
+        current = network
+        owned = false
+        allowed = false
+        link = null
+    }
+
+    fun ownership(network: N, matches: Boolean) {
+        if (network != current) return
+        owned = matches
+        if (!matches) link = null
+    }
+
+    fun properties(network: N, value: VpnRoutes?) {
+        if (network == current && owned) link = value
+    }
+
+    fun blocked(network: N, value: Boolean) {
+        if (network == current) allowed = !value
+    }
+
+    fun lost(network: N) {
+        if (network != current) return
+        current = null
+        owned = false
+        allowed = false
+        link = null
     }
 }
 

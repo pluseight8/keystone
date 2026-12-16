@@ -162,18 +162,27 @@ data class VpnProfile(
         }
         // Preserve the normalized address and DNS list covered by an older
         // approval. A different normalized profile still fails the approval check.
-        fun saved(prefs: SharedPreferences): VpnProfile = decode(
+        private fun savedSelection(prefs: SharedPreferences): VpnProfile = decode(
             prefs.getBoolean("internet", false), prefs.getString("id", "") ?: "",
             prefs.getString("first_hop", "") ?: "", prefs.getString("endpoint", "") ?: "",
             prefs.getString("local4", "") ?: "", prefs.getString("local6", "") ?: "",
             prefs.getString("dns", "") ?: "", stored = true
-        ).let { profile ->
+        ).also { profile ->
             // Revalidate on every service start, including Always-on and a sticky restart.
             if (profile.internet) {
                 require(prefs.getString("approved_profile", null) == profile.approvalRecord()) {
                     "Review the selected exit before reconnecting"
                 }
             }
+        }
+
+        // An approval covers the selected exit, addresses and resolvers. The
+        // approval must remain removable even when a backup needs repair.
+        internal fun approvedExit(prefs: SharedPreferences): VpnProfile? = runCatching {
+            if (prefs.getBoolean("internet", false)) savedSelection(prefs) else null
+        }.getOrNull()
+
+        fun saved(prefs: SharedPreferences): VpnProfile = savedSelection(prefs).let { profile ->
             val mode = prefs.getString("resource_mode", "Normal") ?: "Normal"
             require(mode in MODES) { "Unknown resource mode" }
             profile.withTunnelContacts(prefs).copy(mode = mode)
@@ -208,6 +217,20 @@ data class VpnProfile(
     // consent. Other screens can change it while the review is visible.
     internal fun contactsUnchanged(prefs: SharedPreferences): Boolean =
         runCatching { withTunnelContacts(prefs).backups == backups }.getOrDefault(false)
+
+    internal enum class Revocation { REVOKED, CHANGED, WRITE_FAILED }
+
+    // Like the profile editor, this runs on the main looper. A dialog from an
+    // earlier screen cannot revoke a different selection or change a peer.
+    internal fun revokeApproval(prefs: SharedPreferences): Revocation {
+        if (approvedExit(prefs) != this) return Revocation.CHANGED
+        val saved = try {
+            prefs.edit().remove("approved_profile").putBoolean("resume", false).commit()
+        } catch (_: RuntimeException) {
+            false
+        }
+        return if (saved) Revocation.REVOKED else Revocation.WRITE_FAILED
+    }
 
     internal fun backupDetails(label: String) = buildString {
         backups.forEachIndexed { index, (pin, address) ->

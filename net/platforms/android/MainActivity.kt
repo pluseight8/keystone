@@ -18,8 +18,6 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.ConnectivityManager
 import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.RouteInfo
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -114,6 +112,8 @@ class MainActivity : Activity() {
     private var rememberedVpnPeers: List<VpnProfile>? = null
     private lateinit var forgetVpnPeer: Button
     private lateinit var profileControls: LinearLayout
+    private lateinit var revokeExit: Button
+    private val peerSettings by lazy { getSharedPreferences("peer", MODE_PRIVATE) }
     private lateinit var reviewProfile: Button
     private class ProfileReview(val session: KeystoneVpnService.Session, val dialog: AlertDialog,
                                 private val body: String, private var heading: String) {
@@ -163,6 +163,7 @@ class MainActivity : Activity() {
         displayedVpn = vpn
         val vpnOnly = vpnChoice.selected
         val live = KeystoneVpnService.activeSession.takeUnless { stopped || local.active }
+        val routing = VpnRoutes.report(live?.takeIf { foreground && !disconnecting }?.routes)
         // An unsaved form may differ from an Always-on connection started
         // by Android. Never present draft fields as the current VPN profile.
         profileControls.visibility = if (vpnOnly || !stopped) View.GONE else View.VISIBLE
@@ -205,7 +206,8 @@ class MainActivity : Activity() {
             else -> displayed
         }
         if (status.text != title) status.text = title
-        val verified = verifiedPeer || verifiedExit || (local.active && local.count > 0)
+        val verified = verifiedPeer || (verifiedExit && routing == VpnRoutes.Report.MATCH) ||
+            (local.active && local.count > 0)
         val standalone = local.hosting && local.count == 0
         if (mark.isActivated != verified || mark.isSelected != standalone) {
             mark.isActivated = verified
@@ -213,6 +215,7 @@ class MainActivity : Activity() {
             mark.invalidate()
         }
         showConnect = stopped && !local.active
+        showRevokeExit(showConnect)
         val policy = KeystoneVpnService.protection.takeUnless { stopped || local.active }
         val blocking = policy?.current(SystemClock.elapsedRealtime())
         val managed = blocking == Protection.ALWAYS_ON || blocking == Protection.LOCKDOWN
@@ -238,7 +241,7 @@ class MainActivity : Activity() {
         retryExit.visibility = if (policy?.internet == true && KeystoneVpnService.exitRetry != null &&
             (expanded || raw.startsWith("Recovering") || raw.startsWith("Tunnel unavailable") ||
                 raw == "Session status unavailable")) View.VISIBLE else View.GONE
-        updateScope(stopped, metrics, verifiedExit, managed, disconnecting)
+        updateScope(stopped, metrics, verifiedExit, routing, managed, disconnecting)
         export.isEnabled = metrics != null
         val warning = when (metrics?.optString("clock_status")) {
             "local_time_rollback" -> words("Clock stopped or moved back. Check automatic time.",
@@ -324,30 +327,10 @@ class MainActivity : Activity() {
             else words("Verified TLS contact · Backup $index", "Подтверждённый контакт TLS · Резервный $index")
     }
 
-    // Inspect only the VPN Android currently exposes as the default to this UID.
-    // Do not query a resolver or start traffic to test an unconfirmed route.
-    private fun readVpnRoutes(profile: VpnProfile): VpnRoutes? {
-        val vpn = cm.activeNetwork ?: return null
-        val caps = cm.getNetworkCapabilities(vpn) ?: return null
-        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
-            (Build.VERSION.SDK_INT >= 30 && caps.ownerUid != android.os.Process.myUid())) return null
-        val link = cm.getLinkProperties(vpn) ?: return null
-        val name = link.interfaceName?.takeIf(String::isNotEmpty) ?: return null
-        val defaults = link.routes.filter { it.destination.prefixLength == 0 }.map {
-            VpnRoutes.DefaultRoute(it.destination.address.address.size * 8, it.isDefaultRoute &&
-                it.getInterface() == name && (Build.VERSION.SDK_INT < 33 || it.type == RouteInfo.RTN_UNICAST))
-        }
-        if (cm.activeNetwork != vpn) return null
-        return VpnRoutes.compare(profile.assigned, profile.resolvers, link.linkAddresses.map { it.sourceAddress() },
-            defaults, link.dnsServers, link.isPrivateDnsActive || link.privateDnsServerName != null)
-    }
-
     private fun profileHeading(profile: VpnProfile, snapshot: JSONObject?): String {
         val contact = contactLabel(profile, snapshot.takeIf { foreground })
         if (!profile.internet) return contact
-        val routes = if (!foreground) null else try {
-            readVpnRoutes(profile)
-        } catch (_: RuntimeException) { null }
+        val routes = KeystoneVpnService.activeSession?.takeIf { foreground && it.profile === profile }?.routes
         if (routes == null) return contact + "\n" + words("Android VPN routes unavailable",
             "Нет данных о маршрутах VPN в Android")
         fun route(matches: Boolean) = if (matches) words("address and default route match",
@@ -435,6 +418,7 @@ class MainActivity : Activity() {
     }
 
     private fun updateScope(stopped: Boolean, metrics: JSONObject?, verifiedExit: Boolean,
+                            routing: VpnRoutes.Report = VpnRoutes.Report.UNAVAILABLE,
                             managed: Boolean = false, disconnecting: Boolean = false) {
         val internet = if (stopped) internetMode.isChecked else KeystoneVpnService.activeSession?.profile?.internet
             ?: metrics?.optBoolean("internet_profile")
@@ -490,9 +474,20 @@ class MainActivity : Activity() {
             stopped && internet -> words("Connect to route IPv4, IPv6 and system DNS through the selected exit.",
                 "После подключения IPv4, IPv6 и системный DNS пойдут через выбранный выход.") +
                 "\n" + stoppedDnsNotice()
-            internet && !verifiedExit -> words("Waiting for the selected exit. The VPN keeps the internet and system DNS routes.",
-                "Ожидаем подтверждения выхода. Маршруты для интернета и системного DNS остаются в VPN.")
-            internet -> words("Internet and system DNS via the selected exit", "Интернет и системный DNS через выбранный выход")
+            internet -> when (routing) {
+                VpnRoutes.Report.UNAVAILABLE -> words(
+                    "VPN routes unconfirmed. Check Android VPN settings before sending data.",
+                    "Маршруты VPN не подтверждены. До передачи данных проверьте настройки VPN в Android.")
+                VpnRoutes.Report.MISMATCH -> words(
+                    "VPN settings differ. Check IPv4, IPv6 and DNS under Settings → VPN session profile.",
+                    "Настройки VPN отличаются. Проверьте IPv4, IPv6 и DNS в разделе «Настройки → Профиль сеанса VPN».")
+                VpnRoutes.Report.PRIVATE_DNS -> words(
+                    "IPv4 and IPv6 match. Android Private DNS may use another resolver.",
+                    "IPv4 и IPv6 совпадают. Частный DNS в Android может использовать другой сервер.")
+                VpnRoutes.Report.MATCH -> words(
+                    "Android VPN · IPv4, IPv6 and DNS match the profile.",
+                    "VPN в Android · IPv4, IPv6 и DNS совпадают с профилем.")
+            }
             else -> words("Paired device only. Other traffic and DNS follow Android routes.",
                 "Только выбранное устройство. Остальной трафик и DNS идут по маршрутам Android.") +
                 if (stopped && primaryEndpoint.text.isNotBlank()) "\n${primaryEndpoint.text.toString().trim()}" else ""
@@ -529,6 +524,42 @@ class MainActivity : Activity() {
 
     private fun message(text: String) {
         AlertDialog.Builder(this).setMessage(text).setPositiveButton(android.R.string.ok, null).showProtected()
+    }
+
+    private fun showRevokeExit(idle: Boolean) {
+        revokeExit.visibility = if (idle && expanded && VpnProfile.approvedExit(peerSettings) != null)
+            View.VISIBLE else View.GONE
+    }
+
+    private fun confirmRevocation() {
+        if (local.active || currentStatus() != "Stopped") return
+        val approved = VpnProfile.approvedExit(peerSettings) ?: return
+        val warning = words(
+            "Keystone will ask again before connecting. Always-on cannot reconnect until you approve an exit. Android may continue blocking connections. Your key, contacts and profiles will stay on this device.",
+            "Для подключения потребуется новое разрешение. До этого постоянный VPN не сможет подключиться, а Android может продолжать блокировать соединения. Ключ, контакты и профили останутся на устройстве.")
+        AlertDialog.Builder(this)
+            .setTitle(words("Revoke exit approval?", "Отозвать разрешение на выход?"))
+            .setMessage("NodeId\n" + approved.target + "\n\nTLS  " + approved.endpoint + "\n\n" + warning)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(words("Revoke", "Отозвать")) { _, _ ->
+                if (!foreground || isFinishing || isDestroyed) return@setPositiveButton
+                if (local.active || currentStatus() != "Stopped" || KeystoneVpnService.activeSession != null) {
+                    message(words("Disconnect before changing the exit.", "Отключитесь перед сменой выхода."))
+                    return@setPositiveButton
+                }
+                when (approved.revokeApproval(peerSettings)) {
+                    VpnProfile.Revocation.REVOKED -> message(words(
+                        "Exit approval revoked. Review the exit before connecting again.",
+                        "Разрешение отозвано. Перед подключением снова проверьте выход."))
+                    VpnProfile.Revocation.CHANGED -> message(words(
+                        "The saved exit changed. Review it again.",
+                        "Сохранённый выход изменился. Проверьте его ещё раз."))
+                    VpnProfile.Revocation.WRITE_FAILED -> message(words(
+                        "Could not save this change. The exit may still be approved after restart. Check available storage.",
+                        "Не удалось сохранить изменение. После перезапуска разрешение может остаться в силе. Проверьте свободное место."))
+                }
+                render()
+            }.showProtected()
     }
 
     private fun profileError(error: Throwable, fallback: String) {
@@ -670,10 +701,14 @@ class MainActivity : Activity() {
         return rows.joinToString("\n")
     }
 
-    private fun saveDiagnostics(metrics: JSONObject) {
-        val report = JSONObject(metrics.toString())
-        report.put("client", packageManager.getPackageInfo(packageName, 0).versionName)
-        val contents = report.toString(2)
+    private fun saveDiagnostics(snapshot: JSONObject) {
+        val contents = try {
+            diagnosticDocument(snapshot, checkNotNull(packageManager.getPackageInfo(packageName, 0).versionName))
+        } catch (_: Exception) {
+            message(words("Could not verify the diagnostics. Nothing was saved.",
+                "Не удалось проверить данные диагностики. Файл не сохранён."))
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle(words("Review diagnostics", "Проверка диагностики"))
             .setMessage(contents)
@@ -1087,6 +1122,13 @@ class MainActivity : Activity() {
         }
         column.addView(reviewProfile)
         column.addView(profileControls)
+        revokeExit = Button(this).apply {
+            isAllCaps = false
+            text = words("Revoke exit approval", "Отозвать разрешение на выход")
+            visibility = View.GONE
+            setOnClickListener { confirmRevocation() }
+        }
+        column.addView(revokeExit)
         nearby = CheckBox(this).apply { text = words("Nearby participants", "Участники рядом") }
         profileControls.addView(nearby)
         editable.add(nearby)
@@ -1205,6 +1247,9 @@ class MainActivity : Activity() {
                         } else {
                             val key = names[index]
                             AlertDialog.Builder(this@MainActivity).setTitle(key)
+                                .setMessage(words(
+                                    "Removing a saved profile keeps the current exit approval.",
+                                    "Удаление профиля сохранит действующее разрешение на выход."))
                                 .setPositiveButton(words("Load profile", "Выбрать профиль")) { _, _ ->
                                     val result = runCatching {
                                         val r = org.json.JSONObject(named.getString(key, "")!!)
@@ -1238,6 +1283,7 @@ class MainActivity : Activity() {
 
         showSettings = { open ->
             expanded = open
+            showRevokeExit(!local.active && currentStatus() == "Stopped")
             if (open) protection.visibility = View.GONE
             toggle.text = if (open) words("Done", "Готово") else words("Settings", "Настройки")
             column.visibility = if (open) View.VISIBLE else View.GONE
@@ -1516,11 +1562,11 @@ class MainActivity : Activity() {
             text = words("Export diagnostics", "Экспорт диагностики")
             isEnabled = false
             setOnClickListener {
-                val metrics = KeystoneVpnService.currentDetails(currentStatus())?.optJSONObject("metrics")
-                if (metrics == null) {
+                val snapshot = KeystoneVpnService.currentDetails(currentStatus())
+                if (snapshot?.optJSONObject("metrics") == null) {
                     render()
                     message(words("Waiting for fresh diagnostics", "Ожидаем обновления диагностики"))
-                } else saveDiagnostics(metrics)
+                } else saveDiagnostics(snapshot)
             }
         }
         column.addView(export)

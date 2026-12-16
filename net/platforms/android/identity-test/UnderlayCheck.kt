@@ -2,6 +2,8 @@
 package org.keystone.identitytest
 
 import org.keystone.net.UnderlayTracker
+import org.keystone.net.CallbackRegistration
+import org.keystone.net.VpnNotice
 import org.keystone.net.UnderlayTracker.Change
 import org.keystone.net.UnderlayUpdate
 import org.keystone.net.MatchingRoute
@@ -10,6 +12,7 @@ import org.keystone.net.coversContact
 import org.keystone.net.VpnProtection
 import org.keystone.net.VpnProtection.State
 import org.keystone.net.VpnRoutes
+import org.keystone.net.DefaultVpnRoutes
 import org.keystone.net.VpnRoutes.DefaultRoute
 import org.keystone.net.SessionModes
 import org.keystone.net.TileSelection
@@ -73,6 +76,81 @@ private fun checkVpnProtection() {
         .current(50) == State.UNKNOWN)
 }
 
+private fun checkNotices() {
+    val exit = "Authenticated internet exit"
+    val peer = "Authenticated peer route"
+    val reports = (0..15).map { bits ->
+        VpnRoutes(bits and 1 != 0, bits and 2 != 0, bits and 4 != 0, bits and 8 != 0)
+    } + null
+    val good = VpnNotice.forState(exit, true, reports[7])
+    check(good.verified && good.routes == VpnRoutes.Report.MATCH)
+    for ((index, report) in reports.withIndex()) {
+        val shown = VpnNotice.forState(exit, true, report)
+        check(shown.verified == (index == 7))
+        check((shown == good) == (index == 7))
+        check(shown.routes == VpnRoutes.report(report))
+        check(VpnNotice.forState(peer, false, report).verified)
+        check(!VpnNotice.forState(peer, true, report).verified)
+        check(!VpnNotice.forState(exit, false, report).verified)
+        for (state in listOf("Starting", "Stopped", "Recovering", "Interface stopped", "Reconnecting to exit",
+                             "Session status unavailable", VpnShutdown.STATUS, "unknown")) {
+            for (internet in listOf(true, false)) {
+                val inactive = VpnNotice.forState(state, internet, report)
+                check(!inactive.verified && inactive.routes == null && inactive.state == state)
+            }
+        }
+    }
+    val observer = DefaultVpnRoutes<Int>()
+    fun notice() = VpnNotice.forState(exit, true, observer.routes)
+    observer.available(10)
+    observer.ownership(10, true)
+    observer.properties(10, reports[7])
+    observer.blocked(10, false)
+    check(notice() == good)
+    observer.blocked(10, true)
+    check(!notice().verified)
+    observer.blocked(10, false)
+    check(notice() == good)
+    observer.properties(10, reports[15])
+    check(notice().routes == VpnRoutes.Report.PRIVATE_DNS && !notice().verified)
+    observer.properties(10, reports[6])
+    check(notice().routes == VpnRoutes.Report.MISMATCH && !notice().verified)
+    observer.available(11)
+    observer.properties(10, reports[7])
+    observer.blocked(10, false)
+    check(notice().routes == VpnRoutes.Report.UNAVAILABLE && !notice().verified)
+    observer.ownership(11, true)
+    observer.properties(11, reports[7])
+    observer.blocked(11, false)
+    check(notice() == good)
+    observer.lost(11)
+    check(!notice().verified)
+}
+
+private fun checkRegistrationLifetime() {
+    val routes = CallbackRegistration()
+    val underlay = UnderlayTracker<Int>()
+    var attempts = 0
+    var stops = 0
+    check(underlay.ensureRegistered(0) {})
+    // Failed route subscriptions must never cancel the transport subscription.
+    for (now in listOf(0L, 2_000L, 6_000L, 14_000L, 30_000L, 62_000L, 122_000L)) {
+        if (now > 0) check(!routes.ensureRegistered(now - 1) { attempts++ })
+        check(!routes.ensureRegistered(now) { attempts++; throw SecurityException() })
+        check(!routes.registered)
+        check(underlay.ensureRegistered(now) { error("duplicate subscription") })
+    }
+    check(attempts == 7 && routes.ensureRegistered(182_000) { attempts++ })
+    check(routes.ensureRegistered(183_000) { attempts++ } && attempts == 8)
+    check(underlay.update(1) { true } == Change.APPLIED)
+    routes.close { stops++; throw SecurityException() }
+    routes.close { stops++ }
+    check(stops == 1 && !routes.registered && underlay.selected?.path == 1)
+    check(!routes.ensureRegistered(250_000) { attempts++ } && attempts == 8)
+    underlay.close { stops++ }
+    check(stops == 2)
+}
+
 private fun checkSessionRoutes() {
     val v4 = InetAddress.getByName("10.77.0.2")
     val v6 = InetAddress.getByName("fd42:77::2")
@@ -89,6 +167,49 @@ private fun checkSessionRoutes() {
     check(both.ipv4 && both.ipv6 && both.dns && !both.privateDns)
     val private = view(privateDns = true)
     check(private.ipv4 && private.ipv6 && private.dns && private.privateDns)
+    check(VpnRoutes.report(null) == VpnRoutes.Report.UNAVAILABLE)
+    check(VpnRoutes.report(both) == VpnRoutes.Report.MATCH)
+    check(VpnRoutes.report(private) == VpnRoutes.Report.PRIVATE_DNS)
+    for (valid in 0..6) {
+        val mismatch = VpnRoutes(valid and 1 != 0, valid and 2 != 0, valid and 4 != 0, valid == 6)
+        check(VpnRoutes.report(mismatch) == VpnRoutes.Report.MISMATCH)
+    }
+    val observed = DefaultVpnRoutes<Int>()
+    observed.available(1)
+    observed.ownership(1, true)
+    observed.properties(1, both)
+    check(observed.routes == null)
+    observed.blocked(1, false)
+    check(observed.routes === both)
+    observed.blocked(1, true)
+    check(observed.routes == null)
+    observed.properties(1, private)
+    observed.blocked(1, false)
+    check(observed.routes === private)
+    observed.available(2)
+    observed.blocked(2, false)
+    observed.ownership(1, true)
+    observed.properties(1, both)
+    observed.blocked(1, false)
+    check(observed.routes == null)
+    observed.properties(2, both)
+    observed.ownership(2, true)
+    check(observed.routes == null)
+    observed.properties(2, both)
+    observed.lost(1)
+    check(observed.routes === both)
+    observed.ownership(2, false)
+    observed.ownership(2, true)
+    check(observed.routes == null)
+    observed.properties(2, both)
+    observed.properties(2, null)
+    check(observed.routes == null)
+    observed.properties(2, both)
+    observed.lost(2)
+    observed.ownership(2, true)
+    observed.properties(2, both)
+    observed.blocked(2, false)
+    check(observed.routes == null)
     check(!view(dns = emptyList()).dns && !view(dns = listOf(two, two)).dns)
     check(!view(dns = listOf(two)).dns && !view(dns = listOf(two, v4)).dns)
     check(!view(dns = resolvers + v4).dns)
@@ -203,6 +324,8 @@ internal fun checkUnderlay() {
     checkSessionModes()
     checkVpnProtection()
     checkSessionRoutes()
+    checkNotices()
+    checkRegistrationLifetime()
     checkContacts()
     val paths = UnderlayTracker<String>()
     var calls = 0

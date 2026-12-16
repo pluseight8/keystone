@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 """Compare real application traffic across UI-selected Android profiles."""
 
+import json
+import math
+import re
 import time
 
 
@@ -18,6 +21,63 @@ def live_mode(tree, package):
         if mode in ORDER and matches[0] == f"{mode} · Wifi · unmetered":
             return mode
     return None
+
+
+def read_diagnostics(raw):
+    """Check the public schema separately from the app implementation."""
+    def unique(rows):
+        if len(dict(rows)) != len(rows):
+            raise ValueError("Repeated diagnostics field")
+        return dict(rows)
+
+    data = json.loads(raw, object_pairs_hook=unique)
+    flags = {"metered", "internet_profile", "neighbor_reachable", "exit_verified", "external_reply"}
+    counters = {"own_bytes", "transit_bytes", "overhead_bytes", "route_check_bytes"}
+    keys = flags | counters | {"client", "schema", "profile", "underlay", "clock_status", "rtt"}
+    if (not isinstance(data, dict) or set(data) != keys
+            or type(data["schema"]) is not int or data["schema"] != 1
+            or not isinstance(data["client"], str)
+            or not re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,9}(?:-alpha-test)?", data["client"])
+            or data["profile"] not in ORDER
+            or data["underlay"] not in ("Wifi", "Unknown", "Cellular", "Ethernet", "TetheredHotspot")
+            or data["clock_status"] not in ("ok", "local_time_rollback", "peer_time_mismatch", "announcement_expired")
+            or any(type(data[k]) is not bool for k in flags)
+            or any(type(data[k]) is not int or not 0 <= data[k] < 2**63 for k in counters)
+            or data["transit_bytes"] != 0):
+        raise ValueError("Unexpected Android diagnostics")
+    path = data["rtt"]
+    timings = {"p50_ms", "p95_ms", "p99_ms", "jitter_ms"}
+    if path is not None and (
+            not isinstance(path, dict) or set(path) != timings | {"count"}
+            or type(path["count"]) is not int or not 0 < path["count"] < 2**63
+            or any(type(path[k]) not in (int, float) or path[k] < 0
+                   or (isinstance(path[k], float) and not math.isfinite(path[k])) for k in timings)):
+        raise ValueError("Unexpected path statistics")
+    return data
+
+
+def diagnostics_match(tree, package, mode):
+    # Inspect the preview before dismissing it. Do not write any file during
+    # load trials or include the contents of a failed preview in a CI log.
+    messages = [node.get("text", "") for node in tree if node.get("package") == package
+                and node.get("resource-id") == "android:id/message"]
+    if len(messages) != 1 or mode not in ORDER:
+        return False
+    try:
+        data = read_diagnostics(messages[0])
+    except (TypeError, ValueError):
+        return False
+    return (data["profile"] == mode and data["internet_profile"]
+            and not data["metered"] and data["underlay"] == "Wifi")
+
+
+def check_preview(guest, mode):
+    from emulator_nearby import check_secure_windows, wait
+    guest.click("Export diagnostics", scroll=True, package=guest.app)
+    wait(lambda: diagnostics_match(guest.nodes(), guest.app, mode),
+         "Expected diagnostics for the current Android mode", 15)
+    check_secure_windows(guest.shell("dumpsys", "window", "windows"), guest.app, dialog=True)
+    guest.click("Cancel", package=guest.app)
 
 
 def verify_mode(guest, expected):
@@ -61,6 +121,7 @@ def compare(guest, fixture, *, upload=False):
             guest.probe("upload", "PASS upload", timeout=180)
         guest.tunnel(True)
         verify_mode(guest, mode)
+        check_preview(guest, mode)
         guest.probe("socket", "NO CONNECTION", fixture.direct_port)
         if len(fixture.direct_bytes) != 1 or len(fixture.direct_connections) != 1:
             raise RuntimeError("direct traffic during load comparison")

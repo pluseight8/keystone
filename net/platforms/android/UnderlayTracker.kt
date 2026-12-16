@@ -44,11 +44,37 @@ internal class UnderlayTracker<P : Any> {
         private set
     var generation = 0L
         private set
-    private var registered = false
+    private val registration = CallbackRegistration()
+    private var rejected = false
+
+    fun ensureRegistered(now: Long, register: () -> Unit) = registration.ensureRegistered(now, register)
+
+    fun update(path: P?, apply: (P?) -> Boolean): Change {
+        if (!registration.registered || (!rejected && selected?.path == path)) return Change.UNCHANGED
+        selected = null
+        generation++
+        // A failed switch must invalidate the previous generation. Retry
+        // even when the next choice is empty, to clear stale OS metadata.
+        rejected = try { !apply(path) } catch (_: RuntimeException) { true }
+        if (rejected) return Change.REJECTED
+        selected = path?.let { Selection(it, generation) }
+        return Change.APPLIED
+    }
+
+    fun close(unregister: () -> Unit) {
+        selected = null
+        registration.close(unregister)
+    }
+}
+
+// Registrations have separate retry clocks and stop permanently on close.
+// All calls run on the Android service looper.
+internal class CallbackRegistration {
+    var registered = false
+        private set
     private var closed = false
     private var retryAt = 0L
     private var delay = 2_000L
-    private var rejected = false
 
     fun ensureRegistered(now: Long, register: () -> Unit): Boolean {
         if (closed || registered || now < retryAt) return registered
@@ -63,21 +89,8 @@ internal class UnderlayTracker<P : Any> {
         return registered
     }
 
-    fun update(path: P?, apply: (P?) -> Boolean): Change {
-        if (!registered || closed || (!rejected && selected?.path == path)) return Change.UNCHANGED
-        selected = null
-        generation++
-        // A failed switch must invalidate the previous generation. Retry
-        // even when the next choice is empty, to clear stale OS metadata.
-        rejected = try { !apply(path) } catch (_: RuntimeException) { true }
-        if (rejected) return Change.REJECTED
-        selected = path?.let { Selection(it, generation) }
-        return Change.APPLIED
-    }
-
     fun close(unregister: () -> Unit) {
         closed = true
-        selected = null
         if (!registered) return
         registered = false
         try {

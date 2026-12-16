@@ -44,6 +44,36 @@ def vpn_session(guest, page_size):
     return links[0], process_sample(guest, page_size)[0]
 
 
+class ExitNotices:
+    """Observe only the current private notification while the probe owns the screen."""
+
+    def __init__(self, guest):
+        self.pages = int(guest.shell("getconf", "PAGESIZE"))
+        require(self.pages in (4096, 16384, 65536), "Unexpected Android kernel units")
+        self.original = session(guest, self.pages)
+
+    def check(self, guest, stage):
+        from emulator_tile import resumed
+        require(stage in ("active", "gateway-down", "recovered"), "Unexpected notification stage")
+        if stage == "gateway-down":
+            title, text = guest.label, "Recovering · internet traffic blocked"
+        else:
+            title, text = guest.label + " · internet via exit", "Authenticated internet exit"
+
+        def boundary():
+            require(session(guest, self.pages) == self.original, "VPN changed during notification check")
+            require(resumed(guest.shell("dumpsys", "activity", "activities")),
+                    "Probe Activity lost the foreground during notification check")
+
+        boundary()
+        wait(lambda: notification_matches(guest.shell("dumpsys", "notification", "--noredact",
+                                                      "--package", guest.app), guest.app, title, text,
+                                         guest.label + " tunnel"),
+             "Background VPN notification did not match " + stage, 30)
+        boundary()
+        print("KNP:notice:" + stage, flush=True)
+
+
 def check_languages(guest, identity, *, review=None):
     page_size = int(guest.shell("getconf", "PAGESIZE"))
     require(page_size in (4096, 16384, 65536), "Unexpected Android kernel units")

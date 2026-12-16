@@ -1109,6 +1109,8 @@ def main():
                         help="use the optional system tile while a separate app remains resumed")
     parser.add_argument("--check-session-profile", action="store_true",
                         help="verify a protected session profile for the direct fixture and restore the editor")
+    parser.add_argument("--check-exit-approval", action="store_true",
+                        help="revoke exit approval on the disconnected disposable guest and reopen for review")
     parser.add_argument("--check-backup-contact", action="store_true",
                         help="check the signed alternative in an open profile dialog across exit loss and recovery")
     parser.add_argument("--check-battery-saver", action="store_true",
@@ -1172,6 +1174,9 @@ def main():
             parser.error("--check-backup-dns requires --check-backup-contact --check-direct-families --offline-boot")
     if args.check_session_profile and (args.check_backup or args.focus_lockdown or args.check_handover):
         parser.error("--check-session-profile requires the direct exit fixture")
+    if args.check_exit_approval and (not args.check_session_profile or args.check_revoke
+                                     or args.check_lockdown or args.endurance_minutes is not None):
+        parser.error("--check-exit-approval requires a separate direct --check-session-profile guest")
     if args.check_backup_contact and (not args.check_backup or args.focus_lockdown):
         parser.error("--check-backup-contact requires --check-backup and the gateway restart test")
     if args.focus_lockdown and not args.check_lockdown:
@@ -1369,6 +1374,11 @@ def main():
                 controls.check(guest, "active")
             if dns:
                 dns.check(guest, "active")
+            notices = None
+            if args.check_languages:
+                from emulator_language import ExitNotices
+                notices = ExitNotices(guest)
+                notices.check(guest, "active")
             print("KNP:phase:gateway-loss", flush=True)
             if args.check_doze_outage:
                 from emulator_doze import check_outage
@@ -1393,6 +1403,8 @@ def main():
                 controls.check(guest, "gateway-down")
             if dns:
                 dns.check(guest, "gateway-down")
+            if notices:
+                notices.check(guest, "gateway-down")
             check_decoy(fixture, 1, "VPN leaked when the gateway stopped")
             if args.check_doze_outage:
                 check_outage(guest, controls, page_size, prior_session, dns=dns)
@@ -1420,6 +1432,8 @@ def main():
                 print("KNP:doze:recovered", flush=True)
             if dns:
                 dns.check(guest, "recovered")
+            if notices:
+                notices.check(guest, "recovered")
             if args.check_backup_contact:
                 profile_check(guest, fixture, "backup-restored")
             elif args.resume_download:
@@ -1459,6 +1473,9 @@ def main():
         if args.check_session_profile:
             from emulator_profile import stopped_check
             stopped_check(guest)
+        if args.check_exit_approval:
+            from emulator_profile import check_exit_approval
+            check_exit_approval(guest, fixture, node)
         check_decoy(fixture, 2, "manual stop did not restore ordinary routing cleanly")
         print(
             "Manual disconnect removed both VPN routes and the underlay decoy became reachable again",

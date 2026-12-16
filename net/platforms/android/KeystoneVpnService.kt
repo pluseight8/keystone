@@ -16,6 +16,7 @@ import android.net.NetworkRequest
 import android.net.RouteInfo
 import android.net.VpnService
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -81,14 +82,67 @@ class KeystoneVpnService : VpnService() {
     private var running = false
     @Volatile private var stopping = false
     private var internet = false
-    private var statusText = ""
+    private var lastNotice: VpnNotice? = null
     private var notificationLanguage = ""
     private var sentUnderlay: UnderlayUpdate? = null
     private var guardTun: ParcelFileDescriptor? = null
 
+    // One passive default-network observer per internet session. It cannot
+    // change the underlay, bind a socket or retain the service or an Activity.
+    private class RouteWatch(
+        private val assigned: List<InetAddress>, private val resolvers: List<InetAddress>
+    ) : ConnectivityManager.NetworkCallback() {
+        val state = DefaultVpnRoutes<Network>()
+
+        override fun onAvailable(network: Network) = state.available(network)
+        override fun onLost(network: Network) = state.lost(network)
+        override fun onBlockedStatusChanged(network: Network, blocked: Boolean) = state.blocked(network, blocked)
+
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            state.ownership(network, caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                (Build.VERSION.SDK_INT < 30 || caps.ownerUid == android.os.Process.myUid()))
+        }
+
+        override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) {
+            val routes = try { compare(link) } catch (_: RuntimeException) { null }
+            state.properties(network, routes)
+        }
+
+        private fun compare(link: LinkProperties): VpnRoutes? {
+            val name = link.interfaceName?.takeIf(String::isNotBlank) ?: return null
+            val defaults = link.routes.filter { it.destination.prefixLength == 0 }.map {
+                VpnRoutes.DefaultRoute(it.destination.address.address.size * 8, it.isDefaultRoute &&
+                    it.getInterface() == name && (Build.VERSION.SDK_INT < 33 || it.type == RouteInfo.RTN_UNICAST))
+            }
+            return VpnRoutes.compare(assigned, resolvers, link.linkAddresses.map { it.sourceAddress() },
+                defaults, link.dnsServers, link.isPrivateDnsActive || link.privateDnsServerName != null)
+        }
+    }
+
     // Only the main looper accesses this object. A dialog retained by an
     // older screen cannot apply its choice to a later VPN session.
     internal class Session(val profile: VpnProfile) {
+        private val registration = CallbackRegistration()
+        private var routeWatch: RouteWatch? = null
+        val routes get() = routeWatch?.state?.routes
+
+        fun watchRoutes(now: Long, cm: ConnectivityManager, handler: Handler) {
+            if (!profile.internet) return
+            registration.ensureRegistered(now) {
+                // Use fresh state even if a previous registration failed and
+                // its callbacks are still queued on the service looper.
+                val watch = RouteWatch(profile.assigned, profile.resolvers)
+                cm.registerDefaultNetworkCallback(watch, handler)
+                routeWatch = watch
+            }
+        }
+
+        fun closeRoutes(cm: ConnectivityManager) {
+            val previous = routeWatch
+            routeWatch = null
+            registration.close { previous?.let { cm.unregisterNetworkCallback(it) } }
+        }
+
         val saved = profile.mode
         private val preferences = SessionModes(saved, VpnProfile.MODES)
         val choice get() = preferences.choice
@@ -211,7 +265,7 @@ class KeystoneVpnService : VpnService() {
         if (changed) {
             // The worker can still be queueing a previous radio update.
             underlayGeneration = generation
-            if (statusText.startsWith("Authenticated ")) showStatus("Recovering")
+            if (lastNotice?.state?.startsWith("Authenticated ") == true) showStatus("Recovering")
         }
         val caps = if (selected == null) null else choice?.second
         val type = networkType(caps)
@@ -277,11 +331,13 @@ class KeystoneVpnService : VpnService() {
     private val statusTick = object : Runnable {
         override fun run() {
             if (!running || stopping) return
-            val watching = tracker.ensureRegistered(SystemClock.elapsedRealtime()) {
+            val now = SystemClock.elapsedRealtime()
+            val watching = tracker.ensureRegistered(now) {
                 val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                     .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
                 cm.registerNetworkCallback(request, networkCallback, handler)
             }
+            activeSession?.watchRoutes(now, cm, handler)
             showStatus(currentStatus())
             protection = VpnProtection.read(internet, watching, SystemClock.elapsedRealtime(),
                 { isAlwaysOn }, { isLockdownEnabled })
@@ -313,19 +369,29 @@ class KeystoneVpnService : VpnService() {
     }
 
     private fun showStatus(state: String) {
-        if (state == statusText && !refreshNotification) return
+        val notice = VpnNotice.forState(state, internet, activeSession?.routes)
+        if (notice == lastNotice && !refreshNotification) return
         refreshNotification = false
-        statusText = state
+        lastNotice = notice
         try {
-            getSystemService(NotificationManager::class.java).notify(1, notification(state))
+            getSystemService(NotificationManager::class.java).notify(1, notification(notice))
         } catch (_: SecurityException) {
             // A notification permission change must never tear down the VPN.
         }
     }
 
-    private fun notification(state: String): Notification {
+    private fun notification(notice: VpnNotice): Notification {
         val intent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val verified = state == "Authenticated internet exit" || state == "Authenticated peer route"
+        val verified = notice.verified
+        val text = when (notice.routes) {
+            VpnRoutes.Report.UNAVAILABLE -> words("Exit authenticated · VPN routes unavailable",
+                "Выход подтверждён · нет данных о маршрутах VPN")
+            VpnRoutes.Report.MISMATCH -> words("Exit authenticated · check routes and DNS",
+                "Выход подтверждён · проверьте маршруты и DNS")
+            VpnRoutes.Report.PRIVATE_DNS -> words("Exit authenticated · check Private DNS",
+                "Выход подтверждён · проверьте частный DNS")
+            VpnRoutes.Report.MATCH, null -> sessionLabel(notice.state)
+        }
         return Notification.Builder(this, STATUS_CHANNEL)
             .setSmallIcon(if (verified) android.R.drawable.ic_lock_lock else android.R.drawable.stat_notify_sync)
             .setContentTitle(when {
@@ -335,7 +401,7 @@ class KeystoneVpnService : VpnService() {
             })
             .setCategory(Notification.CATEGORY_SERVICE).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(true)
-            .setContentText(sessionLabel(state)).setContentIntent(intent).setOngoing(true).build()
+            .setContentText(text).setContentIntent(intent).setOngoing(true).build()
     }
 
     // Confirm with Android at the time of the action. The UI cache cannot authorize an override.
@@ -360,7 +426,7 @@ class KeystoneVpnService : VpnService() {
         }
         try {
             createStatusChannel()
-            startForeground(1, notification("Starting"))
+            startForeground(1, notification(VpnNotice.forState("Starting", false, null)))
         } catch (_: SecurityException) {
             return refused(StartIssue.FOREGROUND)
         } catch (_: IllegalStateException) {
@@ -473,6 +539,7 @@ class KeystoneVpnService : VpnService() {
         tracker.close { cm.unregisterNetworkCallback(networkCallback) }
         available.clear()
         handler.removeCallbacks(statusTick)
+        activeSession?.closeRoutes(cm)
         activeSession = null
         exitRetry = null
         if (running) {

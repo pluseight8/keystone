@@ -34,12 +34,12 @@ from emulator_controls import DirectControls, PATHS, STAGES, check_rows
 from emulator_dns import (BACKUP_STAGES, DnsControls, LOCKDOWN_STAGES, STAGES as DNS_STAGES, WAKE_STAGES,
                           answer, stopped_and_blocked)
 from internet_fixture import FixtureHttps, SERVICE4, SERVICE6, V6Https, certificate, dns_answer
-from emulator_load import compare, live_mode
+from emulator_load import compare, diagnostics_match, live_mode
 from emulator_language import check_languages, notification_matches, session
 from emulator_session import background_result, check_background, progress, select
 import emulator_tile
 from emulator_retry import guard_progress, worker_restarted
-from emulator_profile import (check_backup_review, matches_backup_review, matches_profile,
+from emulator_profile import (approval_dialog, check_backup_review, matches_backup_review, matches_profile, matches_route_report,
                               profile_check, profile_mismatch, stopped_check)
 from emulator_saver import battery_saver, battery_source, power_state, check_battery_saver
 from emulator_protection import (LABELS, UNKNOWN, agrees_with_android, check_dns_help, check_protection,
@@ -48,7 +48,7 @@ from emulator_endurance import STEPS, check_suite, measure, process_sample, read
 from emulator_regression import (
     comparison_summary, disclosure_summary, endurance_summary, failure_hint, handover_summary,
     idle_summary, load_summary, observations, scenario_checks,
-    backup_contact_summary, backup_dns_summary, host_lookup_summary, preview_checks, profile_summary,
+    approval_summary, backup_contact_summary, backup_dns_summary, host_lookup_summary, preview_checks, profile_summary,
     protection_summary, retry_summary,
     scenario_api, session_summary, upload_summary,
 )
@@ -646,14 +646,40 @@ class LoadEvidenceTests(unittest.TestCase):
             self.assertIsNone(live_mode([row], APP))
         self.assertIsNone(live_mode([metrics, metrics], APP))
 
+    def test_load_preview_requires_current_mode_and_excludes_private_fields(self):
+        rtt = dict(count=20, p50_ms=4, p95_ms=9, p99_ms=13, jitter_ms=3)
+        data = dict(client="0.1.56-alpha-test", schema=1, profile="Low Latency", underlay="Wifi",
+                    metered=False, clock_status="ok", internet_profile=True, neighbor_reachable=True,
+                    exit_verified=True, external_reply=True, rtt=rtt, own_bytes=2**33, transit_bytes=0,
+                    overhead_bytes=100, route_check_bytes=44)
+        message = {"package": APP, "resource-id": "android:id/message", "text": json.dumps(data)}
+        for mode in ("Normal", "Low Latency", "Economy"):
+            for samples in (None, rtt):
+                row = dict(message, text=json.dumps(dict(data, profile=mode, rtt=samples)))
+                self.assertTrue(diagnostics_match([row], APP, mode))
+        for changes in (dict(profile="Normal"), dict(metered=True), dict(schema=True), dict(underlay="Cellular"),
+                        dict(internet_profile=False), dict(tls_contact=1), dict(rtt=dict(rtt, address="private")),
+                        dict(client="192.0.2.1"), dict(metered="false"), dict(own_bytes="1"), dict(own_bytes=-1),
+                        dict(transit_bytes=1), dict(overhead_bytes=True), dict(clock_status="private"),
+                        dict(rtt={}), dict(rtt=dict(rtt, count=False)), dict(rtt=dict(rtt, p50_ms=float("nan"))),
+                        dict(rtt=dict(rtt, p95_ms="private")), dict(rtt=dict(rtt, jitter_ms=-1))):
+            row = dict(message, text=json.dumps(dict(data, **changes)))
+            self.assertFalse(diagnostics_match([row], APP, "Low Latency"))
+        for rows in ([], [message, message], [dict(message, package=APP + ".preview")],
+                     [dict(message, text="[]")], [dict(message, text="{")],
+                     [dict(message, text='{"profile":"Normal",' + message["text"][1:])]):
+            self.assertFalse(diagnostics_match(rows, APP, "Low Latency"))
+
+    @patch("emulator_load.check_preview")
     @patch("emulator_load.verify_mode")
     @patch("emulator_load.switch")
     @patch("builtins.print")
-    def test_guard_leak_or_late_mode_change_invalidates_round(self, log, switch, verify):
+    def test_guard_leak_or_late_mode_change_invalidates_round(self, log, switch, verify, preview):
         guest, fixture = Mock(), Mock()
         fixture.direct_bytes, fixture.direct_connections = [1], [1, 2]
         with self.assertRaisesRegex(RuntimeError, "direct traffic"):
             compare(guest, fixture)
+        preview.assert_called_once_with(guest, "Normal")
         fixture.direct_connections = [1]
         verify.side_effect = [None, RuntimeError("policy changed")]
         with self.assertRaisesRegex(RuntimeError, "policy changed"):
@@ -1744,6 +1770,69 @@ class VpnProtectionTests(unittest.TestCase):
 
 
 class SessionProfileTests(unittest.TestCase):
+    def test_revocation_requires_the_saved_exit_and_a_fresh_complete_review(self):
+        pin = "c" * 64
+        revoke = (f"NodeId\n{pin}\n\nTLS  10.0.2.2:444\n\n"
+                  "Keystone will ask again before connecting. Always-on cannot reconnect until you approve an exit. "
+                  "Android may continue blocking connections. Your key, contacts and profiles will stay on this device.")
+        again = (f"{dns_notice(35, version=56)}\n\nCheck the exit NodeId independently with its operator.\n"
+                 f"{pin}\n\nTLS  10.0.2.2:444\nIP  10.77.0.2, fd42:77::2\nDNS  10.77.0.53, fd42:77::53\n\n"
+                 "While connected, internet traffic and system DNS use this exit. "
+                 "Its operator can read unencrypted traffic.")
+
+        def matches(tree, reconnect):
+            return approval_dialog(tree, APP, 35, pin, 444, ["10.77.0.53", "fd42:77::53"], reconnect=reconnect)
+
+        for repeat, text in [(False, revoke), (True, again)]:
+            node = {"resource-id": "android:id/message", "package": APP, "text": text}
+            self.assertTrue(matches([node], repeat))
+            self.assertFalse(matches([node], not repeat))
+            for invalid in ([], [node, node], [dict(node, package="other")],
+                            [dict(node, text=text.replace(pin, "d" * 64))],
+                            [dict(node, text=text.replace("444", "445"))],
+                            [dict(node, text="\n".join(text.splitlines()[:-1]))]):
+                self.assertFalse(matches(invalid, repeat))
+        for bad in (again.replace("::53", "::54"), again.replace("10.77.0.2", "10.77.0.3"),
+                    again.partition("\n\n")[2], again.replace("10.77.0.53, ", "")):
+            self.assertFalse(matches([dict(node, text=bad)], True))
+
+    def test_exit_approval_checks_follow_manual_stop_and_require_reopened_app(self):
+        self.assertIn("--check-exit-approval", scenario_checks("languages", False))
+        expected = ["cancelled", "revoked", "reopened", "review-required"]
+        trace = [b"KNP:phase:disconnect", b"KNP:session-profile:stopped", b"KNP:phase:exit-approval",
+                 *(b"KNP:exit-approval:" + step.encode() for step in expected),
+                 b"Manual disconnect removed both VPN routes and the underlay decoy became reachable again"]
+        good = b"\n".join(trace)
+        self.assertEqual(approval_summary(good), expected)
+        self.assertEqual(observations(good)["last_phase"], "exit-approval")
+        for index in range(len(trace)):
+            for invalid in (trace[:index] + trace[index+1:], trace[:index+1] + trace[index:],
+                            trace[:index] + [trace[index] + b"-bad"] + trace[index+1:]):
+                with self.assertRaises(RuntimeError):
+                    approval_summary(b"\n".join(invalid))
+        with self.assertRaises(RuntimeError):
+            approval_summary(b"\n".join(reversed(trace)))
+
+    @staticmethod
+    def home(russian=False):
+        title = "Выход подтверждён" if russian else "Authenticated internet exit"
+        report = ("VPN в Android · IPv4, IPv6 и DNS совпадают с профилем." if russian
+                  else "Android VPN · IPv4, IPv6 and DNS match the profile.")
+        return [dict(package=APP, text=title), dict(package=APP, text=report + "\nMore details")]
+
+    def test_route_report_requires_the_right_app_language_and_authenticated_exit(self):
+        for russian in (False, True):
+            screen = self.home(russian)
+            self.assertTrue(matches_route_report(screen, APP, russian))
+            self.assertFalse(matches_route_report(screen, APP, not russian))
+            title, routes = screen
+            for invalid in ([title], [routes], [title, title, routes], [title, routes, routes],
+                            [title, dict(routes, package="another")], [dict(title, text="Recovering"), routes],
+                            [title, dict(routes, text="Not verified\n" + routes["text"])],
+                            [title, dict(routes, text=routes["text"].replace("IPv6", "IPv4"))],
+                            [title, routes, {"package": APP, "class": "android.widget.EditText"}]):
+                self.assertFalse(matches_route_report(invalid, APP, russian))
+
     pin = "e" * 64
     dual = ("11.77.0.10", "2001:4860:fe::10")
 
@@ -1881,7 +1970,7 @@ class SessionProfileTests(unittest.TestCase):
             fixture.stop.assert_called_once_with(fixture.node)
             self.assertEqual([c.args[0] for c in guest.click.call_args_list], ["Settings", "VPN session profile"])
             return dialog(message.replace("Verified TLS contact · Backup 1", "TLS contact unconfirmed"))
-        nodes = iter([lambda: [dict(package=APP, text="Settings")],
+        nodes = iter([lambda: [dict(package=APP, text="Settings")], self.home,
                       lambda: [dict(package=APP, text="VPN session profile", enabled="true")],
                       lambda: dialog(message), outage])
         guest.nodes.side_effect = lambda: next(nodes)()
@@ -1939,9 +2028,11 @@ class SessionProfileTests(unittest.TestCase):
         lines = [b"KNP:phase:backup-invitation", b"KNP:phase:exit-consent", b"KNP:backup-review:verified",
                  b"KNP:phase:applications", b"PASS suite",
                  b"KNP:phase:gateway-loss", b"KNP:phase:profile-view-backup-outage",
-                 b"KNP:session-profile:backup-connected", b"KNP:session-profile:backup-outage",
+                 b"KNP:route-report:backup-outage", b"KNP:session-profile:backup-connected",
+                 b"KNP:session-profile:backup-outage",
                  b"Gateway loss kept both VPN default routes and blocked the directly reachable TCP decoy",
-                 b"PASS suite", b"KNP:phase:profile-view-backup-restored", b"KNP:session-profile:backup-restored",
+                 b"PASS suite", b"KNP:phase:profile-view-backup-restored", b"KNP:route-report:backup-restored",
+                 b"KNP:session-profile:backup-restored",
                  b"KNP:phase:lockdown", b"PASS suite", b"PASS suite"]
         self.assertEqual(backup_contact_summary(b"private\n" + b"\n".join(lines)),
                          ["backup-1", "unconfirmed", "backup-1"])
@@ -1961,7 +2052,7 @@ class SessionProfileTests(unittest.TestCase):
             def node(**kwargs):
                 return dict(package=APP, **kwargs)
             guest.nodes.side_effect = [
-                [node(text="Settings")], [node(text="VPN session profile", enabled="true")],
+                [node(text="Settings")], self.home(), [node(text="VPN session profile", enabled="true")],
                 [node(text=self.message(), **{"resource-id": "android:id/message"}),
                  node(**{"resource-id": "android:id/button1"})]]
             with patch("emulator_profile.vpn_session", side_effect=[17, final]), \
@@ -1972,23 +2063,24 @@ class SessionProfileTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(RuntimeError, "restarted"):
                         profile_check(guest, self.fixture(), "retry")
-                    log.assert_called_with("KNP:phase:profile-view-retry", flush=True)
+                    log.assert_called_with("KNP:route-report:retry", flush=True)
                 secure.assert_called_once_with("4096", APP, dialog=True)
         guest.nodes.side_effect = None
         guest.nodes.return_value = [dict(package=APP, text="VPN session profile", enabled="true"),
                                     {"package": APP, "class": "android.widget.EditText", "enabled": "true"}]
         with self.assertRaisesRegex(RuntimeError, "previous VPN profile"):
             stopped_check(guest)
+        guest.nodes.side_effect = [[], self.home(), guest.nodes.return_value]
         with patch("emulator_profile.vpn_session", return_value=17), self.assertRaisesRegex(RuntimeError, "draft"):
             profile_check(guest, Mock(), "en")
 
     def test_ordered_profile_markers_include_restart_and_disconnect(self):
         self.assertIn("--check-session-profile", scenario_checks("languages", False))
         trace = [
-            b"KNP:phase:profile-view-en", b"KNP:session-profile:en", b"KNP:phase:language-switch",
-            b"KNP:phase:profile-view-ru", b"KNP:session-profile:ru", b"KNP:phase:language-switch",
+            b"KNP:phase:profile-view-en", b"KNP:route-report:en", b"KNP:session-profile:en", b"KNP:phase:language-switch",
+            b"KNP:phase:profile-view-ru", b"KNP:route-report:ru", b"KNP:session-profile:ru", b"KNP:phase:language-switch",
             b"KNP:languages:en-ru-en", b"KNP:phase:retry-restore", b"KNP:phase:profile-view-retry",
-            b"KNP:session-profile:retry", b"KNP:retry:restored", b"KNP:phase:disconnect",
+            b"KNP:route-report:retry", b"KNP:session-profile:retry", b"KNP:retry:restored", b"KNP:phase:disconnect",
             b"KNP:phase:profile-view-stopped", b"KNP:session-profile:stopped"]
         good = b"\n".join(trace)
         self.assertEqual(profile_summary(good), ["en", "ru", "retry", "stopped"])
@@ -2718,11 +2810,16 @@ class TileTests(unittest.TestCase):
 
     def test_receipt_demands_one_continuous_socket_and_a_restored_tile_list(self):
         rows = ["tile-add", "tile-dialog", "Normal:2:4:14:0:35000", "tile-dialog",
-                "Low Latency:8:11:17:0:110", "tile-dialog", "Normal:20:23:4300:1:320", "removed"]
+                "Low Latency:8:11:17:0:110", "tile-dialog", "Economy:13:16:19:0:270",
+                "tile-dialog", "Normal:20:23:4300:1:320", "removed"]
         lines = [(("KNP:phase:" if s.startswith("tile-") else "KNP:tile:") + s).encode() for s in rows]
         good = b"\n".join(lines)
-        self.assertEqual([item["after"] for item in emulator_tile.summary(good)], [4, 11, 23])
-        self.assertEqual([item["visible_ms"] for item in emulator_tile.summary(good)], [35000, 110, 320])
+        summary = emulator_tile.summary(good)
+        self.assertEqual([item["mode"] for item in summary], ["Normal", "Low Latency", "Economy", "Normal"])
+        self.assertEqual([item["after"] for item in summary], [4, 11, 16, 23])
+        self.assertEqual([item["visible_ms"] for item in summary], [35000, 110, 270, 320])
+        with self.assertRaises(RuntimeError):
+            emulator_tile.summary(b"\n".join(lines[:5] + lines[7:]))
         for line in lines:
             for invalid in (b"", line + b" private", b"\n".join((line, line))):
                 with self.assertRaises(RuntimeError):
@@ -2730,7 +2827,8 @@ class TileTests(unittest.TestCase):
         for start, end in ((b":35000", b":34999"), (b":35000", b""), (b":35000", b":035000"),
                            (b"20:23", b"9:23"), (b"20:23", b"20:720"), (b"8:11", b"8:9"),
                            (b"4300:1", b"4300:0"), (b"17:0", b"13:0"),
-                           (b"Low Latency", b"Economy"), (b"2:4:14", b"1:4:14")):
+                           (b"Low Latency", b"Economy"), (b"Economy", b"Normal"), (b"13:16", b"13:14"),
+                           (b"2:4:14", b"1:4:14")):
             with self.assertRaises(RuntimeError):
                 emulator_tile.summary(good.replace(start, end))
 
@@ -2877,6 +2975,59 @@ class LiveModeTests(unittest.TestCase):
 
 
 class LanguageTests(unittest.TestCase):
+    @patch("emulator_language.session")
+    @patch("builtins.print")
+    def test_background_notice_requires_the_same_vpn_and_resumed_probe(self, log, observe):
+        from emulator_language import ExitNotices
+        guest = Mock(app=APP, label="Keystone")
+        probe = "mResumedActivity: ActivityRecord{abc u0 org.keystone.net.probe/.VpnProbe t8}"
+        hidden = probe.replace(".probe/.VpnProbe", "/.MainActivity")
+        live = self.report()
+        down = self.report(title="Keystone", state="Recovering · internet traffic blocked")
+        observe.return_value = (9, 15)
+        guest.shell.return_value = "4096"
+        notices = ExitNotices(guest)
+
+        def once(check, message, seconds):
+            self.assertEqual(seconds, 30)
+            if not check():
+                raise RuntimeError(message)
+
+        for phase, expected, stale in (("active", live, down), ("gateway-down", down, live),
+                                       ("recovered", live, down)):
+            with self.subTest(phase=phase), patch("emulator_language.wait", side_effect=once):
+                log.reset_mock()
+                guest.shell.side_effect = [probe, expected, probe]
+                notices.check(guest, phase)
+                log.assert_called_once_with("KNP:notice:" + phase, flush=True)
+                log.reset_mock()
+                for fault in ([probe, stale], [probe, expected, hidden], [hidden],
+                              [probe, expected.replace("vis=PRIVATE", "vis=PUBLIC")]):
+                    guest.shell.side_effect = fault
+                    with self.assertRaises(RuntimeError):
+                        notices.check(guest, phase)
+                log.assert_not_called()
+        for initial, final in (((8, 15), (9, 15)), ((9, 15), (9, 16))):
+            observe.side_effect = [initial, final]
+            guest.shell.side_effect = [probe, live, probe]
+            with self.assertRaisesRegex(RuntimeError, "VPN changed during notification"):
+                notices.check(guest, "active")
+            log.assert_not_called()
+
+    def test_notice_evidence_tracks_both_sides_of_gateway_loss(self):
+        from emulator_regression import notice_summary
+        rows = [b"KNP:paths:before", b"KNP:phase:applications", b"KNP:paths:active", b"KNP:notice:active",
+                b"KNP:phase:gateway-loss", b"KNP:paths:gateway-down", b"KNP:notice:gateway-down",
+                b"KNP:paths:recovered", b"KNP:notice:recovered", b"KNP:phase:disconnect", b"KNP:paths:after"]
+        self.assertEqual(notice_summary(b"private\n" + b"\n".join(rows)), ["active", "gateway-down", "recovered"])
+        for index, row in enumerate(rows):
+            for bad in ([], [row, row], [row + b"-other"]):
+                with self.assertRaises(RuntimeError):
+                    notice_summary(b"\n".join(rows[:index] + bad + rows[index + 1:]))
+        rows[6], rows[8] = rows[8], rows[6]
+        with self.assertRaises(RuntimeError):
+            notice_summary(b"\n".join(rows))
+
     @staticmethod
     def report(app=APP, state="Authenticated internet exit", title="Keystone · internet via exit",
                channel="Keystone tunnel"):
