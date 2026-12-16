@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 """Test local Preview signing with a disposable key. Pass the freshly built pair of APKs."""
 
+import hashlib
 import os
 from pathlib import Path
 import secrets
@@ -24,6 +25,62 @@ class PrivateKeyTests(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
         self.key = self.root / "preview.p12"
+
+    def test_personal_install_validates_the_device_and_pin_before_building(self):
+        for serial, port, pin in (("192.0.2.1:5555", 5037, "a" * 64),
+                                  ("-d", 5037, "a" * 64), ("usb", 0, "a" * 64),
+                                  ("usb", 65536, "a" * 64), ("usb", 5037, "bad")):
+            with patch.object(subprocess, "run") as build, self.assertRaises((install.Refused, keys.Refused)):
+                keys.install_preview(self.key, pin, serial, port)
+            build.assert_not_called()
+
+    def test_install_command_leaves_the_passphrase_prompt_to_the_signer(self):
+        self.key.write_bytes(b"existing")
+        self.key.chmod(0o600)
+        args = ["preview_key.py", "install", str(self.key), "A" * 64, "emulator-5580", "--adb-port", "5183"]
+        with (patch.object(sys, "argv", args), patch.object(os, "umask"),
+              patch.object(keys, "read_password") as password,
+              patch.object(keys, "install_preview", return_value="verified") as deploy, patch("builtins.print")):
+            keys.main()
+        password.assert_not_called()
+        deploy.assert_called_once_with(self.key, "a" * 64, "emulator-5580", 5183)
+
+    def test_failed_build_and_wrong_signer_prevent_device_access(self):
+        def builder(command):
+            command[-1].write_bytes(b"partial")
+            return subprocess.CompletedProcess(command, status)
+
+        for status in (1, 0):
+            with (patch.dict(os.environ, ANDROID_HOME=str(self.root)),
+                  patch.object(subprocess, "run", side_effect=builder),
+                  patch.object(install, "inspect", side_effect=install.Refused("signer")) as inspect,
+                  patch.object(install, "install") as device, self.assertRaises((install.Refused, keys.Refused))):
+                keys.install_preview(self.key, "a" * 64, "usb", 5037)
+            self.assertEqual(inspect.call_count, int(status == 0))
+            device.assert_not_called()
+
+    def test_only_this_build_of_preview_is_installed_once(self):
+        def builder(command):
+            self.assertEqual(command[:-1], ["bash", HERE / "build.sh", "--preview", "--personal-key",
+                                           self.key, "A" * 64])
+            apk = command[-1]
+            self.assertFalse(apk.exists())
+            self.assertEqual(apk.parent.stat().st_mode & 0o777, 0o700)
+            apk.write_bytes(b"just built")
+            return subprocess.CompletedProcess(command, 0)
+
+        with (patch.dict(os.environ, ANDROID_HOME=str(self.root)),
+              patch.object(subprocess, "run", side_effect=builder) as build,
+              patch.object(install, "inspect", return_value=33) as inspect,
+              patch.object(install, "install", return_value="verified") as device,
+              patch("builtins.print")):
+            self.assertEqual(keys.install_preview(self.key, "A" * 64, "emulator-5580", 5183), "verified")
+        build.assert_called_once()
+        apk = build.call_args.args[0][-1]
+        inspect.assert_called_once_with(apk, self.root / "build-tools/35.0.0", "a" * 64, install.PREVIEW)
+        device.assert_called_once_with(apk, 33, hashlib.sha256(b"just built").hexdigest(),
+                                       "a" * 64, self.root, "emulator-5580", 5183, install.PREVIEW)
+        self.assertFalse(apk.parent.exists())
 
     def test_never_publish_in_the_checkout_or_a_shared_directory(self):
         with self.assertRaises(keys.Refused):

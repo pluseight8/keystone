@@ -150,8 +150,15 @@ def inspect(apk, tools, signer, package=PACKAGE):
     return int(code[1])
 
 
+def check_device(serial, port):
+    require(isinstance(serial, str) and re.fullmatch("[A-Za-z0-9_][A-Za-z0-9._-]{0,127}", serial),
+            "Select one local USB device or emulator by serial.")
+    require(type(port) is int and 1 <= port <= 65535, "Expected an ADB server port from 1 to 65535.")
+
+
 def install(apk, version, sha256, signer, sdk, serial, port, package=PACKAGE):
     require(package in (PACKAGE, PREVIEW), "Unexpected Android package selection.")
+    check_device(serial, port)
 
     def adb(*args):
         return run(sdk / "platform-tools/adb", "-P", str(port), "-s", serial, *args)
@@ -231,9 +238,12 @@ def main():
     args = parser.parse_args()
     if not args.sdk or not args.sdk.is_dir():
         parser.error("set ANDROID_HOME or pass --sdk")
-    if args.install is not None and not re.fullmatch("[A-Za-z0-9_][A-Za-z0-9._-]{0,127}", args.install):
-        parser.error("select one local USB device or emulator by serial")
-    if not 1 <= args.adb_port <= 65535:
+    if args.install is not None:
+        try:
+            check_device(args.install, args.adb_port)
+        except Refused as error:
+            parser.error(str(error))
+    elif not 1 <= args.adb_port <= 65535:
         parser.error("expected an ADB server port from 1 to 65535")
     try:
         with tempfile.TemporaryDirectory(prefix="keystone-install-") as tmp:

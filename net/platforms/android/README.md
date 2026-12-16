@@ -59,7 +59,15 @@ python3 -IB net/platforms/android/preview_key.py init "$key"
 
 Use a unique passphrase of at least 12 printable ASCII characters. Keep a protected backup of the encrypted PKCS#12 file, store the passphrase separately and record the printed SHA-256 certificate fingerprint in a trusted place. The helper creates a 3,072-bit RSA key with a 10,000-day test certificate. It refuses an existing destination. The password is entered with echo disabled. The helper uses an anonymous Linux file descriptor for the JDK and a pipe for the Android signer.
 
-For each build, set `PREVIEW_SIGNER` to the **previously recorded** 64-digit certificate fingerprint and `PREVIEW_APK` to a fresh local output filename. Leave other Android signer settings unset.
+Set `PREVIEW_SIGNER` to the **previously recorded** 64-digit certificate fingerprint. Leave other Android signer settings unset. For installation from a trusted checkout, set `SERIAL` to one authorized USB device or emulator listed by `adb devices`.
+
+```sh
+python3 -IB net/platforms/android/preview_key.py install "$key" "$PREVIEW_SIGNER" "$SERIAL"
+```
+
+The command builds Preview in a new private directory, asks for the passphrase at signing time, checks the certificate, package and both native libraries and runs the installer with the digest of that build. It checks the installed bytes and removes the temporary files. It cannot take a downloaded APK, uninstall an app, copy the main identity or grant VPN consent. If installation is interrupted, check the device before retrying.
+
+To keep a signed APK without installing it, set `PREVIEW_APK` to a fresh local output filename.
 
 ```sh
 net/platforms/android/build.sh --preview --personal-key "$key" "$PREVIEW_SIGNER" "$PREVIEW_APK"
