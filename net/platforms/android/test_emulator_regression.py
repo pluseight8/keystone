@@ -1771,6 +1771,21 @@ class SessionProfileTests(unittest.TestCase):
 
 
 class DnsControlTests(unittest.TestCase):
+    def test_fixture_body_bounds_each_tls_write_and_propagates_a_stall(self):
+        # A single sendall of the whole file truncated slow Android downloads.
+        for body in (BULK, BULK[:65537], b"short response"):
+            handler = Mock()
+            Https.send_body(handler, body, "application/octet-stream")
+            handler.send_header.assert_any_call("Content-Length", str(len(body)))
+            chunks = [call.args[0] for call in handler.wfile.write.call_args_list]
+            self.assertTrue(all(0 < len(chunk) <= 65536 for chunk in chunks))
+            self.assertEqual(b"".join(chunks), body)
+        handler = Mock()
+        handler.wfile.write.side_effect = [65536, TimeoutError()]
+        with self.assertRaises(TimeoutError):
+            Https.send_body(handler, BULK, "application/octet-stream")
+        self.assertEqual(handler.wfile.write.call_count, 2)
+
     def test_idle_handshake_does_not_serialize_verified_doh(self):
         with tempfile.TemporaryDirectory() as work, patch("internet_fixture.observed") as events:
             directory = Path(work)

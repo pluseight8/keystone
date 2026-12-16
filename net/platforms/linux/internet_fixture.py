@@ -166,7 +166,13 @@ class Https(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        # A socket timeout applies to an entire sendall(), even if the peer
+        # is making progress. Keep the same timeout for a stalled write,
+        # without imposing it on the complete 2 MiB Android download.
+        block = 64 * 1024
+        view = memoryview(body)
+        for start in range(0, len(body), block):
+            self.wfile.write(view[start:start + block])
 
     def doh(self, data):
         observed("doh", self.client_address)
