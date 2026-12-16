@@ -1,0 +1,147 @@
+{
+  "client_revision": "ac587db6fa1cf584d001ab2107405a0f1b3ab28f",
+  "version_code": 40,
+  "apk_sha256": "f108c5ca5aea7cfcb45cc5afdf29b2944aa2e8787e20263689c9e969ffcc1845",
+  "probe_sources_sha256": {
+    "build.sh": "f0f0dbcdd055b8f49a5d59883521e4d5c71ec3b18225fe7fcdac73dd1eb67675",
+    "LoadProbe.java": "3ccda154817c1aec3313ba335b57288c472c66e8eb24a1bc74a040a841fdb7bf",
+    "VpnProbe.java": "8a82ad8de91577565708340c5b818d0b21e25d2e10d5e585bdb855d152a75bfb",
+    "DnsProbe.java": "fe837d6b643f6f3a340042d7c4c8b6c74f0e19ce37c8cfd50c8528390787cd41"
+  },
+  "probe_checksum": "Verified after install. The controller did not emit a digest in this scenario.",
+  "controller": "e6a3b96bf050c1b4b7b190d274f0453af3054b56",
+  "linux_worker_revision": "9592555e1735f635fd002f4aa0802b70601c28a8",
+  "worker_sha256": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+  "guest_image_sha256": "d80c3dbcae4121a7f62261951dfb28b88ac324e82820af7e8f2a6ee253e9e257",
+  "gateway": "Linux UML 6.12.117, private test exit",
+  "android": "AOSP 29 x86_64 software emulator. Timeouts adapted for TCG. No real radio or phone.",
+  "profile": "setup document",
+  "observed": [
+    "initial_direct",
+    "secure_windows",
+    "setup",
+    "webview_https",
+    "gateway_loss",
+    "manual_disconnect"
+  ],
+  "direct_controls": [
+    "before",
+    "active",
+    "gateway-down",
+    "recovered",
+    "after"
+  ],
+  "suites": 2,
+  "matched_upload_requests": 3,
+  "download_before_outage": [
+    {
+      "family": "v4",
+      "verified_mib": 2,
+      "idle": {
+        "samples": 24,
+        "p50_ms": 46.072,
+        "p95_ms": 169.162,
+        "max_ms": 451.469
+      },
+      "loaded": {
+        "samples": 24,
+        "p50_ms": 292.863,
+        "p95_ms": 425.322,
+        "max_ms": 844.284
+      },
+      "transfers": [
+        {
+          "body_ms": 11703.691898,
+          "echoes": 24
+        }
+      ],
+      "outside_window_ms": []
+    },
+    {
+      "family": "v6",
+      "verified_mib": 2,
+      "idle": {
+        "samples": 24,
+        "p50_ms": 20.18,
+        "p95_ms": 73.919,
+        "max_ms": 74.225
+      },
+      "loaded": {
+        "samples": 24,
+        "p50_ms": 229.951,
+        "p95_ms": 388.958,
+        "max_ms": 515.33
+      },
+      "transfers": [
+        {
+          "body_ms": 11954.689939,
+          "echoes": 24
+        }
+      ],
+      "outside_window_ms": []
+    }
+  ],
+  "upload_before_outage": [
+    {
+      "family": "v4",
+      "verified_mib": 4,
+      "idle": {
+        "samples": 24,
+        "p50_ms": 18.672,
+        "p95_ms": 48.691,
+        "max_ms": 129.902
+      },
+      "loaded": {
+        "samples": 24,
+        "p50_ms": 357.87,
+        "p95_ms": 596.61,
+        "max_ms": 1032.403
+      },
+      "transfers": [
+        {
+          "write_ms": 8235.252132,
+          "receipt_ms": 12907.318898,
+          "echoes": 20
+        },
+        {
+          "write_ms": 7661.555883,
+          "receipt_ms": 10048.797891,
+          "echoes": 4
+        }
+      ],
+      "outside_window_ms": [
+        1060.374
+      ]
+    },
+    {
+      "family": "v6",
+      "verified_mib": 2,
+      "idle": {
+        "samples": 24,
+        "p50_ms": 12.122,
+        "p95_ms": 60.719,
+        "max_ms": 106.474
+      },
+      "loaded": {
+        "samples": 24,
+        "p50_ms": 195.191,
+        "p95_ms": 936.229,
+        "max_ms": 1250.785
+      },
+      "transfers": [
+        {
+          "write_ms": 8665.389395,
+          "receipt_ms": 11692.655715,
+          "echoes": 24
+        }
+      ],
+      "outside_window_ms": []
+    }
+  ],
+  "local_log_sha256": "091db73fd1104d7fd813204919aa4106b7e93d27a43cfb53a4dfa01f0289e62e",
+  "adapted_controller_sha256": {
+    "emulator_internet.py": "4db3c9bcd80163d865cfad71078f7c58e71f234cb828e3741563ae1a09683805",
+    "emulator_nearby.py": "e6d20b9981f88524b944db18532d486981b543c1135e6826887e75945d69de58",
+    "emulator_regression.py": "d98c0b97858a2cdba5baeb264858980a36dee077f403706a7496c697ec45dd48"
+  }
+}
