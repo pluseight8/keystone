@@ -6,6 +6,8 @@ Before installation, `--check-device` must leave Preview absent. In an upgrade t
 
 The input checks apply [the connection field limit](../UiProtection.kt) to a real Android editable buffer. They replace the entire selection, including a cut through a UTF-16 surrogate pair. A clipped paste consisting of a valid code, padding and a second record must fail even if trimming would leave the first code. The test also checks recovery on a fresh edit, the order of the six profile fields and changes to the relay or resolver. These checks run without a keyboard or a clipboard.
 
+The instrumentation distinguishes bracketed IPv6 contacts from unbracketed DNS addresses. It checks personal peers, internet profiles, duplicate IPv6 spellings, empty DNS entries, address collisions and the order of two resolvers. It opens a legacy draft and restores a previously approved profile, then changes the DNS list and contact separately. Both changes must prevent a restart until approved. Invalid backup contacts must remain in storage for explicit review.
+
 The same test APK compiles [DocumentIo.kt](../DocumentIo.kt). It checks nonzero file offsets, a short declared output slice, and premature end of input. It cancels a read from an empty pipe and a write to a full pipe while keeping the opposite end open, then reads from a fresh reliable pipe. The separate VPN guest uses Android's document picker for setup.
 
 The test also compiles [VpnProtection.kt](../VpnProtection.kt). It checks all four pairs of Android Always-on and lockdown flags, failures of each platform query, the five-second freshness boundary and a clock reversal. Observing the real Android setting requires the separate internet VPN guest.

@@ -134,6 +134,32 @@ class IdentityCheck : Instrumentation() {
         check(VpnProfile.parseForm(true, form.toMutableList().apply { set(2, relay) }) == profile.copy(firstHop = relay))
         check(VpnProfile.parseForm(true, form.dropLast(1) + "198.51.100.54") != profile)
         check(runCatching { VpnProfile.parseForm(true, form.dropLast(1)) }.isFailure)
+        stage = "contact-and-dns-input"
+        fun contact(value: String) = form.toMutableList().apply { set(1, value) }
+        val ipv6 = VpnProfile.setupCode(code.replace("192.0.2.1", "2001:db8::1"), device)
+        check(VpnProfile.parseForm(true, contact("[2001:db8::1]:443")) == ipv6)
+        for (raw in listOf("2001:db8::1:443", "[192.0.2.1]:443", "[2001:db8::1]", "192.0.2.1:65536")) {
+            for (internet in listOf(true, false)) {
+                check(runCatching { VpnProfile.parseForm(internet, contact(raw)) }
+                    .exceptionOrNull() is VpnProfile.InvalidContact)
+            }
+            check(runCatching { VpnProfile.parse(false, exit, "", raw, "", "", "") }
+                .exceptionOrNull() is VpnProfile.InvalidContact)
+        }
+        val dns = form.last()
+        fun resolvers(raw: String) = form.dropLast(1) + raw
+        val pair = VpnProfile.parseForm(true, resolvers("$dns, 2001:db8::53"))
+        check(pair.resolvers.first() == profile.resolvers.single())
+        check(pair.resolvers.size == 2 && pair.resolvers.last() is java.net.Inet6Address)
+        for (raw in listOf(",$dns", "$dns,", "$dns, ,2001:db8::53", "$dns,$dns", "$dns,2001:db8::53,$dns",
+                "2001:db8::53,2001:0db8:0:0:0:0:0:53", "198.51.100.2", "2001:db8::2", "bad")) {
+            check(runCatching { VpnProfile.parseForm(true, resolvers(raw)) }
+                .exceptionOrNull() is VpnProfile.InvalidDns)
+            check(VpnProfile.parseForm(false, resolvers(raw)).resolvers.isEmpty())
+        }
+        check(VpnProfile.restoreForm(true, contact("2001:db8::1:443")) == ipv6)
+        check(VpnProfile.restoreForm(true, resolvers("$dns,,$dns")) == profile)
+        check(prefs.all.isEmpty())
         stage = "setup-document"
         fun parse(input: InputStream) =
             VpnProfile.setupDocument(input.readDocument(VpnProfile.SETUP_DOCUMENT_LIMIT), device)
@@ -220,6 +246,16 @@ class IdentityCheck : Instrumentation() {
         denied()
         check(prefs.edit().putString("approved_profile", prior).commit())
         check(VpnProfile.saved(prefs) == profile)
+        stage = "previous-format-approval"
+        check(prefs.edit().putString("endpoint", "[192.0.2.1]:443").putString("dns", "$dns,,$dns").commit())
+        check(VpnProfile.saved(prefs) == profile)
+        check(prefs.edit().putString("dns", "$dns,,198.51.100.54").commit())
+        denied()
+        check(prefs.edit().putString("dns", dns).putString("endpoint", "2001:db8::1:443").commit())
+        denied()
+        check(prefs.edit().putString("approved_profile", ipv6.approvalRecord()).commit())
+        check(VpnProfile.saved(prefs) == ipv6)
+        check(prefs.edit().putString("approved_profile", prior).putString("endpoint", profile.endpoint).commit())
         stage = "exit-retry"
         check(prefs.edit().putBoolean("resume", false).commit())
         check(!profile.permitsRetry(prefs, false) && profile.permitsRetry(prefs, true))
@@ -262,11 +298,13 @@ class IdentityCheck : Instrumentation() {
         val legacy = JSONArray().apply {
             put(JSONObject().put("pin", relay).put("endpoint", backup.second))
             put(JSONObject().put("pin", relay).put("endpoint", "127.0.0.1:443"))
+            put(JSONObject().put("pin", relay).put("endpoint", "2001:db8::1:443"))
         }.toString()
         check(prefs.edit().putString("contacts-$exit", legacy).commit())
         denied()
         val review = VpnProfile.reviewContacts(prefs, exit)
-        check(review.usable == listOf(backup) && review.rejected == listOf(relay to "127.0.0.1:443"))
+        check(review.usable == listOf(backup))
+        check(review.rejected == listOf(relay to "127.0.0.1:443", relay to "2001:db8::1:443"))
         check(prefs.getString("contacts-$exit", null) == legacy)
         check(VpnProfile.saveContacts(prefs, exit, review.usable))
         check(VpnProfile.saved(prefs).backups == listOf(backup))

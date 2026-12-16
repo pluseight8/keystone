@@ -68,6 +68,10 @@ Before saving a tunnel profile, Keystone checks that its destination, first hop 
 
 Use unscoped unicast IPs for TLS contacts, tunnel addresses and DNS. Manual input, setup codes, signed contacts and packaged peers reject loopback, link-local, unspecified, multicast, IPv4-mapped IPv6 and limited broadcast addresses. For an IPv6 contact use `[address]:port`. A rejected submission leaves the previous saved profile intact.
 
+From code 52, enter a manual contact as `192.0.2.8:443` or `[2001:db8::8]:443`. The port must be between 1 and 65535. For internet access, enter one DNS server IP or two different IPs separated by a comma, for example `192.0.2.53, 2001:db8::53`. Keep IPv6 resolver addresses bare. Empty entries, duplicates including equivalent spellings of IPv6, and the tunnel's own addresses are rejected. Replace the example addresses with the operator's values.
+
+An older named profile can still open for editing. Correct an ambiguous address before connecting manually or saving again. Service restarts still compare the normalized internet profile with the original approval. Setup codes continue to use separate host and port fields.
+
 If a backup saved by an older build has an unsupported address, connection stays blocked. In **Settings → Manage backup contacts** review the affected NodeIds and addresses. **Cancel** leaves the list untouched. **Remove listed** discards only the rejected entries. Valid backups and the existing exit approval are preserved. If needed, request a corrected signed invitation and verify the NodeId again.
 
 Keystone checks every TLS contact separately. The selected network needs a usable source address of the same IP family and a matching route on that interface. A contact equal to a local address is skipped. On Android 13 and later a more specific exclusion takes precedence over a default route. Earlier Android versions expose less route information.

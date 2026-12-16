@@ -528,6 +528,18 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setMessage(text).setPositiveButton(android.R.string.ok, null).showProtected()
     }
 
+    private fun profileError(error: Throwable, fallback: String) {
+        message(when (error) {
+            is VpnProfile.InvalidContact -> words(
+                "Check the TLS address. Use IPv4:port or [IPv6]:port, with a port from 1 to 65535.",
+                "Проверьте TLS-адрес. Введите IPv4:порт или [IPv6]:порт и укажите порт от 1 до 65535.")
+            is VpnProfile.InvalidDns -> words(
+                "Enter one DNS server IP or two different IPs separated by a comma. Remove empty entries and your own tunnel addresses.",
+                "Укажите IP-адрес DNS-сервера или два разных адреса через запятую. Уберите пустые значения и IP своего туннеля.")
+            else -> fallback
+        })
+    }
+
     private fun connectionField(multiline: Boolean = false) = EditText(this).apply {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
             (if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
@@ -1173,8 +1185,9 @@ class MainActivity : Activity() {
                     .setItems(actions.toTypedArray()) { _, index ->
                         if (index == names.size) {
                             val values = formValues() ?: return@setItems
-                            if (runCatching { VpnProfile.parseForm(mode.isChecked, values) }.isFailure) {
-                                message(words("Complete the connection fields first.", "Заполните данные подключения."))
+                            val error = runCatching { VpnProfile.parseForm(mode.isChecked, values) }.exceptionOrNull()
+                            if (error != null) {
+                                profileError(error, words("Complete the connection fields first.", "Заполните данные подключения."))
                             } else {
                                 val name = EditText(this@MainActivity).apply { setSingleLine(); hint = words("Profile name", "Имя профиля") }
                                 AlertDialog.Builder(this@MainActivity).setView(name).setPositiveButton(words("Save", "Сохранить")) { _, _ ->
@@ -1195,7 +1208,7 @@ class MainActivity : Activity() {
                                         val values = r.getJSONArray("fields")
                                         require(values.length() == fields.size)
                                         val strings = List(fields.size) { values.getString(it) }
-                                        VpnProfile.parseForm(r.getBoolean("internet"), strings)
+                                        VpnProfile.restoreForm(r.getBoolean("internet"), strings)
                                         fields.zip(strings).forEach { (field, value) -> field.setText(value) }
                                         mode.isChecked = r.getBoolean("internet")
                                         nearby.isChecked = false
@@ -1457,10 +1470,12 @@ class MainActivity : Activity() {
                         val selected = runCatching {
                             VpnProfile.parse(false, requireNotNull(VpnProfile.fieldValue(peer.text)), "",
                                 requireNotNull(VpnProfile.fieldValue(endpoint.text)), "", "", "")
-                        }.getOrNull()
-                        if (selected == null) message(words("Check the personal peer ID and address.",
-                            "Проверьте ID и адрес личного контакта."))
-                        else verifyVpnPeers(vpn, listOf(selected))
+                        }.getOrElse {
+                            profileError(it, words("Check the personal peer ID and address.",
+                                "Проверьте ID и адрес личного контакта."))
+                            return@setOnClickListener
+                        }
+                        verifyVpnPeers(vpn, listOf(selected))
                     }
                 } else if (nearby.isChecked) {
                     if (local.start()) showSettings(false)
@@ -1471,7 +1486,7 @@ class MainActivity : Activity() {
                 } else {
                     val values = formValues() ?: return@setOnClickListener
                     val selected = runCatching { VpnProfile.parseForm(mode.isChecked, values) }.getOrElse {
-                        message(words(it.message ?: "Check the tunnel profile", "Проверьте данные подключения в настройках."))
+                        profileError(it, words(it.message ?: "Check the tunnel profile", "Проверьте данные подключения в настройках."))
                         return@setOnClickListener
                     }
                     submit(selected, false)
