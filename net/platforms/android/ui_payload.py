@@ -4,6 +4,7 @@
 import hashlib
 import io
 from pathlib import Path
+import re
 import sys
 import zipfile
 
@@ -21,7 +22,8 @@ LIBRARIES = frozenset(f"lib/{abi}/libkeystone_android.so" for abi in ("arm64-v8a
 
 def check_entries(package):
     names = package.namelist()
-    entries = {name for name in names if not name.startswith("META-INF/")}
+    entries = {name for name in names if not re.fullmatch(
+        r"META-INF/(?:MANIFEST\.MF|[A-Za-z0-9_-]{1,8}\.(?:SF|RSA|EC|DSA))", name)}
     if (len(names) != len(set(names)) or entries != UI | LIBRARIES
             or any(not package.getinfo(name).file_size for name in entries)):
         raise ValueError("Expected the complete unconfigured Android build")

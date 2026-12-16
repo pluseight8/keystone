@@ -184,6 +184,7 @@ class UiPayloadTests(unittest.TestCase):
                 ui_payload.export_ui(apk, "a" * 64, destination)
             for stream in (self.package(omit=[LOCALES]), self.package(changes={RULES: b""}),
                            self.package(changes={"assets/keystone-peer.txt": b"contact"}),
+                           self.package(changes={"META-INF/operator.txt": b"unexpected data"}),
                            self.package(changes={"../file": b"outside"})):
                 apk.write_bytes(stream.getvalue())
                 with self.assertRaisesRegex(ValueError, "unconfigured"):

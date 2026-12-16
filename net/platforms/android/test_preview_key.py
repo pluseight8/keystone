@@ -5,12 +5,14 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -44,6 +46,108 @@ class PrivateKeyTests(unittest.TestCase):
             keys.main()
         password.assert_not_called()
         deploy.assert_called_once_with(self.key, "a" * 64, "emulator-5580", 5183)
+
+    def package(self, name, extra=None):
+        path = self.root / name
+        with zipfile.ZipFile(path, "w") as apk:
+            for entry in sorted(ui_payload.UI | ui_payload.LIBRARIES):
+                apk.writestr(entry, entry.encode())
+            if extra:
+                apk.writestr(extra, b"private")
+        return path
+
+    def test_prepare_checks_both_fingerprints_destination_and_bytes_before_password_or_adb(self):
+        source = self.package("source.apk")
+        target = self.root / "local.apk"
+        link = self.root / "linked.apk"
+        link.symlink_to(target)
+        digest = install.digest(source)
+        with (patch.dict(os.environ, ANDROID_HOME=str(self.root)),
+              patch.object(keys, "read_password") as password,
+              patch.object(install, "install") as device,
+              patch.object(install, "inspect", side_effect=install.Refused("wrong certificate")) as inspect):
+            for options in ({}, {"output": target, "serial": "a"}, {"output": source}, {"output": link},
+                            {"output": self.root / "wrong.p12"}, {"serial": "192.0.2.1:5555"},
+                            {"serial": "usb", "port": 0}):
+                with self.assertRaises((keys.Refused, install.Refused)):
+                    keys.prepare_preview(self.key, "b" * 64, source, digest, "a" * 64, **options)
+            for owner, upstream, claimed in (("bad", "a" * 64, digest), ("b" * 64, "bad", digest),
+                                              ("b" * 64, "b" * 64, digest), ("b" * 64, "a" * 64, "0" * 64)):
+                with self.assertRaises(keys.Refused):
+                    keys.prepare_preview(self.key, owner, source, claimed, upstream, output=target)
+            inspect.assert_not_called()
+            with self.assertRaises(install.Refused):
+                keys.prepare_preview(self.key, "b" * 64, source, digest, "a" * 64, output=target)
+            inspect.assert_called_once()
+            password.assert_not_called()
+            device.assert_not_called()
+        self.assertFalse(target.exists())
+        self.assertEqual(install.digest(source), digest)
+
+    def test_prepare_rejects_packaged_contacts_before_opening_the_keystore(self):
+        source = self.package("configured.apk", "assets/keystone-peer.txt")
+        with (patch.dict(os.environ, ANDROID_HOME=str(self.root)),
+              patch.object(keys, "read_password") as prompt, patch.object(install, "inspect", return_value=37),
+              self.assertRaisesRegex(keys.Refused, "unconfigured")):
+            keys.prepare_preview(self.key, "b" * 64, source, install.digest(source), "a" * 64, serial="usb")
+        prompt.assert_not_called()
+
+    def test_prepare_never_replaces_a_concurrent_file_or_publishes_a_different_version(self):
+        source = self.package("input.apk")
+        output = self.root / "output.apk"
+
+        def sign(key, password, expected, tools, original, signed):
+            signed.write_bytes(original.read_bytes())
+            if concurrent:
+                output.write_bytes(b"existing file")
+
+        for concurrent in (False, True):
+            with (patch.dict(os.environ, ANDROID_HOME=str(self.root)),
+                  patch.object(keys, "read_password", return_value=b"test"),
+                  patch.object(keys, "sign_preview", side_effect=sign),
+                  patch.object(install, "inspect", side_effect=[37, 37 if concurrent else 38]),
+                  patch.object(install, "install") as device, patch("builtins.print"),
+                  self.assertRaises(FileExistsError if concurrent else keys.Refused)):
+                keys.prepare_preview(self.key, "b" * 64, source, install.digest(source), "a" * 64, output=output)
+            device.assert_not_called()
+            self.assertEqual(output.exists(), concurrent)
+            if concurrent:
+                self.assertEqual(output.read_bytes(), b"existing file")
+            self.assertEqual(list(self.root.glob("keystone-preview-*")), [])
+
+    def test_prepare_installs_only_the_verified_private_copy_and_rejects_changed_payload(self):
+        source = self.package("source.apk")
+        digest = install.digest(source)
+        verified = source.read_bytes()
+        def sign(key, password, expected, tools, original, signed):
+            self.assertEqual(original.parent.stat().st_mode & 0o777, 0o700)
+            self.assertNotEqual(original, source)
+            source.write_bytes(b"replaced caller input")
+            self.assertEqual(original.read_bytes(), verified)
+            signed.write_bytes(verified)
+            with zipfile.ZipFile(signed, "a") as apk:
+                apk.writestr("META-INF/TEST.SF" if valid else "assets/extra", b"data")
+        for valid in (True, False):
+            source.write_bytes(verified)
+            with (patch.dict(os.environ, ANDROID_HOME=str(self.root)),
+                  patch.object(keys, "read_password", return_value=b"test") as prompt,
+                  patch.object(keys, "sign_preview", side_effect=sign),
+                  patch.object(install, "inspect", return_value=37) as inspect,
+                  patch.object(install, "install", return_value="verified") as device, patch("builtins.print")):
+                if valid:
+                    message = keys.prepare_preview(self.key, "b" * 64, source, digest, "a" * 64, serial="usb")
+                    self.assertEqual(message, "verified")
+                    device.assert_called_once()
+                    apk, version, sha, *args = device.call_args.args
+                    self.assertFalse(apk.parent.exists())
+                    self.assertNotEqual(sha, digest)
+                    self.assertEqual((version, args), (37, ["b" * 64, self.root, "usb", 5037, install.PREVIEW]))
+                else:
+                    with self.assertRaisesRegex(keys.Refused, "payload changed"):
+                        keys.prepare_preview(self.key, "b" * 64, source, digest, "a" * 64, serial="usb")
+                    device.assert_not_called()
+                prompt.assert_called_once_with(False)
+                self.assertEqual([call.args[2] for call in inspect.call_args_list], ["a" * 64, "b" * 64])
 
     def test_failed_build_and_wrong_signer_prevent_device_access(self):
         def builder(command):
@@ -157,7 +261,15 @@ def verify_pair(main, preview):
                 if not signed.exists():
                     continue
             raise RuntimeError("Wrong package or signer accepted")
-        keys.sign_preview(key, password, expected, tools, preview, signed)
+        # This source was just built in the same job. Exercise the complete
+        # owner-key path with real SDK tools and no user key or device.
+        report = install.run(tools / "apksigner", "verify", "--print-certs", preview)
+        upstream, = re.findall(r"^Signer #1 certificate SHA-256 digest: ([a-f0-9]{64})$", report, re.M)
+        with patch.object(keys, "read_password", return_value=password) as prompt:
+            receipt = keys.prepare_preview(key, expected, preview, install.digest(preview), upstream, output=signed)
+            prompt.assert_called_once_with(False)
+        if receipt != "Personal Preview APK SHA-256 " + install.digest(signed) or signed.stat().st_mode & 0o077:
+            raise RuntimeError("Unexpected owner-signed output")
         install.inspect(signed, tools, expected, install.PREVIEW)
         ui_payload.compare(preview, signed, variants=False)
         if original != install.digest(key):

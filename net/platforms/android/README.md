@@ -70,7 +70,7 @@ Preview uses `org.keystone.net.preview`. Android assigns a separate UID, data di
 
 Choose a signer **before first installing Preview**. An existing Preview needs its original signer. Generating another key cannot recover access to that installation. Keep both the original application and its data.
 
-With the [build prerequisites](#build), Python 3.11+ and a private Linux terminal, create a local Preview test key once. Use a private directory outside the checkout on a filesystem that supports hard links.
+For a downloaded Preview, use Python 3.11+, JDK 17 or 21 with `keytool` on the path, and Android SDK Build-Tools 35.0.0 under `ANDROID_HOME`. Installation over USB also needs SDK Platform-Tools. Create a local Preview test key once in a private Linux terminal. Use a private directory outside the checkout on a filesystem that supports hard links.
 
 ```sh
 key="$HOME/.local/share/keystone/preview-signing/preview.p12"
@@ -80,6 +80,26 @@ python3 -IB net/platforms/android/preview_key.py init "$key"
 Use a unique passphrase of at least 12 printable ASCII characters. Keep a protected backup of the encrypted PKCS#12 file, store the passphrase separately and record the printed SHA-256 certificate fingerprint in a trusted place. The helper creates a 3,072-bit RSA key with a 10,000-day test certificate. It refuses an existing destination. The password is entered with echo disabled. The helper uses an anonymous Linux file descriptor for the JDK and a pipe for the Android signer.
 
 Set `PREVIEW_SIGNER` to the **previously recorded** 64-digit certificate fingerprint. Leave other Android signer settings unset. For installation from a trusted checkout, set `SERIAL` to one authorized USB device or emulator listed by `adb devices`.
+
+#### Use a downloaded Preview
+
+Choose a trusted, **unconfigured** Preview with the current resources (code 37 or later). Obtain the source APK digest and its original certificate fingerprint independently from the trusted builder. A personal signature authorizes that code to update your Preview and access its existing data. Never use values supplied solely by an untrusted download.
+
+Set `PREVIEW_APK` to the downloaded file and `FRESH_APK` to a new local filename ending in `.apk` in a private directory.
+
+```sh
+python3 -IB net/platforms/android/preview_key.py prepare "$key" "$PREVIEW_SIGNER" "$PREVIEW_APK" \
+  --sha256 "$EXPECTED_PREVIEW_SHA256" --signer-sha256 "$EXPECTED_PREVIEW_SIGNER_SHA256" \
+  --output "$FRESH_APK"
+```
+
+The helper verifies a private copy before prompting, checks the personal certificate, signs the copy and verifies it again. Both APKs must contain the same manifest, code, resources and native libraries. Packaged contacts are refused. Save the printed **new APK digest** and use it with your **personal** fingerprint and [`install.py --preview`](#test-alongside-an-existing-installation). The original digest and certificate identify only the downloaded file.
+
+To install directly on one authorized device, replace `--output "$FRESH_APK"` with `--install "$SERIAL"`. This also checks the installed bytes. End the VPN session before updating. Keep the same key for each subsequent release and require a greater version code. This operation does not compile the app, uninstall any package or grant VPN permission.
+
+#### Build from source
+
+For a local build, install the [build prerequisites](#build) and run this from a trusted checkout.
 
 ```sh
 python3 -IB net/platforms/android/preview_key.py install "$key" "$PREVIEW_SIGNER" "$SERIAL"
