@@ -1,0 +1,32 @@
+{
+  "outcome": "failed",
+  "failed_assertion": "Expected the same secure Android Quick Settings dialog after the reading interval",
+  "client_revision": "06b35cc2aef127aab7d2bde7dcae30cb8705202f",
+  "version_code": 47,
+  "preview_sha256": "0c75e378d0ffddc0a40dde260c637b2ede30060f5159a24119b9e867818a2b2b",
+  "android": "AOSP API 29 x86_64 software emulator, private loopback, adapted host timeouts. A pre-install system ANR was answered with Wait.",
+  "controller": "2a7f90d79d73a0fc046f7e94729f108e424c1007",
+  "probe_sha256": "a1ccca1e519cc19ed850a68beeaddb9612127d45964755b122381a7bd14ec36e",
+  "worker_revision": "9592555e1735f635fd002f4aa0802b70601c28a8",
+  "worker_sha256": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+  "log_sha256": "168342b1f2b61a5322bca8a45c943870aa638ab3259ad7d7a444128668459674",
+  "controller_files": {
+    "emulator_internet.py": "3b121cfa93d0d3ddb9ec8cfb63b0e6cce2db045b9f6e0154352ac8a9fd8d8a05",
+    "emulator_profile.py": "c4f058f6e3a09f0507c58757c6da130e57f02328f1dd2d176388b8cdfa0fb52f",
+    "emulator_tile.py": "dde721f64384de2cae45d7d79b1084151cb0bb405ec69592a53ecb11498e4a60",
+    "probe/VpnProbe.java": "117784ea3d85724410ced0eb9d76cc746e57326cd3010e1f3948682af2d8f686"
+  },
+  "completed": [
+    "initial direct TCP and UDP on IPv4 and IPv6",
+    "initial direct A and AAAA",
+    "protected setup consent",
+    "exit readiness",
+    "protected English session profile",
+    "first protected Quick Settings dialog with Normal selected"
+  ],
+  "failed_after_minimum_read_seconds": 6,
+  "limits": [
+    "The second observation combined the UI content and protective window check. It cannot identify which one failed.",
+    "No selection, VPN continuity through a mode switch, or subsequent app workload was validated. No hardware phone was used."
+  ]
+}
