@@ -39,7 +39,7 @@ SCENARIOS = {
     "document": ["--check-setup-document", "--compare-load-modes", "--check-direct-families",
                  "--endurance-minutes", str(DOCUMENT_MINUTES)],
     "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
-    "languages": ["--check-languages", "--check-session-modes", "--check-direct-families"],
+    "languages": ["--check-languages", "--check-session-modes", "--check-battery-saver", "--check-direct-families"],
     "idle": ["--compare-idle"],
 }
 
@@ -232,7 +232,7 @@ def failure_hint(output):
         return "Check KVM access, ADB, AOSP API 35 default x86_64 and emulator boot"
     if b"KNP:verify" in output:
         return "Check the installed APK digest and final network isolation"
-    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language|session)\.py)", line (\d{1,5})', output)
+    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language|session|saver)\.py)", line (\d{1,5})', output)
     location = " at " + " → ".join(f"{name.decode()} line {number.decode()}"
                                     for name, number in frames[-3:]) if frames else ""
     echo = re.search(rb"^RuntimeError: (peer echo (?:TCP|UDP) v[46] (?:empty|payload|timeout|command) "
@@ -264,6 +264,11 @@ def failure_hint(output):
                    b"Missing continuous TCP session across the mode switch", b"Missing initial TCP reply",
                    b"Missing TCP replies after mode switch", b"VPN session restarted during mode switch",
                    b"Unexpected direct traffic during mode switch",
+                   b"Expected a powered guest without a Battery Saver override",
+                   b"Emulator battery did not disconnect from power", b"Android did not enter Battery Saver",
+                   b"Battery Saver ended before verification", b"Emulator battery state was not restored",
+                   b"Android did not show the expected Battery Saver mode",
+                   b"Unexpected direct traffic during Battery Saver", b"VPN session restarted during Battery Saver",
                    b"Android identity changed during language check", b"Localized VPN status did not become visible",
                    b"Localized service notification did not match",
                    b"profile keyboard did not close", b"guest did not reach Asleep before the sample",
@@ -433,6 +438,7 @@ def observations(output):
         "notifications_denied": b"KNP:notifications:declined",
         "notifications_granted": b"KNP:notifications:granted",
         "languages": b"KNP:languages:en-ru-en",
+        "battery_saver": b"KNP:battery:normal-economy-normal",
         "secure_windows": b"KNP:consent:secure-windows",
         "setup": b"Wrong-device and malformed setup codes rejected",
         "webview_https": b"PASS WebView HTTPS",
@@ -469,6 +475,7 @@ def observations(output):
     phases = re.findall(rb"^KNP:phase:(notifications|setup-code|manual-profile|profile-restore|backup-invitation|file-picker|"
                         rb"language-(?:switch|ui|notification|session)|"
                         rb"session-(?:start|switch|restore)|"
+                        rb"battery-(?:start|enable|restore)|"
                         rb"(?:initial|metered|wake|cellular|wifi|restart|reboot)-echo|"
                         rb"sleep-entry|idle-measurement|idle-wake|switch-[123]-(?:hold|bound|sleep|select|fresh|outcome)|"
                         rb"exit-consent|initial-route|handover|load|applications|gateway-loss|endurance|lockdown|disconnect|revoke)$",
@@ -477,7 +484,7 @@ def observations(output):
     paths = [path_labels.get(line, "invalid") for line in lines if line.startswith(b"KNP:paths:")]
     return dict(observed=[key for key, pattern in markers.items()
                           if (pattern in lines if key in ("webview_https", "notifications_denied", "secure_windows",
-                                                         "notifications_granted", "languages")
+                                                         "notifications_granted", "languages", "battery_saver")
                               else any(line.startswith(pattern) for line in lines))],
                 **({"last_phase": phases[-1].decode()} if phases else {}),
                 **({"last_profile": profile[1].decode()} if profile else {}),
@@ -569,9 +576,10 @@ def main():
         if args.scenario == "setup" and "notifications_denied" not in result.get("observed", []):
             result.setdefault("hint", "Expected the optional Android notification request to be declined")
         if args.scenario == "languages":
-            expected = {"notifications_granted", "languages", "webview_https", "gateway_loss", "manual_disconnect"}
+            expected = {"notifications_granted", "languages", "battery_saver", "webview_https",
+                        "gateway_loss", "manual_disconnect"}
             if result.get("exit_suites") != 2 or not expected.issubset(result.get("observed", [])):
-                result.setdefault("hint", "Expected the complete language switch and both application suites")
+                result.setdefault("hint", "Expected language, Battery Saver and both application suites")
             if "hint" not in result:
                 try:
                     result["session_modes"] = session_summary(child.stdout)

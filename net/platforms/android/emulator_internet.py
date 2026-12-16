@@ -988,6 +988,8 @@ def main():
                                help="approve notifications and verify English and Russian on an active AOSP 35 VPN")
     parser.add_argument("--check-session-modes", action="store_true",
                         help="change live mode with one ordinary TCP socket and reconnect with saved settings")
+    parser.add_argument("--check-battery-saver", action="store_true",
+                        help="check automatic Economy and recovery with Android Battery Saver on a fresh emulator")
     setup = parser.add_mutually_exclusive_group()
     setup.add_argument("--check-setup-code", action="store_true",
                         help="exercise direct TLS exit setup, wrong-device codes, cancellation and explicit approval")
@@ -1150,6 +1152,9 @@ def main():
         if args.check_session_modes:
             from emulator_session import check_session_modes
             check_session_modes(guest, fixture)
+        if args.check_battery_saver:
+            from emulator_saver import check_battery_saver
+            check_battery_saver(guest, fixture)
         if args.check_handover:
             from emulator_handover import verify_handover
 

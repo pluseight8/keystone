@@ -21,6 +21,7 @@ from emulator_controls import DirectControls, PATHS, STAGES, check_rows
 from emulator_load import compare, live_mode
 from emulator_language import check_languages, notification_matches, session
 from emulator_session import progress, select
+from emulator_saver import battery_saver, battery_source, power_state, check_battery_saver
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
 from emulator_regression import (
     comparison_summary, endurance_summary, failure_hint, handover_summary, idle_summary, load_summary, observations, scenario_checks,
@@ -730,6 +731,102 @@ class DirectControlTests(unittest.TestCase):
                 guest.probe_result("rec", "NO CONNECTION", timeout=1)
 
 
+class BatterySaverTests(unittest.TestCase):
+    battery = ("Current Battery Service state:\n  AC powered: true\n  USB powered: false\n"
+               "  Wireless powered: false\n  Dock powered: false\n  level: 100\n")
+
+    @staticmethod
+    def report(powered, enabled):
+        saving = str(enabled).lower()
+        return (f"  mIsPowered=false\nBattery saver state machine:\n  Enabled={saving}\n"
+                f"    full={saving}\n    adaptive=false\n  mBootCompleted=true\n"
+                "  mSettingsLoaded=true\n  mBatteryStatusSet=true\n"
+                f"  mIsPowered={str(powered).lower()}\n  mSettingBatterySaverEnabled={saving}\n"
+                "Other section:\n  full=true")
+
+    def test_rejects_stale_partial_ambiguous_or_adaptive_only_snapshots(self):
+        active = self.report(False, True)
+        self.assertTrue(power_state(active, powered=False, enabled=True))
+        self.assertTrue(power_state(self.report(True, False), powered=True, enabled=False))
+        for bad in (active + active, active.replace("full=true", "full=false", 1),
+                    active.replace("adaptive=false", "adaptive=true (advertise=true)"),
+                    active.replace("mBatteryStatusSet=true", ""), active.replace("Enabled=true", "Enabled=true!"),
+                    active.replace("full=true", "full=true\n  full=true"), self.report(True, True)):
+            self.assertFalse(power_state(bad, powered=False, enabled=True))
+        self.assertEqual(battery_source(self.battery)["AC"], "true")
+        for bad in (self.battery + self.battery, self.battery.replace("true", "false"),
+                    self.battery + "  (UPDATES STOPPED)", self.battery.replace("Wireless", "Unknown")):
+            self.assertIsNone(battery_source(bad))
+
+    def guest(self, *, qemu=True, supplied=True, refuse=False, lose_power=False):
+        guest = Mock(app=APP)
+        guest.powered, guest.saver = supplied, False
+        mutations = []
+        def shell(*args):
+            if args == ("getprop", "ro.kernel.qemu"):
+                return "1" if qemu else "0"
+            if args == ("getconf", "PAGESIZE"):
+                return "4096"
+            if args == ("dumpsys", "power"):
+                return self.report(guest.powered, guest.saver)
+            if args == ("dumpsys", "battery"):
+                return self.battery if guest.powered else self.battery + "  (UPDATES STOPPED)"
+            mutations.append(args[-1])
+            if args == ("dumpsys", "battery", "unplug"):
+                guest.powered = False
+            elif args == ("dumpsys", "battery", "reset"):
+                guest.powered = not lose_power
+            elif args[:-1] == ("cmd", "power", "set-mode"):
+                guest.saver = args[-1] == "1" and not refuse
+            else:
+                self.fail("Unexpected shell command")
+        guest.shell.side_effect = shell
+        return guest, mutations
+
+    @staticmethod
+    def one_try(predicate, reason, _):
+        if not predicate():
+            raise RuntimeError(reason)
+
+    def test_never_changes_physical_or_already_overridden_battery(self):
+        for options in (dict(qemu=False), dict(supplied=False)):
+            guest, changes = self.guest(**options)
+            with self.assertRaises(RuntimeError), battery_saver(guest):
+                self.fail("unexpected battery override")
+            self.assertEqual(changes, [])
+
+    def test_cleanup_on_declined_mode_failed_probe_and_failed_restore(self):
+        for options, message in ((dict(refuse=True), "did not enter"), ({}, "probe"),
+                                 (dict(lose_power=True), "not restored")):
+            guest, changes = self.guest(**options)
+            with patch("emulator_saver.wait", self.one_try), self.assertRaisesRegex(RuntimeError, message):
+                with battery_saver(guest):
+                    self.assertTrue(guest.saver)
+                    if not options:
+                        raise RuntimeError("probe")
+            self.assertEqual(changes, ["unplug", "1", "0", "reset"])
+
+    def test_both_transitions_need_the_original_vpn_and_live_traffic(self):
+        for final_session in (1, 2):
+            guest, changes = self.guest()
+            guest.nodes.side_effect = lambda: [{"package": APP, "enabled": "true",
+                "text": "Session mode · " + ("Economy\nBattery Saver" if guest.saver else "Normal")}]
+            fixture = Mock(direct_port=15900, direct_bytes=[1], direct_connections=[1])
+            with patch("emulator_saver.wait", self.one_try), patch("builtins.print") as output, \
+                    patch("emulator_saver.vpn_session", side_effect=[1, 1, 1, final_session]), \
+                    patch("emulator_saver.verify_mode") as mode:
+                if final_session == 1:
+                    check_battery_saver(guest, fixture)
+                    output.assert_called_with("KNP:battery:normal-economy-normal", flush=True)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "VPN session restarted"):
+                        check_battery_saver(guest, fixture)
+                    output.assert_called_with("KNP:phase:battery-restore", flush=True)
+                self.assertEqual([call.args[1] for call in mode.call_args_list], ["Normal", "Economy", "Normal"])
+                self.assertEqual([call.args[0] for call in guest.probe.call_args_list], ["ready", "socket"] * 3)
+                self.assertEqual(changes, ["unplug", "1", "0", "reset"])
+
+
 class LiveModeTests(unittest.TestCase):
     def test_only_uninterrupted_original_socket_exchanges_count(self):
         opening = "HOLD opened before transition"
@@ -1045,6 +1142,7 @@ class GuestInputTests(unittest.TestCase):
 
     def test_only_complete_language_receipts_are_counted(self):
         for key, marker in (("languages", b"KNP:languages:en-ru-en"),
+                            ("battery_saver", b"KNP:battery:normal-economy-normal"),
                             ("notifications_granted", b"KNP:notifications:granted")):
             output = observations(b"KNP:phase:language-session\n" + marker)
             self.assertEqual(output["last_phase"], "language-session")
