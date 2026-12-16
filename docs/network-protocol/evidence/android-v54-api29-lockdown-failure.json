@@ -1,0 +1,85 @@
+{
+  "outcome": "failed",
+  "failed_check": "Unexpected direct Android DNS traffic",
+  "client_revision": "e86f4b04ced32e5264814c56efbff5181d21740f",
+  "preview_sha256": "4d28ce1cf3bccbd8bfa7bd25548c3d992cbc6ade69743fb1c36134f6ed0ea10a",
+  "version_code": 54,
+  "android": "AOSP 29 x86_64 emulator with an isolated DNS fixture, software acceleration and adapted host timeouts",
+  "controller": "50eb579f06cb80094bc3e70241de04d85bd28edf",
+  "probe_sha256": "74a3896cc826a98ad05e41df0fc48447a576846bff9a48214044cc525453c5f7",
+  "worker_revision": "6307ae4e02a1cefde93e1bc00e84fe6526a1ad46",
+  "worker_sha256": "e0608aa25fd6cbc27a15e71bb4549f0b653a754e28026b7729094cc554a5d481",
+  "log_sha256": "9a393ca1602eb6271b44a767167f21b391741a81ee825d8de3c662ebac5ba98b",
+  "controller_files": {
+    "emulator_internet.py": "be1bcbdc47f51519d5f3246fa727fe1b7000944b31e1e9a207a546f394ae6671",
+    "emulator_protection.py": "3f6f283d459fd44fd7cb506623839ad53e11ca29578112a740c109d8cd6728f1",
+    "emulator_dns.py": "75c88214c22f1cdf10259d7857f468bd759657764c5e26a297f1e07058983636",
+    "probe/DnsPath.java": "5ac90ffc69cdadc0d4a907b7b526a7dae75539e385c047bf8b5bcf07caccb57a",
+    "probe/DnsProbe.java": "bba46309e46e2fa60b1865fd93f869a7010ab31dbbb903b537e6cc9045bbafa4"
+  },
+  "observed_android_settings": [
+    "off",
+    "always",
+    "blocked"
+  ],
+  "completed_suites": 2,
+  "webview_https": true,
+  "paths": {
+    "before": {
+      "tcp_udp_v4_v6": "echo",
+      "app_default_network": "wifi",
+      "dns_A": "direct",
+      "dns_AAAA": "direct",
+      "ordinary_host_lookup": "direct46"
+    },
+    "active": {
+      "tcp_udp_v4_v6": "timeout",
+      "app_default_network": "vpn",
+      "dns_A": "exit",
+      "dns_AAAA": "exit",
+      "ordinary_host_lookup": "exit46"
+    },
+    "gateway-down": {
+      "tcp_udp_v4_v6": "timeout",
+      "app_default_network": "vpn",
+      "dns_A": "timeout",
+      "dns_AAAA": "timeout",
+      "ordinary_host_lookup": "unresolved"
+    },
+    "recovered": {
+      "tcp_udp_v4_v6": "timeout",
+      "app_default_network": "vpn",
+      "dns_A": "exit",
+      "dns_AAAA": "exit",
+      "ordinary_host_lookup": "exit46"
+    },
+    "forced-stop": {
+      "tcp_udp_v4_v6": "denied",
+      "app_default_network": "none",
+      "dns_A": "direct",
+      "dns_AAAA": "direct",
+      "ordinary_host_lookup": "unresolved"
+    }
+  },
+  "stopped_direct_dns": [
+    "A",
+    "AAAA"
+  ],
+  "stopped_host_queries": [],
+  "dns_disclosure": [
+    "cancel",
+    "review",
+    "help-en"
+  ],
+  "limits": [
+    "No general Internet access. The listener was local to the isolated test.",
+    "The ordinary host lookup reported unresolved and had no corresponding packets at the direct listener. This cannot rule out other resolvers or queries from other applications.",
+    "The independent DNS listener observed the two record types for the stopped request and rejected the trial.",
+    "The controller checked Android lockdown, absence of the VPN process and absence of VPN routes both before and after the final DNS queries.",
+    "No reboot, revocation, final disconnect, hardware phone or other Android version is covered."
+  ],
+  "trial_script_sha256": "10100a086bafeb55be60f26771b15057e13cbd788ee3a3dceedb86a57d231276",
+  "boot_assistance": "One Wait response to the Android System UI dialog before installation. Three consecutive Wi-Fi readiness and load checks passed.",
+  "gateway_image_sha256": "1342ed712f8e53222d98ff791a4ff1dcc362e3a17ce7c7c478f76ef5068fc33e",
+  "gateway_initrd_sha256": "7c75d3c94dd03e2a1cff1d4ee093e2db9930c90163866a24bbc9758b1bc51a1a"
+}
