@@ -113,6 +113,8 @@ class MainActivity : Activity() {
     private var rememberedVpnPeers: List<VpnProfile>? = null
     private lateinit var forgetVpnPeer: Button
     private lateinit var profileControls: LinearLayout
+    private lateinit var reviewProfile: Button
+    private var profileReview: Pair<KeystoneVpnService.Session, AlertDialog>? = null
     private lateinit var enterCode: Button
     private var displayedVpn: Network? = null
     private var vpnPeers: List<VpnProfile>? = null
@@ -149,7 +151,17 @@ class MainActivity : Activity() {
         }
         displayedVpn = vpn
         val vpnOnly = vpnChoice.selected
-        profileControls.visibility = if (vpnOnly) View.GONE else View.VISIBLE
+        val live = KeystoneVpnService.activeSession.takeUnless { stopped || local.active }
+        // An unsaved form may differ from an Always-on connection started
+        // by Android. Never present draft fields as the current VPN profile.
+        profileControls.visibility = if (vpnOnly || !stopped) View.GONE else View.VISIBLE
+        reviewProfile.visibility = if (live == null) View.GONE else View.VISIBLE
+        profileReview?.let { (session, dialog) ->
+            if (session !== live) {
+                dialog.dismiss()
+                profileReview = null
+            }
+        }
         val forget = if (rememberedVpnPeers.orEmpty().size > 1) words("Forget VPN peers", "Забыть VPN-контакты")
             else words("Forget VPN peer", "Забыть VPN-контакт")
         if (forgetVpnPeer.text != forget) forgetVpnPeer.text = forget
@@ -198,7 +210,6 @@ class MainActivity : Activity() {
         action.alpha = if (action.isEnabled) 1f else .5f
         editable.forEach { it.isEnabled = showConnect }
         notificationSettings.isEnabled = !local.active
-        val live = KeystoneVpnService.sessionModes
         val current = result?.optString("active_mode")
         if (live != null && current != null && current in VpnProfile.MODES &&
             !local.active && (verifiedExit || verifiedPeer)) {
@@ -227,7 +238,8 @@ class MainActivity : Activity() {
         }
         if (clockWarning.text != warning) clockWarning.text = warning
         clockWarning.visibility = if (warning.isEmpty()) View.GONE else View.VISIBLE
-        details.text = if (metrics == null) "" else describe(result, metrics)
+        val description = if (metrics == null || !expanded) "" else describe(result, metrics)
+        if (details.text != description) details.text = description
     }
     private lateinit var primaryEndpoint: EditText
     private lateinit var primaryRelay: EditText
@@ -272,6 +284,42 @@ class MainActivity : Activity() {
         if (systemPolicy.text != text) systemPolicy.text = text
     }
 
+    private fun showSessionProfile() {
+        val session = KeystoneVpnService.activeSession ?: return
+        if (currentStatus() == "Stopped" || local.active || profileReview?.second?.isShowing == true) return
+        val profile = session.profile
+        val text = buildString {
+            append(words("Configured for this VPN session. Check the main screen for connection status.",
+                "Параметры текущего сеанса VPN. Состояние подключения показано на главном экране."))
+            append("\n\n")
+            append(if (profile.internet) words("Exit NodeId", "NodeId выхода") else words("Peer NodeId", "NodeId контакта"))
+            append("\n" + profile.target)
+            if (profile.firstHop != profile.target)
+                append("\n\n" + words("First relay", "Первый ретранслятор") + "\n" + profile.firstHop)
+            append("\n\n" + words("Primary TLS address", "Основной адрес TLS") + "\n" + profile.endpoint)
+            for ((pin, endpoint) in profile.backups) {
+                append("\n\n" + words("Backup contact", "Резервный контакт") + "\n" + pin + "\nTLS  " + endpoint)
+            }
+            if (profile.internet) {
+                append("\n\nIP  " + profile.assigned.joinToString(", ") { it.hostAddress.orEmpty() })
+                append("\nDNS  " + profile.resolvers.joinToString(", ") { it.hostAddress.orEmpty() })
+            } else {
+                append("\n\n" + words("Only the paired device uses Keystone. DNS follows Android routes.",
+                    "Через Keystone доступно только выбранное устройство. DNS использует маршруты Android."))
+            }
+            append("\n\n" + words("Saved mode · ", "Сохранённый режим · ") + modeLabel(session.saved))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(words("VPN session profile", "Профиль сеанса VPN"))
+            .setMessage(text)
+            .setPositiveButton(android.R.string.ok, null)
+            .showProtected()
+        profileReview = session to dialog
+        dialog.setOnDismissListener {
+            if (profileReview?.second === it) profileReview = null
+        }
+    }
+
     private fun confirmRetry() {
         val retry = KeystoneVpnService.exitRetry ?: return
         AlertDialog.Builder(this)
@@ -308,7 +356,8 @@ class MainActivity : Activity() {
     }
 
     private fun updateScope(stopped: Boolean, metrics: JSONObject?, verifiedExit: Boolean, managed: Boolean = false) {
-        val internet = if (stopped) internetMode.isChecked else metrics?.optBoolean("internet_profile")
+        val internet = if (stopped) internetMode.isChecked else KeystoneVpnService.activeSession?.profile?.internet
+            ?: metrics?.optBoolean("internet_profile")
             ?: getSharedPreferences("peer", MODE_PRIVATE).getBoolean("internet", false)
         val saved = rememberedVpnPeers
         val summary = when {
@@ -357,6 +406,8 @@ class MainActivity : Activity() {
                 "TCP и UDP к устройству по адресам 192.0.2.2 и 2001:db8:1::2. DNS использует маршруты Android.")
             stopped && internet -> words("Connect to route IPv4, IPv6 and system DNS through the selected exit.",
                 "После подключения IPv4, IPv6 и системный DNS пойдут через выбранный выход.")
+            internet && !verifiedExit -> words("Waiting for the selected exit. The VPN keeps the internet and system DNS routes.",
+                "Ожидаем подтверждения выхода. Маршруты для интернета и системного DNS остаются в VPN.")
             internet -> words("Internet and system DNS via the selected exit", "Интернет и системный DNS через выбранный выход")
             else -> words("Paired device only. Other traffic and DNS follow Android routes.",
                 "Только выбранное устройство. Остальной трафик и DNS идут по маршрутам Android.") +
@@ -479,7 +530,7 @@ class MainActivity : Activity() {
     }
 
     private fun chooseSessionMode() {
-        val live = KeystoneVpnService.sessionModes ?: return
+        val live = KeystoneVpnService.activeSession ?: return
         val previous = live.requested
         val modes = VpnProfile.MODES
         val items = modes.map(::modeLabel).toTypedArray()
@@ -508,9 +559,9 @@ class MainActivity : Activity() {
         val cost = if (metrics.getBoolean("metered")) words("metered", "тарифицируемая")
                    else words("unmetered", "безлимитная")
         val rows = mutableListOf("$profile · $network · $cost")
-        val live = KeystoneVpnService.sessionModes
+        val live = KeystoneVpnService.activeSession
         if (live != null && live.requested != live.saved) {
-            rows += words("After reconnecting · ", "При следующем подключении · ") + modeLabel(live.saved)
+            rows += words("Next VPN session · ", "Следующий сеанс VPN · ") + modeLabel(live.saved)
         }
         if (snapshot.optBoolean("mode_limited")) {
             rows += limitLabel(snapshot)
@@ -800,7 +851,7 @@ class MainActivity : Activity() {
             isAllCaps = false
             minimumHeight = dp(48)
             setTextColor(accent)
-            setOnClickListener { showSettings(!expanded) }
+            setOnClickListener { showSettings(!expanded); render() }
         }
         header.addView(toggle)
         page.addView(header)
@@ -960,6 +1011,13 @@ class MainActivity : Activity() {
             profileControls.addView(enterCode)
             editable.add(enterCode)
         }
+        reviewProfile = Button(this).apply {
+            isAllCaps = false
+            text = words("VPN session profile", "Профиль сеанса VPN")
+            visibility = View.GONE
+            setOnClickListener { showSessionProfile() }
+        }
+        column.addView(reviewProfile)
         column.addView(profileControls)
         nearby = CheckBox(this).apply { text = words("Nearby participants", "Участники рядом") }
         profileControls.addView(nearby)
@@ -1521,6 +1579,8 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
     override fun onStop() {
+        profileReview?.second?.dismiss()
+        profileReview = null
         documentRequest?.cancel()
         documentRequest = null
         if (::action.isInitialized) local.stop()
