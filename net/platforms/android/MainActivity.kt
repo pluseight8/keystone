@@ -1280,14 +1280,13 @@ class MainActivity : Activity() {
             if (selected.internet && (fromCode || prefs.getString("approved_profile", "") != approval)) {
                 val relay = if (selected.firstHop == selected.target) "" else
                     "\n\n" + words("First relay", "Первый ретранслятор") + "\n" + selected.firstHop
-                val review = words("Check the exit NodeId independently with its operator.",
+                val review = stoppedDnsNotice() + "\n\n" + words("Check the exit NodeId independently with its operator.",
                     "Сверьте NodeId выхода с оператором по другому каналу.") +
                     "\n" + selected.target + relay + "\n\nTLS  " + selected.endpoint +
                     "\nIP  " + selected.assigned.joinToString(", ") { it.hostAddress.orEmpty() } +
                     "\nDNS  " + selected.resolvers.joinToString(", ") { it.hostAddress.orEmpty() } +
                     "\n\n" + words("While connected, internet traffic and system DNS use this exit. Its operator can read unencrypted traffic.",
-                        "При подключении интернет и системный DNS пойдут через этот выход. Оператор сможет читать незашифрованный трафик.") +
-                    "\n\n" + stoppedDnsNotice()
+                        "При подключении интернет и системный DNS пойдут через этот выход. Оператор сможет читать незашифрованный трафик.")
                 AlertDialog.Builder(this).setTitle(words("Use the selected exit?", "Использовать выбранный выход?"))
                     .setMessage(review)
                     .setPositiveButton(words("Use internet exit", "Разрешить интернет-выход")) { _, _ -> save() }
