@@ -83,15 +83,19 @@ class MainActivity : Activity() {
     private class Requests {
         var vpn: ByteArray? = null
         var result: SystemResult? = null
+        var screen: ScreenDraft? = null
+        var interrupted = false
+        var pendingExport: String? = null
+        var importTarget = ""
+        var importPin = ""
+        var choosingSetup = false
     }
     private lateinit var requests: Requests
-    private var restoring: Bundle? = null
     private var foreground = false
     private lateinit var status: TextView
     private lateinit var details: TextView
     private lateinit var clockWarning: TextView
     private lateinit var export: Button
-    private var pendingExport: String? = null
     private lateinit var action: Button
     private lateinit var scope: TextView
     private lateinit var mark: View
@@ -206,9 +210,6 @@ class MainActivity : Activity() {
     private lateinit var primaryRelay: EditText
     private lateinit var selectedTarget: EditText
     private lateinit var internetMode: CheckBox
-    private var importTarget = ""
-    private var importPin = ""
-    private var choosingSetup = false
     private var documentRequest: CancellationSignal? = null
     private var setupDevice: String? = null
     private lateinit var reviewSetup: (VpnProfile?) -> Unit
@@ -438,12 +439,12 @@ class MainActivity : Activity() {
             .setMessage(contents)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(words("Save", "Сохранить")) { _, _ ->
-                pendingExport = contents
+                requests.pendingExport = contents
                 if (!openSystemScreen(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "application/json"
                     putExtra(Intent.EXTRA_TITLE, "keystone-diagnostics.json")
-                }, 33)) pendingExport = null
+                }, 33)) requests.pendingExport = null
             }.showProtected()
     }
 
@@ -516,15 +517,15 @@ class MainActivity : Activity() {
             if (!expected.matches(Regex("[0-9a-f]{64}"))) {
                 message(words("A full 64-digit NodeId is required.", "Нужны все 64 цифры NodeId."))
             } else {
-                importTarget = target.orEmpty()
-                importPin = expected
+                requests.importTarget = target.orEmpty()
+                requests.importPin = expected
                 if (!openSystemScreen(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
                     if (target == null) putExtra(Intent.EXTRA_LOCAL_ONLY, true)
                 }, if (target == null) 34 else 32)) {
-                    importTarget = ""
-                    importPin = ""
+                    requests.importTarget = ""
+                    requests.importPin = ""
                 }
             }
         }.setNegativeButton(android.R.string.cancel, null).showProtected()
@@ -634,8 +635,9 @@ class MainActivity : Activity() {
         requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         window.protectInput()
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
-        requests = lastNonConfigurationInstance as? Requests ?: Requests()
-        restoring = savedInstanceState?.getBundle("screen") ?: savedInstanceState
+        requests = lastNonConfigurationInstance as? Requests ?: Requests().apply {
+            interrupted = savedInstanceState != null
+        }
         setContentView(TextView(this).apply {
             gravity = Gravity.CENTER
             textSize = 18f
@@ -648,15 +650,15 @@ class MainActivity : Activity() {
 
     private fun identityReady(own: String?) {
         if (isFinishing || isDestroyed) return
-        val savedInstanceState = restoring
-        restoring = null
-        importTarget = savedInstanceState?.getString("import_target").orEmpty()
-        importPin = savedInstanceState?.getString("import_pin").orEmpty()
-        choosingSetup = savedInstanceState?.getBoolean("choosing_setup") == true
+        val screen = requests.screen
+        requests.screen = null
+        val lostDraft = requests.interrupted || (screen != null && screen.fields == null)
+        requests.interrupted = false
         val prefs = getSharedPreferences("peer", MODE_PRIVATE)
         fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
         val pad = dp(16)
         val page = LinearLayout(this).apply {
+            isSaveFromParentEnabled = false
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor(if (dark) "#101917" else "#F7FAF9"))
         }
@@ -878,13 +880,13 @@ class MainActivity : Activity() {
         val named = getSharedPreferences("named-profiles", MODE_PRIVATE)
         val fields = listOf(peer, endpoint, firstHop, local4, local6, dns)
         draftFields = fields
-        val draft = savedInstanceState?.getStringArray("draft")
+        val draft = screen?.fields
         if (draft != null && draft.size == fields.size && currentStatus() == "Stopped") {
             fields.zip(draft).forEach { (field, value) -> field.setText(value) }
-            mode.isChecked = savedInstanceState.getBoolean("draft_internet")
-            nearby.isChecked = savedInstanceState.getBoolean("draft_nearby")
-            resourceMode.setSelection(savedInstanceState.getInt("draft_mode").coerceIn(modes.indices))
-        } else if (own != null && !prefs.contains("id") && !prefs.contains("endpoint") &&
+            mode.isChecked = screen.internet
+            nearby.isChecked = screen.nearby
+            resourceMode.setSelection(screen.mode.coerceIn(modes.indices))
+        } else if (!lostDraft && screen == null && own != null && !prefs.contains("id") && !prefs.contains("endpoint") &&
                 !mode.isChecked && fields.all { it.text.isEmpty() } && named.all.isEmpty()) {
             // Populate this new draft once. A later blank, edited or invalid
             // field must never fall back to a contact from the APK.
@@ -972,7 +974,7 @@ class MainActivity : Activity() {
             scroll.scrollTo(0, 0)
             if (currentStatus() == "Stopped") updateScope(true, null, false)
         }
-        showSettings(savedInstanceState?.getBoolean("expanded") == true)
+        showSettings(screen?.expanded == true || lostDraft)
 
         fun submit(selected: VpnProfile, fromCode: Boolean) {
             val route = runCatching { selected.withTunnelContacts(prefs) }.getOrNull()
@@ -1066,12 +1068,12 @@ class MainActivity : Activity() {
                     reviewSetup(runCatching { VpnProfile.setupCode(code.text.toString(), own) }.getOrNull())
                 }.showProtected()
             choose.setOnClickListener {
-                choosingSetup = openSystemScreen(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                requests.choosingSetup = openSystemScreen(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "text/plain"
                     putExtra(Intent.EXTRA_LOCAL_ONLY, true)
                 }, 35)
-                if (choosingSetup) dialog.dismiss()
+                if (requests.choosingSetup) dialog.dismiss()
             }
         }
         // Temporary consent follows this Activity, VPN and draft. Remembering
@@ -1222,7 +1224,6 @@ class MainActivity : Activity() {
                 } else saveDiagnostics(metrics)
             }
         }
-        pendingExport = savedInstanceState?.getString("pending_export")
         column.addView(export)
         notificationSettings = Button(this).apply {
             isAllCaps = false
@@ -1246,6 +1247,10 @@ class MainActivity : Activity() {
             }
         }
         page.requestApplyInsets()
+        if (lostDraft && foreground && currentStatus() == "Stopped" && requests.result?.request != 31) {
+            message(words("Only saved settings are available. Review them before connecting.",
+                "Доступны только сохранённые настройки. Проверьте их перед подключением."))
+        }
         if (foreground) resumeScreen()
     }
     private fun vpnChanged() {
@@ -1297,8 +1302,8 @@ class MainActivity : Activity() {
         val (requestCode, resultCode, resultUri) = requests.result ?: return
         requests.result = null
         if (requestCode == 35) {
-            val expected = choosingSetup
-            choosingSetup = false
+            val expected = requests.choosingSetup
+            requests.choosingSetup = false
             if (expected && resultCode == RESULT_OK) {
                 val device = setupDevice ?: return
                 readSetupFile(resultUri ?: return, device)
@@ -1306,8 +1311,8 @@ class MainActivity : Activity() {
             return
         }
         if (requestCode == 33) {
-            val contents = pendingExport
-            pendingExport = null
+            val contents = requests.pendingExport
+            requests.pendingExport = null
             if (resultCode == RESULT_OK && contents != null) {
                 val uri = resultUri ?: return
                 transferDocument(uri, "wt", { file ->
@@ -1328,34 +1333,25 @@ class MainActivity : Activity() {
                                "Разрешение VPN отклонено. Нажмите «Подключиться», чтобы запросить его снова."))
         }
         if (requestCode == 32 || requestCode == 34) {
-            val pin = importPin
-            val target = importTarget
-            importPin = ""
-            importTarget = ""
+            val pin = requests.importPin
+            val target = requests.importTarget
+            requests.importPin = ""
+            requests.importTarget = ""
             if (resultCode != RESULT_OK || pin.isBlank()) return
             val uri = resultUri ?: return
             if (requestCode == 34 && target.isEmpty()) importContact(uri, null, pin)
             if (requestCode == 32 && target.isNotBlank()) importContact(uri, target, pin)
         }
     }
-    // A rotation keeps the outstanding request in memory. Never persist
-    // a manual start authorization or an external result across process loss.
-    override fun onRetainNonConfigurationInstance(): Any = requests
-
-    private fun saveScreen(out: Bundle) {
-        out.putBoolean("expanded", expanded)
-        out.putStringArray("draft", draftFields.map { it.text.toString() }.toTypedArray())
-        out.putBoolean("draft_internet", internetMode.isChecked)
-        out.putBoolean("draft_nearby", nearby.isChecked)
-        out.putInt("draft_mode", resourceMode.selectedItemPosition)
-        out.putString("pending_export", pendingExport)
-        out.putString("import_target", importTarget)
-        out.putString("import_pin", importPin)
-        out.putBoolean("choosing_setup", choosingSetup)
-    }
-    override fun onSaveInstanceState(out: Bundle) {
-        out.putBundle("screen", if (::action.isInitialized) Bundle().also(::saveScreen) else restoring ?: Bundle())
-        super.onSaveInstanceState(out)
+    // No draft, contact, export or pending permission is sent to the system
+    // saved-state Bundle. A second rotation during key opening keeps the
+    // original in-memory draft until the replacement screen consumes it.
+    override fun onRetainNonConfigurationInstance(): Any {
+        if (::action.isInitialized) {
+            requests.screen = ScreenDraft(draftFields.map { it.text }, expanded, internetMode.isChecked,
+                nearby.isChecked, resourceMode.selectedItemPosition)
+        }
+        return requests
     }
     private fun resumeScreen() {
         if (!::action.isInitialized) return

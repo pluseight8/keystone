@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import org.json.JSONArray
 import org.json.JSONObject
 import org.keystone.net.DeviceKey
+import org.keystone.net.ScreenDraft
 import org.keystone.net.TouchGuard
 import org.keystone.net.VpnProfile
 import org.keystone.net.readDocument
@@ -45,6 +46,22 @@ class IdentityCheck : Instrumentation() {
         }
         unexpected.fill(0)
         error("Unexpected success")
+    }
+
+    private fun checkDraft() {
+        val text = StringBuilder("a".repeat(VpnProfile.MAX_FORM_FIELD))
+        val input = listOf(text, "", "", "", "", "")
+        val draft = ScreenDraft(input, true, true, false, 2)
+        text.append('b')
+        check(draft.fields == listOf("a".repeat(VpnProfile.MAX_FORM_FIELD), "", "", "", "", ""))
+        check(draft.expanded && draft.internet && !draft.nearby && draft.mode == 2)
+        check(ScreenDraft(input, true, true, false, 2).fields == null)
+        check(ScreenDraft(input.drop(1), true, true, false, 2).fields == null)
+        val oversizedDns = "198.51.100.53" + ",".repeat(VpnProfile.MAX_FORM_FIELD)
+        check(runCatching {
+            VpnProfile.parse(true, "b".repeat(64), "", "192.0.2.1:443",
+                "198.51.100.2", "2001:db8::2", oversizedDns)
+        }.exceptionOrNull() is IllegalArgumentException)
     }
 
     private fun checkConsentTouches() {
@@ -255,6 +272,8 @@ class IdentityCheck : Instrumentation() {
         checkUnderlay()
         stage = "obscured-consent"
         checkConsentTouches()
+        stage = "private-draft"
+        checkDraft()
         stage = "enroll"
         val original = DeviceKey.loadOrCreate(ctx)
         try {

@@ -38,6 +38,7 @@ data class VpnProfile(
     )
 
     companion object {
+        const val MAX_FORM_FIELD = 512
         val MODES = listOf("Normal", "Economy", "Low Latency")
 
         private fun id(pin: String): String {
@@ -65,6 +66,9 @@ data class VpnProfile(
         }
         fun parse(internet: Boolean, target: String, firstHop: String, endpoint: String,
                   local4: String, local6: String, dns: String): VpnProfile {
+            require(listOf(target, firstHop, endpoint, local4, local6, dns).all { it.length <= MAX_FORM_FIELD }) {
+                "Connection field is too long"
+            }
             val pin = id(target)
             val contact = endpoint(endpoint)
             if (!internet) return VpnProfile(false, pin, pin, contact, emptyList(), emptyList())

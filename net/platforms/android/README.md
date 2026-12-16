@@ -1,6 +1,8 @@
 # Keystone for Android
 
-## One-button connection · 0.1.34-alpha-test (35)
+## One-button connection · 0.1.35-alpha-test (36)
+
+Code 36 keeps the manual form, pending contact selection and an unsaved diagnostics export in app memory across rotation. It excludes this screen from Android's saved view state. If Android ends the process, review the last saved profile and start any interrupted permission or document request again. A six-field draft is retained only when every field fits within 512 characters. A longer entry discards the whole draft on recreation to avoid applying a truncated address or contact.
 
 From code 35 the main launcher icon has round nodes on teal. **Keystone Preview** has diamond-shaped nodes on purple. The shapes distinguish the two apps on monochrome launchers, too. Before sharing a NodeId, check the app name at the top of the page. A launcher icon cannot establish who signed a package.
 

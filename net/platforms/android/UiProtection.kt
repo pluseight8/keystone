@@ -7,6 +7,16 @@ import android.view.MotionEvent
 import android.view.Window
 import android.view.WindowManager
 
+// Keep only bounded, immutable text across a configuration change. A draft
+// must never become a different valid profile through silent truncation.
+internal class ScreenDraft(
+    inputs: List<CharSequence>, val expanded: Boolean, val internet: Boolean,
+    val nearby: Boolean, val mode: Int
+) {
+    val fields: List<String>? = if (inputs.size == 6 && inputs.all { it.length <= VpnProfile.MAX_FORM_FIELD })
+        inputs.map { it.toString() } else null
+}
+
 // A covered touch must not turn into a click if the overlay goes away
 // before the finger is released. Cancel any pressed button once.
 internal class TouchGuard {
