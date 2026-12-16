@@ -84,10 +84,25 @@ class KeystoneVpnService : VpnService() {
     private var underlayJson = ""
     private var guardTun: ParcelFileDescriptor? = null
 
+    // Only the main looper accesses this object. A dialog retained by an
+    // older screen cannot apply its choice to a later VPN session.
+    internal class SessionModes(val saved: String) {
+        var requested = saved
+            private set
+
+        fun select(mode: String): Boolean {
+            if (sessionModes !== this || mode !in VpnProfile.MODES) return false
+            requested = mode
+            return true
+        }
+    }
+
     companion object {
         const val STATUS_CHANNEL = "keystone"
         // Both the Activity and service callbacks run on the main looper.
         internal var refreshNotification = false
+        internal var sessionModes: SessionModes? = null
+            private set
         const val CONNECT = "org.keystone.net.CONNECT"
         const val DISCONNECT = "org.keystone.net.DISCONNECT"
         const val START_DIGEST = "org.keystone.net.START_DIGEST"
@@ -187,6 +202,7 @@ class KeystoneVpnService : VpnService() {
         val bm = getSystemService(BatteryManager::class.java)
         val pm = getSystemService(PowerManager::class.java)
         val json = JSONObject().apply {
+            put("session_mode", sessionModes?.requested)
             put("link_type", type)
             put("metered", metered)
             put("roaming", caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING))
@@ -369,6 +385,7 @@ class KeystoneVpnService : VpnService() {
         // Keep the all-destination route during an unexpected packet-pump stop.
         // Android's optional lockdown protects the separate whole-process loss case.
         guardTun = if (internet) tun else null
+        sessionModes = SessionModes(profile.mode)
         running = true
         serviceStatus = if (internet) "Recovering · internet traffic blocked" else "Recovering"
         worker.execute {
@@ -407,6 +424,7 @@ class KeystoneVpnService : VpnService() {
         tracker.close { cm.unregisterNetworkCallback(networkCallback) }
         available.clear()
         handler.removeCallbacks(statusTick)
+        sessionModes = null
         if (running) {
             running = false
             val guard = guardTun

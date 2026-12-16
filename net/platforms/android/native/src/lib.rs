@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
 use keystone_node::NodeConfig;
-use keystone_policy::{ResourceProfile, UnderlayState};
+use keystone_policy::{NetworkPolicyConfig, ResourceProfile, UnderlayState};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -227,17 +227,47 @@ async fn wait_for_peer_probe(interval: &mut watch::Receiver<u64>) -> bool {
     }
 }
 
-fn participant_config(mode: &str) -> Result<NodeConfig> {
-    let mut cfg = NodeConfig::test_participant("Android");
-    match mode {
-        "" | "Normal" => {}
-        "Economy" => cfg.policy.preferred_profile = ResourceProfile::Economy,
-        "Low Latency" => cfg.policy.low_latency_mode = true,
-        _ => anyhow::bail!("unknown profile mode"),
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(try_from = "String")]
+enum SessionMode {
+    #[default]
+    Normal,
+    Economy,
+    LowLatency,
+}
+
+impl TryFrom<String> for SessionMode {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> std::result::Result<Self, Self::Error> {
+        match value.as_str() {
+            "" | "Normal" => Ok(Self::Normal),
+            "Economy" => Ok(Self::Economy),
+            "Low Latency" => Ok(Self::LowLatency),
+            _ => Err("unknown profile mode"),
+        }
     }
+}
+
+impl SessionMode {
+    fn apply(self, policy: &mut NetworkPolicyConfig) {
+        // A preference can only change participant scheduling. Leave the
+        // current network, system cost limits, roles and trust policy alone.
+        policy.preferred_profile = if self == Self::Economy {
+            ResourceProfile::Economy
+        } else {
+            ResourceProfile::Normal
+        };
+        policy.low_latency_mode = self == Self::LowLatency;
+    }
+}
+
+fn participant_config(mode: SessionMode) -> NodeConfig {
+    let mut cfg = NodeConfig::test_participant("Android");
+    mode.apply(&mut cfg.policy);
     cfg.router.low_latency_mode = cfg.policy.low_latency_mode;
     cfg.initial_underlay = UnderlayState::unknown();
-    Ok(cfg)
+    cfg
 }
 
 // Low Latency shares the Normal resource profile. Only show it while
@@ -488,7 +518,7 @@ mod tests {
     #[test]
     fn modes_follow_actual_policy_and_restore_after_cost_changes() {
         for (requested, interval) in [("Normal", 20), ("Low Latency", 10), ("Economy", 120)] {
-            let config = participant_config(requested).unwrap();
+            let config = participant_config(SessionMode::try_from(requested.to_owned()).unwrap());
             let check = |link: &UnderlayState, expected, seconds| {
                 let effective = config.policy.evaluate(link, 0, 0);
                 assert_eq!(
@@ -523,7 +553,30 @@ mod tests {
             }
             check(&UnderlayState::default(), requested, interval);
         }
-        assert!(participant_config("MaxAssist").is_err());
+        assert!(SessionMode::try_from("MaxAssist".to_owned()).is_err());
+    }
+
+    #[test]
+    fn session_choices_change_only_the_two_scheduling_preferences() {
+        let mut policy = participant_config(SessionMode::Normal).policy;
+        let original = policy.clone();
+        for (mode, base, low) in [
+            (SessionMode::LowLatency, ResourceProfile::Normal, true),
+            (SessionMode::Economy, ResourceProfile::Economy, false),
+            (SessionMode::Normal, ResourceProfile::Normal, false),
+            (SessionMode::Economy, ResourceProfile::Economy, false),
+            (SessionMode::LowLatency, ResourceProfile::Normal, true),
+        ] {
+            mode.apply(&mut policy);
+            let mut expected = original.clone();
+            expected.preferred_profile = base;
+            expected.low_latency_mode = low;
+            assert_eq!(policy, expected);
+            let limited = policy.evaluate(&UnderlayState::cellular_metered(), 0, 0);
+            assert_eq!(limited.active_profile, ResourceProfile::Economy);
+            assert_eq!(limited.probe_interval_secs, 120);
+            assert!(!limited.transit.allowed && !limited.exit_allowed);
+        }
     }
 
     #[test]

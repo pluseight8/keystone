@@ -1,6 +1,10 @@
 # Keystone for Android
 
-## One-button connection · 0.1.36-alpha-test (37)
+## One-button connection · 0.1.37-alpha-test (38)
+
+On an authenticated Keystone VPN, tap **Session mode** to select **Economy**, **Normal** or **Low Latency** without disconnecting. The button shows the effective mode reported by the worker. A metered link, data saver or other system limits can keep Economy active. The dialog marks your requested mode. Android's classification of the VPN as metered stays as established for this tunnel.
+
+This choice lasts until the VPN stops. A new VPN session uses the saved profile. To change that default, edit **Settings → Resource mode** while disconnected. The session button leaves the approved exit, DNS, routes and persistent settings unchanged. It is unavailable for foreground nearby participation and when using another VPN.
 
 From code 37, Android 13 and later can select English or Russian for this app. In Android Settings, open **Apps → Keystone → Language**. For a separate Preview installation choose **Keystone Preview**. Menu names depend on the device. Changing the language also updates the active VPN status notification when notifications are enabled. The notification channel and permission choice stay the same. Earlier Android versions use the system language.
 

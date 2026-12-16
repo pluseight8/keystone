@@ -102,6 +102,7 @@ class MainActivity : Activity() {
     private lateinit var draftFields: List<EditText>
     private lateinit var nearby: CheckBox
     private lateinit var resourceMode: Spinner
+    private lateinit var sessionMode: Button
     private val local by lazy { LocalParticipant(this) { render() } }
     private val cm by lazy { getSystemService(ConnectivityManager::class.java) }
     private val vpnChoice by lazy { VpnPeerChoice(this) }
@@ -190,6 +191,17 @@ class MainActivity : Activity() {
         action.alpha = if (action.isEnabled) 1f else .5f
         editable.forEach { it.isEnabled = showConnect }
         notificationSettings.isEnabled = !local.active
+        val live = KeystoneVpnService.sessionModes
+        val current = result?.optString("active_mode")
+        if (live != null && current != null && current in VpnProfile.MODES &&
+            !local.active && (verifiedExit || verifiedPeer)) {
+            sessionMode.visibility = View.VISIBLE
+            val pending = result.optString("requested_mode") != live.requested
+            val label = if (pending) words("Changing mode…", "Смена режима…")
+                else words("Session mode · ", "Режим сеанса · ") + modeLabel(current)
+            if (sessionMode.text != label) sessionMode.text = label
+            sessionMode.isEnabled = !pending
+        } else sessionMode.visibility = View.GONE
         systemPolicy.text = KeystoneVpnService.systemPolicy
         updateScope(stopped, metrics, verifiedExit)
         export.isEnabled = metrics != null
@@ -381,6 +393,25 @@ class MainActivity : Activity() {
         else -> mode
     }
 
+    private fun chooseSessionMode() {
+        val live = KeystoneVpnService.sessionModes ?: return
+        val previous = live.requested
+        val modes = VpnProfile.MODES
+        val items = modes.map(::modeLabel).toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(words("Until VPN disconnects", "До отключения VPN"))
+            .setSingleChoiceItems(items, modes.indexOf(previous)) { dialog, index ->
+                dialog.dismiss()
+                if (live.requested != previous || !live.select(modes[index])) {
+                    message(words("The session changed. Check the current mode.",
+                                  "Сеанс изменился. Проверьте текущий режим."))
+                }
+                render()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .showProtected()
+    }
+
     private fun describe(snapshot: JSONObject, metrics: JSONObject): String {
         val profile = modeLabel(snapshot.optString("active_mode", metrics.getString("profile")))
         val network = when (metrics.getString("underlay")) {
@@ -392,9 +423,13 @@ class MainActivity : Activity() {
         val cost = if (metrics.getBoolean("metered")) words("metered", "тарифицируемая")
                    else words("unmetered", "безлимитная")
         val rows = mutableListOf("$profile · $network · $cost")
+        val live = KeystoneVpnService.sessionModes
+        if (live != null && live.requested != live.saved) {
+            rows += words("After reconnecting · ", "При следующем подключении · ") + modeLabel(live.saved)
+        }
         if (snapshot.optBoolean("mode_limited")) {
-            rows += words("Economy is automatic on this network. Your selected mode is saved.",
-                "В этой сети автоматически действует экономия. Ваш выбор сохранён.")
+            rows += words("Economy is automatic while network or device limits apply.",
+                "Экономия включена автоматически из-за ограничений сети или устройства.")
         }
         val internet = metrics.getBoolean("internet_profile")
         if (internet) {
@@ -762,6 +797,12 @@ class MainActivity : Activity() {
             visibility = View.GONE
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
+        sessionMode = Button(this).apply {
+            visibility = View.GONE
+            isAllCaps = false
+            setOnClickListener { chooseSessionMode() }
+        }
+        overview.addView(sessionMode)
         overview.addView(column)
         forgetVpnPeer = Button(this).apply {
             visibility = View.GONE

@@ -25,7 +25,7 @@ struct Client {
     tasks: [JoinHandle<()>; 4],
     screen: Arc<Mutex<ScreenCache>>,
     binding: watch::Sender<Binding>,
-    policy: watch::Sender<UnderlayState>,
+    policy: watch::Sender<PolicyUpdate>,
     internet: bool,
 }
 
@@ -279,7 +279,103 @@ struct Profile {
     #[serde(default)]
     backups: Vec<Contact>,
     #[serde(default)]
-    mode: String,
+    mode: SessionMode,
+}
+
+// Coalesce radio and preference updates together. A later battery or
+// connectivity callback must not undo the latest choice for this session.
+#[derive(Clone, serde::Deserialize)]
+struct PolicyUpdate {
+    #[serde(flatten)]
+    underlay: UnderlayState,
+    session_mode: Option<SessionMode>,
+}
+
+async fn apply_session_policy(
+    node: &KeystoneNode,
+    applied: &mut SessionMode,
+    update: PolicyUpdate,
+) -> u64 {
+    node.set_underlay_state(update.underlay).await;
+    if let Some(mode) = update.session_mode.filter(|mode| mode != applied) {
+        node.update_policy(|policy| mode.apply(policy)).await;
+        *applied = mode;
+    }
+    node.effective_policy().await.probe_interval_secs
+}
+
+#[test]
+fn policy_updates_bind_a_single_choice_to_the_same_observed_network() {
+    let cost = UnderlayState::cellular_metered();
+    let mut value = serde_json::to_value(&cost).unwrap();
+    let previous: PolicyUpdate = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(previous.session_mode, None);
+    for (label, mode) in [
+        ("Economy", SessionMode::Economy),
+        ("Normal", SessionMode::Normal),
+        ("Low Latency", SessionMode::LowLatency),
+    ] {
+        value["session_mode"] = label.into();
+        let update: PolicyUpdate = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(update.underlay, cost);
+        assert_eq!(update.session_mode, Some(mode));
+    }
+    for invalid in [
+        serde_json::json!("MaxAssist"),
+        serde_json::json!("LowLatency"),
+        serde_json::json!({"Normal": null}),
+        serde_json::json!(1),
+    ] {
+        value["session_mode"] = invalid;
+        assert!(serde_json::from_value::<PolicyUpdate>(value.clone()).is_err());
+    }
+}
+
+// The minimum ARM test image contains only the Bionic runtime. Exercise a
+// real node on loopback here and the Android TUN in the full emulator suite.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn live_preferences_preserve_the_participant_and_follow_cost_recovery() {
+    use SessionMode::{Economy, LowLatency, Normal};
+    let mut applied = Normal;
+    let node = KeystoneNode::start(
+        NodeIdentity::generate().unwrap(),
+        participant_config(applied),
+    )
+    .await
+    .unwrap();
+    let start = node.snapshot().await;
+    for (session_mode, metered, expected, seconds) in [
+        (Some(LowLatency), false, "Low Latency", 10),
+        (None, true, "Economy", 120),
+        (Some(Normal), true, "Economy", 120),
+        (Some(LowLatency), true, "Economy", 120),
+        (None, false, "Low Latency", 10),
+        (Some(Economy), false, "Economy", 120),
+        (Some(Normal), false, "Normal", 20),
+    ] {
+        let update = PolicyUpdate {
+            underlay: UnderlayState {
+                metered,
+                ..Default::default()
+            },
+            session_mode,
+        };
+        assert_eq!(
+            apply_session_policy(&node, &mut applied, update).await,
+            seconds
+        );
+        let active = node.snapshot().await;
+        assert_eq!(active.node_id, start.node_id);
+        assert_eq!(active.tls_tcp_addr, start.tls_tcp_addr);
+        assert_eq!(active.roles, start.roles);
+        assert!(!active.assist_allowed && !active.exit_allowed);
+        assert_eq!(
+            active_mode(active.active_profile, active.low_latency_mode),
+            expected
+        );
+    }
+    node.shutdown().await;
 }
 
 struct ProtectedTransport {
@@ -395,7 +491,8 @@ fn start(
         .worker_threads(2)
         .enable_all()
         .build()?;
-    let mut cfg = participant_config(&profile.mode)?;
+    let mut applied = profile.mode;
+    let mut cfg = participant_config(applied);
     cfg.ip_link = Some(link);
     if internet {
         cfg.protection_scope = ProtectionScope::AndroidSystem;
@@ -415,7 +512,10 @@ fn start(
     let metrics = Arc::new(Mutex::new(PathMetrics::default()));
     let observed = metrics.clone();
     let (binding, mut changes) = watch::channel(Binding::default());
-    let (policy, mut policy_changes) = watch::channel(UnderlayState::unknown());
+    let (policy, mut policy_changes) = watch::channel(PolicyUpdate {
+        underlay: UnderlayState::unknown(),
+        session_mode: None,
+    });
     let (interval, mut probe_period) = watch::channel(
         runtime
             .block_on(node.effective_policy())
@@ -424,9 +524,8 @@ fn start(
     let policy_node = node.clone();
     let apply_policy = runtime.spawn(async move {
         while policy_changes.changed().await.is_ok() {
-            let state = policy_changes.borrow_and_update().clone();
-            policy_node.set_underlay_state(state).await;
-            let seconds = policy_node.effective_policy().await.probe_interval_secs;
+            let update = policy_changes.borrow_and_update().clone();
+            let seconds = apply_session_policy(&policy_node, &mut applied, update).await;
             if *interval.borrow() != seconds {
                 interval.send_replace(seconds);
             }
@@ -678,6 +777,7 @@ fn start(
                 },
                 "session_state": shown,
                 "active_mode": active_mode(snapshot.active_profile, snapshot.low_latency_mode),
+                "requested_mode": active_mode(snapshot.preferred_profile, snapshot.low_latency_mode),
                 "mode_limited": snapshot.active_profile != snapshot.preferred_profile,
                 "reply_age_s": age,
                 "last_change": exit.last_change.map(|event| event.kind),
@@ -780,13 +880,13 @@ pub extern "system" fn Java_org_keystone_net_Bridge_underlay(
     let Ok(value) = env.get_string(&json) else {
         return;
     };
-    let Ok(state) = serde_json::from_slice::<UnderlayState>(value.to_bytes()) else {
+    let Ok(update) = serde_json::from_slice::<PolicyUpdate>(value.to_bytes()) else {
         return;
     };
     if let Some(client) = CLIENT.lock().unwrap().as_ref() {
         let next = Binding {
             generation,
-            ready: !state.interface_id.is_empty(),
+            ready: !update.underlay.interface_id.is_empty(),
         };
         if next.generation < client.binding.borrow().generation {
             return;
@@ -799,7 +899,7 @@ pub extern "system" fn Java_org_keystone_net_Bridge_underlay(
             *previous = next;
             true
         });
-        client.policy.send_replace(state);
+        client.policy.send_replace(update);
     }
 }
 
