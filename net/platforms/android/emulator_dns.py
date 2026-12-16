@@ -132,7 +132,7 @@ class DnsControls:
         stopped = stage == "forced-stop"
         routed = not (direct or stopped)
 
-        def boundary():
+        def boundary(stopped_record=None):
             require(guest.tunnel_routes() == (routed, routed), "VPN routes changed during DNS control")
             if stopped:
                 require(stopped_and_blocked(guest), "Expected Android lockdown with no VPN process")
@@ -140,6 +140,14 @@ class DnsControls:
                 require(agrees_with_android(guest, "reboot"), "Expected Android lockdown on reboot")
             require(len(self.threads) == 2 and all(t.is_alive() for t in self.threads),
                     "Missing independent Android DNS listener")
+            if stopped_record is not None:
+                # Record only the types for this request, after confirming
+                # Android is still blocking and the VPN is still absent.
+                with self.lock:
+                    seen = [kind for family, kind in (("4", "A"), ("6", "AAAA"))
+                            if self.received[(stopped_record, family)]]
+                if seen:
+                    print("KNP:stopped-direct-dns:" + "+".join(seen), flush=True)
             self.verify()
 
         boundary()
@@ -154,7 +162,9 @@ class DnsControls:
             outcome = "(?:timeout|unreachable)"
         else:
             outcome = "direct" if direct else "exit"
-        if not direct:
+        if stopped:
+            boundary(record)
+        elif not direct:
             self.verify()
         require(len(rows) == 3 and rows[-1] == "PASS DNS paths" and all(
             re.fullmatch(f"DNS PATH {network} {kind} {outcome}", row)

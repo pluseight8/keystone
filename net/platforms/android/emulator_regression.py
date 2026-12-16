@@ -174,6 +174,25 @@ def preview_checks(output, observed):
             == [b"KNP:installer:active-vpn-refused"])
 
 
+def disclosure_summary(output, scenario):
+    """Check the disclosure on the matching client before recording any UI result."""
+    error = "Missing or inconsistent Android DNS disclosure"
+    require(scenario in ("setup", "document", "preview36", "languages"), error)
+    timeline = [line for line in output.splitlines() if line.startswith((
+        b"KNP:dns-notice:", b"KNP:phase:setup-code", b"KNP:consent:secure-windows", b"KNP:phase:exit-consent",
+        b"KNP:phase:protection-off", b"KNP:protection:off", b"KNP:session-profile:ru", b"KNP:languages:"))]
+    expected = [b"KNP:phase:exit-consent"]
+    if scenario == "languages":
+        expected += [b"KNP:session-profile:ru", b"KNP:dns-notice:help-ru", b"KNP:languages:en-ru-en"]
+    else:
+        expected[:0] = [b"KNP:phase:setup-code", b"KNP:dns-notice:cancel", b"KNP:consent:secure-windows",
+                        b"KNP:dns-notice:review"]
+        if scenario == "setup":
+            expected += [b"KNP:phase:protection-off", b"KNP:dns-notice:help-en", b"KNP:protection:off"]
+    require(timeline == expected, error)
+    return [line.split(b":")[-1].decode() for line in expected if line.startswith(b"KNP:dns-notice:")]
+
+
 def protection_summary(output):
     """Tie the displayed system states to separate ordinary-app controls on both address families."""
     error = "Incomplete Android VPN protection measurements"
@@ -384,13 +403,18 @@ def failure_hint(output):
                             output, re.M)
         stage = stages[-1].decode() if stages else "initial"
         if b"Unexpected direct Android DNS traffic" in output:
+            kinds = re.findall(rb"^KNP:stopped-direct-dns:(A|AAAA|A\+AAAA)$", output, re.M)
+            if stage == "forced-stop" and len(kinds) == 1:
+                return "Unexpected direct Android DNS traffic at forced-stop (" + kinds[0].decode() + ")" + location
             return "Unexpected direct Android DNS traffic at " + stage + location
         return "Android DNS path check failed at " + stage + location
     if b"RuntimeError: probe missing 'PASS controls'" in output or b"Incomplete Android direct path controls" in output:
         return "Direct TCP and UDP controls did not finish" + location
     if b"KNP:ui-reader-killed" in output and b"RuntimeError: fresh UI dump unavailable" in output:
         return "Android stopped the UI reader and no fresh screen was available" + location
-    for detail in (b"code field did not match test input", b"verified setup code was rejected",
+    for detail in (b"Missing DNS disclosure before Android exit approval",
+                   b"Missing DNS disclosure in Android VPN settings help",
+                   b"code field did not match test input", b"verified setup code was rejected",
                    b"exit review omitted the identity, TLS contact or DNS", b"code field did not gain focus",
                    b"exit review omitted the assigned tunnel addresses", b"fresh UI dump unavailable",
                    b"profile field did not gain focus", b"profile field did not match test input",
@@ -776,6 +800,11 @@ def main():
                     result["hint"] = "Incomplete Android backup contact verification"
         if args.scenario == "setup" and "notifications_denied" not in result.get("observed", []):
             result.setdefault("hint", "Expected the optional Android notification request to be declined")
+        if args.scenario in ("setup", "document", "preview36", "languages") and "hint" not in result:
+            try:
+                result["dns_disclosure"] = disclosure_summary(output, args.scenario)
+            except RuntimeError:
+                result["hint"] = "Missing or inconsistent Android DNS disclosure"
         if args.scenario == "setup" and "hint" not in result:
             try:
                 result["vpn_protection"] = protection_summary(output)

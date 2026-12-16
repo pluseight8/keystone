@@ -41,7 +41,8 @@ from emulator_protection import (LABELS, UNKNOWN, agrees_with_android, check_dns
                                  dns_notice, notice_visible, state_button)
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
 from emulator_regression import (
-    comparison_summary, endurance_summary, failure_hint, handover_summary, idle_summary, load_summary, observations, scenario_checks,
+    comparison_summary, disclosure_summary, endurance_summary, failure_hint, handover_summary,
+    idle_summary, load_summary, observations, scenario_checks,
     backup_contact_summary, preview_checks, profile_summary, protection_summary, retry_summary, scenario_api, session_summary, upload_summary,
 )
 from emulator_handover import active_generation, paired_timing
@@ -1358,6 +1359,25 @@ class VpnProtectionTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 dns_notice(bad)
 
+    def test_record_only_complete_dns_disclosures_for_the_requested_scenario(self):
+        direct = [b"KNP:phase:setup-code", b"KNP:dns-notice:cancel", b"KNP:consent:secure-windows",
+                  b"KNP:dns-notice:review", b"KNP:phase:exit-consent"]
+        help_en = [b"KNP:phase:protection-off", b"KNP:dns-notice:help-en", b"KNP:protection:off"]
+        ru = [b"KNP:phase:exit-consent", b"KNP:session-profile:ru", b"KNP:dns-notice:help-ru", b"KNP:languages:en-ru-en"]
+        for scenario, events, expected in (("document", direct, ["cancel", "review"]),
+                                           ("preview36", direct, ["cancel", "review"]),
+                                           ("setup", direct + help_en, ["cancel", "review", "help-en"]),
+                                           ("languages", ru, ["help-ru"])):
+            self.assertEqual(disclosure_summary(b"\nprivate\n".join(events), scenario), expected)
+            for i in range(len(events)):
+                with self.assertRaises(RuntimeError):
+                    disclosure_summary(b"\n".join(events[:i] + events[i + 1:]), scenario)
+            for bad in (list(reversed(events)), events * 2, events + [b"KNP:dns-notice:private"]):
+                with self.assertRaises(RuntimeError):
+                    disclosure_summary(b"\n".join(bad), scenario)
+        with self.assertRaises(RuntimeError):
+            disclosure_summary(b"\n".join(direct), "radio")
+
     def test_russian_help_checks_the_active_dialog_and_leaves_the_vpn_alone(self):
         guest = Mock(app=APP)
         guest.shell.side_effect = ["versionCode=48 targetSdk=35", "35", "window", ""]
@@ -1606,7 +1626,8 @@ class DnsControlTests(unittest.TestCase):
             self.assertEqual(dns_answer(query.replace(b"ks-", b"no-"))[3], 0x83)
 
     def exercise(self, *, leak=None, wrong=None, skip=None, repeat=False, broken=False,
-                 lockdown=False, doze=False, upgrade=False, stop_result=("none", "denied", "unreachable")):
+                 lockdown=False, doze=False, upgrade=False, stop_result=("none", "denied", "unreachable"),
+                 stop_queries=(), changed=False):
         control = DnsControls(lockdown=lockdown, doze=doze, upgrade=upgrade)
         control.threads = [Mock(), Mock()]
         if broken:
@@ -1633,6 +1654,10 @@ class DnsControlTests(unittest.TestCase):
                     # Even if the response is lost, receipt at the direct listener fails the test.
                     control.receive(self.question(record, "6"))
                 if stage == "forced-stop":
+                    for family in stop_queries:
+                        control.receive(self.question(record, family))
+                    if changed:
+                        guest.tunnel_routes.return_value = (True, True)
                     network, v4, v6 = stop_result
                     if wrong == stage:
                         v6 = "direct"
@@ -1710,6 +1735,25 @@ class DnsControlTests(unittest.TestCase):
         for stage in ("forced-stop", "wake-offline", "reboot"):
             self.assertEqual(failure_hint(output.replace(b"gateway-down", stage.encode())),
                              "Unexpected direct Android DNS traffic at " + stage)
+
+    @patch("builtins.print")
+    def test_stopped_listener_evidence_records_query_types_and_still_fails(self, log):
+        prefix = b"KNP:modem\nKNP:boot\nKNP:scenario\nKNP:paths:forced-stop\n"
+        reason = "Unexpected direct Android DNS traffic"
+        for types, label in (("4", "A"), ("6", "AAAA"), ("646", "A+AAAA")):
+            log.reset_mock()
+            with self.assertRaisesRegex(RuntimeError, reason):
+                self.exercise(lockdown=True, stop_queries=types)
+            marker = "KNP:stopped-direct-dns:" + label
+            log.assert_called_with(marker, flush=True)
+            output = prefix + marker.encode() + b"\nRuntimeError: " + reason.encode()
+            self.assertEqual(failure_hint(output), f"{reason} at forced-stop ({label})")
+            hidden = output.replace(marker.encode(), b"KNP:stopped-direct-dns:private")
+            self.assertEqual(failure_hint(hidden), reason + " at forced-stop")
+        log.reset_mock()
+        with self.assertRaisesRegex(RuntimeError, "VPN routes changed"):
+            self.exercise(lockdown=True, stop_queries="46", changed=True)
+        self.assertFalse(any("stopped-direct-dns" in call.args[0] for call in log.call_args_list))
 
 
 class ExitRetryTests(unittest.TestCase):
