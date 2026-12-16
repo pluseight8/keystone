@@ -5,6 +5,8 @@ set -euo pipefail
 umask 077
 src=$(cd -- "$(dirname -- "$0")" && pwd)
 work=$(mktemp -d)
+# A relative TMPDIR must still resolve to the same directory after cd.
+if [[ "$work" != /* ]]; then work="$PWD/$work"; fi
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 javac --release 8 -d . "$src/LoadProbe.java"
