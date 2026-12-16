@@ -1,6 +1,6 @@
 # Keystone for Android
 
-## One-button connection · 0.1.47-alpha-test (48)
+## One-button connection · 0.1.48-alpha-test (49)
 
 **DNS after a forced stop.** With system blocking enabled, the private test resolver saw traffic outside the VPN on both [Android 10](../../../docs/network-protocol/evidence/android-v46-api29-lockdown-failure.json) and [Android 15](https://github.com/pluseight8/keystone/actions/runs/49780973907/job/153363853914) after the VPN process was force-stopped. On Android 10, an independent app received direct A and AAAA answers while direct TCP and UDP on both IP families were denied. The Android 15 failure annotation does not identify the record types. Avoid relying on Android blocking for DNS confidentiality after process loss. Test your own OS and device separately.
 
@@ -8,7 +8,7 @@ Starting with code 49, all supported Android versions show this risk before exit
 
 Use a matching client for the current regression suite. The hosted setup, document and Preview scenarios require the disclosure before cancellation and approval. Setup also opens the English help dialog. The language scenario opens the Russian one. The `dns_disclosure` field records these UI checks separately from the DNS path tests.
 
-On codes 45 and 46, the Quick Settings dialog can lose its fresh session sample if you pause before choosing a mode. Check the resulting mode on the tile and use **Session mode** in Keystone if needed. Code 47 keeps the sample fresh while the dialog is visible for that unlocked session. A mode change still requires a fresh, authenticated connection.
+On codes 45 and 46, the Quick Settings dialog can lose its fresh session sample if you pause before choosing a mode. Check the resulting mode on the tile and use **Session mode** in Keystone if needed. From code 47, the tile requests fresh samples while the dialog is visible for that unlocked session. On a slow Android 10 emulator, a second check could not confirm the protected dialog after a pause. If the dialog closes or your choice does not take effect, reopen the tile or use **Session mode** in Keystone. A change still requires a fresh, authenticated connection.
 
 From code 46, when the VPN service observes the device become interactive after sleep, it can interrupt a long wait before retrying an unavailable contact. The next attempt still uses the selected Android network and the approved contact list. The two-second limit between connection attempts stays in force. Waking the device leaves a working connection alone. This change does not grant a Doze exemption, wake the phone or guarantee a specific recovery time.
 
