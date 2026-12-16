@@ -30,6 +30,7 @@ from internet_fixture import SERVICE4, SERVICE6, dns_answer
 from emulator_load import compare, live_mode
 from emulator_language import check_languages, notification_matches, session
 from emulator_session import background_result, check_background, progress, select
+import emulator_tile
 from emulator_retry import guard_progress, worker_restarted
 from emulator_profile import matches_profile, profile_check, stopped_check
 from emulator_saver import battery_saver, battery_source, power_state, check_battery_saver
@@ -1621,6 +1622,68 @@ class BatterySaverTests(unittest.TestCase):
                 self.assertEqual([call.args[1] for call in mode.call_args_list], ["Normal", "Economy", "Normal"])
                 self.assertEqual([call.args[0] for call in guest.probe.call_args_list], ["ready", "socket"] * 3)
                 self.assertEqual(changes, ["unplug", "1", "0", "reset"])
+
+
+class TileTests(unittest.TestCase):
+    def test_only_the_requested_package_and_tile_are_observed(self):
+        self.assertIn("--check-mode-tile", scenario_checks("languages", False))
+        preview = APP + ".preview"
+        short = f"custom({APP}/.ModeTileService)"
+        full = f"custom({preview}/{APP}.ModeTileService)"
+        self.assertTrue(emulator_tile.installed("internet," + short + ",bt\n", APP))
+        self.assertTrue(emulator_tile.installed(full, preview))
+        self.assertFalse(emulator_tile.installed(short, preview))
+        self.assertFalse(emulator_tile.installed(full, APP))
+        self.assertFalse(emulator_tile.installed("custom(" + preview + "/.ModeTileService)", preview))
+        with self.assertRaises(RuntimeError):
+            emulator_tile.installed(short + "," + short, APP)
+
+    def test_only_a_resumed_probe_and_one_secure_system_dialog_count(self):
+        name = emulator_tile.PROBE + "/.VpnProbe"
+        resumed = "    topResumedActivity=ActivityRecord{a70c u0 " + name + " t100}\n"
+        self.assertTrue(emulator_tile.resumed(resumed))
+        self.assertTrue(emulator_tile.resumed(resumed.replace("topResumedActivity=", "mResumedActivity: ")))
+        for different in (resumed.replace("u0", "u1"), resumed.replace(name, name + "Fake"),
+                          resumed.replace("topResumedActivity", "lastPausedActivity"),
+                          resumed + resumed.replace(name, APP + "/.MainActivity")):
+            self.assertFalse(emulator_tile.resumed(different))
+        window = ("  Window #2 Window{ab u0 org.keystone.net}:\n"
+                  "    mOwnerUid=10011 package=org.keystone.net appop=NONE\n"
+                  "    mAttrs={(0,0)(fillxwrap) ty=QS_DIALOG\n"
+                  "      fl=DIM_BEHIND SECURE SPLIT_TOUCH\n")
+        self.assertTrue(emulator_tile.secure_picker(window, APP))
+        for broken in (window + window, window.replace(APP, APP + ".preview"), window.replace("SECURE", "INSECURE"),
+                       window.replace("ty=QS_DIALOG", "ty=APPLICATION"), window.replace("SECURE", "")):
+            self.assertFalse(emulator_tile.secure_picker(broken, APP))
+
+    def test_tile_picker_checks_actual_xml_and_current_choice(self):
+        guest = Mock(app=APP, label="Keystone")
+        tree = [ET.Element("node", package=APP, text="Keystone · Until VPN disconnects")]
+        for mode in ("Normal", "Economy", "Low Latency"):
+            tree.append(ET.Element("node", {"package": APP, "text": mode, "enabled": "true",
+                                           "class": "android.widget.CheckedTextView",
+                                           "checked": str(mode == "Normal").lower()}))
+        self.assertIs(emulator_tile.picker(tree, guest, "Normal")["Low Latency"], tree[-1])
+        self.assertIsNone(emulator_tile.picker(tree, guest, "Economy"))
+        self.assertIsNone(emulator_tile.picker(tree[:-1], guest, "Normal"))
+        tree[-1].set("checked", "true")
+        self.assertIsNone(emulator_tile.picker(tree, guest, "Normal"))
+
+    def test_receipt_demands_one_continuous_socket_and_a_restored_tile_list(self):
+        rows = ["tile-add", "tile-dialog", "Normal:2:4:14:0", "tile-dialog",
+                "Low Latency:8:11:17:0", "tile-dialog", "Normal:20:23:4300:1", "removed"]
+        lines = [(("KNP:phase:" if s.startswith("tile-") else "KNP:tile:") + s).encode() for s in rows]
+        good = b"\n".join(lines)
+        self.assertEqual([item["after"] for item in emulator_tile.summary(good)], [4, 11, 23])
+        for line in lines:
+            for invalid in (b"", line + b" private", b"\n".join((line, line))):
+                with self.assertRaises(RuntimeError):
+                    emulator_tile.summary(good.replace(line, invalid, 1))
+        for start, end in ((b"20:23", b"9:23"), (b"20:23", b"20:720"), (b"8:11", b"8:9"),
+                           (b"4300:1", b"4300:0"), (b"17:0", b"13:0"),
+                           (b"Low Latency", b"Economy"), (b"2:4:14", b"1:4:14")):
+            with self.assertRaises(RuntimeError):
+                emulator_tile.summary(good.replace(start, end))
 
 
 class LiveModeTests(unittest.TestCase):

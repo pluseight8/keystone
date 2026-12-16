@@ -1,6 +1,10 @@
 # Keystone for Android
 
-## One-button connection · 0.1.43-alpha-test (44)
+## One-button connection · 0.1.44-alpha-test (45)
+
+From code 45, expand Android Quick Settings, choose **Edit** and add **Keystone** or **Keystone Preview** for the app you use. With the phone unlocked and the VPN authenticated, tap the tile to change the session mode without opening the main screen. The tile shows the effective mode. The dialog marks your choice and shows any reason for temporary Economy mode. The choice ends when the VPN disconnects.
+
+The tile cannot connect or stop the VPN. While the device is locked, the session is missing or the service cannot confirm the connection, use the main screen after unlocking to check status. Android can take a moment to refresh the tile. If your device omits it, the same control is available under **Session mode**.
 
 From code 44, the internet session dialog compares each assigned IP address and default route with the active VPN Android reports for Keystone's UID. It also compares the DNS server list and warns when Android reports Private DNS. Android 11 and later must confirm the VPN owner UID. Android 10 exposes no owner UID, so the comparison is limited to the current default VPN. Missing or changing network information clears the previous result. The comparison runs only while this dialog is visible and sends no packets.
 

@@ -1022,6 +1022,8 @@ def main():
                                help="approve notifications and verify English and Russian on an active AOSP 35 VPN")
     parser.add_argument("--check-session-modes", action="store_true",
                         help="change live mode with one ordinary TCP socket and reconnect with saved settings")
+    parser.add_argument("--check-mode-tile", action="store_true",
+                        help="use the optional system tile while a separate app remains resumed")
     parser.add_argument("--check-session-profile", action="store_true",
                         help="verify a protected session profile for the direct fixture and restore the editor")
     parser.add_argument("--check-backup-contact", action="store_true",
@@ -1215,6 +1217,10 @@ def main():
         if args.check_session_modes:
             from emulator_session import check_session_modes
             check_session_modes(guest, fixture)
+        if args.check_mode_tile:
+            from emulator_tile import check_tile
+            check_tile(guest)
+            check_decoy(fixture, 1, "Direct traffic during Android Quick Settings changes")
         if args.check_battery_saver:
             from emulator_saver import check_battery_saver
             check_battery_saver(guest, fixture)

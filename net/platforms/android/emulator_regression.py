@@ -49,7 +49,8 @@ SCENARIOS = {
                   "--check-upload", "--check-doze-outage", "--resume-download", "v6",
                   "--endurance-minutes", str(PREVIEW_MINUTES)],
     "backup": ["--check-backup", "--check-backup-contact", "--check-handover", "--compare-bound", "first", *EXIT],
-    "languages": ["--check-languages", "--check-session-modes", "--check-session-profile", "--check-battery-saver",
+    "languages": ["--check-languages", "--check-session-modes", "--check-mode-tile",
+                  "--check-session-profile", "--check-battery-saver",
                   "--check-exit-retry", "--check-direct-families"],
     "idle": ["--compare-idle"],
 }
@@ -655,6 +656,7 @@ def observations(output):
     phases = re.findall(rb"^KNP:phase:(notifications|setup-code|manual-profile|profile-restore|backup-invitation|file-picker|"
                         rb"file-(?:prefix|interrupted|resume)|language-(?:switch|ui|notification|session)|"
                         rb"session-(?:start|background|transfer|switch|restore)|"
+                        rb"tile-(?:add|dialog)|"
                         rb"battery-(?:start|enable|restore)|"
                         rb"doze-(?:start|idle|wake)|"
                         rb"retry-(?:cancel|outage|guard|restore)|"
@@ -782,6 +784,12 @@ def main():
                     result["session_modes"] = session_summary(child.stdout)
                 except RuntimeError:
                     result["hint"] = "Missing or inconsistent live mode measurements"
+            if "hint" not in result:
+                from emulator_tile import summary as tile_summary
+                try:
+                    result["mode_tile"] = tile_summary(child.stdout)
+                except RuntimeError:
+                    result["hint"] = "Incomplete Android Quick Settings verification"
             if "hint" not in result:
                 try:
                     result["exit_retry"] = retry_summary(child.stdout)
