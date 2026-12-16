@@ -23,10 +23,11 @@ from emulator_load import compare, live_mode
 from emulator_language import check_languages, notification_matches, session
 from emulator_session import progress, select
 from emulator_saver import battery_saver, battery_source, power_state, check_battery_saver
+from emulator_protection import LABELS, UNKNOWN, agrees_with_android, check_protection, state_button
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
 from emulator_regression import (
     comparison_summary, endurance_summary, failure_hint, handover_summary, idle_summary, load_summary, observations, scenario_checks,
-    preview_checks, scenario_api, session_summary,
+    preview_checks, protection_summary, scenario_api, session_summary,
 )
 from emulator_handover import active_generation, paired_timing
 from emulator_peer import serve_echoes
@@ -826,6 +827,66 @@ class DirectControlTests(unittest.TestCase):
             guest.probe_rows = Mock(return_value=rows)
             with self.subTest(rows=rows), self.assertRaises(RuntimeError):
                 guest.probe_result("rec", "NO CONNECTION", timeout=1)
+
+
+class VpnProtectionTests(unittest.TestCase):
+    def setUp(self):
+        self.chip = {"package": APP, "class": "android.widget.Button", "enabled": "true", "clickable": "true"}
+        self.stop = dict(self.chip, text="Disconnect", enabled="false")
+
+    def test_independent_platform_settings_must_agree(self):
+        guest = Mock(app=APP)
+        for state, app, blocked in (("off", "null", "null"), ("off", "null", "0"), ("always", APP, "0"),
+                                    ("blocked", APP, "1"), ("reboot", APP, "1")):
+            guest.shell.side_effect = [app, blocked]
+            self.assertTrue(agrees_with_android(guest, state))
+            for wrong in ([APP + ".preview", blocked], [app, "2"], [app, "0" if blocked == "1" else "1"]):
+                guest.shell.side_effect = wrong
+                self.assertFalse(agrees_with_android(guest, state))
+
+    def test_require_a_unique_active_control_and_correct_disconnect_policy(self):
+        for state, label in LABELS.items():
+            policy = dict(self.chip, text=label)
+            stop = dict(self.stop, enabled="true" if state == "off" else "false")
+            self.assertIs(state_button([policy, stop], APP, state), policy)
+            for invalid in ([policy, policy, stop], [dict(policy, text=UNKNOWN), stop],
+                            [dict(policy, package=APP + ".preview"), stop], [dict(policy, clickable="false"), stop],
+                            [policy, dict(stop, enabled="false" if state == "off" else "true")], [policy],
+                            [dict(policy, text=label + " private"), stop], [dict(policy, enabled="false"), stop]):
+                self.assertIsNone(state_button(invalid, APP, state))
+
+    def test_unexpected_device_or_changed_policy_prevents_success(self):
+        for values in (["0"], ["1", "11"], ["1", "0", APP, "1", APP, "0"]):
+            guest = Mock(app=APP)
+            guest.nodes.return_value = [dict(self.chip, text="Settings"),
+                                        dict(self.chip, text=LABELS["blocked"]), self.stop]
+            guest.shell.side_effect = values
+            with patch("builtins.print") as log, self.assertRaises(RuntimeError):
+                check_protection(guest, "blocked")
+            guest.click.assert_not_called()
+            log.assert_called_once_with("KNP:phase:protection-blocked", flush=True)
+
+    def test_setup_binds_all_four_policy_checks_to_direct_path_controls(self):
+        options = scenario_checks("setup", False)
+        self.assertTrue({"--check-vpn-protection", "--check-lockdown", "--check-direct-families",
+                         "--check-revoke", "--offline-boot"}.issubset(options))
+        lines = [b"KNP:probe-sha256:" + b"1" * 64, b"KNP:paths:before", b"KNP:paths:active",
+                 b"KNP:paths:gateway-down", b"KNP:paths:recovered", b"KNP:phase:lockdown",
+                 b"KNP:phase:protection-off", b"KNP:protection:off",
+                 b"KNP:phase:protection-always", b"KNP:protection:always",
+                 b"KNP:phase:protection-blocked", b"KNP:protection:blocked",
+                 b"KNP:paths:forced-stop", b"KNP:paths:reboot",
+                 b"KNP:phase:protection-reboot", b"KNP:protection:reboot",
+                 b"KNP:phase:disconnect", b"KNP:paths:after", b"KNP:phase:revoke"]
+        self.assertEqual(protection_summary(b"\n".join(lines + [b"private detail"])), dict(
+            probe_sha256="1" * 64, states=["off", "always", "blocked", "reboot"]))
+        for i, line in enumerate(lines):
+            for invalid in (lines[:i] + lines[i+1:], lines[:i] + [line] + lines[i:],
+                            lines[:i] + [line + b" private"] + lines[i+1:]):
+                with self.assertRaises(RuntimeError):
+                    protection_summary(b"\n".join(invalid))
+        with self.assertRaises(RuntimeError):
+            protection_summary(b"\n".join(lines[:12] + lines[14:16] + lines[12:14] + lines[16:]))
 
 
 class BatterySaverTests(unittest.TestCase):

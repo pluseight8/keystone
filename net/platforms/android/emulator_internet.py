@@ -816,11 +816,15 @@ class Emulator:
                 self.tap(n)
                 return
 
-    def lockdown(self, enable):
+    def lockdown(self, enable, *, check_policy=False):
         self.settings()
         self.click("Always-on VPN")
         self.confirm_settings()
         if enable:
+            if check_policy:
+                from emulator_protection import check_protection
+                check_protection(self, "always")
+                self.settings()
             self.click("Block connections without VPN")
             self.confirm_settings()
         expected_app = self.app if enable else "null"
@@ -862,10 +866,15 @@ class Emulator:
 
         ExitFixture.wait(read_only_echo, 40)
 
-    def verify_lockdown(self, fixture, offline_boot=False, controls=None):
-        self.lockdown(True)
+    def verify_lockdown(self, fixture, offline_boot=False, controls=None, *, check_policy=False):
+        if check_policy:
+            from emulator_protection import check_protection
+            check_protection(self, "off")
+        self.lockdown(True, check_policy=check_policy)
         self.tunnel(True)
         self.ready()
+        if check_policy:
+            check_protection(self, "blocked")
         self.probe("socket", "NO CONNECTION", fixture.direct_port)
         self.shell("am", "force-stop", self.app)
         self.probe("socket", "NO CONNECTION", fixture.direct_port)
@@ -896,6 +905,8 @@ class Emulator:
         self.probe("socket", "NO CONNECTION", fixture.direct_port)
         if controls:
             controls.check(self, "reboot")
+        if check_policy:
+            check_protection(self, "reboot")
         check_decoy(fixture, 1, "reboot with lockdown leaked to the ordinary network")
         print(
             "Android Always-on restored the same gateway after reboot; lockdown blocked the underlay decoy through force-stop and reboot",
@@ -964,6 +975,8 @@ def main():
         action="store_true",
         help="force-stop and reboot the disposable emulator under Android Always-on and lockdown",
     )
+    parser.add_argument("--check-vpn-protection", action="store_true",
+                        help="compare the displayed VPN blocking state with Android through reboot")
     parser.add_argument(
         "--focus-lockdown",
         action="store_true",
@@ -1023,6 +1036,8 @@ def main():
         parser.error("--compare-bound requires --check-handover")
     if args.offline_boot and not args.check_lockdown:
         parser.error("--offline-boot requires --check-lockdown")
+    if args.check_vpn_protection and not args.check_lockdown:
+        parser.error("--check-vpn-protection requires --check-lockdown")
     if args.focus_lockdown and not args.check_lockdown:
         parser.error("--focus-lockdown requires --check-lockdown")
     default4 = subprocess.check_output(["ip", "route", "show", "default"])
@@ -1072,7 +1087,8 @@ def main():
         probe_hash = hashlib.sha256(probe.read_bytes()).hexdigest()
         guest.run("install", "-r", str(probe))
         guest.verify_apk(PROBE, probe_hash)
-        if args.endurance_minutes is not None or args.check_session_modes or args.compare_bound:
+        if (args.endurance_minutes is not None or args.check_session_modes or args.compare_bound
+                or args.check_vpn_protection):
             print("KNP:probe-sha256:" + probe_hash, flush=True)
         guest.await_fixture_wifi()
         guest.probe("initial", "PASS direct socket", fixture.direct_port)
@@ -1204,7 +1220,7 @@ def main():
                 check_decoy(fixture, 1, "Direct traffic after the Android endurance interval")
         if args.check_lockdown:
             print("KNP:phase:lockdown", flush=True)
-            guest.verify_lockdown(fixture, args.offline_boot, controls)
+            guest.verify_lockdown(fixture, args.offline_boot, controls, check_policy=args.check_vpn_protection)
         print("KNP:phase:disconnect", flush=True)
         guest.start_app()
         # Android can tear down the VPN when the user turns Always-on off.

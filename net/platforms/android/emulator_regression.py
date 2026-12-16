@@ -37,7 +37,8 @@ SCENARIOS = {
     "radio": ["--check-nearby", "--check-first-invitation", "--check-metered-wifi",
               "--cost-settle-seconds", "35", "--check-diagnostics", "--check-sleep",
               "--check-emulated-cellular", "--check-reboot"],
-    "setup": ["--check-notification-denial", "--check-setup-code", "--check-load", "--check-direct-families", *EXIT],
+    "setup": ["--check-notification-denial", "--check-setup-code", "--check-load",
+              "--check-direct-families", "--check-vpn-protection", *EXIT],
     "document": ["--check-setup-document", "--compare-load-modes", "--check-direct-families",
                  "--endurance-minutes", str(DOCUMENT_MINUTES)],
     "preview36": ["--preview", "--check-setup-code", "--check-direct-families",
@@ -165,6 +166,25 @@ def preview_checks(output, observed):
             == [b"KNP:installer:active-vpn-refused"])
 
 
+def protection_summary(output):
+    """Tie the displayed system states to separate ordinary-app controls on both address families."""
+    error = "Incomplete Android VPN protection measurements"
+    timeline = [line for line in output.splitlines() if line.startswith((
+        b"KNP:probe-sha256:", b"KNP:paths:", b"KNP:phase:lockdown", b"KNP:phase:protection-",
+        b"KNP:protection:", b"KNP:phase:disconnect", b"KNP:phase:revoke"))]
+    require(timeline and re.fullmatch(rb"KNP:probe-sha256:[0-9a-f]{64}", timeline[0]), error)
+    states = ["off", "always", "blocked", "reboot"]
+    expected = [timeline[0], b"KNP:paths:before", b"KNP:paths:active", b"KNP:paths:gateway-down",
+                b"KNP:paths:recovered", b"KNP:phase:lockdown"]
+    for state in states:
+        if state == "reboot":
+            expected.extend([b"KNP:paths:forced-stop", b"KNP:paths:reboot"])
+        expected.extend([f"KNP:phase:protection-{state}".encode(), f"KNP:protection:{state}".encode()])
+    expected.extend([b"KNP:phase:disconnect", b"KNP:paths:after", b"KNP:phase:revoke"])
+    require(timeline == expected, error)
+    return dict(probe_sha256=timeline[0].split(b":")[-1].decode(), states=states)
+
+
 def handover_summary(output, path):
     """Bind three typed guest-clock pairs to the independently observed radio switches."""
     failure = "Missing or inconsistent paired handover results"
@@ -251,7 +271,7 @@ def failure_hint(output):
         return "Check KVM access, ADB, the requested AOSP x86_64 image and emulator boot"
     if b"KNP:verify" in output:
         return "Check the installed APK digest and final network isolation"
-    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language|session|saver)\.py)", line (\d{1,5})', output)
+    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language|session|saver|protection)\.py)", line (\d{1,5})', output)
     location = " at " + " → ".join(f"{name.decode()} line {number.decode()}"
                                     for name, number in frames[-3:]) if frames else ""
     echo = re.search(rb"^RuntimeError: (peer echo (?:TCP|UDP) v[46] (?:empty|payload|timeout|command) "
@@ -506,6 +526,7 @@ def observations(output):
                         rb"language-(?:switch|ui|notification|session)|"
                         rb"session-(?:start|switch|restore)|"
                         rb"battery-(?:start|enable|restore)|"
+                        rb"protection-(?:off|always|blocked|reboot)|"
                         rb"peer-(?:consent|authentication)|(?:initial|metered|wake|cellular|wifi|restart|reboot)-echo|"
                         rb"sleep-entry|idle-measurement|idle-wake|switch-[123]-(?:hold|bound|sleep|select|fresh|outcome)|"
                         rb"exit-consent|initial-route|handover|load|applications|gateway-loss|endurance|lockdown|disconnect|revoke)$",
@@ -607,6 +628,11 @@ def main():
                 result.setdefault("hint", "Missing paired handover results")
         if args.scenario == "setup" and "notifications_denied" not in result.get("observed", []):
             result.setdefault("hint", "Expected the optional Android notification request to be declined")
+        if args.scenario == "setup" and "hint" not in result:
+            try:
+                result["vpn_protection"] = protection_summary(output)
+            except RuntimeError:
+                result["hint"] = "Incomplete Android VPN protection measurements"
         if args.scenario == "languages":
             expected = {"notifications_granted", "languages", "battery_saver", "webview_https",
                         "gateway_loss", "manual_disconnect"}

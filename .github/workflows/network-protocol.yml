@@ -460,6 +460,9 @@ jobs:
               elif [[ "$scenario" == setup || "$scenario" == document ]]; then
                 # Keep the complete comparison within the per-step annotation limit.
                 jq -er '"::notice title=Android TCP load::\({scenario,apk_sha256,binary_sha256,direct_paths,load} | tojson)"' "$evidence/summary.json"
+                if [[ "$scenario" == setup ]]; then
+                  jq -er '"::notice title=Android VPN protection::\({scenario,apk_sha256,binary_sha256,exit_suites,direct_paths,vpn_protection} | tojson)"' "$evidence/summary.json"
+                fi
                 if [[ "$scenario" == document ]]; then
                   jq -er '"::notice title=Android resources::\({apk_sha256,binary_sha256,exit_suites,endurance} | tojson)"' "$evidence/summary.json"
                   if [[ "$EXTENDED_DOCUMENT" == yes ]]; then
