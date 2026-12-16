@@ -20,7 +20,9 @@ from emulator_internet import APP, Emulator, check_consent_windows, check_decoy
 from emulator_controls import DirectControls, PATHS, STAGES, check_rows
 from emulator_load import compare, live_mode
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
-from emulator_regression import comparison_summary, endurance_summary, failure_hint, idle_summary, load_summary, observations
+from emulator_regression import (
+    comparison_summary, endurance_summary, failure_hint, idle_summary, load_summary, observations, scenario_checks,
+)
 from emulator_handover import active_generation, paired_timing
 from emulator_peer import serve_echoes
 from emulator_smoke import check_asleep, check_data, reconnect_echo
@@ -548,6 +550,51 @@ class EnduranceTests(unittest.TestCase):
                     read()
             path.write_text(json.dumps(report).replace('"threads":', '"threads": 0, "threads":', 1))
             with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+                read()
+
+
+    def test_manual_document_does_not_change_the_standard_guest(self):
+        expected = ["--check-setup-document", "--compare-load-modes", "--check-direct-families",
+                    "--endurance-minutes"]
+        self.assertEqual(scenario_checks("document", True), expected + ["240"])
+        self.assertEqual(scenario_checks("document", False), expected + ["6"])
+        for other in ("setup", "backup", "idle", "radio"):
+            with self.assertRaisesRegex(ValueError, "document scenario"):
+                scenario_checks(other, True)
+
+    def test_extended_guest_rejects_short_reports_and_exports_only_validated_counters(self):
+        report = self.run_interval(self.stat(user=20))
+        report.update(webview="passed", package=APP, android_api=35, apk_sha256="a" * 64,
+                      probe_sha256="b" * 64, worker_sha256="c" * 64)
+        marker = b"KNP:probe-sha256:" + b"b" * 64 + b"\n"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            counters = Path(directory) / "counters.json"
+
+            def read(extended=True):
+                return endurance_summary(path, marker, "a" * 64, "c" * 64, extended=extended, counters=counters)
+
+            def fixture(minutes):
+                rows = [dict(report["samples"][-1], start_ms=t, end_ms=t + 11000)
+                        for t in range(0, minutes * 60000 + 1, 120000)]
+                return dict(report, duration_seconds=minutes * 60, samples=rows, verified_https_mib=len(rows) * 4)
+
+            full = fixture(240)
+            for broken in (fixture(6), fixture(238), dict(full, samples=full["samples"][1:]),
+                           dict(full, webview="excluded"), dict(full, extra="discard"),
+                           dict(full, worker_sha256="a" * 64)):
+                path.write_text(json.dumps(broken))
+                with self.assertRaises(RuntimeError):
+                    read()
+                self.assertFalse(counters.exists())
+            path.write_text(json.dumps(full))
+            with self.assertRaises(RuntimeError):
+                read(extended=False)
+            self.assertFalse(counters.exists())
+            result = read()
+            self.assertEqual((result["suites"], result["verified_https_mib"]), (121, 484))
+            self.assertEqual(json.loads(counters.read_text()), full)
+            with self.assertRaises(FileExistsError):
                 read()
 
 

@@ -30,6 +30,7 @@ from emulator_nearby import AVD, IMAGE, command, require
 
 EXIT = ["--check-lockdown", "--check-revoke", "--offline-boot"]
 DOCUMENT_MINUTES = 6
+EXTENDED_DOCUMENT_MINUTES = 240
 SCENARIOS = {
     "radio": ["--check-nearby", "--check-first-invitation", "--check-metered-wifi",
               "--cost-settle-seconds", "35", "--check-diagnostics", "--check-sleep",
@@ -40,6 +41,16 @@ SCENARIOS = {
     "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
     "idle": ["--compare-idle"],
 }
+
+
+def scenario_checks(scenario, extended):
+    """Keep the same workload and cadence on short and four-hour guests."""
+    checks = list(SCENARIOS[scenario])
+    if extended:
+        if scenario != "document":
+            raise ValueError("Extended endurance requires the document scenario")
+        checks[checks.index("--endurance-minutes") + 1] = str(EXTENDED_DOCUMENT_MINUTES)
+    return checks
 
 
 def check_network(expected):
@@ -77,7 +88,7 @@ def run_guest(args):
         check_network(isolated)
         script = "emulator_smoke.py" if args.scenario in ("radio", "idle") else "emulator_internet.py"
         checks = [sys.executable, "-Bu", HERE / script, "--serial", SERIAL, "--adb-port", ADB_PORT,
-                  "--apk", args.apk, "--binary", args.binary, *SCENARIOS[args.scenario]]
+                  "--apk", args.apk, "--binary", args.binary, *scenario_checks(args.scenario, args.extended_document)]
         if args.scenario == "idle":
             checks.append(Path.home() / "idle.json")
         elif args.scenario != "radio":
@@ -113,17 +124,24 @@ def idle_summary(path, apk, worker):
     return modes
 
 
-def endurance_summary(path, output, apk, worker):
+def endurance_summary(path, output, apk, worker, *, extended=False, counters=None):
     """Accept only the full browser-enabled measurement from this fresh guest."""
     report = emulator_endurance.read_report(path)
     counts = emulator_endurance.summarize(report)
     probes = [line for line in output.splitlines() if line.startswith(b"KNP:probe-sha256:")]
+    minutes = EXTENDED_DOCUMENT_MINUTES if extended else DOCUMENT_MINUTES
     require(report["apk_sha256"] == apk and report["worker_sha256"] == worker
             and probes == [b"KNP:probe-sha256:" + report["probe_sha256"].encode()]
             and report["package"] == "org.keystone.net" and report["android_api"] == 35
-            and report["duration_seconds"] == DOCUMENT_MINUTES * 60 and report["interval_seconds"] == 120
+            and report["duration_seconds"] == minutes * 60 and report["interval_seconds"] == 120
             and counts["webview"] == "passed" and counts["cpu_seconds"] > 0,
             "Android resource measurement differs from requested workload")
+    if counters is not None:
+        # Only re-serialize the fully validated schema. Never copy a guest
+        # directory, Android log, endpoint, device identity or signed APK.
+        with counters.open("x") as stream:
+            json.dump(report, stream, allow_nan=False, indent=2)
+            stream.write("\n")
     return dict(duration_seconds=report["duration_seconds"], probe_sha256=report["probe_sha256"], **counts)
 
 
@@ -383,10 +401,14 @@ def observations(output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", required=True, choices=SCENARIOS)
+    parser.add_argument("--extended-document", action="store_true",
+                        help="Run the document scenario for four hours and retain validated resource counters")
     for name in ("apk", "binary", "sdk", "evidence"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.extended_document and args.scenario != "document":
+        parser.error("--extended-document requires --scenario document")
     os.umask(0o077)
     if args.inside:
         return run_guest(args)
@@ -399,7 +421,8 @@ def main():
     args.evidence.mkdir(mode=0o700, parents=True, exist_ok=False)
     sdk, java = str(args.sdk.resolve()), os.environ["JAVA_HOME"]
     result = dict(scenario=args.scenario, android_api=35, apk_sha256=digest(args.apk),
-                  binary_sha256=digest(args.binary), checks=SCENARIOS[args.scenario])
+                  binary_sha256=digest(args.binary), checks=scenario_checks(args.scenario, args.extended_document))
+    duration = EXTENDED_DOCUMENT_MINUTES if args.extended_document else DOCUMENT_MINUTES
     start = time.monotonic()
     # Scratch space is separate from the artifact directory, even on timeout.
     with tempfile.TemporaryDirectory(prefix="avd-", dir=args.evidence.resolve().parent) as home:
@@ -414,9 +437,10 @@ def main():
             child = subprocess.run([
                 "unshare", "-Urnpf", "--kill-child", "--mount-proc", "--", sys.executable, "-IB",
                 Path(__file__).resolve(), "--inside", "--scenario", args.scenario, "--sdk", sdk,
+                *(["--extended-document"] if args.extended_document else []),
                 "--apk", args.apk.resolve(), "--binary", args.binary.resolve(), "--evidence", args.evidence.resolve(),
             ], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                timeout=(17 + (DOCUMENT_MINUTES if args.scenario == "document" else 0)) * 60)
+                timeout=(17 + (duration if args.scenario == "document" else 0)) * 60)
             result.update(observations(child.stdout))
             if child.returncode or b"KNP:passed" not in child.stdout:
                 result["hint"] = failure_hint(child.stdout)
@@ -460,8 +484,10 @@ def main():
             result.setdefault("hint", "Expected four complete application suites")
         if args.scenario == "document" and "hint" not in result:
             try:
-                result["endurance"] = endurance_summary(Path(home) / "private-exit/android-endurance.json",
-                                                       child.stdout, result["apk_sha256"], result["binary_sha256"])
+                result["endurance"] = endurance_summary(
+                    Path(home) / "private-exit/android-endurance.json", child.stdout,
+                    result["apk_sha256"], result["binary_sha256"], extended=args.extended_document,
+                    counters=args.evidence / "android-endurance.json" if args.extended_document else None)
                 if result.get("exit_suites") != 2 + result["endurance"]["suites"]:
                     result["hint"] = "Expected both gateway checks and all scheduled application suites"
             except (KeyError, OSError, ValueError, TypeError, RuntimeError, OverflowError, RecursionError):

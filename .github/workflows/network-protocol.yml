@@ -5,14 +5,20 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      android_endurance:
+        description: Run a four-hour Android document workload on one fixed build
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # Let verification of an already published main commit finish.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ github.workflow }}-${{ inputs.android_endurance && 'endurance-' || '' }}${{ github.ref }}
+  # Keep the explicitly requested long measurement on its original commit.
+  cancel-in-progress: ${{ !inputs.android_endurance && github.ref != 'refs/heads/main' }}
 
 env:
   RUSTUP_TOOLCHAIN: '1.99.1'
@@ -274,7 +280,7 @@ jobs:
   android:
     name: Android debug package (arm64-v8a and x86_64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 115
+    timeout-minutes: ${{ inputs.android_endurance && 349 || 115 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -342,9 +348,10 @@ jobs:
             sudo apt-get install -y --no-install-recommends acl
           fi
       - name: Verify Android VPN contacts and run fresh guest regressions for client changes
-        timeout-minutes: 93
+        timeout-minutes: ${{ inputs.android_endurance && 327 || 93 }}
         env:
           PREVIOUS: ${{ github.event.before }}
+          EXTENDED_DOCUMENT: ${{ inputs.android_endurance && 'yes' || 'no' }}
         shell: bash
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
@@ -422,18 +429,23 @@ jobs:
               echo "::group::API 35 · $scenario"
               binary="$PWD/net/target/debug/keystone-node"
               guest_limit=1150s
+              options=()
               if [[ "$scenario" == document ]]; then
                 # Retain the original debug-worker measurement in setup.
                 # All four comparisons use the same optimized Linux exit.
                 cargo build --locked --release --manifest-path net/Cargo.toml -p keystone-node --bin keystone-node
                 binary="$PWD/net/target/release/keystone-node"
                 guest_limit=1510s
+                if [[ "$EXTENDED_DOCUMENT" == yes ]]; then
+                  options+=(--extended-document)
+                  guest_limit=15550s
+                fi
               fi
               check_guest_acceleration
               evidence="$RUNNER_TEMP/knp-$scenario"
               if ! timeout --foreground --kill-after=20s "$guest_limit" /usr/bin/python3 -IB net/platforms/android/emulator_regression.py \
                 --scenario "$scenario" --sdk "$ANDROID_HOME" --binary "$binary" \
-                --apk "$RUNNER_TEMP/keystone-debug.apk" --evidence "$evidence"; then
+                --apk "$RUNNER_TEMP/keystone-debug.apk" --evidence "$evidence" "${options[@]}"; then
                 echo "::error::Failed isolated Android $scenario check"
                 if [[ -s "$evidence/summary.json" ]]; then
                   jq -r '"::notice title=Android \(.scenario)::\(.hint) · phase=\(.last_phase // "unknown") · suites=\(.exit_suites // 0) · step=\(.suite_step // "unknown") · error=\(.suite_error // "unknown") · handovers=\(.handovers | length) · echoes=\(.authenticated_echoes // 0)"' "$evidence/summary.json"
@@ -444,6 +456,10 @@ jobs:
                 jq -er '"::notice title=Android TCP load::\({scenario,apk_sha256,binary_sha256,direct_paths,load} | tojson)"' "$evidence/summary.json"
                 if [[ "$scenario" == document ]]; then
                   jq -er '"::notice title=Android resources::\({apk_sha256,binary_sha256,exit_suites,endurance} | tojson)"' "$evidence/summary.json"
+                  if [[ "$EXTENDED_DOCUMENT" == yes ]]; then
+                    test -s "$evidence/android-endurance.json"
+                    echo "android_endurance_verified=true" >> "$GITHUB_ENV"
+                  fi
                 fi
               elif [[ "$scenario" == idle ]]; then
                 jq -er '"::notice title=Android idle::\({apk_sha256,binary_sha256,modes} | tojson)"' "$evidence/summary.json"
@@ -466,6 +482,14 @@ jobs:
             fi
           fi
           exit "$failed"
+      - name: Retain only the validated Android endurance counters
+        if: ${{ !cancelled() && inputs.android_endurance && env.android_endurance_verified == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: keystone-android-counters-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/knp-document/android-endurance.json
+          retention-days: 7
+          if-no-files-found: error
       - name: Retain the tested Android bytecode, resources and manifest for local packaging
         if: env.ui_verified == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
