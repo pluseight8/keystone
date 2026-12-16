@@ -43,26 +43,33 @@ def ramdisk(path, files):
     with gzip.GzipFile(filename=path, mode="xb", mtime=0, compresslevel=2) as out:
         inode = 0
 
-        def add(name, mode, content=b"", major=0, minor=0):
+        def add(name, mode, content=b"", major=0, minor=0, uid=0):
             nonlocal inode
             inode += 1
             encoded = name.encode("ascii") + b"\0"
-            fields = inode, mode, 0, 0, 1, 0, len(content), 0, 0, major, minor, len(encoded), 0
+            fields = inode, mode, uid, uid, 1, 0, len(content), 0, 0, major, minor, len(encoded), 0
             header = b"070701" + b"".join(b"%08x" % value for value in fields) + encoded
             out.write(header + bytes(-len(header) % 4))
             out.write(content + bytes(-len(content) % 4))
 
-        for directory in ("dev", "proc", "system", "system/bin", "system/lib64", "apex",
-                          "apex/com.android.runtime", "apex/com.android.runtime/bin",
-                          "apex/com.android.runtime/lib64", "apex/com.android.runtime/lib64/bionic"):
+        directories = {"dev", "proc", "system", "system/bin", "system/lib64"}
+        for name in files:
+            if Path(name).is_absolute() or ".." in Path(name).parts:
+                raise ValueError("Invalid guest path")
+            directories.update(str(p) for p in Path(name).parents if p != Path("."))
+        if "driver.dex" in files:
+            directories.update(("sys", "system/framework", "system/framework/arm64"))
+            for directory in ("data", "data/dalvik-cache", "data/dalvik-cache/arm64", "data/local", "data/local/tmp"):
+                add(directory, stat.S_IFDIR | 0o700, uid=10001)
+        for directory in sorted(directories):
             add(directory, stat.S_IFDIR | 0o755)
-        add("tmp", stat.S_IFDIR | 0o1777)
+        add("tmp", stat.S_IFDIR | 0o700, uid=10001)
         add("dev/console", stat.S_IFCHR | 0o600, major=5, minor=1)
         for name, minor in (("null", 3), ("random", 8), ("urandom", 9), ("zero", 5)):
             add("dev/" + name, stat.S_IFCHR | 0o666, major=1, minor=minor)
         for name, source in files.items():
             add(name, stat.S_IFREG | 0o555, source.read_bytes())
-            if name.startswith("apex/"):
+            if name.startswith("apex/com.android.runtime/"):
                 subdir = "bin/" if name.endswith("linker64") else "lib64/"
                 add("system/" + subdir + source.name, stat.S_IFLNK | 0o777, ("../../" + name).encode("ascii"))
         add("TRAILER!!!", 0)
@@ -126,14 +133,16 @@ def prepare_kernel(work, source, pages):
     return kernel
 
 
-def boot(work, kernel, pages):
+def boot(work, kernel, pages, art=False):
     # No NIC, drive, shared filesystem, host KVM or guest peripherals beyond the console.
     result = subprocess.run([
         "qemu-system-aarch64", "-no-user-config", "-nodefaults", "-accel", "tcg", "-machine", "virt,gic-version=3",
-        "-cpu", "max", "-smp", "1", "-m", "1536", "-display", "none", "-monitor", "none", "-serial", "stdio",
+        # ART reserves a large LinearAlloc address range even in interpreter mode.
+        "-cpu", "max", "-smp", "1", "-m", "5632" if art else "1536",
+        "-display", "none", "-monitor", "none", "-serial", "stdio",
         "-nic", "none", "-no-reboot", "-kernel", kernel, "-initrd", work / "init.gz", "-append",
         "console=ttyAMA0 rdinit=/init panic=-1", "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
-    ], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240)
+    ], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=420 if art else 240)
     lines = result.stdout.decode("utf-8", "replace").splitlines()
     versions = [m[1] for line in lines
                 if (m := re.fullmatch(rf"KNP_KERNEL=([a-zA-Z0-9._+-]+) ARCH=aarch64 PAGE={pages}", line))]
@@ -142,10 +151,21 @@ def boot(work, kernel, pages):
     if (result.returncode or len(versions) != 1 or len(passed) != 1 or
             f"KNP_BIONIC_PAGE={pages} RESOLVED=11" not in lines or "KNP_GUEST_STATUS=0" not in lines):
         status = [line for line in lines if re.fullmatch(r"KNP_GUEST_STATUS=[0-9]+", line)]
+        milestones = [name for name, marker in (
+            ("kernel", "Linux version "), ("init", "KNP_KERNEL="), ("bionic", "KNP_BIONIC_PAGE="),
+            ("rust", "test result: ok."), ("art", "KNP_ART_ENTER"), ("jni", "KNP_ART_JNI_OK"),
+            ("panic", "Kernel panic"), ("memory", "Out of memory:"), ("shutdown", "Power down"),
+        ) if any(marker in line for line in lines)]
         raise RuntimeError(f"ARM64 {pages}-byte page check failed, QEMU exit {result.returncode}, "
-                           f"guest status {status or 'unavailable'}")
-    return dict(kernel=versions[0], kernel_sha256=digest(kernel), page_bytes=pages, native_tests=passed[0],
-                resolved_jni_symbols=11)
+                           f"guest status {status or 'unavailable'}, observed {milestones}")
+    result = dict(kernel=versions[0], kernel_sha256=digest(kernel), page_bytes=pages, native_tests=passed[0],
+                  resolved_jni_symbols=11)
+    if art:
+        markers = [s for s in lines if s.startswith(("KNP_ART_", "KNP_GUEST_STATUS="))]
+        if markers != ["KNP_ART_ENTER", "KNP_ART_JNI_OK METHODS=11", "KNP_GUEST_STATUS=0"]:
+            raise RuntimeError(f"Incomplete ART JNI result on {pages}-byte pages")
+        result["art_jni_methods_checked"] = 11
+    return result
 
 
 def main():
@@ -154,6 +174,7 @@ def main():
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--signer-sha256", required=True)
     parser.add_argument("--preview", action="store_true")
+    parser.add_argument("--art", action="store_true", help="Also invoke the Kotlin bridge from the APK under Android ART")
     parser.add_argument("--kernel-16k", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
@@ -173,11 +194,19 @@ def main():
             (work / "libkeystone_android.so").write_bytes(client.read("lib/arm64-v8a/libkeystone_android.so"))
         compile_tests(work, work / "libkeystone_android.so")
         files.update({name: work / name for name in ("libkeystone_android.so", "init", "probe", "tests")})
+        if args.art:
+            sys.path.insert(0, str(HERE))
+            from art_check import prepare
+            files.update(prepare(work, image / "system.img", apk))
+            checked(image / "system.img", SYSTEM)
         ramdisk(work / "init.gz", files)
-        checks = [boot(work, small, 4096), boot(work, large, 16384)]
+        checks = [boot(work, kernel, pages, args.art) for kernel, pages in ((small, 4096), (large, 16384))]
         report = dict(apk_sha256=digest(apk), library_sha256=digest(work / "libkeystone_android.so"),
                       tests_sha256=digest(work / "tests"), rebuilt_library_matches=True,
                       runtime_apex_sha256=RUNTIME, guests=checks)
+        if args.art:
+            report.update(system_sha256=SYSTEM, art_driver_sha256=digest(files["driver.dex"]),
+                          rebuilt_dex_matches=True)
     with args.output.open("x") as output:
         json.dump(report, output, indent=2)
         output.write("\n")

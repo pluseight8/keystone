@@ -54,7 +54,26 @@ The guest then runs the checkout's separate ARM64 Rust test executable.
 Both guests must exit cleanly before the aggregate receipt is written.
 The receipt records the SHA-256 of each **decompressed** kernel.
 
-The minimal ramdisk uses the extracted Bionic libraries directly. There is
-no Android framework, generated linker namespace configuration, ART, JNI
-invocation, Keystore, VPN or phone hardware here. Keep emulator and physical
-device tests separate. The result cannot establish performance or battery use.
+## Running the packaged Kotlin bridge
+
+Pass `--art` to the same command to also test calls from the APK's own
+Kotlin code into the native library. Use the JDK, `KOTLIN_LIB`, Android
+35 platform and build tools from the APK build. Allow about 6 GiB of guest
+address space for ART reservations. The two machines run sequentially.
+The runner rebuilds `classes.dex` and requires a byte-for-byte match before
+compiling a Java caller against the Kotlin classes. Only the caller is
+added to the test DEX. The packaged DEX and the extracted ARM64 library
+are read-only inputs to `dalvikvm64` in the guest.
+
+The runner extracts selected libraries and boot class path modules from
+the pinned AOSP disk. The minimal guest uses private linker namespaces,
+interpreter mode and CheckJNI. The caller checks the known NodeId vector,
+invalid seed lengths, rejection of a malformed invitation, invalid start
+and join requests, and the stopped state. Both page sizes must return
+success after all eleven methods are called. The JSON includes a driver
+digest, the system image digest and a separate result for each kernel.
+
+The default Bionic run omits the runtime and the Java caller. Neither mode
+starts the Android framework or a VPN, accesses the Keystore, or measures
+performance or battery use. Keep full emulator and physical device tests
+separate.
