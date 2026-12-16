@@ -98,6 +98,15 @@ Preview uses `org.keystone.net.preview`. Android assigns a separate UID, data di
 
 Choose a signer **before first installing Preview**. An existing Preview needs its original signer. Generating another key cannot recover access to that installation. Keep both the original application and its data.
 
+The [Linux installation kit](preview-kit.ru.txt) contains the three Python tools, a Russian guide, license files, the source commit and a list of file digests. Obtain an independent SHA-256 for the entire ZIP before extracting it to a fresh directory. Run `sha256sum --check SHA256SUMS` inside the extracted folder. The kit supports `init`, `prepare` and `install.py` for a separately downloaded Preview APK. It includes no SDK, APK, configuration or signing key.
+
+To reproduce the ZIP in a trusted checkout, use an existing output directory and the full Git commit ID. Without `--commit` the tool reads HEAD. It packages committed files only. Verify an existing archive against a trusted revision with the second command, even if the download has a different name.
+
+```sh
+python3 -IB net/platforms/android/preview_kit.py --commit "$TRUSTED_COMMIT" --output-dir "$DIRECTORY"
+python3 -IB net/platforms/android/preview_kit.py --commit "$TRUSTED_COMMIT" --verify "$ARCHIVE"
+```
+
 For a downloaded Preview, use Python 3.11+, JDK 17 or 21 with `keytool` on the path, and Android SDK Build-Tools 35.0.0 under `ANDROID_HOME`. Installation over USB also needs SDK Platform-Tools. Create a local Preview test key once in a private Linux terminal. Use a private directory outside the checkout on a filesystem that supports hard links.
 
 ```sh
