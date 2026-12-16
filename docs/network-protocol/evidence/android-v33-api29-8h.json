@@ -1,0 +1,36 @@
+{
+  "client_revision": "10f63fc8799f181ab8feb7c8eda3f95439fd1e7d",
+  "version_code": 33,
+  "linux_worker_revision": "9592555e1735f635fd002f4aa0802b70601c28a8",
+  "gateway": "Debian VM",
+  "android": "AOSP API 29 x86_64, software emulation",
+  "profile": "setup-code",
+  "observed": [
+    "initial_direct",
+    "setup",
+    "gateway_loss",
+    "manual_disconnect"
+  ],
+  "direct_controls": [
+    "before",
+    "active",
+    "gateway-down",
+    "recovered",
+    "after"
+  ],
+  "suites_outside_schedule": 2,
+  "timed_counters": "android-v33-api29-8h-counters.json",
+  "summary": {
+    "webview": "excluded",
+    "interval_seconds": 600,
+    "suites": 49,
+    "verified_https_mib": 196,
+    "elapsed_ms": 28895093,
+    "cpu_seconds": 1344.08,
+    "peak_threads": 22,
+    "peak_rss_kib": 161332,
+    "window": 10,
+    "first_median_rss_kib": 160324.0,
+    "last_median_rss_kib": 159534.0
+  }
+}
