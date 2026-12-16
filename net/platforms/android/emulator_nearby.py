@@ -29,21 +29,51 @@ def require(condition, reason):
         raise RuntimeError(reason)
 
 
+def app_windows(report, package):
+    """Read each numbered window's own owner, layout type and public flags."""
+    # AOSP dumps the primary list first. It can then dump some of the same
+    # windows again under "Hiding System Alert Windows" and other headings.
+    # Never attach a secondary dump to the last numbered window.
+    header = re.compile(r"^([ \t]*)Window #\d+ Window\{")
+    owner = re.compile(r"^[ \t]*mOwnerUid=\d+.*\bpackage=" + re.escape(package) + r"(?=\s|$)")
+    lines = report.splitlines()
+    for index, line in enumerate(lines):
+        match = header.match(line)
+        if not match:
+            continue
+        indent = match[1]
+        owned = False
+        attrs = []
+        for i in range(index + 1, len(lines)):
+            row = lines[i]
+            if row and not row.startswith((indent + " ", indent + "\t")):
+                break
+            if owner.match(row):
+                owned = True
+            if row.lstrip().startswith("mAttrs="):
+                layout = re.search(r"\bty=(\w+)\b", row)
+                # Only the layout's fl= line applies. Ignore private flags,
+                # animator state and any later copy of this window.
+                following = lines[i + 1] if i + 1 < len(lines) else ""
+                public = re.match(re.escape(indent) + r"[ \t]+fl=(.*)", following)
+                attrs.append((layout[1] if layout else None, public[1] if public else ""))
+        if owned:
+            require(len(attrs) == 1 and attrs[0][0], "Missing or ambiguous Android window attributes")
+            kind, flags = attrs[0]
+            yield line, kind, bool(re.search(r"\bSECURE\b", flags))
+
+
 def check_secure_windows(report, package, *, dialog):
     """Check the active app and exit-review dialog without exporting any window text."""
     found = set()
     failure = ("Expected secure Android activity and consent windows" if dialog
                else "Expected secure Android activity window")
-    for window in re.split(r"(?m)^[ \t]*Window #\d+ Window\{", report)[1:]:
-        title = window.partition("\n")[0]
-        if "MainActivity" not in title or not re.search(
-                r"(?m)^[ \t]*mOwnerUid=\d+[^\n]*\bpackage=" + re.escape(package) + r"(?=\s|$)", window):
+    for title, kind, secure in app_windows(report, package):
+        if "MainActivity" not in title:
             continue
-        kind = re.search(r"\bty=(BASE_APPLICATION|APPLICATION)\b", window)
-        flags = re.search(r"(?m)^[ \t]*fl=([^\n]*)", window)
-        if not kind or not flags or not re.search(r"\bSECURE\b", flags[1]):
+        if kind not in ("BASE_APPLICATION", "APPLICATION") or not secure:
             raise RuntimeError(failure)
-        found.add(kind[1])
+        found.add(kind)
     if "BASE_APPLICATION" not in found or (dialog and "APPLICATION" not in found):
         raise RuntimeError(failure)
 

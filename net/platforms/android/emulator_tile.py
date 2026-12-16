@@ -6,7 +6,7 @@ import time
 
 from emulator_language import vpn_session
 from emulator_load import verify_mode
-from emulator_nearby import require, wait
+from emulator_nearby import app_windows, require, wait
 from emulator_session import progress
 
 
@@ -35,12 +35,7 @@ def resumed(report):
 
 
 def picker_window(report, package):
-    matches = []
-    for block in re.split(r"(?m)^[ \t]*Window #\d+ Window\{", report)[1:]:
-        if not re.search(r"(?m)^[ \t]*mOwnerUid=\d+[^\n]*\bpackage=" + re.escape(package) + r"(?=\s|$)", block):
-            continue
-        if re.search(r"\bty=(QS_DIALOG|2035)\b", block):
-            matches.append(re.search(r"(?m)^[ \t]*fl=[^\n]*\bSECURE\b", block))
+    matches = [secure for _, kind, secure in app_windows(report, package) if kind in ("QS_DIALOG", "2035")]
     if not matches:
         return "missing"
     if len(matches) != 1:

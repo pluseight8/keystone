@@ -501,6 +501,7 @@ def failure_hint(output):
                    b"Android mode tile was not added", b"Android mode tile was not removed",
                    b"Missing active Android mode tile", b"Missing Android tile mode dialog",
                    b"Android tile dialog stayed open after action", b"Missing Android window report",
+                   b"Missing or ambiguous Android window attributes",
                    b"Expected a secure Android Quick Settings dialog", b"Android tile selection changed",
                    b"Probe Activity lost the foreground", b"Missing original socket replies after tile action",
                    b"Android VPN changed during Quick Settings check", b"Android VPN changed after Quick Settings check",

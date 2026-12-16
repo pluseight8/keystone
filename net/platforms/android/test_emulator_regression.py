@@ -2272,6 +2272,28 @@ class TileTests(unittest.TestCase):
                        window.replace("ty=QS_DIALOG", "ty=APPLICATION"), window.replace("SECURE", "")):
             self.assertNotEqual(emulator_tile.picker_window(broken, APP), "secure")
 
+    def test_overlay_hiding_list_cannot_add_a_picker_or_supply_its_security_flags(self):
+        # Android 15 WindowManagerService.dumpWindowsLocked() prints selected
+        # windows again after the numbered RootWindowContainer traversal.
+        desktop = ("  Window #7 Window{af u0 private}:\n"
+                   "    mOwnerUid=10009 package=org.example appop=NONE\n"
+                   "    mAttrs={(0,0)(fillxfill) ty=BASE_APPLICATION\n      fl=DIM_BEHIND}\n")
+        tile = ("  Window #1 Window{be u0 private}:\n"
+                "    mOwnerUid=10011 package=org.keystone.net appop=NONE\n"
+                "    mAttrs={(0,0)(fillxwrap) ty=QS_DIALOG\n      fl=SECURE DIM_BEHIND}\n")
+        repeated = "\n  Hiding System Alert Windows:\n" + tile.replace("Window #1 ", "#0 ")
+        self.assertEqual(emulator_tile.picker_window(tile + desktop + repeated, APP), "secure")
+        self.assertEqual(emulator_tile.picker_window(desktop + repeated, APP), "missing")
+        self.assertEqual(emulator_tile.picker_window(tile.replace("SECURE", "") + repeated, APP), "unprotected")
+        self.assertEqual(emulator_tile.picker_window(tile.replace("fl=", "pfl=") + repeated, APP), "unprotected")
+        self.assertEqual(emulator_tile.picker_window(tile + tile + repeated, APP), "multiple")
+        self.assertEqual(emulator_tile.picker_window(desktop + repeated + tile, APP), "secure")
+        self.assertFalse(emulator_tile.picker_closed(tile + desktop + repeated, APP))
+        self.assertEqual(emulator_tile.picker_window(tile.replace("      fl=", "  fl="), APP), "unprotected")
+        for malformed in (tile.replace("mAttrs=", "other="), tile + "    mAttrs={ty=QS_DIALOG\n      fl=SECURE}\n"):
+            with self.assertRaisesRegex(RuntimeError, "^Missing or ambiguous Android window attributes$"):
+                emulator_tile.picker_window(malformed + repeated, APP)
+
     def test_tile_must_close_before_next_selection_and_never_ignores_multiple_windows(self):
         other = "  Window #1 Window{ab u0 private}:\n    mOwnerUid=10012 package=org.example\n"
         dialog = ("  Window #2 Window{ab u0 private}:\n"
@@ -2694,6 +2716,10 @@ class GuestInputTests(unittest.TestCase):
         app = screen("BASE_APPLICATION", "SECURE HARDWARE_ACCELERATED")
         dialog = screen("APPLICATION", "DIM_BEHIND SECURE")
         check_consent_windows(dialog + app, APP)
+        repeated = "\n  Hiding System Alert Windows:\n" + dialog.replace("Window #1 ", "#0 ")
+        check_consent_windows(dialog + app + repeated, APP)
+        with self.assertRaises(RuntimeError):
+            check_consent_windows(app + dialog.replace("SECURE", "") + repeated, APP)
         for report in (app, dialog, app + app, dialog + screen("BASE_APPLICATION", "NOT_SECURE"),
                        app + screen("APPLICATION", "DIM_BEHIND"), app + dialog + screen("APPLICATION", ""),
                        app + screen("APPLICATION", "SECURE", APP + ".preview")):
