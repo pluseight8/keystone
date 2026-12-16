@@ -60,7 +60,7 @@ object Bridge {
 }
 
 class KeystoneVpnService : VpnService() {
-    internal enum class StartIssue { PROFILE, PERMISSION, INTERFACE, SESSION }
+    internal enum class StartIssue { PROFILE, PERMISSION, INTERFACE, SESSION, FOREGROUND }
     private val cm by lazy { getSystemService(ConnectivityManager::class.java) }
     private val handler = Handler(Looper.getMainLooper())
     private data class ObservedLink(
@@ -83,6 +83,9 @@ class KeystoneVpnService : VpnService() {
     private var guardTun: ParcelFileDescriptor? = null
 
     companion object {
+        const val STATUS_CHANNEL = "keystone"
+        // Both the Activity and service callbacks run on the main looper.
+        internal var refreshNotification = false
         const val CONNECT = "org.keystone.net.CONNECT"
         const val DISCONNECT = "org.keystone.net.DISCONNECT"
         const val START_DIGEST = "org.keystone.net.START_DIGEST"
@@ -256,19 +259,28 @@ class KeystoneVpnService : VpnService() {
     }
 
     private fun showStatus(state: String) {
-        if (state == statusText) return
+        if (state == statusText && !refreshNotification) return
+        refreshNotification = false
         statusText = state
-        getSystemService(NotificationManager::class.java).notify(1, notification(state))
+        try {
+            getSystemService(NotificationManager::class.java).notify(1, notification(state))
+        } catch (_: SecurityException) {
+            // A notification permission change must never tear down the VPN.
+        }
     }
 
     private fun notification(state: String): Notification {
         val intent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, "keystone").setSmallIcon(android.R.drawable.ic_lock_lock)
+        val verified = state == "Authenticated internet exit" || state == "Authenticated peer route"
+        return Notification.Builder(this, STATUS_CHANNEL)
+            .setSmallIcon(if (verified) android.R.drawable.ic_lock_lock else android.R.drawable.stat_notify_sync)
             .setContentTitle(when {
-                state == "Starting" -> clientName
+                !verified -> clientName
                 internet -> clientName + words(" · internet via exit", " · интернет через выход")
                 else -> clientName + words(" · peer routes", " · связь с устройством")
             })
+            .setCategory(Notification.CATEGORY_SERVICE).setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setOnlyAlertOnce(true)
             .setContentText(sessionLabel(state)).setContentIntent(intent).setOngoing(true).build()
     }
 
@@ -289,9 +301,15 @@ class KeystoneVpnService : VpnService() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel("keystone", words("$clientName tunnel", "Туннель $clientName"), NotificationManager.IMPORTANCE_LOW))
-        startForeground(1, notification("Starting"))
+        try {
+            getSystemService(NotificationManager::class.java)
+                .createNotificationChannel(NotificationChannel(STATUS_CHANNEL, words("$clientName tunnel", "Туннель $clientName"), NotificationManager.IMPORTANCE_LOW))
+            startForeground(1, notification("Starting"))
+        } catch (_: SecurityException) {
+            return refused(StartIssue.FOREGROUND)
+        } catch (_: IllegalStateException) {
+            return refused(StartIssue.FOREGROUND)
+        }
         if (action != CONNECT && !isAlwaysOn && !runCatching { prefs.getBoolean("resume", false) }.getOrDefault(false)) {
             return refused()
         }

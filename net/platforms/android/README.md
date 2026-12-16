@@ -1,6 +1,12 @@
 # Keystone for Android
 
-## One-button connection · 0.1.33-alpha-test (34)
+## One-button connection · 0.1.34-alpha-test (35)
+
+**VPN status notifications are optional.** Open **Settings** and tap **VPN notifications · off** to request them. On Android 13 or later the app asks once, when you tap. If you dismiss or decline, you can still approve the VPN and connect. Another tap opens Android's notification settings. On older phones the button takes you straight to system settings. Android's VPN consent and always-on controls are separate. The foreground service still has to start even with notifications disabled.
+
+The lock icon in Keystone's notification appears only for a verified route. A starting or reconnecting tunnel uses a sync icon. If Android refuses to start the foreground service, return to the app and check the message before reconnecting.
+
+Keystone requests screenshot protection for the main window and its confirmation dialogs. It also hides non-system overlays where supported on Android 12 or later. If Android marks a touch as covered, even partially, Keystone cancels that gesture. Close any floating windows and tap again. On Android 13 or later the app disables its recent-apps thumbnail. These measures do not prevent a camera, an untrusted keyboard or a privileged accessibility service from reading input.
 
 On a new phone, enroll that device and verify the exit again. Keystone disables Android backup. From code 34 it also excludes its private storage, preferences and app-specific external files from both cloud backup and device transfer on Android 12 and later. Files you explicitly saved with the system picker have their own storage and sharing settings. Manufacturer transfer tools need separate device checks.
 

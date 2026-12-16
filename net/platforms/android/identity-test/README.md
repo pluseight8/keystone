@@ -21,6 +21,8 @@ The runner starts with an empty environment apart from the supplied tool paths a
 
 ## Checks
 
+The test package also builds [UiProtection.kt](../UiProtection.kt). It checks that fully or partially obscured touches cannot activate a confirmation. A gesture covered after it starts must send one cancellation, remain blocked after the overlay disappears and leave the next clean gesture available. These sequence checks exercise the filter. Overlay detection depends on the device. The separate API 35 setup regression declines the optional Android notification permission, checks that it remains denied and then exercises VPN consent and the full application route.
+
 An optional second stage exercises [the installer](../install.py) against the same fresh AVD. Pass the path to a clean client APK, its expected SHA-256 and its expected certificate SHA-256 after the output directory. This stage requires Python 3.11+. It verifies a fresh install, refuses a copy signed with the unrelated disposable key and confirms that repeating the original install leaves the exact bytes in place. It does not open the client or grant VPN access.
 
 For a third stage append a Preview APK and its two expected digests. Use a fresh English image. The [side-by-side check](preview_check.py) opens the main app before installing Preview. It checks the package UIDs, reads one public NodeId per settings screen, requires distinct values and compares them across app restarts. Finally it verifies the installed bytes of both packages. The script never prints the IDs or grants VPN permission. CI builds the two packages with separate disposable signers and compares DEX and native code byte for byte.

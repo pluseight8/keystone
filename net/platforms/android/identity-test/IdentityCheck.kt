@@ -5,9 +5,11 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Context
 import android.os.Bundle
+import android.view.MotionEvent
 import org.json.JSONArray
 import org.json.JSONObject
 import org.keystone.net.DeviceKey
+import org.keystone.net.TouchGuard
 import org.keystone.net.VpnProfile
 import org.keystone.net.readDocument
 import java.io.ByteArrayInputStream
@@ -43,6 +45,21 @@ class IdentityCheck : Instrumentation() {
         }
         unexpected.fill(0)
         error("Unexpected success")
+    }
+
+    private fun checkConsentTouches() {
+        val guard = TouchGuard()
+        for (mask in listOf(MotionEvent.FLAG_WINDOW_IS_OBSCURED, MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED)) {
+            check(guard.check(MotionEvent.ACTION_DOWN, mask) == TouchGuard.Action.DROP)
+            check(guard.check(MotionEvent.ACTION_UP, 0) == TouchGuard.Action.DROP)
+            check(guard.check(MotionEvent.ACTION_DOWN, 0) == TouchGuard.Action.FORWARD)
+            check(guard.check(MotionEvent.ACTION_MOVE, mask) == TouchGuard.Action.CANCEL)
+            check(guard.check(MotionEvent.ACTION_UP, 0) == TouchGuard.Action.DROP)
+            check(guard.check(MotionEvent.ACTION_DOWN, 0) == TouchGuard.Action.FORWARD)
+            check(guard.check(MotionEvent.ACTION_UP, mask) == TouchGuard.Action.CANCEL)
+            check(guard.check(MotionEvent.ACTION_DOWN, 0) == TouchGuard.Action.FORWARD)
+            check(guard.check(MotionEvent.ACTION_UP, 0) == TouchGuard.Action.FORWARD)
+        }
     }
 
     private fun checkApproval(ctx: Context) {
@@ -236,6 +253,8 @@ class IdentityCheck : Instrumentation() {
         fresh()
         stage = "underlay"
         checkUnderlay()
+        stage = "obscured-consent"
+        checkConsentTouches()
         stage = "enroll"
         val original = DeviceKey.loadOrCreate(ctx)
         try {

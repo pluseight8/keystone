@@ -2,6 +2,7 @@ package org.keystone.net
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentResolver
@@ -115,6 +116,7 @@ class MainActivity : Activity() {
     private val accent by lazy { Color.parseColor(if (dark) "#73E1CA" else "#006854") }
     private val subdued by lazy { Color.parseColor(if (dark) "#B8C9C4" else "#465B55") }
     private lateinit var systemPolicy: TextView
+    private lateinit var notificationSettings: Button
     private val editable = mutableListOf<View>()
     private var hasKey = false
     private val handler = Handler(Looper.getMainLooper())
@@ -183,6 +185,7 @@ class MainActivity : Activity() {
             else local.active || !KeystoneVpnService.alwaysOn
         action.alpha = if (action.isEnabled) 1f else .5f
         editable.forEach { it.isEnabled = showConnect }
+        notificationSettings.isEnabled = !local.active
         systemPolicy.text = KeystoneVpnService.systemPolicy
         updateScope(stopped, metrics, verifiedExit)
         export.isEnabled = metrics != null
@@ -291,6 +294,9 @@ class MainActivity : Activity() {
             KeystoneVpnService.StartIssue.SESSION -> words(
                 "The session could not start. Keep app data and check the device key and peer settings.",
                 "Не удалось начать сеанс. Сохраните данные приложения и проверьте ключ устройства и параметры контакта.")
+            KeystoneVpnService.StartIssue.FOREGROUND -> words(
+                "Android could not start the VPN service. Open Keystone and check Android VPN settings.",
+                "Android не удалось запустить службу VPN. Откройте Keystone и проверьте настройки VPN в Android.")
             null -> ""
         }
         val text = (if (guidance.isEmpty()) "" else guidance + "\n\n") + summary + reachability + policy
@@ -298,7 +304,7 @@ class MainActivity : Activity() {
     }
 
     private fun message(text: String) {
-        AlertDialog.Builder(this).setMessage(text).setPositiveButton(android.R.string.ok, null).show()
+        AlertDialog.Builder(this).setMessage(text).setPositiveButton(android.R.string.ok, null).showProtected()
     }
 
     private fun connectionField(multiline: Boolean = false) = EditText(this).apply {
@@ -323,6 +329,48 @@ class MainActivity : Activity() {
                 "Android запретил доступ. Проверьте разрешения на устройстве."))
             false
         }
+    }
+
+    private fun updateNotificationButton() {
+        if (!::notificationSettings.isInitialized) return
+        val manager = getSystemService(NotificationManager::class.java)
+        val channel = manager.getNotificationChannel(KeystoneVpnService.STATUS_CHANNEL)
+        val allowed = manager.areNotificationsEnabled() && channel?.importance != NotificationManager.IMPORTANCE_NONE
+        if (allowed && !notificationSettings.isSelected) KeystoneVpnService.refreshNotification = true
+        notificationSettings.isSelected = allowed
+        notificationSettings.text = if (allowed) words("VPN notifications · on", "Уведомления VPN включены")
+            else words("VPN notifications · off", "Уведомления VPN выключены")
+    }
+
+    // Never interrupt first launch or VPN consent. After a denial the system
+    // settings screen remains available without repeated permission prompts.
+    private fun configureNotifications() {
+        if (local.active) return
+        val preferences = getSharedPreferences("notification_ui", MODE_PRIVATE)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            !preferences.getBoolean("asked", false)) {
+            try {
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 36)
+                preferences.edit().putBoolean("asked", true).apply()
+                return
+            } catch (_: SecurityException) {
+                // The device may only allow the user to change it in Settings.
+            }
+        }
+        val manager = getSystemService(NotificationManager::class.java)
+        val channel = manager.getNotificationChannel(KeystoneVpnService.STATUS_CHANNEL)
+        val intent = if (manager.areNotificationsEnabled() && channel != null) {
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, channel.id)
+        } else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        openSystemScreen(intent.putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (code == 36 && !isFinishing && !isDestroyed) updateNotificationButton()
     }
 
     private fun modeLabel(mode: String): String = when (mode) {
@@ -396,7 +444,7 @@ class MainActivity : Activity() {
                     type = "application/json"
                     putExtra(Intent.EXTRA_TITLE, "keystone-diagnostics.json")
                 }, 33)) pendingExport = null
-            }.show()
+            }.showProtected()
     }
 
     private fun <T : Any> transferDocument(uri: Uri, mode: String, work: (AssetFileDescriptor) -> T?,
@@ -479,7 +527,7 @@ class MainActivity : Activity() {
                     importPin = ""
                 }
             }
-        }.setNegativeButton(android.R.string.cancel, null).show()
+        }.setNegativeButton(android.R.string.cancel, null).showProtected()
     }
 
     private fun manageContacts(target: String) {
@@ -505,7 +553,7 @@ class MainActivity : Activity() {
                     }.getOrDefault(false)
                     if (saved) manageContacts(target)
                     else message(words("Could not save contacts", "Не удалось сохранить контакты"))
-                }.setNegativeButton(android.R.string.cancel, null).show()
+                }.setNegativeButton(android.R.string.cancel, null).showProtected()
             return
         }
         val choices = rows.map { (id, addr) -> "${id.take(12)}…   $addr" } +
@@ -522,11 +570,11 @@ class MainActivity : Activity() {
                             }.getOrDefault(false)
                             if (!saved)
                                 message(words("Could not save contacts", "Не удалось сохранить контакты"))
-                        }.setNegativeButton(android.R.string.cancel, null).show()
+                        }.setNegativeButton(android.R.string.cancel, null).showProtected()
                 } else {
                     chooseInvitation(target)
                 }
-            }.setNegativeButton(android.R.string.cancel, null).show()
+            }.setNegativeButton(android.R.string.cancel, null).showProtected()
     }
 
     private fun importContact(uri: Uri, target: String?, pin: String) {
@@ -558,7 +606,7 @@ class MainActivity : Activity() {
                         message(words("Disconnect and select personal peer mode first.",
                             "Сначала отключитесь и выберите режим личного узла."))
                     }
-                }.setNegativeButton(android.R.string.cancel, null).show()
+                }.setNegativeButton(android.R.string.cancel, null).showProtected()
         } else {
             AlertDialog.Builder(this).setTitle(words("Allow this neighbor?", "Разрешить этого соседа?"))
                 .setMessage("$pin\n$endpoint\n\n" + words("Destination", "Назначение") + "\n$target")
@@ -577,13 +625,15 @@ class MainActivity : Activity() {
                     }.getOrDefault(false)
                     if (!saved)
                         message(words("Could not add this contact.", "Не удалось добавить контакт."))
-                }.setNegativeButton(android.R.string.cancel, null).show()
+                }.setNegativeButton(android.R.string.cancel, null).showProtected()
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        window.protectInput()
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         requests = lastNonConfigurationInstance as? Requests ?: Requests()
         restoring = savedInstanceState?.getBundle("screen") ?: savedInstanceState
         setContentView(TextView(this).apply {
@@ -732,7 +782,7 @@ class MainActivity : Activity() {
                                 showSettings(false)
                             } else message(words("Could not forget the VPN peer.", "Не удалось забыть VPN-контакт."))
                         }
-                    }.setNegativeButton(android.R.string.cancel, null).show()
+                    }.setNegativeButton(android.R.string.cancel, null).showProtected()
             }
         }
         column.addView(forgetVpnPeer)
@@ -870,7 +920,7 @@ class MainActivity : Activity() {
                                     if (key.isEmpty() || key.length > 40 || named.contains(key) ||
                                         !named.edit().putString(key, record.toString()).commit())
                                         message(words("Choose a new name (1–40 characters).", "Выберите новое имя (1–40 символов)."))
-                                }.setNegativeButton(android.R.string.cancel, null).show()
+                                }.setNegativeButton(android.R.string.cancel, null).showProtected()
                             }
                         } else {
                             val key = names[index]
@@ -889,9 +939,9 @@ class MainActivity : Activity() {
                                     }
                                     if (result.isFailure) message(words("Profile unavailable.", "Профиль недоступен."))
                                 }.setNeutralButton(words("Remove", "Удалить")) { _, _ -> named.edit().remove(key).commit() }
-                                .setNegativeButton(android.R.string.cancel, null).show()
+                                .setNegativeButton(android.R.string.cancel, null).showProtected()
                         }
-                    }.setNegativeButton(android.R.string.cancel, null).show()
+                    }.setNegativeButton(android.R.string.cancel, null).showProtected()
             }
         }
         profileControls.addView(profiles)
@@ -980,7 +1030,7 @@ class MainActivity : Activity() {
                 AlertDialog.Builder(this).setTitle(words("Use the selected exit?", "Использовать выбранный выход?"))
                     .setMessage(review)
                     .setPositiveButton(words("Use internet exit", "Разрешить интернет-выход")) { _, _ -> save() }
-                    .setNegativeButton(android.R.string.cancel, null).show()
+                    .setNegativeButton(android.R.string.cancel, null).showProtected()
             } else save()
         }
         reviewSetup = { selected ->
@@ -1014,7 +1064,7 @@ class MainActivity : Activity() {
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(words("Review", "Проверить")) { _, _ ->
                     reviewSetup(runCatching { VpnProfile.setupCode(code.text.toString(), own) }.getOrNull())
-                }.show()
+                }.showProtected()
             choose.setOnClickListener {
                 choosingSetup = openSystemScreen(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -1074,7 +1124,7 @@ class MainActivity : Activity() {
                 .setMessage(check + "\n\n" + vpnPeerList(selected) + "\n\n" + consent)
                 .setPositiveButton(words("Connect and remember", "Подключиться и запомнить")) { _, _ -> start(true) }
                 .setNeutralButton(words("Connect once", "На один раз")) { _, _ -> start(false) }
-                .setNegativeButton(android.R.string.cancel, null).show()
+                .setNegativeButton(android.R.string.cancel, null).showProtected()
         }
         fun promptVpnPeer(network: Network) {
             if (own == null || local.active || currentStatus() != "Stopped") return
@@ -1094,7 +1144,7 @@ class MainActivity : Activity() {
                     if (selected == null) message(words("Check all 1–8 KNPPEER1 codes. Enter one per line without duplicates.",
                         "Проверьте коды KNPPEER1. Введите от 1 до 8 кодов без повторов, по одному в строке."))
                     else verifyVpnPeers(network, selected)
-                }.show()
+                }.showProtected()
         }
         enterCode.setOnClickListener {
             val vpn = cm.activeVpn()
@@ -1174,6 +1224,11 @@ class MainActivity : Activity() {
         }
         pendingExport = savedInstanceState?.getString("pending_export")
         column.addView(export)
+        notificationSettings = Button(this).apply {
+            isAllCaps = false
+            setOnClickListener { configureNotifications() }
+        }
+        column.addView(notificationSettings)
         page.addView(action, LinearLayout.LayoutParams(-1, -2).apply {
             setMargins(pad, dp(8), pad, pad)
         })
@@ -1304,6 +1359,7 @@ class MainActivity : Activity() {
     }
     private fun resumeScreen() {
         if (!::action.isInitialized) return
+        updateNotificationButton()
         refresh.run()
         deliverResult()
     }

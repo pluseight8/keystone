@@ -59,9 +59,10 @@ test -r "$ANDROID_HOME/system-images/android-$api/default/x86_64/system.img"
 cp "$src/../DeviceKey.kt" DeviceKey.kt
 cp "$src/../VpnProfile.kt" VpnProfile.kt
 cp "$src/../UnderlayTracker.kt" UnderlayTracker.kt
+cp "$src/../UiProtection.kt" UiProtection.kt
 java -cp "$KOTLIN_LIB/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
     -no-jdk -no-stdlib -no-reflect -jvm-target 1.8 -classpath "$android:$stdlib" \
-    -d classes.jar DeviceKey.kt VpnProfile.kt UnderlayTracker.kt "$src/UnderlayCheck.kt" "$src/IdentityCheck.kt"
+    -d classes.jar DeviceKey.kt VpnProfile.kt UnderlayTracker.kt UiProtection.kt "$src/UnderlayCheck.kt" "$src/IdentityCheck.kt"
 "$tools/d8" --min-api 29 --lib "$android" --output . classes.jar "$stdlib"
 "$tools/aapt2" link -I "$android" --manifest "$src/AndroidManifest.xml" -o unsigned.apk
 zip -q -0 unsigned.apk classes.dex
@@ -170,8 +171,9 @@ grep -qx 'INSTRUMENTATION_CODE: -1' result
 cmp DeviceKey.kt "$src/../DeviceKey.kt"
 cmp VpnProfile.kt "$src/../VpnProfile.kt"
 cmp UnderlayTracker.kt "$src/../UnderlayTracker.kt"
+cmp UiProtection.kt "$src/../UiProtection.kt"
 cp identity-test.apk "$out/"
-sha256sum DeviceKey.kt VpnProfile.kt UnderlayTracker.kt identity-test.apk
+sha256sum DeviceKey.kt VpnProfile.kt UnderlayTracker.kt UiProtection.kt identity-test.apk
 if [[ -n "$client" ]]; then
     # The passing instrumentation is separate from the client. This AVD is
     # still fresh for org.keystone.net and has no network outside loopback.

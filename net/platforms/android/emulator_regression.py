@@ -34,7 +34,7 @@ SCENARIOS = {
     "radio": ["--check-nearby", "--check-first-invitation", "--check-metered-wifi",
               "--cost-settle-seconds", "35", "--check-diagnostics", "--check-sleep",
               "--check-emulated-cellular", "--check-reboot"],
-    "setup": ["--check-setup-code", "--check-load", "--check-direct-families", *EXIT],
+    "setup": ["--check-notification-denial", "--check-setup-code", "--check-load", "--check-direct-families", *EXIT],
     "document": ["--check-setup-document", "--compare-load-modes", "--check-direct-families",
                  "--endurance-minutes", str(DOCUMENT_MINUTES)],
     "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
@@ -320,6 +320,7 @@ def observations(output):
         "restored_wifi": b"Restored emulator Wi-Fi: new requests succeeded",
         "reboot": b"Emulator reboot: retained identity and pin",
         "initial_direct": b"Direct control passed before VPN setup",
+        "notifications_denied": b"KNP:notifications:declined",
         "setup": b"Wrong-device and malformed setup codes rejected",
         "webview_https": b"PASS WebView HTTPS",
         "gateway_loss": b"Gateway loss kept both VPN default routes",
@@ -352,7 +353,7 @@ def observations(output):
                                 rb"IllegalStateException|IOException)\b", line)
             failure = {"suite_step": active, "suite_error": category[1].decode() if category else "other"}
             active = None
-    phases = re.findall(rb"^KNP:phase:(setup-code|manual-profile|profile-restore|backup-invitation|file-picker|"
+    phases = re.findall(rb"^KNP:phase:(notifications|setup-code|manual-profile|profile-restore|backup-invitation|file-picker|"
                         rb"(?:initial|metered|wake|cellular|wifi|restart|reboot)-echo|"
                         rb"sleep-entry|idle-measurement|idle-wake|switch-[123]-(?:hold|bound|sleep|select|fresh|outcome)|"
                         rb"exit-consent|initial-route|handover|load|applications|gateway-loss|endurance|lockdown|disconnect|revoke)$",
@@ -360,7 +361,8 @@ def observations(output):
     path_labels = {b"KNP:paths:" + stage.encode(): stage for stage in emulator_controls.STAGES}
     paths = [path_labels.get(line, "invalid") for line in lines if line.startswith(b"KNP:paths:")]
     return dict(observed=[key for key, pattern in markers.items()
-                          if (pattern in lines if key == "webview_https" else any(line.startswith(pattern) for line in lines))],
+                          if (pattern in lines if key in ("webview_https", "notifications_denied")
+                              else any(line.startswith(pattern) for line in lines))],
                 **({"last_phase": phases[-1].decode()} if phases else {}),
                 **({"last_profile": profile[1].decode()} if profile else {}),
                 authenticated_echoes=sum(line.endswith(b": authenticated peer returned test payload") for line in lines),
@@ -444,6 +446,8 @@ def main():
                     result.setdefault("hint", "Unexpected paired handover results")
             else:
                 result.setdefault("hint", "Missing paired handover results")
+        if args.scenario == "setup" and "notifications_denied" not in result.get("observed", []):
+            result.setdefault("hint", "Expected the optional Android notification request to be declined")
         if args.scenario in ("setup", "backup") and result.get("exit_suites") != 4:
             result.setdefault("hint", "Expected four complete application suites")
         if args.scenario == "document" and "hint" not in result:

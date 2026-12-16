@@ -699,6 +699,60 @@ class GuestInputTests(unittest.TestCase):
             verify_recreation("same")
         shell.assert_called_with("wm", "density")
 
+    def test_notification_refusal_requires_the_system_prompt_and_denied_state(self):
+        controller = "com.android.permissioncontroller"
+        prompt = ET.Element("node", {"package": controller, "text": "Allow Keystone to send you notifications?"})
+        decline = ET.Element("node", {"package": controller, "enabled": "true", "clickable": "true",
+                                     "resource-id": controller + ":id/permission_deny_button"})
+        off = ET.Element("node", {"package": APP, "text": "VPN notifications · off"})
+        decoy = ET.Element("node", dict(decline.attrib, package=APP))
+        guest = Emulator([])
+        guest.click, guest.tap = Mock(), Mock()
+        for grant in ("false", "true"):
+            guest.nodes = Mock(side_effect=[[decoy, prompt, decline], [off]])
+            guest.shell = Mock(side_effect=["35", "  android.permission.POST_NOTIFICATIONS: granted=" + grant + ", flags=[]"])
+            if grant == "false":
+                with patch("builtins.print") as output:
+                    guest.decline_notifications()
+                output.assert_called_once_with("KNP:notifications:declined", flush=True)
+                guest.click.assert_called_with("Done", package=APP)
+            else:
+                with self.assertRaisesRegex(RuntimeError, "did not remain denied"):
+                    guest.decline_notifications()
+            guest.tap.assert_called_once_with(decline)
+            guest.tap.reset_mock()
+        preview = ET.Element("node", {"package": controller, "text": "Allow Keystone Preview to send you notifications?"})
+        for dialog in [[prompt, decoy], [prompt, decline, decline], [decline],
+                       [preview, decline], [prompt, prompt, decline]]:
+            guest.nodes = Mock(return_value=dialog)
+            guest.shell = Mock(return_value="35")
+            with self.assertRaisesRegex(RuntimeError, "Unexpected Android notification prompt"):
+                guest.decline_notifications()
+            guest.tap.assert_not_called()
+        guest.shell = Mock(return_value="29")
+        guest.click.reset_mock()
+        with self.assertRaisesRegex(RuntimeError, "Android 13"):
+            guest.decline_notifications()
+        guest.click.assert_not_called()
+        guest = Emulator([], preview=True)
+        guest.tap, guest.click = Mock(), Mock()
+        preview.set("text", "Allow \u2068Keystone Preview\u2069 to send you notifications?")
+        off.set("package", guest.app)
+        guest.nodes = Mock(side_effect=[[preview, decline], [off]])
+        guest.shell = Mock(side_effect=["35", "  android.permission.POST_NOTIFICATIONS: granted=false, flags=[]"])
+        with patch("builtins.print"):
+            guest.decline_notifications()
+        guest.tap.assert_called_once_with(decline)
+        guest.click.assert_called_with("Done", package=guest.app)
+
+    def test_only_complete_notification_receipts_are_counted(self):
+        marker = b"KNP:notifications:declined"
+        output = b"KNP:phase:notifications\n" + marker
+        self.assertEqual(observations(output)["last_phase"], "notifications")
+        self.assertIn("notifications_denied", observations(output)["observed"])
+        for line in (b"error: " + marker, marker + b" no"):
+            self.assertNotIn("notifications_denied", observations(line)["observed"])
+
     def test_document_picker_uses_only_its_own_unique_file(self):
         guest = Emulator([])
         picker = "com.android.documentsui"

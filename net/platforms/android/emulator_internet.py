@@ -273,6 +273,37 @@ class Emulator:
     def nodes(self):
         return fresh_nodes(self.shell, "/data/local/tmp/keystone-internet-ui.xml", self.app)
 
+    def decline_notifications(self):
+        """On a fresh emulator only, decline the optional prompt before VPN setup."""
+        if int(self.shell("getprop", "ro.build.version.sdk")) < 33:
+            raise RuntimeError("Android 13+ required for the notification prompt")
+        label = "VPN notifications · off"
+        self.click(label, scroll=True, package=self.app)
+        controller = "com.android.permissioncontroller"
+
+        def permission_dialog():
+            return [node for node in self.nodes() if node.get("package") == controller]
+
+        nodes = ExitFixture.wait(permission_dialog, 15)
+        name = "Keystone Preview" if self.app.endswith(".preview") else "Keystone"
+        deny = [node for node in nodes if node.get("resource-id") == controller + ":id/permission_deny_button"
+                and node.get("enabled") == "true" and node.get("clickable") == "true"]
+        # The system may add Unicode direction markers around the application label.
+        # Match the whole English AOSP request so "Keystone Preview" cannot pass for "Keystone".
+        message = f"Allow {name} to send you notifications?"
+        prompts = [n for n in nodes if re.sub(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]", "",
+                                              n.get("text", "")).strip() == message]
+        if len(deny) != 1 or len(prompts) != 1:
+            raise RuntimeError("Unexpected Android notification prompt")
+        self.tap(deny[0])
+        ExitFixture.wait(lambda: any(n.get("package") == self.app and n.get("text") == label
+                                    for n in self.nodes()), 12)
+        permissions = self.shell("dumpsys", "package", self.app)
+        if not re.search(r"^\s*android\.permission\.POST_NOTIFICATIONS: granted=false(?:,|$)", permissions, re.M):
+            raise RuntimeError("Android notification permission did not remain denied")
+        self.click("Done", package=self.app)
+        print("KNP:notifications:declined", flush=True)
+
     def open_form(self):
         toggle = next((n for n in self.nodes() if n.get("package") == self.app and n.get("text") == "Settings"), None)
         if toggle is not None:
@@ -894,6 +925,8 @@ def main():
     )
     parser.add_argument("--compare-bound", nargs="?", const="second", choices=("first", "second"),
                         help="also hold a separate application socket explicitly bound to the VPN")
+    parser.add_argument("--check-notification-denial", action="store_true",
+                        help="decline the optional notification request before connecting on Android 13+")
     setup = parser.add_mutually_exclusive_group()
     setup.add_argument("--check-setup-code", action="store_true",
                         help="exercise direct TLS exit setup, wrong-device codes, cancellation and explicit approval")
@@ -952,6 +985,9 @@ def main():
     guest.verify_apk(guest.app, client_hash)
     guest.start_app()
     node = guest.device_id()
+    if args.check_notification_denial:
+        print("KNP:phase:notifications", flush=True)
+        guest.decline_notifications()
     from emulator_controls import DirectControls
     with (
         tempfile.TemporaryDirectory() as work,
