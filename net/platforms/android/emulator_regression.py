@@ -379,7 +379,7 @@ def failure_hint(output):
     if echo:
         return echo[1].decode() + location
     profile = re.search(rb"^TimeoutError: (Android session profile did not match the active exit "
-                        rb"\((?:dialog|contact|vpn|ipv4-route|ipv6-route|dns-servers|private-dns|addresses|details)\))$",
+                        rb"\((?:dialog|contact|vpn|ipv4-route|ipv6-route|dns-servers|private-dns|profile-dns|addresses|details)\))$",
                         output, re.M)
     if profile:
         return profile[1].decode() + location

@@ -22,7 +22,7 @@ from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emulator_internet import APP, Emulator, ExitFixture, check_consent_windows, check_decoy
+from emulator_internet import APP, Emulator, ExitFixture, check_consent_windows, check_decoy, profile_resolvers
 from internet_fixture import BULK, CHECKPOINT, Https, NAT4, NAT6, mobile_file
 import emulator_doze
 import emulator_preview_upgrade as upgrade
@@ -1489,6 +1489,7 @@ class VpnProtectionTests(unittest.TestCase):
 
 class SessionProfileTests(unittest.TestCase):
     pin = "e" * 64
+    dual = ("11.77.0.10", "2001:4860:fe::10")
 
     def message(self, ru=False):
         route = "адрес и основной маршрут совпадают" if ru else "address and default route match"
@@ -1498,30 +1499,60 @@ class SessionProfileTests(unittest.TestCase):
                 ("Параметры текущего сеанса VPN. Состояние подключения показано на главном экране.\n\nNodeId выхода"
                  if ru else "Configured for this VPN session. Check the main screen for connection status.\n\nExit NodeId")
                 + "\n" + self.pin + "\n\n" + ("Основной адрес TLS" if ru else "Primary TLS address")
-                + "\n10.0.2.2:4444\n\nIP  10.77.0.2, fd42:77::2\nDNS  11.77.0.10\n\n"
+                + "\n10.0.2.2:4444\n\nIP  10.77.0.2, fd42:77::2\nDNS  11.77.0.10, 2001:4860:fe:0:0:0:0:10\n\n"
                 + ("Сохранённый режим · Обычный" if ru else "Saved mode · Normal"))
+
+    def test_profile_dns_matches_the_setup_method_and_order(self):
+        single = self.dual[:1]
+        self.assertEqual(profile_resolvers(True), single)
+        self.assertEqual(profile_resolvers(False), self.dual)
+        v4, v6 = self.dual
+        displayed = v4 + ", 2001:4860:fe:0:0:0:0:10"
+        for text, ru, backup in ((self.message(), False, False), (self.message(True), True, False),
+                                 (self.backup_message(), False, True)):
+            def mismatch(servers, expected):
+                return profile_mismatch(text.replace(displayed, servers), self.pin, 4444, ru,
+                                        resolvers=expected, backup=backup)
+
+            self.assertIsNone(mismatch(displayed, self.dual))
+            self.assertIsNone(mismatch(v4 + ", " + v6, self.dual))
+            self.assertIsNone(mismatch(v4, single))
+            self.assertEqual(mismatch(displayed, single), "profile-dns")
+            for wrong in (v4, v6, v6 + ", " + v4, v4 + ", " + v4, displayed + ", " + v6,
+                          displayed + "%private", v4 + ", ::ffff:" + v4, v4 + ", " + v6[:-1] + "1",
+                          "", v4 + "," + v6, v4 + ", private"):
+                self.assertEqual(mismatch(wrong, self.dual), "profile-dns")
+
+    def fixture(self):
+        return Mock(pin=self.pin, protected_port=4444, profile_resolvers=self.dual)
+
+    def mismatch(self, message, ru):
+        return profile_mismatch(message, self.pin, 4444, ru, resolvers=self.dual)
+
+    def matches(self, message, ru, *, backup=False, offline=False):
+        return matches_profile(message, self.pin, 4444, ru, resolvers=self.dual, backup=backup, offline=offline)
 
     def test_profile_diagnostics_publish_only_field_names(self):
         for ru in (False, True):
             text = self.message(ru)
             lines = text.splitlines()
-            self.assertIsNone(profile_mismatch(text, self.pin, 4444, ru))
+            self.assertIsNone(self.mismatch(text, ru))
             for i, field in enumerate(("contact", "vpn", "ipv4-route", "ipv6-route", "dns-servers")):
                 broken = lines.copy()
                 broken[i] = "private"
-                self.assertEqual(profile_mismatch("\n".join(broken), self.pin, 4444, ru), field)
+                self.assertEqual(self.mismatch("\n".join(broken), ru), field)
             extra = ("В Android включён частный DNS. Запросы могут идти к другому серверу." if ru else
                      "Android reports Private DNS. The resolver may differ.")
-            self.assertEqual(profile_mismatch("\n".join(lines[:5] + [extra] + lines[5:]), self.pin, 4444, ru),
+            self.assertEqual(self.mismatch("\n".join(lines[:5] + [extra] + lines[5:]), ru),
                              "private-dns")
-            self.assertEqual(profile_mismatch(text.replace("fd42:77::2", "private"), self.pin, 4444, ru),
+            self.assertEqual(self.mismatch(text.replace("fd42:77::2", "private"), ru),
                              "addresses")
-            self.assertEqual(profile_mismatch(text.replace(self.pin, "private"), self.pin, 4444, ru),
+            self.assertEqual(self.mismatch(text.replace(self.pin, "private"), ru),
                              "details")
         prefix = b"KNP:modem\nKNP:boot\nKNP:scenario\nTimeoutError: "
         reason = b"Android session profile did not match the active exit"
         for field in (b"contact", b"vpn", b"ipv4-route", b"ipv6-route", b"dns-servers", b"dialog", b"private-dns",
-                      b"details", b"addresses"):
+                      b"details", b"profile-dns", b"addresses"):
             detail = reason + b" (" + field + b")"
             self.assertEqual(failure_hint(prefix + detail), detail.decode())
         self.assertNotIn("sensitive", failure_hint(prefix + reason + b" (sensitive)"))
@@ -1539,15 +1570,15 @@ class SessionProfileTests(unittest.TestCase):
     def test_full_session_profile_in_both_languages(self):
         for ru in (False, True):
             message = self.message(ru)
-            self.assertTrue(matches_profile(message, self.pin, 4444, ru))
-            self.assertTrue(matches_profile(message.replace("::", ":0:0:0:0:0:"), self.pin, 4444, ru))
-            self.assertFalse(matches_profile(message, self.pin, 4444, not ru))
+            self.assertTrue(self.matches(message, ru))
+            self.assertTrue(self.matches(message.replace("fd42:77::2", "fd42:77:0:0:0:0:0:2"), ru))
+            self.assertFalse(self.matches(message, not ru))
             for original, replacement in ((self.pin, "b" * 64), ("4444", "4445"), ("10.0.2.2", "10.0.2.3"),
                                           ("10.77.0.2,", "10.77.0.3,"), ("fd42:77::2", "fd42:77::3"),
                                           ("fd42:77::2", "bad"), ("11.77.0.10", "11.77.0.11"),
                                           (message.splitlines()[-1], "Saved mode · Low Latency")):
-                self.assertFalse(matches_profile(message.replace(original, replacement), self.pin, 4444, ru))
-            self.assertFalse(matches_profile(message + "\nprivate", self.pin, 4444, ru))
+                self.assertFalse(self.matches(message.replace(original, replacement), ru))
+            self.assertFalse(self.matches(message + "\nprivate", ru))
 
     def test_profile_requires_live_android_routes_as_well_as_the_saved_values(self):
         for ru in (False, True):
@@ -1556,12 +1587,12 @@ class SessionProfileTests(unittest.TestCase):
             for index in range(1, 5):
                 for line in ("", "Android VPN routes unavailable", lines[index] + " extra"):
                     broken = text.replace(lines[index], line)
-                    self.assertFalse(matches_profile(broken, self.pin, 4444, ru))
+                    self.assertFalse(self.matches(broken, ru))
             wrong_family = text.replace("IPv4 ·", "IPv6 ·")
-            self.assertFalse(matches_profile(wrong_family, self.pin, 4444, ru))
+            self.assertFalse(self.matches(wrong_family, ru))
         offline = self.backup_message().replace("Verified TLS contact · Backup 1", "TLS contact unconfirmed")
-        self.assertFalse(matches_profile(offline.replace("DNS · server list matches", "DNS · check server list"),
-                                         self.pin, 4444, False, backup=True, offline=True))
+        wrong_dns = offline.replace("DNS · server list matches", "DNS · check server list")
+        self.assertFalse(self.matches(wrong_dns, False, backup=True, offline=True))
 
     def backup_message(self):
         return self.message().replace("Verified TLS contact · Primary", "Verified TLS contact · Backup 1").replace(
@@ -1570,21 +1601,21 @@ class SessionProfileTests(unittest.TestCase):
     def test_signed_backup_requires_the_right_endpoint_and_current_contact(self):
         message = self.backup_message()
         offline = message.replace("Verified TLS contact · Backup 1", "TLS contact unconfirmed")
-        self.assertTrue(matches_profile(message, self.pin, 4444, False, backup=True))
-        self.assertTrue(matches_profile(offline, self.pin, 4444, False, backup=True, offline=True))
-        self.assertFalse(matches_profile(message, self.pin, 4444, False, backup=True, offline=True))
-        self.assertFalse(matches_profile(offline, self.pin, 4444, False, backup=True))
-        self.assertFalse(matches_profile(message, self.pin, 4444, False))
+        self.assertTrue(self.matches(message, False, backup=True))
+        self.assertTrue(self.matches(offline, False, backup=True, offline=True))
+        self.assertFalse(self.matches(message, False, backup=True, offline=True))
+        self.assertFalse(self.matches(offline, False, backup=True))
+        self.assertFalse(self.matches(message, False))
         for original, replacement in (("Backup 1", "Primary"), ("Backup 1", "Backup 2"),
                                       ("Backup contact 1", "Backup contact 2"),
                                       (self.pin + "\nTLS", "c" * 64 + "\nTLS"), (":1\n", ":2\n"),
                                       (":4444", ":4445"), ("Verified", "Unknown")):
-            self.assertFalse(matches_profile(message.replace(original, replacement), self.pin, 4444, False, backup=True))
+            self.assertFalse(self.matches(message.replace(original, replacement), False, backup=True))
 
     @patch("builtins.print")
     def test_outage_with_the_same_protected_dialog(self, log):
         message = self.backup_message()
-        fixture = Mock(pin=self.pin, protected_port=4444)
+        fixture = self.fixture()
         guest = Mock(app=APP)
         guest.shell.return_value = "4096"
         def dialog(text):
@@ -1636,11 +1667,11 @@ class SessionProfileTests(unittest.TestCase):
             with patch("emulator_profile.vpn_session", side_effect=[17, final]), \
                     patch("emulator_profile.check_secure_windows") as secure:
                 if final == 17:
-                    profile_check(guest, Mock(pin=self.pin, protected_port=4444), "retry")
+                    profile_check(guest, self.fixture(), "retry")
                     log.assert_called_with("KNP:session-profile:retry", flush=True)
                 else:
                     with self.assertRaisesRegex(RuntimeError, "restarted"):
-                        profile_check(guest, Mock(pin=self.pin, protected_port=4444), "retry")
+                        profile_check(guest, self.fixture(), "retry")
                     log.assert_called_with("KNP:phase:profile-view-retry", flush=True)
                 secure.assert_called_once_with("4096", APP, dialog=True)
         guest.nodes.side_effect = None

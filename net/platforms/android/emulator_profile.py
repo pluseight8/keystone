@@ -7,7 +7,7 @@ from emulator_language import vpn_session
 from emulator_nearby import check_secure_windows, require, wait
 
 
-def profile_mismatch(message, pin, port, russian, *, backup=False, offline=False):
+def profile_mismatch(message, pin, port, russian, *, resolvers, backup=False, offline=False):
     """Return only a fixed category. Never log profile values or Android UI text."""
     lines = message.splitlines()
     if offline:
@@ -29,15 +29,27 @@ def profile_mismatch(message, pin, port, russian, *, backup=False, offline=False
         expected.extend(["Резервный контакт 1" if russian else "Backup contact 1", pin,
                          f"TLS  10.0.2.2:{port}", ""])
     index = len(expected)
-    tail = ["DNS  11.77.0.10", "", "Сохранённый режим · Обычный" if russian else "Saved mode · Normal"]
+    tail = ["", "Сохранённый режим · Обычный" if russian else "Saved mode · Normal"]
     for i, field in enumerate(("contact", "vpn", "ipv4-route", "ipv6-route", "dns-servers")):
         if len(lines) <= i or lines[i] != expected[i]:
             return field
     if len(lines) > 5 and lines[5] in ("Android reports Private DNS. The resolver may differ.",
                                       "В Android включён частный DNS. Запросы могут идти к другому серверу."):
         return "private-dns"
-    if lines[:index] != expected or lines[index + 1:] != tail:
+    if lines[:index] != expected or lines[index + 2:] != tail:
         return "details"
+    # Compare the ordered list from this connection's input, independently
+    # of the live server-list status above. Android can expand IPv6 zeros.
+    label = "DNS  "
+    dns = lines[index + 1]
+    if not dns.startswith(label):
+        return "profile-dns"
+    try:
+        actual = tuple(map(ipaddress.ip_address, dns[len(label):].split(", ")))
+    except ValueError:
+        return "profile-dns"
+    if actual != tuple(map(ipaddress.ip_address, resolvers)):
+        return "profile-dns"
     prefix = "IP  10.77.0.2, "
     try:
         if lines[index].startswith(prefix) and (
@@ -48,8 +60,8 @@ def profile_mismatch(message, pin, port, russian, *, backup=False, offline=False
     return "addresses"
 
 
-def matches_profile(message, pin, port, russian, *, backup=False, offline=False):
-    return profile_mismatch(message, pin, port, russian, backup=backup, offline=offline) is None
+def matches_profile(message, pin, port, russian, *, resolvers, backup=False, offline=False):
+    return profile_mismatch(message, pin, port, russian, resolvers=resolvers, backup=backup, offline=offline) is None
 
 
 def profile_check(guest, fixture, stage):
@@ -90,7 +102,7 @@ def profile_check(guest, fixture, stage):
         mismatch = "dialog"
         if len(messages) == 1 and any(n.get("resource-id") == "android:id/button1" for n in nodes):
             mismatch = profile_mismatch(messages[0], fixture.pin, fixture.protected_port, russian,
-                                        backup=backup, offline=offline)
+                                        resolvers=fixture.profile_resolvers, backup=backup, offline=offline)
         return mismatch is None
 
     error = "Android session profile did not match the active exit"

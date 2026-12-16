@@ -32,6 +32,11 @@ PROBE = APP + ".probe"
 LOCAL4, LOCAL6 = "10.77.0.2", "fd42:77::2"
 
 
+def profile_resolvers(using_code):
+    # KNP1 carries one address. The manual form exercises both families.
+    return (SERVICE4,) if using_code else (SERVICE4, SERVICE6)
+
+
 def check_consent_windows(report, package):
     check_secure_windows(report, package, dialog=True)
 
@@ -1167,6 +1172,7 @@ def main():
         print("Direct control passed before VPN setup", flush=True)
         guest.start_app()
         using_code = args.check_setup_code or args.check_setup_document
+        fixture.profile_resolvers = profile_resolvers(using_code)
         if args.check_setup_code:
             from install import ActiveVpn, check_vpn_stopped
             check_vpn_stopped(guest.shell, guest.app)
@@ -1181,7 +1187,7 @@ def main():
                 ("Numeric IP and port", f"10.0.2.2:{1 if args.check_backup else fixture.protected_port}"),
                 ("IPv4 from exit operator", LOCAL4),
                 ("IPv6 from exit operator", LOCAL6),
-                ("One or two numeric IPs, comma-separated", SERVICE4 + "," + SERVICE6),
+                ("One or two numeric IPs, comma-separated", ",".join(fixture.profile_resolvers)),
             ):
                 guest.enter(label, value)
         if args.check_backup:
