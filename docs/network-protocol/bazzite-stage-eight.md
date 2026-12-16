@@ -206,6 +206,20 @@ systemd-run --quiet --user --scope -p CPUWeight=idle -p CPUQuota=20% \
 
 [Полная проверка Android на GitHub](../../.github/workflows/network-protocol.yml) запускает эмуляторы по очереди. При изменениях клиента, сетевого ядра или самой проверки сценарии охватывают [смену сети](android-handover-stage-eight.md), настройку выхода, резервный контакт, смену языка, работу с выключенным экраном и подключение через файл оператора. Ограничения из команды выше относятся только к обработке отчётов.
 
+### Инструменты для сборки Android
+
+Для установки готового APK достаточно [небольшого набора инструментов](phone-stage-eight.ru.md#инструменты-android-на-bazzite). Чтобы собрать APK на Linux x86-64, используйте те же требования к системе и условиям лицензий. Выполните команды в Bash из корня репозитория. Выберите новую папку в домашнем каталоге.
+
+```bash
+tools="$HOME/.local/share/keystone/android-build"
+net/platforms/android/setup-linux.sh --build --list
+net/platforms/android/setup-linux.sh --build --download "$tools"
+source "$tools/activate"
+rustup target add --toolchain 1.99.1 aarch64-linux-android x86_64-linux-android
+```
+
+Заранее установите Rust 1.99.1 через rustup и утилиту `zip`. Для автономной подготовки SDK замените строку загрузки командой `net/platforms/android/setup-linux.sh --build --offline "$ARCHIVES" "$tools"`, где `ARCHIVES` указывает на каталог с шестью исходными архивами из списка. Для автономной сборки отдельно подготовьте зависимости Cargo и обе цели Rust. Активация настраивает переменные среды для текущего окна Bash.
+
 Для Android используются JDK 17, SDK 35, build-tools 35.0.0, NDK 28.2.13676358, Kotlin из Gradle 8.13 и Rust targets aarch64-linux-android и x86_64-linux-android. [Сборка и правила обновления](../../net/platforms/android/README.md#build). Системная защита остаётся только в [выделенной VM](linux-vm-stage-eight.md). Проверка контейнера не подтверждает поведение сетевого стека хоста.
 
 В [автономном испытании Bazzite 45](evidence/bazzite-android-405581d.json) использовался заранее подготовленный набор инструментов с JDK 21 и локальными копиями зависимостей Cargo. Обычный пользователь в сеансе PAM с SELinux Enforcing собрал Preview 27 и Linux-клиент, проверил подпись APK, выполнил 22 теста установщика, 37 проверок сценариев и 9 нативных тестов Android на Linux. В виртуальной машине был только интерфейс loopback. В двух нативных библиотеках этой ранней сборки сохранились локальные пути. Сравнение с контрольным APK дало совпадение трёх из пяти файлов.

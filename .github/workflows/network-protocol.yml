@@ -291,6 +291,8 @@ jobs:
         run: |
           /usr/bin/python3 -B net/platforms/android/test_emulator_regression.py
           /usr/bin/python3 -IB net/platforms/android/test_install.py
+          bash -n net/platforms/android/setup-linux.sh
+          /usr/bin/python3 -IB net/platforms/android/test_setup_linux.py
           /usr/bin/python3 -IB net/platforms/android/test_preview_kit.py
           kit_dir=$(mktemp -d)
           /usr/bin/python3 -IB net/platforms/android/preview_kit.py --output-dir "$kit_dir"

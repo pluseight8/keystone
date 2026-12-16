@@ -343,6 +343,21 @@ aggregate, including the APK, worker and probe hashes. A successful replay
 does not establish the result of any other scenario. The sample digest
 detects mixed or changed batches. It is not a signature.
 
+### Prepare Android tools on Linux
+
+On Linux x86-64, skip this step if you already have a suitable JDK and Android SDK. For a private installation, start in the repository root as your desktop user. Review the [Android SDK terms](https://developer.android.com/studio/terms) and the archive list before downloading. Use only tools whose terms you accept. The helper requires Bash, GNU coreutils, tar, gzip, unzip and curl for online downloads. The installer also needs Python 3.11+.
+
+```bash
+tools="$HOME/.local/share/keystone/android-tools"
+net/platforms/android/setup-linux.sh --list
+net/platforms/android/setup-linux.sh --download "$tools"
+source "$tools/activate"
+```
+
+The helper checks SHA-256 before unpacking each original archive. It installs Temurin 17, build-tools 35.0.0 and platform-tools 37.0.3 in a **new** directory. It leaves your shell profile and devices alone. Source the activation file in each Bash session that needs these tools. Keep the directory at its original location.
+
+For an offline install, copy the original files from the listed URLs into one directory, preserving their names. Replace the download command with `net/platforms/android/setup-linux.sh --offline "$ARCHIVES" "$tools"`. For a source build, put `--build` before `--list`, `--download` or `--offline` throughout and use a fresh destination. This adds platform 35, NDK r28c and the Kotlin compiler from Gradle 8.13. Install Rust 1.99.1, both Rust targets and `zip` separately. An offline tools installation does not populate the Cargo cache.
+
 ### Verify and install from Linux
 
 Use Python 3.11+, a JDK and Android SDK build-tools 35.0.0 under `ANDROID_HOME`. Obtain both expected SHA-256 values independently from the trusted builder. Deriving them from an unknown download would let a substituted APK supply its own expected values.
@@ -466,6 +481,8 @@ Choose **Android VPN settings → Keystone → Always-on VPN → Block connectio
 The app generates a device seed with the platform CSPRNG. Android Keystore generates the local AES-GCM wrapping key. The encrypted seed lives in an atomic file in the app's no-backup directory. Uninstalling the app discards its identity. The UI shows the public NodeId for pairing, recovery state, peer probe p50/p95, policy, and daily KNP counters. `NetworkCapabilities`, Data Saver, charge and thermal readings feed the policy engine. The client never enables relay or exit. A Wi-Fi hotspot with no cost signal remains indistinguishable from ordinary Wi-Fi. Normal and Low Latency inherit the chosen underlay’s metered status. Selecting Economy explicitly marks the VPN as metered. [Builder meteredness contract](https://developer.android.com/reference/android/net/VpnService.Builder#setMetered(boolean))
 
 ## Build
+
+After [setting up the build tools](#prepare-android-tools-on-linux) with `--build`, the activation file sets the three variables below. Skip the manual exports in that case.
 
 On Linux x86-64 install Python 3.11+, Android platform 35, build-tools 35.0.0, NDK r28c, a JDK, Gradle 8.13 (used for its bundled Kotlin 2.0.21 compiler), Rust and the `zip` utility. The script uses the two Android Rust targets. Set these environment variables to the local tool directories.
 

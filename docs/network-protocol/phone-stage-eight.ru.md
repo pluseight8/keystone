@@ -96,6 +96,21 @@ python3 -IB net/platforms/android/install.py "$APK" --preview \
 3. Откройте **Keystone Preview → Настройки**. Передайте оператору только публичный NodeId из этого окна по личному каналу. Получите новый код для Preview. Код для основного приложения привязан к другому ключу.
 4. Перед подключением сверьте выход, адреса и DNS. Android допускает одно активное VPN-подключение на пользователя. Сохраните постоянный VPN и блокировку соединений без VPN. Если другой VPN должен оставаться активным, для проверки интернет-выхода используйте отдельное тестовое устройство.
 
+### Инструменты Android на Bazzite
+
+Если у вас уже есть JDK и Android SDK, переходите к [подписи](#собственная-подпись-preview-на-bazzite). Для отдельной установки на Linux x86-64 откройте Bash в корне репозитория от имени обычного пользователя. Нужны GNU coreutils, tar, gzip, unzip, curl и Python 3.11 или новее. До загрузки изучите [условия Android SDK](https://developer.android.com/studio/terms) и список архивов. Загружайте их, только если принимаете условия поставщиков.
+
+```bash
+tools="$HOME/.local/share/keystone/android-tools"
+net/platforms/android/setup-linux.sh --list
+net/platforms/android/setup-linux.sh --download "$tools"
+source "$tools/activate"
+```
+
+Скрипт проверяет SHA-256 каждого архива до распаковки. В новой папке появятся Temurin 17, build-tools 35.0.0 и platform-tools 37.0.3. Профиль оболочки и настройки телефона останутся без изменений. В новом окне Bash повторите первую и последнюю команды. Не переносите папку после установки.
+
+Для установки без сети положите исходные архивы из списка в одну папку, сохранив имена. Вместо команды с `--download` выполните `net/platforms/android/setup-linux.sh --offline "$HOME/Downloads/android" "$tools"`, указав свою папку с архивами. Для сборки из исходников см. [подготовку инструментов на Bazzite](bazzite-stage-eight.md#инструменты-для-сборки-android).
+
 ### Собственная подпись Preview на Bazzite
 
 Для готового APK можно взять [комплект для Linux](../../net/platforms/android/preview-kit.ru.txt). Сверьте SHA-256 всего ZIP с суммой из доверенного источника. Распакуйте архив в новую личную папку, перейдите в каталог с `README.ru.txt` и выполните `sha256sum --check SHA256SUMS`. В комплекте есть утилиты и инструкция. SDK, APK и личный ключ хранятся отдельно. Если у вас есть доверенная копия репозитория, [сверьте архив с исходным коммитом](../../net/platforms/android/README.md#keep-the-same-preview-signer-on-linux) до распаковки.
