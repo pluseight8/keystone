@@ -920,7 +920,9 @@ impl KeystoneNode {
         let after = self.effective_policy().await;
         let assistance_changed = (before.exit_allowed, before.transit.allowed)
             != (after.exit_allowed, after.transit.allowed);
-        if assistance_changed && !changed {
+        // A device limit can change the active schedule and passive
+        // admission even for participants whose roles never allow transit.
+        if !changed && (assistance_changed || before.active_profile != after.active_profile) {
             self.passive_policy_changed();
         }
         drop(dispatch);
@@ -5818,6 +5820,39 @@ mod exit_flow_tests {
 #[cfg(test)]
 mod neighbor_lifetime_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn participant_passive_policy_tracks_device_limits_on_the_same_wifi() {
+        let mut cfg = NodeConfig::test_participant("device limits");
+        let mut wifi = UnderlayState::default();
+        cfg.initial_underlay = wifi.clone();
+        cfg.policy.preferred_profile = ResourceProfile::Normal;
+        let node = KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg)
+            .await
+            .unwrap();
+        let mut revision = node.inner.passive_revision.subscribe();
+        for (saver, captive, changed) in [
+            (true, false, true),
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+            (false, true, true),
+            (false, false, true),
+        ] {
+            wifi.os_power_saver = saver;
+            wifi.captive_portal = captive;
+            node.set_underlay_state(wifi.clone()).await;
+            assert_eq!(revision.has_changed().unwrap(), changed);
+            revision.borrow_and_update();
+            let effective = node.effective_policy().await;
+            assert_eq!(
+                effective.active_profile == ResourceProfile::Economy,
+                saver || captive
+            );
+            assert!(!effective.transit.allowed && !effective.exit_allowed);
+        }
+        node.shutdown().await;
+    }
 
     #[tokio::test]
     async fn active_assigned_route_refreshes_before_its_measurement_expires() {

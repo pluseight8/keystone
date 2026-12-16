@@ -1,6 +1,8 @@
 # Keystone for Android
 
-## One-button connection · 0.1.37-alpha-test (38)
+## One-button connection · 0.1.38-alpha-test (39)
+
+From code 39, Android Battery Saver and severe or higher thermal status temporarily select **Economy** on a Keystone VPN. When a limit overrides your choice, the session button shows the active mode and the current reason. Settings shows the mode Keystone will resume when all limits clear. Battery Saver leaves the Wi-Fi billing status unchanged. Network and device limits continue to apply if you change the session preference.
 
 On an authenticated Keystone VPN, tap **Session mode** to select **Economy**, **Normal** or **Low Latency** without disconnecting. The button shows the effective mode reported by the worker. A metered link, data saver or other system limits can keep Economy active. The dialog marks your requested mode. Android's classification of the VPN as metered stays as established for this tunnel.
 
@@ -130,6 +132,8 @@ In `guest_timing`, offsets in milliseconds use one device clock from the switch 
 The [languages guest](emulator_language.py) accepts the optional notification prompt through Android's permission dialog. The setup guest declines that prompt. With an authenticated exit, the language check switches from English to Russian and back, reads the private service notification, channel name and protected app screen, and checks the VPN process start time, interface index, both default routes and device identity. The ordinary application verifies connectivity after the changes and again after a gateway restart. Only fixed outcomes and validated counters leave the fixture. The guest's screen contents and notification dumps stay private.
 
 The same guest runs [`--check-session-modes`](emulator_session.py) on unmetered Wi-Fi. An ordinary application keeps one TCP socket open through Normal → Low Latency → Economy. It checks the default VPN during every exchange. After each mode confirmation the controller requires two further exchanges on that socket, an independent connection and the original VPN process, TUN interface and default routes. Peak echo time and the count of replies taking over 3.5 seconds are cumulative. The test then closes the probe, disconnects deliberately, reconnects and checks the worker's active mode against the saved Normal preference.
+
+[`--check-battery-saver`](emulator_saver.py) requires a fresh, powered Android emulator with Battery Saver off. It disconnects virtual charging and requests Battery Saver through the Android power service. The test reads the OS state machine, expects Normal → Economy → Normal on unmetered Wi-Fi, checks a new application socket and the blocked direct destination at each stage, and requires both VPN default routes, one TUN index and one process start time. It restores and verifies the initial virtual power source even after a failed check. This tests OS policy transitions. Physical battery usage and thermal behavior still require hardware.
 
 The idle guest makes two fresh connections, then measures Economy, Normal and Low Latency separately on unmetered Wi-Fi with the screen asleep for 135 seconds each. It verifies one continuous TCP socket, an unchanged path, idle accounting and all four TCP/UDP IPv4/IPv6 echoes after each wake. Its report includes 20 verified exchanges and the tested APK and worker digests. These are emulator network counters. Battery use and time on a physical mobile radio need separate measurements.
 

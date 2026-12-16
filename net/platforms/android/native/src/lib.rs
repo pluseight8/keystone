@@ -281,6 +281,28 @@ fn active_mode(profile: ResourceProfile, low_latency: bool) -> &'static str {
     }
 }
 
+// Local display only. A limit does not change the saved preference or
+// imply a different billing status on the underlying network.
+fn economy_reason(link: &UnderlayState) -> Option<&'static str> {
+    if link.thermal >= keystone_policy::ThermalState::Serious {
+        Some("heat")
+    } else if link.os_power_saver {
+        Some("battery_saver")
+    } else if link.os_data_saver {
+        Some("data_saver")
+    } else if link.captive_portal {
+        Some("portal")
+    } else if link.roaming {
+        Some("roaming")
+    } else if link.metered {
+        Some("metered")
+    } else if link.is_cost_sensitive() {
+        Some("network")
+    } else {
+        None
+    }
+}
+
 // All four tasks must stay alive for cached verification and counters to be current.
 // Only the packet pump stopping implies that the retained internet TUN blocks traffic.
 fn current_screen(
@@ -516,7 +538,7 @@ mod tests {
     }
 
     #[test]
-    fn modes_follow_actual_policy_and_restore_after_cost_changes() {
+    fn modes_follow_actual_policy_and_restore_after_device_or_network_limits() {
         for (requested, interval) in [("Normal", 20), ("Low Latency", 10), ("Economy", 120)] {
             let config = participant_config(SessionMode::try_from(requested.to_owned()).unwrap());
             let check = |link: &UnderlayState, expected, seconds| {
@@ -545,15 +567,42 @@ mod tests {
                     ..Default::default()
                 },
                 UnderlayState {
+                    os_power_saver: true,
+                    ..Default::default()
+                },
+                UnderlayState {
+                    thermal: keystone_policy::ThermalState::Serious,
+                    ..Default::default()
+                },
+                UnderlayState {
                     captive_portal: true,
                     ..Default::default()
                 },
             ] {
                 check(&link, "Economy", 120);
+                assert!(economy_reason(&link).is_some());
             }
             check(&UnderlayState::default(), requested, interval);
         }
         assert!(SessionMode::try_from("MaxAssist".to_owned()).is_err());
+    }
+
+    #[test]
+    fn accounting_and_display_keep_battery_saver_separate_from_network_cost() {
+        let mut link = UnderlayState::default();
+        assert_eq!(economy_reason(&link), None);
+        link.os_power_saver = true;
+        assert_eq!(economy_reason(&link), Some("battery_saver"));
+        assert!(!link.is_cost_sensitive());
+        link.os_data_saver = true;
+        link.thermal = keystone_policy::ThermalState::Critical;
+        assert_eq!(economy_reason(&link), Some("heat"));
+        link.thermal = keystone_policy::ThermalState::Fair;
+        assert_eq!(economy_reason(&link), Some("battery_saver"));
+        link.os_power_saver = false;
+        assert_eq!(economy_reason(&link), Some("data_saver"));
+        link.os_data_saver = false;
+        assert_eq!(economy_reason(&link), None);
     }
 
     #[test]

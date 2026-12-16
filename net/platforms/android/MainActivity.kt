@@ -198,7 +198,8 @@ class MainActivity : Activity() {
             sessionMode.visibility = View.VISIBLE
             val pending = result.optString("requested_mode") != live.requested
             val label = if (pending) words("Changing mode…", "Смена режима…")
-                else words("Session mode · ", "Режим сеанса · ") + modeLabel(current)
+                else words("Session mode · ", "Режим сеанса · ") + modeLabel(current) +
+                    if (result.optBoolean("mode_limited")) "\n" + limitLabel(result) else ""
             if (sessionMode.text != label) sessionMode.text = label
             sessionMode.isEnabled = !pending
         } else sessionMode.visibility = View.GONE
@@ -393,6 +394,16 @@ class MainActivity : Activity() {
         else -> mode
     }
 
+    private fun limitLabel(snapshot: JSONObject): String = when (snapshot.optString("economy_reason")) {
+        "heat" -> words("Device cooling", "Устройство перегрелось")
+        "battery_saver" -> words("Battery Saver", "Энергосбережение Android")
+        "data_saver" -> words("Data Saver", "Экономия трафика Android")
+        "portal" -> words("Network sign-in required", "Нужен вход в сеть")
+        "roaming" -> words("Roaming", "Роуминг")
+        "metered" -> words("Metered connection", "Тарифицируемая сеть")
+        else -> words("Network limits", "Ограничения сети")
+    }
+
     private fun chooseSessionMode() {
         val live = KeystoneVpnService.sessionModes ?: return
         val previous = live.requested
@@ -428,8 +439,9 @@ class MainActivity : Activity() {
             rows += words("After reconnecting · ", "При следующем подключении · ") + modeLabel(live.saved)
         }
         if (snapshot.optBoolean("mode_limited")) {
-            rows += words("Economy is automatic while network or device limits apply.",
-                "Экономия включена автоматически из-за ограничений сети или устройства.")
+            rows += limitLabel(snapshot)
+            rows += words("When limits end · ", "После снятия ограничений · ") +
+                modeLabel(snapshot.getString("requested_mode"))
         }
         val internet = metrics.getBoolean("internet_profile")
         if (internet) {

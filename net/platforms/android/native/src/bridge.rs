@@ -310,6 +310,15 @@ fn policy_updates_bind_a_single_choice_to_the_same_observed_network() {
     let mut value = serde_json::to_value(&cost).unwrap();
     let previous: PolicyUpdate = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(previous.session_mode, None);
+    assert!(!previous.underlay.os_power_saver);
+    value["os_power_saver"] = true.into();
+    assert!(
+        serde_json::from_value::<PolicyUpdate>(value.clone())
+            .unwrap()
+            .underlay
+            .os_power_saver
+    );
+    value["os_power_saver"] = false.into();
     for (label, mode) in [
         ("Economy", SessionMode::Economy),
         ("Normal", SessionMode::Normal),
@@ -345,18 +354,22 @@ async fn live_preferences_preserve_the_participant_and_follow_cost_recovery() {
     .await
     .unwrap();
     let start = node.snapshot().await;
-    for (session_mode, metered, expected, seconds) in [
-        (Some(LowLatency), false, "Low Latency", 10),
-        (None, true, "Economy", 120),
-        (Some(Normal), true, "Economy", 120),
-        (Some(LowLatency), true, "Economy", 120),
-        (None, false, "Low Latency", 10),
-        (Some(Economy), false, "Economy", 120),
-        (Some(Normal), false, "Normal", 20),
+    for (session_mode, metered, os_power_saver, expected, seconds) in [
+        (Some(LowLatency), false, false, "Low Latency", 10),
+        (None, true, false, "Economy", 120),
+        (Some(Normal), true, false, "Economy", 120),
+        (Some(LowLatency), true, false, "Economy", 120),
+        (None, false, true, "Economy", 120),
+        (None, false, false, "Low Latency", 10),
+        (Some(Economy), false, true, "Economy", 120),
+        (None, false, false, "Economy", 120),
+        (Some(Normal), false, true, "Economy", 120),
+        (None, false, false, "Normal", 20),
     ] {
         let update = PolicyUpdate {
             underlay: UnderlayState {
                 metered,
+                os_power_saver,
                 ..Default::default()
             },
             session_mode,
@@ -369,6 +382,8 @@ async fn live_preferences_preserve_the_participant_and_follow_cost_recovery() {
         assert_eq!(active.node_id, start.node_id);
         assert_eq!(active.tls_tcp_addr, start.tls_tcp_addr);
         assert_eq!(active.roles, start.roles);
+        assert_eq!(active.underlay.metered, metered);
+        assert_eq!(active.underlay.os_power_saver, os_power_saver);
         assert!(!active.assist_allowed && !active.exit_allowed);
         assert_eq!(
             active_mode(active.active_profile, active.low_latency_mode),
@@ -779,6 +794,7 @@ fn start(
                 "active_mode": active_mode(snapshot.active_profile, snapshot.low_latency_mode),
                 "requested_mode": active_mode(snapshot.preferred_profile, snapshot.low_latency_mode),
                 "mode_limited": snapshot.active_profile != snapshot.preferred_profile,
+                "economy_reason": economy_reason(&snapshot.underlay),
                 "reply_age_s": age,
                 "last_change": exit.last_change.map(|event| event.kind),
             })
