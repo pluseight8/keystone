@@ -629,6 +629,10 @@ Run `cargo test --locked --manifest-path net/platforms/android/native/Cargo.toml
 
 ## Reproduce the emulator test
 
+Before starting a guest, run `bash net/platforms/android/probe/check_download.sh` from the repository root with JDK 17 and OpenSSL. The workflow runs this check on loopback. A fresh JVM uses an ephemeral test certificate with normal hostname verification. The command tests a correct 2 MiB file, an HTTP error, a short response, an oversized response, a wrong SHA-256 and three stalled reads. It takes about a minute. It leaves the system trust store unchanged.
+
+If a guest suite fails, `https-v4` or `https-v6` can include a more specific stage. `open` covers connection and response setup. `first` means the probe obtained a stream but did not read a byte. `body` means a partial response. `eof` means the expected bytes arrived but the transfer did not end cleanly. `length`, `digest` and `close` cover the final checks and stream closure. None of these failures earns a completed suite. The loopback test checks classification only. It does not measure Android or VPN performance.
+
 For code 20 run the two commands below in separate disposable English API 35 guests, each in the [isolated lab](#full-internet-acceptance) without host default routes. Use the ordinary APK without a packaged peer. Set `AVD`, `ADB_PORT`, `APK`, `WORKER` and a fresh `EVIDENCE` directory for the corresponding guest. For the first command, keep the guest on AndroidWifi with a private IPv4 address and no other default transport.
 
 ```bash

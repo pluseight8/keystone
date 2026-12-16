@@ -310,6 +310,11 @@ jobs:
           kit_dir=$(mktemp -d)
           /usr/bin/python3 -IB net/platforms/android/preview_kit.py --output-dir "$kit_dir"
           /usr/bin/python3 -IB net/platforms/android/preview_kit.py --verify "$kit_dir"/Keystone-Preview-Linux-*.zip
+      - name: Exercise Android HTTPS downloads against a loopback TLS peer
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          timeout --kill-after=5s 120s bash net/platforms/android/probe/check_download.sh
       - name: Install exact Android toolchain and Kotlin distribution
         shell: bash
         run: bash .github/scripts/android-tools.sh build
