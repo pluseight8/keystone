@@ -21,13 +21,14 @@ async fn kernel_transfer() -> Result<()> {
     let role = std::env::var("KNP_TEST_ROLE")?;
     ensure!(matches!(role.as_str(), "client" | "exit"));
     let client = role == "client";
+    let load = std::env::var_os("KNP_TEST_BULK").is_some_and(|flag| flag == "1");
     let v6 = match std::env::var("KNP_TEST_FAMILY")?.as_str() {
         "4" => false,
         "6" => true,
         _ => anyhow::bail!("unknown test family"),
     };
     let mut channel = UnixStream::connect(std::env::var("KNP_TEST_CONTROL")?)?;
-    channel.set_read_timeout(Some(Duration::from_secs(80)))?;
+    channel.set_read_timeout(Some(Duration::from_secs(if load { 300 } else { 80 })))?;
     let mut reader = BufReader::new(channel.try_clone()?);
     let identity = NodeIdentity::generate()?;
     writeln!(channel, "{role} {}", identity.node_id().to_hex())?;
@@ -43,13 +44,22 @@ async fn kernel_transfer() -> Result<()> {
         let mut cfg = NodeConfig::test_participant("private exit");
         cfg.policy.roles = RoleFlags::EXIT_NODE;
         cfg.policy.exit_policy = Some(ExitPolicySummary {
-            allowed_ports: vec![15000],
+            allowed_ports: if load { vec![443, 15000] } else { vec![15000] },
             ..Default::default()
         });
-        cfg.exit_testbed_allowlist = vec![
-            "198.51.100.10:15000".parse()?,
-            "[2001:db8:20::2]:15000".parse()?,
-        ];
+        cfg.exit_testbed_allowlist = if load {
+            vec![
+                "11.77.0.10:15000".parse()?,
+                "[2001:4860:fe::10]:15000".parse()?,
+                "11.77.0.10:443".parse()?,
+                "[2001:4860:fe::10]:443".parse()?,
+            ]
+        } else {
+            vec![
+                "198.51.100.10:15000".parse()?,
+                "[2001:db8:20::2]:15000".parse()?,
+            ]
+        };
         (cfg, IpLink::internet_gateway(peer, assigned)?)
     };
     cfg.ip_link = Some(link);

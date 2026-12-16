@@ -45,7 +45,7 @@ def send(channel, line):
     require(channel.write(line + b"\n") == len(line) + 1, "Short session command")
 
 
-def start_nodes(stack, binary, app_fd, exit_fd, outer):
+def start_nodes(stack, binary, app_fd, exit_fd, outer, *, load_exit=None):
     def stop(proc):
         if proc.poll() is None:
             proc.kill()
@@ -59,8 +59,10 @@ def start_nodes(stack, binary, app_fd, exit_fd, outer):
     server.settimeout(12)
     channels, public_ids, processes = {}, {}, []
     for role, fd in (("exit", exit_fd), ("client", app_fd)):
-        env = dict(os.environ, KNP_TEST_ROLE=role, KNP_TEST_CONTROL=address, KNP_TEST_FAMILY=str(outer))
-        proc = subprocess.Popen([binary, "--exact", "bridge::mode_lab::kernel_transfer", "--ignored"],
+        env = dict(os.environ, KNP_TEST_ROLE=role, KNP_TEST_CONTROL=address, KNP_TEST_FAMILY=str(outer),
+                   KNP_TEST_BULK="1" if load_exit is not None else "0")
+        worker = load_exit if role == "exit" and load_exit is not None else binary
+        proc = subprocess.Popen([worker, "--exact", "bridge::mode_lab::kernel_transfer", "--ignored"],
                                 stdin=fd, stdout=subprocess.DEVNULL, env=env)
         stack.callback(stop, proc)
         processes.append(proc)

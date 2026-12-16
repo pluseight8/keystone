@@ -58,3 +58,28 @@ both families, body durations, counts and drops. Linux JVM results do not
 measure Android VPN permission, mobile radio behaviour, WebView, battery use
 or Android's choice of the underlying network. Run the separate
 [Android acceptance tests](../README.md#full-internet-acceptance) for that client.
+
+## Compare the Android native modes on Linux
+
+To exercise the Android policy implementation with a fixed transport rate, use
+the Linux test build of the Android native crate. This requires the Linux
+`fq` qdisc, `tc`, `jq`, Python 3.12+, OpenSSL and a JDK with `javac` and
+`keytool`. Run from the repository root as an unprivileged user.
+
+```bash
+bash net/platforms/android/check_session.sh --load --jdk "$JAVA_HOME" \
+  --mode 'Low Latency' --transport 6 --mbit 12 --upload
+```
+
+The test places the ordinary JVM app and HTTPS service in separate namespaces,
+connected to two real TUNs. The workers use a single authenticated TLS connection
+over IPv4 or IPv6 loopback in a third private namespace. Only that loopback
+receives a rate limit, applied by Linux per flow. Each run verifies both inner
+IP families and checks the selected mode before and after the transfer. Repeat
+with `Normal`, `Economy` and the first selection again. Omit `--upload` for
+downstream measurements. No test setting is compiled into the Android APK.
+
+This test uses a JVM-local host file, a private CA and direct TUN endpoints.
+It measures scheduling and transport under load. It does not exercise NAT,
+Android DNS, Android's VPN service or the phone's radio. The separate
+Android guest tests cover the OS controls.
