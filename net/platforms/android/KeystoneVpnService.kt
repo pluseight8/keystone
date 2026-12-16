@@ -82,7 +82,7 @@ class KeystoneVpnService : VpnService() {
     private var internet = false
     private var statusText = ""
     private var notificationLanguage = ""
-    private var underlayJson = ""
+    private var sentUnderlay: UnderlayUpdate? = null
     private var guardTun: ParcelFileDescriptor? = null
 
     // Only the main looper accesses this object. A dialog retained by an
@@ -241,9 +241,11 @@ class KeystoneVpnService : VpnService() {
             })
             put("own_app_active_load", false)
         }.toString()
-        if (changed || json != underlayJson) {
-            underlayJson = json
-            pathEvent(generation, if (metered) "cost-metered" else "cost-unmetered")
+        val update = UnderlayUpdate(generation, metered, json)
+        if (changed || update != sentUnderlay) {
+            if (update.reportsCostSince(sentUnderlay))
+                pathEvent(generation, if (metered) "cost-metered" else "cost-unmetered")
+            sentUnderlay = update
             worker.execute { Bridge.underlay(json, generation) }
         }
     }
@@ -450,7 +452,7 @@ class KeystoneVpnService : VpnService() {
                 if (replacing) pathEvent(tracker.generation, if (ok) "exit-worker-started" else "exit-worker-failed")
                 if (internet) exitRetry = ExitRetry { retryExit(tun, profile) }
                 if (ok || internet) {
-                    underlayJson = ""
+                    sentUnderlay = null
                     updateUnderlay()
                     handler.removeCallbacks(statusTick)
                     statusTick.run()

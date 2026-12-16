@@ -9,6 +9,13 @@ internal fun InetAddress.usableUnicast(): Boolean =
 
 internal data class MatchingRoute(val prefixLength: Int, val forwards: Boolean)
 
+// Power, screen and mode changes need fresh worker policy, but do not
+// imply a new network or a change in its metering.
+internal data class UnderlayUpdate(val generation: Long, val metered: Boolean, val json: String) {
+    fun reportsCostSince(previous: UnderlayUpdate?): Boolean =
+        previous == null || generation != previous.generation || metered != previous.metered
+}
+
 // Ignore lease timestamps and unrelated flags when deciding whether a
 // protected socket needs a new binding. Keep all addresses for local checks.
 internal data class SourceAddress(val address: InetAddress, val prefixLength: Int, val ready: Boolean) {

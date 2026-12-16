@@ -3,6 +3,7 @@ package org.keystone.identitytest
 
 import org.keystone.net.UnderlayTracker
 import org.keystone.net.UnderlayTracker.Change
+import org.keystone.net.UnderlayUpdate
 import org.keystone.net.MatchingRoute
 import org.keystone.net.SourceAddress
 import org.keystone.net.coversContact
@@ -127,7 +128,22 @@ private fun checkSessionModes() {
     check(live.choice.mode == "Low Latency" && later.choice.mode == "Normal")
 }
 
+private fun checkNetworkCostEvents() {
+    val awake = UnderlayUpdate(1L, false, """{"interactive":true}""")
+    val asleep = awake.copy(json = """{"interactive":false}""")
+    check(awake.reportsCostSince(null))
+    check(awake != asleep)
+    check(!awake.reportsCostSince(awake))
+    check(!asleep.reportsCostSince(awake))
+    check(!awake.reportsCostSince(asleep))
+    val metered = asleep.copy(metered = true)
+    check(metered.reportsCostSince(asleep) && asleep.reportsCostSince(metered))
+    check(!metered.copy(json = """{"session_mode":"Economy"}""").reportsCostSince(metered))
+    check(metered.copy(generation = 2L).reportsCostSince(metered))
+}
+
 internal fun checkUnderlay() {
+    checkNetworkCostEvents()
     checkSessionModes()
     checkVpnProtection()
     checkSessionRoutes()
