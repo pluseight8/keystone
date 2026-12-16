@@ -2,6 +2,7 @@
 """Change the session from System UI while a separate application remains resumed."""
 
 import re
+import time
 
 from emulator_language import vpn_session
 from emulator_load import verify_mode
@@ -115,8 +116,17 @@ def check_tile(guest):
         for index, previous in enumerate(ORDER):
             print("KNP:phase:tile-dialog", flush=True)
             options = show_tile(guest, component, previous)
+            opened = time.monotonic()
+            if index == 0:
+                # The shade has closed. Read the chooser for longer than
+                # the native four-second window before selecting a mode.
+                time.sleep(6)
+                options = picker(guest.nodes(), guest, previous)
+                require(options and secure_picker(guest.shell("dumpsys", "window", "windows"), guest.app),
+                        "Expected the same secure Android Quick Settings dialog after the reading interval")
             unchanged()
             before = exchanges()
+            visible_ms = int((time.monotonic() - opened) * 1000)
             if index + 1 == len(ORDER):
                 guest.shell("input", "keyevent", "KEYCODE_BACK")
             else:
@@ -124,7 +134,7 @@ def check_tile(guest):
             wait(lambda: exchanges() >= before + 2, "Missing original socket replies after tile action", 20)
             unchanged()
             count, peak, late = progress(guest.probe_rows(record))
-            print(f"KNP:tile:{previous}:{before}:{count}:{peak}:{late}", flush=True)
+            print(f"KNP:tile:{previous}:{before}:{count}:{peak}:{late}:{visible_ms}", flush=True)
     finally:
         guest.shell("cmd", "statusbar", "collapse")
         guest.shell("cmd", "statusbar", "remove-tile", component)
@@ -147,14 +157,16 @@ def summary(output):
     for index, mode in enumerate(ORDER):
         require(markers[1 + index * 2] == b"KNP:phase:tile-dialog", error)
         row = re.fullmatch(rb"KNP:tile:" + mode.encode() +
-                           rb":([1-9]\d{0,2}):([1-9]\d{0,2}):(0|[1-9]\d{0,4}):(0|[1-9]\d{0,2})",
+                           rb":([1-9]\d{0,2}):([1-9]\d{0,2}):(0|[1-9]\d{0,4}):(0|[1-9]\d{0,2}):(0|[1-9]\d{0,5})",
                            markers[2 + index * 2])
         require(row, error)
-        before, after, maximum, delayed = map(int, row.groups())
-        require(last <= before <= after - 2 and after < 720 and peak <= maximum
+        before, after, maximum, delayed, visible_ms = map(int, row.groups())
+        require((index != 0 or visible_ms >= 6000)
+                and last <= before <= after - 2 and after < 720 and peak <= maximum
                 and late <= delayed <= late + after - (last if index else 0)
                 and (maximum > 3500) == (delayed > 0)
                 and (maximum <= 3500 or maximum == peak or delayed > late), error)
         last, peak, late = after, maximum, delayed
-        results.append(dict(mode=mode, before=before, after=after, peak_ms=maximum, late=delayed))
+        results.append(dict(mode=mode, before=before, after=after, peak_ms=maximum, late=delayed,
+                            visible_ms=visible_ms))
     return results
