@@ -973,3 +973,6 @@ pub extern "system" fn Java_org_keystone_net_Bridge_stop(_: JNIEnv, _: JObject) 
         client.runtime.shutdown_timeout(Duration::from_secs(1));
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod mode_lab;

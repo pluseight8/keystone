@@ -213,6 +213,7 @@ jobs:
           test -c /dev/net/tun || sudo modprobe tun
           test -c /dev/net/tun
           source .github/scripts/isolated-network.sh
+          bash net/platforms/android/check_session.sh
           timeout --kill-after=10s 60s /usr/bin/python3 net/platforms/linux/test_day_run.py
           timeout --kill-after=5s 45s unshare --user --map-root-user --net \
             bash -ec 'ip link set lo up && exec net/target/debug/examples/relay_consent'

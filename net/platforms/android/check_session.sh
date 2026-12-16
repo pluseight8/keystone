@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# Run from the repository root on a Linux host with private user namespaces.
+set -euo pipefail
+driver=$(
+    cargo test --locked --manifest-path net/Cargo.toml -p keystone-android --lib \
+        --no-run --message-format=json-render-diagnostics |
+        jq -ers '[.[] | select(.reason == "compiler-artifact" and .target.name == "keystone_android"
+                    and .profile.test and .executable != null) | .executable]
+                 | if length == 1 then .[0] else error("Expected one Android native test executable") end'
+)
+test -x "$driver"
+timeout --kill-after=5s 100s unshare --user --map-root-user --net -- \
+    /usr/bin/python3 -IB net/platforms/android/session_lab.py --test-binary "$driver"
