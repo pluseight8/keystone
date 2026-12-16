@@ -4,6 +4,8 @@ The [runner](run.sh) compiles [DeviceKey.kt](../DeviceKey.kt), [VpnProfile.kt](.
 
 ## Run on Linux
 
+The full [Android CI job](../../../../.github/workflows/network-protocol.yml) runs the identity and installation checks twice with the same signed main and Preview packages. It uses a clean API 35 guest, then a clean Android 16 guest after the API 35 network checks. Each has its own private ADB server and data directory. Failure on either API fails the job. A pass here covers identity, consent and installation only. The network workload still runs on API 35.
+
 Use an ordinary user with KVM and unprivileged user and network namespaces. Provide JDK 17 (`JAVA_HOME`), the Gradle 8.13 library directory (`KOTLIN_LIB`, Kotlin 2.0.21), and the Android SDK (`ANDROID_HOME`) with platform 35, build-tools 35.0.0, platform-tools, the emulator and the AOSP `system-images;android-35;default;x86_64` image. Install dependencies before starting. The host also needs Bash, `unshare`, `ip` and `zip`.
 
 From the repository root, pass an unused output directory.

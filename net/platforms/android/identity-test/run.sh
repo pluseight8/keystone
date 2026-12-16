@@ -83,6 +83,8 @@ if [[ "$accel" == off ]]; then
     export ANDROID_I_WANT_MY_TCG=yes
     gpu=swiftshader memory=3072 density=213 height=854 width=480
     boot_limit=1800 command_limit=300 property_limit=25
+elif [[ "$api" == 36 ]]; then
+    memory=2560
 fi
 cat >"$avd/config.ini" <<AVD
 AvdId = KnpIdentityTest

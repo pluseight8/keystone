@@ -400,20 +400,23 @@ jobs:
             failed=1
           fi
           if [[ "$deep" == 1 ]]; then
-            echo "::group::API 35 · identity recovery, exit consent and installation"
-            check_guest_acceleration
             export KOTLIN_LIB="$RUNNER_TEMP/gradle-8.13/lib"
-            if ! timeout --foreground --kill-after=20s 420s bash net/platforms/android/identity-test/run.sh \
-              "$RUNNER_TEMP/knp-identity" "$RUNNER_TEMP/keystone-debug.apk" "$CLIENT_SHA" "$CLIENT_CERT" \
-              "$RUNNER_TEMP/keystone-preview.apk" "$PREVIEW_SHA" "$PREVIEW_CERT" \
-              2>&1 | tee "$RUNNER_TEMP/identity-run.log"; then
-              echo "::error::Failed isolated Android identity, consent or installer check"
-              # Only fixed test stages. Keep device and command output out of annotations.
-              grep -E '^(INSTRUMENTATION_RESULT: failed=[a-z0-9._-]{1,40}|Android identity check failed during [a-z-]{1,30})$' \
-                "$RUNNER_TEMP/identity-run.log" | sed 's/^/::notice title=Android identity::/' || true
-              failed=1
-            fi
-            echo "::endgroup::"
+            check_android_identity() {
+              local api="$1" log="$RUNNER_TEMP/identity-$1.log"
+              echo "::group::API $api · identity recovery, exit consent and installation"
+              check_guest_acceleration
+              if ! KNP_TEST_API="$api" timeout --foreground --kill-after=20s 420s bash net/platforms/android/identity-test/run.sh \
+                "$RUNNER_TEMP/knp-identity-$api" "$RUNNER_TEMP/keystone-debug.apk" "$CLIENT_SHA" "$CLIENT_CERT" \
+                "$RUNNER_TEMP/keystone-preview.apk" "$PREVIEW_SHA" "$PREVIEW_CERT" 2>&1 | tee "$log"; then
+                echo "::error::Failed isolated API $api identity, consent or installer check"
+                # Only fixed test stages. Keep device and command output out of annotations.
+                grep -E '^(INSTRUMENTATION_RESULT: failed=[a-z0-9._-]{1,40}|Android identity check failed during [a-z-]{1,30})$' \
+                  "$log" | sed "s/^/::notice title=Android identity API $api::/" || true
+                failed=1
+              fi
+              echo "::endgroup::"
+            }
+            check_android_identity 35
             echo "::group::API 35 · local hosting and automatic joins"
             check_guest_acceleration
             if /usr/bin/python3 -IB net/platforms/android/emulator_nearby.py \
@@ -460,6 +463,10 @@ jobs:
               fi
               echo "::endgroup::"
             done
+            # Install the second image only after all API 35 guests have
+            # shut down. Reuse the exact signed pair on a fresh Android 16.
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'system-images;android-36;default;x86_64'
+            check_android_identity 36
             if [[ "$failed" == 0 && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
               # Only the compiled UI and manifest from the exact tested APK.
               # No installable APK, signer, user settings or guest state.
