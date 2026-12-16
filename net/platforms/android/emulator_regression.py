@@ -53,7 +53,7 @@ SCENARIOS = {
     "backup": ["--check-backup", "--check-backup-contact", "--check-handover", "--compare-bound", "first",
                "--check-direct-families", "--check-backup-dns", *EXIT],
     "languages": ["--check-languages", "--check-session-modes", "--check-mode-tile",
-                  "--check-session-profile", "--check-battery-saver",
+                  "--check-session-profile", "--check-exit-approval", "--check-battery-saver",
                   "--check-exit-retry", "--check-direct-families"],
     "idle": ["--compare-idle"],
 }
@@ -345,6 +345,18 @@ def profile_summary(output):
         b"KNP:phase:profile-view-stopped", b"KNP:session-profile:stopped"]
     require(timeline == expected, "Incomplete Android session profile verification")
     return ["en", "ru", "retry", "stopped"]
+
+
+def approval_summary(output):
+    steps = ["cancelled", "revoked", "reopened", "review-required"]
+    timeline = [line for line in output.splitlines() if line.startswith((
+        b"KNP:phase:disconnect", b"KNP:session-profile:stopped", b"KNP:phase:exit-approval",
+        b"KNP:exit-approval:", b"Manual disconnect removed both VPN routes"))]
+    expected = [b"KNP:phase:disconnect", b"KNP:session-profile:stopped", b"KNP:phase:exit-approval",
+                *(b"KNP:exit-approval:" + step.encode() for step in steps),
+                b"Manual disconnect removed both VPN routes and the underlay decoy became reachable again"]
+    require(timeline == expected, "Incomplete Android exit approval verification")
+    return steps
 
 
 def backup_contact_summary(output):
@@ -816,7 +828,7 @@ def observations(output):
                         rb"protection-(?:off|always|blocked|reboot)|"
                         rb"peer-(?:consent|authentication)|(?:initial|metered|wake|cellular|wifi|restart|reboot)-echo|"
                         rb"sleep-entry|idle-measurement|idle-wake|switch-[123]-(?:hold|bound|sleep|select|fresh|outcome)|"
-                        rb"exit-consent|initial-route|handover|load|applications|gateway-loss|endurance|lockdown|disconnect|revoke)$",
+                        rb"exit-consent|exit-approval|initial-route|handover|load|applications|gateway-loss|endurance|lockdown|disconnect|revoke)$",
                         output, re.M)
     path_labels = {b"KNP:paths:" + stage.encode(): stage
                    for stage in (*emulator_controls.STAGES, *emulator_controls.DOZE_STAGES)}
@@ -968,6 +980,11 @@ def main():
                     result["profile_views"] = profile_summary(child.stdout)
                 except RuntimeError:
                     result["hint"] = "Incomplete Android session profile verification"
+            if "hint" not in result:
+                try:
+                    result["exit_approval"] = approval_summary(child.stdout)
+                except RuntimeError:
+                    result["hint"] = "Incomplete Android exit approval verification"
         if args.scenario in ("setup", "document") and "secure_windows" not in result.get("observed", []):
             result.setdefault("hint", "Expected secure Android activity and consent windows")
         if args.scenario in ("setup", "backup") and result.get("exit_suites") != 4:

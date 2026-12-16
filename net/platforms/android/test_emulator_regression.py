@@ -39,7 +39,7 @@ from emulator_language import check_languages, notification_matches, session
 from emulator_session import background_result, check_background, progress, select
 import emulator_tile
 from emulator_retry import guard_progress, worker_restarted
-from emulator_profile import (check_backup_review, matches_backup_review, matches_profile, matches_route_report,
+from emulator_profile import (approval_dialog, check_backup_review, matches_backup_review, matches_profile, matches_route_report,
                               profile_check, profile_mismatch, stopped_check)
 from emulator_saver import battery_saver, battery_source, power_state, check_battery_saver
 from emulator_protection import (LABELS, UNKNOWN, agrees_with_android, check_dns_help, check_protection,
@@ -48,7 +48,7 @@ from emulator_endurance import STEPS, check_suite, measure, process_sample, summ
 from emulator_regression import (
     comparison_summary, disclosure_summary, endurance_summary, failure_hint, handover_summary,
     idle_summary, load_summary, observations, scenario_checks,
-    backup_contact_summary, backup_dns_summary, host_lookup_summary, preview_checks, profile_summary,
+    approval_summary, backup_contact_summary, backup_dns_summary, host_lookup_summary, preview_checks, profile_summary,
     protection_summary, retry_summary,
     scenario_api, session_summary, upload_summary,
 )
@@ -1559,6 +1559,49 @@ class VpnProtectionTests(unittest.TestCase):
 
 
 class SessionProfileTests(unittest.TestCase):
+    def test_revocation_requires_the_saved_exit_and_a_fresh_complete_review(self):
+        pin = "c" * 64
+        revoke = (f"NodeId\n{pin}\n\nTLS  10.0.2.2:444\n\n"
+                  "Keystone will ask again before connecting. Always-on cannot reconnect until you approve an exit. "
+                  "Android may continue blocking connections. Your key, contacts and profiles will stay on this device.")
+        again = (f"{dns_notice(35, version=56)}\n\nCheck the exit NodeId independently with its operator.\n"
+                 f"{pin}\n\nTLS  10.0.2.2:444\nIP  10.77.0.2, fd42:77::2\nDNS  10.77.0.53, fd42:77::53\n\n"
+                 "While connected, internet traffic and system DNS use this exit. "
+                 "Its operator can read unencrypted traffic.")
+
+        def matches(tree, reconnect):
+            return approval_dialog(tree, APP, 35, pin, 444, ["10.77.0.53", "fd42:77::53"], reconnect=reconnect)
+
+        for repeat, text in [(False, revoke), (True, again)]:
+            node = {"resource-id": "android:id/message", "package": APP, "text": text}
+            self.assertTrue(matches([node], repeat))
+            self.assertFalse(matches([node], not repeat))
+            for invalid in ([], [node, node], [dict(node, package="other")],
+                            [dict(node, text=text.replace(pin, "d" * 64))],
+                            [dict(node, text=text.replace("444", "445"))],
+                            [dict(node, text="\n".join(text.splitlines()[:-1]))]):
+                self.assertFalse(matches(invalid, repeat))
+        for bad in (again.replace("::53", "::54"), again.replace("10.77.0.2", "10.77.0.3"),
+                    again.partition("\n\n")[2], again.replace("10.77.0.53, ", "")):
+            self.assertFalse(matches([dict(node, text=bad)], True))
+
+    def test_exit_approval_checks_follow_manual_stop_and_require_reopened_app(self):
+        self.assertIn("--check-exit-approval", scenario_checks("languages", False))
+        expected = ["cancelled", "revoked", "reopened", "review-required"]
+        trace = [b"KNP:phase:disconnect", b"KNP:session-profile:stopped", b"KNP:phase:exit-approval",
+                 *(b"KNP:exit-approval:" + step.encode() for step in expected),
+                 b"Manual disconnect removed both VPN routes and the underlay decoy became reachable again"]
+        good = b"\n".join(trace)
+        self.assertEqual(approval_summary(good), expected)
+        self.assertEqual(observations(good)["last_phase"], "exit-approval")
+        for index in range(len(trace)):
+            for invalid in (trace[:index] + trace[index+1:], trace[:index+1] + trace[index:],
+                            trace[:index] + [trace[index] + b"-bad"] + trace[index+1:]):
+                with self.assertRaises(RuntimeError):
+                    approval_summary(b"\n".join(invalid))
+        with self.assertRaises(RuntimeError):
+            approval_summary(b"\n".join(reversed(trace)))
+
     @staticmethod
     def home(russian=False):
         title = "Выход подтверждён" if russian else "Authenticated internet exit"

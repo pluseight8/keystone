@@ -194,3 +194,83 @@ def stopped_check(guest):
     guest.click("Done", package=guest.app)
     guest.tunnel(False)
     print("KNP:session-profile:stopped", flush=True)
+
+
+def approval_dialog(tree, package, api, pin, port, resolvers, *, reconnect=False):
+    """Inspect the selection locally. Only the result may leave the emulator controller."""
+    messages = [node.get("text", "") for node in tree if node.get("package") == package
+                and node.get("resource-id") == "android:id/message"]
+    if len(messages) != 1:
+        return False
+    lines = messages[0].splitlines()
+    tls = f"TLS  10.0.2.2:{port}"
+    if not reconnect:
+        return lines == [
+            "NodeId", pin, "", tls, "",
+            "Keystone will ask again before connecting. Always-on cannot reconnect until you approve an exit. "
+            "Android may continue blocking connections. Your key, contacts and profiles will stay on this device."]
+    prefix = [dns_notice(api, version=56), "", "Check the exit NodeId independently with its operator.",
+              pin, "", tls]
+    tail = ["", "While connected, internet traffic and system DNS use this exit. "
+            "Its operator can read unencrypted traffic."]
+    return (lines[:len(prefix)] == prefix and lines[len(prefix) + 2:] == tail
+            and address_mismatch(lines[len(prefix)], lines[len(prefix) + 1], resolvers) is None)
+
+
+def check_exit_approval(guest, fixture, identity):
+    """After manual disconnect on a disposable guest, cancel, revoke and retry in a new process."""
+    print("KNP:phase:exit-approval", flush=True)
+    api = int(guest.shell("getprop", "ro.build.version.sdk"))
+
+    def check_dialog(*, reconnect=False):
+        wait(lambda: approval_dialog(guest.nodes(), guest.app, api, fixture.pin, fixture.protected_port,
+                                     fixture.profile_resolvers, reconnect=reconnect),
+             "Android did not display the expected saved exit for approval", 20)
+        check_secure_windows(guest.shell("dumpsys", "window", "windows"), guest.app, dialog=True)
+        guest.tunnel(False)
+
+    def select_revoke():
+        own = [n for n in guest.nodes() if n.get("package") == guest.app]
+        choices = [n for n in own if n.get("text") == "Revoke exit approval" and n.get("enabled") == "true"]
+        require(len(choices) <= 1, "Ambiguous Android exit approval button")
+        if choices:
+            guest.tap(choices[0])
+            return True
+        if any(n.get("class") == "android.widget.ScrollView" and n.get("scrollable") == "true" for n in own):
+            guest.swipe()
+        return False
+
+    guest.tunnel(False)
+    guest.click("Settings", package=guest.app)
+    wait(select_revoke, "Missing Android exit approval button", 30)
+    check_dialog()
+    guest.click("Cancel", package=guest.app)
+    wait(select_revoke, "Cancellation removed Android exit approval", 30)
+    check_dialog()
+    print("KNP:exit-approval:cancelled", flush=True)
+    guest.click("Revoke", package=guest.app)
+    text = "Exit approval revoked. Review the exit before connecting again."
+    wait(lambda: any(n.get("package") == guest.app and n.get("text") == text for n in guest.nodes()),
+         "Android did not confirm exit approval removal", 20)
+    guest.click("OK", package=guest.app)
+    guest.tunnel(False)
+    print("KNP:exit-approval:revoked", flush=True)
+
+    # The previous process's in-memory preferences are insufficient evidence.
+    old = guest.shell("pidof", guest.app).strip()
+    guest.shell("am", "force-stop", guest.app)
+    guest.start_app()
+    current = guest.shell("pidof", guest.app).strip()
+    require(old.isdecimal() and current.isdecimal() and old != current, "Expected a new Android exit process")
+    require(guest.device_id() == identity, "Android device identity changed after exit approval removal")
+    guest.click("Done", package=guest.app)
+    guest.tunnel(False)
+    print("KNP:exit-approval:reopened", flush=True)
+    guest.click("Connect", package=guest.app)
+    check_dialog(reconnect=True)
+    guest.click("Cancel", package=guest.app)
+    wait(lambda: any(n.get("package") == guest.app and n.get("text") == "Connect"
+                     and n.get("enabled") == "true" for n in guest.nodes()),
+         "Android did not return to the disconnected state after review", 20)
+    guest.tunnel(False)
+    print("KNP:exit-approval:review-required", flush=True)

@@ -115,6 +115,8 @@ class MainActivity : Activity() {
     private var rememberedVpnPeers: List<VpnProfile>? = null
     private lateinit var forgetVpnPeer: Button
     private lateinit var profileControls: LinearLayout
+    private lateinit var revokeExit: Button
+    private val peerSettings by lazy { getSharedPreferences("peer", MODE_PRIVATE) }
     private lateinit var reviewProfile: Button
     private class ProfileReview(val session: KeystoneVpnService.Session, val dialog: AlertDialog,
                                 private val body: String, private var heading: String) {
@@ -217,6 +219,7 @@ class MainActivity : Activity() {
             mark.invalidate()
         }
         showConnect = stopped && !local.active
+        showRevokeExit(showConnect)
         val policy = KeystoneVpnService.protection.takeUnless { stopped || local.active }
         val blocking = policy?.current(SystemClock.elapsedRealtime())
         val managed = blocking == Protection.ALWAYS_ON || blocking == Protection.LOCKDOWN
@@ -576,6 +579,42 @@ class MainActivity : Activity() {
 
     private fun message(text: String) {
         AlertDialog.Builder(this).setMessage(text).setPositiveButton(android.R.string.ok, null).showProtected()
+    }
+
+    private fun showRevokeExit(idle: Boolean) {
+        revokeExit.visibility = if (idle && expanded && VpnProfile.approvedExit(peerSettings) != null)
+            View.VISIBLE else View.GONE
+    }
+
+    private fun confirmRevocation() {
+        if (local.active || currentStatus() != "Stopped") return
+        val approved = VpnProfile.approvedExit(peerSettings) ?: return
+        val warning = words(
+            "Keystone will ask again before connecting. Always-on cannot reconnect until you approve an exit. Android may continue blocking connections. Your key, contacts and profiles will stay on this device.",
+            "Для подключения потребуется новое разрешение. До этого постоянный VPN не сможет подключиться, а Android может продолжать блокировать соединения. Ключ, контакты и профили останутся на устройстве.")
+        AlertDialog.Builder(this)
+            .setTitle(words("Revoke exit approval?", "Отозвать разрешение на выход?"))
+            .setMessage("NodeId\n" + approved.target + "\n\nTLS  " + approved.endpoint + "\n\n" + warning)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(words("Revoke", "Отозвать")) { _, _ ->
+                if (!foreground || isFinishing || isDestroyed) return@setPositiveButton
+                if (local.active || currentStatus() != "Stopped" || KeystoneVpnService.activeSession != null) {
+                    message(words("Disconnect before changing the exit.", "Отключитесь перед сменой выхода."))
+                    return@setPositiveButton
+                }
+                when (approved.revokeApproval(peerSettings)) {
+                    VpnProfile.Revocation.REVOKED -> message(words(
+                        "Exit approval revoked. Review the exit before connecting again.",
+                        "Разрешение отозвано. Перед подключением снова проверьте выход."))
+                    VpnProfile.Revocation.CHANGED -> message(words(
+                        "The saved exit changed. Review it again.",
+                        "Сохранённый выход изменился. Проверьте его ещё раз."))
+                    VpnProfile.Revocation.WRITE_FAILED -> message(words(
+                        "Could not save this change. The exit may still be approved after restart. Check available storage.",
+                        "Не удалось сохранить изменение. После перезапуска разрешение может остаться в силе. Проверьте свободное место."))
+                }
+                render()
+            }.showProtected()
     }
 
     private fun profileError(error: Throwable, fallback: String) {
@@ -1134,6 +1173,13 @@ class MainActivity : Activity() {
         }
         column.addView(reviewProfile)
         column.addView(profileControls)
+        revokeExit = Button(this).apply {
+            isAllCaps = false
+            text = words("Revoke exit approval", "Отозвать разрешение на выход")
+            visibility = View.GONE
+            setOnClickListener { confirmRevocation() }
+        }
+        column.addView(revokeExit)
         nearby = CheckBox(this).apply { text = words("Nearby participants", "Участники рядом") }
         profileControls.addView(nearby)
         editable.add(nearby)
@@ -1252,6 +1298,9 @@ class MainActivity : Activity() {
                         } else {
                             val key = names[index]
                             AlertDialog.Builder(this@MainActivity).setTitle(key)
+                                .setMessage(words(
+                                    "Removing a saved profile keeps the current exit approval.",
+                                    "Удаление профиля сохранит действующее разрешение на выход."))
                                 .setPositiveButton(words("Load profile", "Выбрать профиль")) { _, _ ->
                                     val result = runCatching {
                                         val r = org.json.JSONObject(named.getString(key, "")!!)
@@ -1285,6 +1334,7 @@ class MainActivity : Activity() {
 
         showSettings = { open ->
             expanded = open
+            showRevokeExit(!local.active && currentStatus() == "Stopped")
             if (open) protection.visibility = View.GONE
             toggle.text = if (open) words("Done", "Готово") else words("Settings", "Настройки")
             column.visibility = if (open) View.VISIBLE else View.GONE

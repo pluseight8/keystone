@@ -256,6 +256,8 @@ class IdentityCheck : Instrumentation() {
         denied()
         check(prefs.edit().putString("approved_profile", ipv6.approvalRecord()).commit())
         check(VpnProfile.saved(prefs) == ipv6)
+        check(profile.revokeApproval(prefs) == VpnProfile.Revocation.CHANGED)
+        check(VpnProfile.approvedExit(prefs) == ipv6 && VpnProfile.saved(prefs) == ipv6)
         check(prefs.edit().putString("approved_profile", prior).putString("endpoint", profile.endpoint).commit())
         stage = "exit-retry"
         check(prefs.edit().putBoolean("resume", false).commit())
@@ -321,6 +323,7 @@ class IdentityCheck : Instrumentation() {
         }.toString()
         check(prefs.edit().putString("contacts-$exit", legacy).commit())
         denied()
+        check(VpnProfile.approvedExit(prefs) == profile)
         check(!reviewed.contactsUnchanged(prefs) && !profile.contactsUnchanged(prefs))
         val review = VpnProfile.reviewContacts(prefs, exit)
         check(review.usable == listOf(backup))
@@ -337,7 +340,15 @@ class IdentityCheck : Instrumentation() {
             check(saved.permitsRetry(prefs, false) && saved.permitsRetry(prefs, true))
         }
         stage = "revoked-exit"
-        check(prefs.edit().remove("approved_profile").putBoolean("resume", true).commit())
+        val beforeRevocation = prefs.all
+        val approved = checkNotNull(VpnProfile.approvedExit(prefs))
+        check(approved == profile && approved.revokeApproval(prefs) == VpnProfile.Revocation.REVOKED)
+        check(prefs.all == (beforeRevocation - "approved_profile") + ("resume" to false))
+        check(VpnProfile.approvedExit(prefs) == null)
+        check(approved.revokeApproval(prefs) == VpnProfile.Revocation.CHANGED)
+        denied()
+        // An obsolete restart request must still fail even with the resume bit set.
+        check(prefs.edit().putBoolean("resume", true).commit())
         denied()
         stage = "personal-overlap"
         check(prefs.edit().putBoolean("internet", false).commit())
@@ -347,6 +358,8 @@ class IdentityCheck : Instrumentation() {
         stage = "personal-contact"
         check(prefs.edit().putString("endpoint", "192.0.2.4:443").commit())
         val peer = VpnProfile.saved(prefs)
+        check(VpnProfile.approvedExit(prefs) == null &&
+                peer.revokeApproval(prefs) == VpnProfile.Revocation.CHANGED)
         check(!peer.permitsRetry(prefs, true) && !peer.permitsRetry(prefs, false))
         check(!peer.internet && peer.endpoint == "192.0.2.4:443" &&
                 peer.resolvers.isEmpty() && peer.backups.isEmpty())

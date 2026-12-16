@@ -1,6 +1,6 @@
 # Keystone for Android
 
-## One-button connection · 0.1.54-alpha-test (55)
+## One-button connection · 0.1.55-alpha-test (56)
 
 **DNS after a forced stop.** On [Android 10](../../../docs/network-protocol/evidence/android-v46-api29-lockdown-failure.json) and [Android 15](../../../docs/network-protocol/evidence/android-v51-job-153562907511.json), a separate app received direct A and AAAA answers from the private test network with Android blocking enabled. On Android 15 the app reported no active default network. The controller rechecked blocking, the absent VPN process and both missing tunnel routes. These tests used Android's DnsResolver. Do not rely on system blocking for DNS confidentiality after process loss. Test your own OS and device separately.
 
@@ -487,6 +487,16 @@ python3 -IB net/platforms/linux/connection_code.py \
 The private directory must exist and support hard links. The writer creates a new mode-0600 file without printing the code. Existing files and symlinks are preserved. Transfer the document privately to the intended device, then verify the exit separately. Generating the file neither enrolls a client nor opens a network listener.
 
 ## VPN profiles
+
+### Revoke a previously approved internet exit
+
+On code 56 or later, stop the session and choose **Settings → Revoke exit approval**. Check the full NodeId and TLS contact for the saved exit. They can differ from an unsaved form. **Cancel** leaves approval in place. **Revoke** clears approval and automatic resume. Keystone must obtain fresh approval before manually connecting or resuming this exit, including under Always-on. Android may keep blocking connections. Keep system protection enabled and pause sensitive traffic while the VPN is stopped.
+
+The device key, connection fields, named profiles and backup contacts stay on the device. Removing a named profile deletes only that copy. If Android cannot save the revocation, the old approval could return after a restart. Check available storage before trying again.
+
+For a disposable test guest, the language scenario adds `--check-exit-approval` after the profile check. It cancels once, confirms revocation, opens a new app process and compares the public identity with the original. Connect must then show the full exit review, including the original assigned addresses and DNS list. The test cancels that review and requires both tunnel routes to stay absent. The summary contains only the four stage names. This check is separate from Android's system action to forget a VPN.
+
+### Routing scope
 
 Android offers two explicit profiles. **Personal peer** routes TCP and UDP to `192.0.2.2/32` and `2001:db8:1::2/128`; other destinations and system DNS use ordinary Android routing. **Internet through a chosen exit** installs both default routes and supplied numeric DNS resolvers. It requires the public NodeId of the selected exit, an optional independently pinned relay and TLS/TCP numeric contact, and one IPv4 and one IPv6 address assigned to this client by the exit. The exit operator must authorize the client's public NodeId and those exact addresses. The user confirms trust in the exit before Android's own VPN consent. The internet exit sees application traffic after KNP decryption. TCP and UDP, including DNS and application TLS or encrypted DNS, can traverse it. Unsupported IP protocols, IPv4 options and fragments outside the supported packet profile are dropped. The inner TUN MTU is 1280.
 
