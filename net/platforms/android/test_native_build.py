@@ -23,7 +23,7 @@ DOMAINS = ("root", "file", "database", "sharedpref", "external",
            "device_root", "device_file", "device_database", "device_sharedpref")
 
 
-def check_extraction_rules(apk):
+def check_resources(apk):
     """Inspect compiled AAPT2 resources, including the manifest's reference."""
     tool = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0/aapt2"
 
@@ -31,11 +31,31 @@ def check_extraction_rules(apk):
         return subprocess.check_output([tool, "dump", what, apk, *args], text=True)
 
     manifest = dump("xmltree", "--file", "AndroidManifest.xml")
+    resources = dump("resources")
+    # AAPT2 renames the manifest package, but its resource table retains the
+    # Java package name. Check the launcher and both platform variants by ID.
+    package = re.search(r'A: package="([^"]+)"', manifest)
+    icon = re.search(r":icon\(0x[0-9a-f]+\)=@(0x[0-9a-f]+)$", manifest, re.M)
+    icons = {"org.keystone.net": ("keystone", "launcher_main"),
+             "org.keystone.net.preview": ("keystone_preview", "launcher_preview")}
+    if not package or package[1] not in icons or not icon:
+        raise ValueError("Missing Android launcher identity")
+    name, color = icons[package[1]]
+    ids = dict(re.findall(r"resource (0x[0-9a-f]+) (\w+/\w+)", resources))
+    if ids.get(icon[1]) != "mipmap/" + name:
+        raise ValueError("Wrong launcher icon for Android package")
+    mark = "drawable/" + name + "_mark"
+    for api, layers in [(26, [mark]), (33, [mark, mark])]:
+        adaptive = dump("xmltree", "--file", f"res/mipmap-anydpi-v{api}/{name}.xml")
+        refs = re.findall(r":drawable\(0x[0-9a-f]+\)=@(0x[0-9a-f]+)$", adaptive, re.M)
+        if ([ids.get(r) for r in refs] != ["color/" + color, *layers] or
+                ("E: monochrome " in adaptive) != (api == 33)):
+            raise ValueError("Wrong adaptive or monochrome launcher resources")
     for attribute in ("allowBackup", "fullBackupContent"):
         if not re.search(rf":{attribute}\(0x[0-9a-f]+\)=false$", manifest, re.M):
             raise ValueError("Backup must be disabled in the APK")
     rule = re.search(r":dataExtractionRules\(0x[0-9a-f]+\)=@(0x[0-9a-f]+)$", manifest, re.M)
-    if not rule or f"resource {rule[1]} xml/data_extraction_rules" not in dump("resources"):
+    if not rule or ids.get(rule[1]) != "xml/data_extraction_rules":
         raise ValueError("Missing data extraction policy in the APK")
     tree = dump("xmltree", "--file", RULES)
     # The pinned build tools emit depth and type before the element or attribute.
@@ -136,5 +156,5 @@ class ArchiveTests(unittest.TestCase):
 if __name__ == "__main__":
     for apk in sys.argv[1:]:
         native_build.check_archive(apk)
-        check_extraction_rules(apk)
+        check_resources(apk)
     unittest.main(argv=sys.argv[:1])

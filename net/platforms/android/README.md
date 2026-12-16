@@ -2,6 +2,8 @@
 
 ## One-button connection · 0.1.34-alpha-test (35)
 
+From code 35 the main launcher icon has round nodes on teal. **Keystone Preview** has diamond-shaped nodes on purple. The shapes distinguish the two apps on monochrome launchers, too. Before sharing a NodeId, check the app name at the top of the page. A launcher icon cannot establish who signed a package.
+
 **VPN status notifications are optional.** Open **Settings** and tap **VPN notifications · off** to request them. On Android 13 or later the app asks once, when you tap. If you dismiss or decline, you can still approve the VPN and connect. Another tap opens Android's notification settings. On older phones the button takes you straight to system settings. Android's VPN consent and always-on controls are separate. The foreground service still has to start even with notifications disabled.
 
 The lock icon in Keystone's notification appears only for a verified route. A starting or reconnecting tunnel uses a sync icon. If Android refuses to start the foreground service, return to the app and check the message before reconnecting.

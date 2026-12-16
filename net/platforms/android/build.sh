@@ -102,7 +102,9 @@ variant=()
 if [[ "$preview" == true ]]; then
     # Keep the Java and JNI class names. AAPT2 expands relative component
     # names before assigning a different package and therefore a separate UID.
-    sed 's/android:label="Keystone"/android:label="Keystone Preview"/' "$manifest" >"$work/AndroidManifest.xml"
+    sed -e 's/android:label="Keystone"/android:label="Keystone Preview"/' \
+        -e 's|android:icon="@mipmap/keystone"|android:icon="@mipmap/keystone_preview"|' \
+        "$manifest" >"$work/AndroidManifest.xml"
     manifest="$work/AndroidManifest.xml"
     variant=(--rename-manifest-package org.keystone.net.preview)
 fi
