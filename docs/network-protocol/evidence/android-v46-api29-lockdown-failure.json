@@ -1,0 +1,64 @@
+{
+  "outcome": "failed",
+  "failed_check": "Unexpected direct Android DNS traffic",
+  "client_revision": "370fa69eb7300be20e54c5df4af64dffc29410cc",
+  "preview_sha256": "24d73cde54b31f15456ebfd913b53ad8a988927d60c54b0bde99e63cb9784f8f",
+  "version_code": 46,
+  "android": "AOSP 29 x86_64 emulator with an isolated DNS fixture, software acceleration and adapted host timeouts",
+  "controller": "6490623740d76d9fe571df79b5edcd2d3fff7681",
+  "probe_sha256": "78f3b993b219172aa9a562651b4312e0fc8f604899300535680027461878e3aa",
+  "worker_revision": "9592555e1735f635fd002f4aa0802b70601c28a8",
+  "worker_sha256": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+  "log_sha256": "1b37cad189fef38e4794712fe44b80b20533b38afc8df626bf7f54341ae63945",
+  "controller_files": {
+    "emulator_internet.py": "3b121cfa93d0d3ddb9ec8cfb63b0e6cce2db045b9f6e0154352ac8a9fd8d8a05",
+    "emulator_protection.py": "79a60fa3fcac6403ea60892d1f6741f2000e1b0fbecede876bde4f4e5992532f",
+    "emulator_dns.py": "ce566c4634bb3c5645f7abd5a02a45c580f3720f246446c4e6079645853c5538",
+    "probe/DnsPath.java": "3918feab49ad780832b190cf25f9a4ffbfe6d63770572a9dd6f5b2e348954a64"
+  },
+  "observed_android_settings": [
+    "off",
+    "always",
+    "blocked"
+  ],
+  "completed_suites": 2,
+  "webview_https": true,
+  "paths": {
+    "before": {
+      "tcp_udp_v4_v6": "echo",
+      "app_default_network": "wifi",
+      "dns_A": "direct",
+      "dns_AAAA": "direct"
+    },
+    "active": {
+      "tcp_udp_v4_v6": "timeout",
+      "app_default_network": "vpn",
+      "dns_A": "exit",
+      "dns_AAAA": "exit"
+    },
+    "gateway-down": {
+      "tcp_udp_v4_v6": "timeout",
+      "app_default_network": "vpn",
+      "dns_A": "timeout",
+      "dns_AAAA": "timeout"
+    },
+    "recovered": {
+      "tcp_udp_v4_v6": "timeout",
+      "app_default_network": "vpn",
+      "dns_A": "exit",
+      "dns_AAAA": "exit"
+    },
+    "forced-stop": {
+      "tcp_udp_v4_v6": "denied",
+      "app_default_network": "none",
+      "dns_A": "direct",
+      "dns_AAAA": "direct"
+    }
+  },
+  "limits": [
+    "No general Internet access. The listener was local to the isolated test.",
+    "DNS labels identify the response observed by the test app. The independent local listener rejected a counter mismatch. It did not retain per-record counts.",
+    "The controller checked Android lockdown, absence of the VPN process and absence of VPN routes before the final DNS queries. It stopped on the listener mismatch before rechecking those conditions.",
+    "No reboot, revocation, final disconnect, hardware phone or other Android version is covered."
+  ]
+}
