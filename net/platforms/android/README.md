@@ -1,6 +1,6 @@
 # Keystone for Android
 
-## One-button connection · 0.1.52-alpha-test (53)
+## One-button connection · 0.1.53-alpha-test (54)
 
 **DNS after a forced stop.** On [Android 10](../../../docs/network-protocol/evidence/android-v46-api29-lockdown-failure.json) and [Android 15](../../../docs/network-protocol/evidence/android-v49-job-153430088680.json), an isolated test detected DNS outside the VPN with Android blocking enabled. On Android 10 the independent app received direct A and AAAA answers while direct TCP and UDP were denied on both IP families. On Android 15 the private listener saw both record types. The controller rechecked blocking, the absent VPN process and the missing tunnel routes. It did not establish whether the app received the replies. Avoid relying on system blocking for DNS confidentiality after process loss. Test your own OS and device separately.
 
@@ -346,6 +346,12 @@ Use a new destination. The reader checks the sample cadence, digest and
 aggregate, including the APK, worker and probe hashes. A successful replay
 does not establish the result of any other scenario. The sample digest
 detects mixed or changed batches. It is not a signature.
+
+### Review a saved fallback before approving an exit
+
+From code 54, **Use the selected exit?** lists the saved backup contacts Keystone may try for that destination. The order matches the session profile. Check each full NodeId and TLS address independently, including when importing a new code for an exit you used before. To remove an old contact, cancel the prompt and open **Settings → Manage backup contacts** for that destination. A list change while the prompt is open requires another review before the app saves this selection or requests VPN consent.
+
+The existing approval for a saved exit and the separate invitation checks remain in effect. Reconnecting to an approved profile still uses the saved selection. The current `--check-backup-contact` guest requires a matching client. It verifies the secure dialog, DNS warning, primary and fallback contacts, assignments and resolvers before approval. The report records `backup_review` without the identities or addresses.
 
 ### Prepare Android tools on Linux
 

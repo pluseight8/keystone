@@ -351,9 +351,11 @@ def backup_contact_summary(output):
     timeline = [line for line in output.splitlines() if line.startswith((
         b"KNP:phase:profile-view-", b"KNP:session-profile:", b"KNP:phase:gateway-loss",
         b"KNP:phase:applications", b"KNP:phase:lockdown", b"KNP:phase:backup-invitation",
+        b"KNP:phase:exit-consent", b"KNP:backup-review:",
         b"Gateway loss kept both VPN default routes", b"PASS suite"))]
     require(timeline == [
-        b"KNP:phase:backup-invitation", b"KNP:phase:applications", b"PASS suite",
+        b"KNP:phase:backup-invitation", b"KNP:phase:exit-consent", b"KNP:backup-review:verified",
+        b"KNP:phase:applications", b"PASS suite",
         b"KNP:phase:gateway-loss", b"KNP:phase:profile-view-backup-outage",
         b"KNP:session-profile:backup-connected", b"KNP:session-profile:backup-outage",
         b"Gateway loss kept both VPN default routes and blocked the directly reachable TCP decoy",
@@ -524,6 +526,7 @@ def failure_hint(output):
                    b"Editable draft visible during VPN session", b"Missing Android session profile",
                    b"Android session profile did not match the active exit", b"VPN restarted during profile review",
                    b"Android kept a stale verified contact during gateway loss",
+                   b"Android exit review did not match the saved backup contact",
                    b"Android exposed the previous VPN profile after disconnect",
                    b"Profile editor did not return after disconnect",
                    b"Android identity changed during language check", b"Localized VPN status did not become visible",
@@ -862,6 +865,7 @@ def main():
             if "hint" not in result:
                 try:
                     result["backup_contact"] = backup_contact_summary(output)
+                    result["backup_review"] = "verified"
                 except RuntimeError:
                     result["hint"] = "Incomplete Android backup contact verification"
             if "hint" not in result:

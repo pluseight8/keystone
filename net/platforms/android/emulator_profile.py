@@ -5,6 +5,36 @@ import ipaddress
 
 from emulator_language import vpn_session
 from emulator_nearby import check_secure_windows, require, wait
+from emulator_protection import dns_notice
+
+
+def matches_backup_review(tree, package, api, pin, port, resolvers):
+    messages = [node.get("text", "") for node in tree if node.get("package") == package
+                and node.get("resource-id") == "android:id/message"]
+    if len(messages) != 1:
+        return False
+    lines = messages[0].splitlines()
+    expected = [
+        dns_notice(api, version=54), "",
+        "Check the exit NodeId independently with its operator.", pin, "", "TLS  10.0.2.2:1", "",
+        "Keystone can switch to these saved contacts automatically. Check each NodeId and TLS address.", "",
+        "Backup contact 1", pin, f"TLS  10.0.2.2:{port}",
+    ]
+    tail = ["", "While connected, internet traffic and system DNS use this exit. "
+            "Its operator can read unencrypted traffic."]
+    index = len(expected)
+    return (lines[:index] == expected and lines[index + 2:] == tail
+            and address_mismatch(lines[index], lines[index + 1], resolvers) is None)
+
+
+def check_backup_review(guest, fixture):
+    """Require the exact fallback before approving this fresh test exit."""
+    api = int(guest.shell("getprop", "ro.build.version.sdk"))
+    wait(lambda: matches_backup_review(guest.nodes(), guest.app, api, fixture.pin, fixture.protected_port,
+                                       fixture.profile_resolvers),
+         "Android exit review did not match the saved backup contact", 20)
+    check_secure_windows(guest.shell("dumpsys", "window", "windows"), guest.app, dialog=True)
+    print("KNP:backup-review:verified", flush=True)
 
 
 def profile_mismatch(message, pin, port, russian, *, resolvers, backup=False, offline=False):
@@ -38,10 +68,13 @@ def profile_mismatch(message, pin, port, russian, *, resolvers, backup=False, of
         return "private-dns"
     if lines[:index] != expected or lines[index + 2:] != tail:
         return "details"
+    return address_mismatch(lines[index], lines[index + 1], resolvers)
+
+
+def address_mismatch(assigned, dns, resolvers):
     # Compare the ordered list from this connection's input, independently
     # of the live server-list status above. Android can expand IPv6 zeros.
     label = "DNS  "
-    dns = lines[index + 1]
     if not dns.startswith(label):
         return "profile-dns"
     try:
@@ -52,8 +85,8 @@ def profile_mismatch(message, pin, port, russian, *, resolvers, backup=False, of
         return "profile-dns"
     prefix = "IP  10.77.0.2, "
     try:
-        if lines[index].startswith(prefix) and (
-                ipaddress.ip_address(lines[index][len(prefix):]) == ipaddress.ip_address("fd42:77::2")):
+        if assigned.startswith(prefix) and (
+                ipaddress.ip_address(assigned[len(prefix):]) == ipaddress.ip_address("fd42:77::2")):
             return None
     except ValueError:
         pass

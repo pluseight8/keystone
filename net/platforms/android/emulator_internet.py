@@ -1267,6 +1267,9 @@ def main():
             fixture.stop(fixture.node)
         if not using_code:
             guest.click("Connect", scroll=True)
+        if args.check_backup_contact:
+            from emulator_profile import check_backup_review
+            check_backup_review(guest, fixture)
         guest.click("Use internet exit", package=guest.app)
         guest.click("OK", package="com.android.vpndialogs")
         guest.tunnel(True)

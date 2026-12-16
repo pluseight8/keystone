@@ -39,7 +39,8 @@ from emulator_language import check_languages, notification_matches, session
 from emulator_session import background_result, check_background, progress, select
 import emulator_tile
 from emulator_retry import guard_progress, worker_restarted
-from emulator_profile import matches_profile, profile_check, profile_mismatch, stopped_check
+from emulator_profile import (check_backup_review, matches_backup_review, matches_profile,
+                              profile_check, profile_mismatch, stopped_check)
 from emulator_saver import battery_saver, battery_source, power_state, check_battery_saver
 from emulator_protection import (LABELS, UNKNOWN, agrees_with_android, check_dns_help, check_protection,
                                  dns_notice, notice_visible, state_button)
@@ -1688,9 +1689,53 @@ class SessionProfileTests(unittest.TestCase):
             self.assertEqual(secure.call_count, 2)
         log.assert_called_with("KNP:session-profile:backup-outage", flush=True)
 
+    def backup_review(self):
+        return (dns_notice(35, version=54) + "\n\nCheck the exit NodeId independently with its operator.\n"
+                + self.pin + "\n\nTLS  10.0.2.2:1\n\nKeystone can switch to these saved contacts automatically. "
+                "Check each NodeId and TLS address.\n\nBackup contact 1\n" + self.pin + "\nTLS  10.0.2.2:4444"
+                "\nIP  10.77.0.2, fd42:77:0:0:0:0:0:2\nDNS  11.77.0.10, 2001:4860:fe::10\n\n"
+                "While connected, internet traffic and system DNS use this exit. Its operator can read unencrypted traffic.")
+
+    def test_approval_shows_primary_and_only_the_signed_fallback_before_connecting(self):
+        def node(text):
+            return {"package": APP, "resource-id": "android:id/message", "text": text}
+
+        def matches(tree):
+            return matches_backup_review(tree, APP, 35, self.pin, 4444, self.dual)
+
+        text = self.backup_review()
+        self.assertTrue(matches([node(text)]))
+        for tree in ([], [node(text), node(text)], [dict(node(text), package=APP + ".preview")],
+                     [dict(node(text), **{"resource-id": "android:id/title"})]):
+            self.assertFalse(matches(tree))
+        lines = text.splitlines()
+        for i in range(len(lines)):
+            self.assertFalse(matches([node("\n".join(lines[:i] + lines[i + 1:]))]))
+        for bad in (text.replace(self.pin, "a" * 64, 1), text.replace("4444", "4445"),
+                    text.replace("1\n" + self.pin, "1\n" + "d" * 64),
+                    text.replace("contact 1", "contact 2"), text.replace("10.77.0.2", "10.77.0.3"),
+                    text.replace("2001:4860:fe::10", "2001:4860:fe::11"),
+                    text.replace("10.0.2.2:1", "10.0.2.2:4444"), text + "\n\nBackup contact 2"):
+            self.assertFalse(matches([node(bad)]))
+
+    @patch("builtins.print")
+    def test_backup_approval_reports_only_a_secure_dialog_without_its_values(self, log):
+        guest = Mock(app=APP)
+        guest.nodes.return_value = [{"package": APP, "resource-id": "android:id/message", "text": self.backup_review()}]
+        fixture = Mock(pin=self.pin, protected_port=4444, profile_resolvers=self.dual)
+        guest.shell.side_effect = ["35", "missing windows", "35", "report"]
+        with self.assertRaises(RuntimeError):
+            check_backup_review(guest, fixture)
+        log.assert_not_called()
+        with patch("emulator_profile.check_secure_windows") as secure:
+            check_backup_review(guest, fixture)
+        secure.assert_called_once_with("report", APP, dialog=True)
+        log.assert_called_once_with("KNP:backup-review:verified", flush=True)
+
     def test_backup_contact_requires_both_verified_states_and_the_outage(self):
         self.assertIn("--check-backup-contact", scenario_checks("backup", False))
-        lines = [b"KNP:phase:backup-invitation", b"KNP:phase:applications", b"PASS suite",
+        lines = [b"KNP:phase:backup-invitation", b"KNP:phase:exit-consent", b"KNP:backup-review:verified",
+                 b"KNP:phase:applications", b"PASS suite",
                  b"KNP:phase:gateway-loss", b"KNP:phase:profile-view-backup-outage",
                  b"KNP:session-profile:backup-connected", b"KNP:session-profile:backup-outage",
                  b"Gateway loss kept both VPN default routes and blocked the directly reachable TCP decoy",

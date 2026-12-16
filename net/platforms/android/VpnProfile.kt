@@ -204,6 +204,17 @@ data class VpnProfile(
     fun hasRemoteContacts(device: String): Boolean =
         target != device && firstHop != device && backups.none { it.first == device }
 
+    // Compare the effective ordered fallback list again before persisting
+    // consent. Other screens can change it while the review is visible.
+    internal fun contactsUnchanged(prefs: SharedPreferences): Boolean =
+        runCatching { withTunnelContacts(prefs).backups == backups }.getOrDefault(false)
+
+    internal fun backupDetails(label: String) = buildString {
+        backups.forEachIndexed { index, (pin, address) ->
+            append("\n\n$label ${index + 1}\n$pin\nTLS  $address")
+        }
+    }
+
     // Preserve the record written by earlier Activities. Contacts have their own
     // approval flow. Resource preferences do not change the authorized exit.
     fun approvalRecord(): String = copy(backups = emptyList(), mode = "Normal").wire() +
