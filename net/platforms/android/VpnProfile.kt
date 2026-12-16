@@ -20,6 +20,9 @@ data class VpnProfile(
         val rejected: List<Pair<String, String>>
     )
 
+    internal class InvalidContact : IllegalArgumentException("Use IPv4:port or [IPv6]:port")
+    internal class InvalidDns : IllegalArgumentException("Enter one or two distinct numeric DNS addresses")
+
     companion object {
         const val MAX_FORM_FIELD = 512
         val MODES = listOf("Normal", "Economy", "Low Latency")
@@ -29,10 +32,18 @@ data class VpnProfile(
         internal fun fieldValue(raw: CharSequence): String? =
             if (raw.length <= MAX_FORM_FIELD) raw.toString().trim() else null
 
-        internal fun parseForm(internet: Boolean, fields: List<String>): VpnProfile {
+        internal fun parseForm(internet: Boolean, fields: List<String>) =
+            readFields(internet, fields, stored = false)
+
+        // An old named draft can still be opened for correction. Connecting
+        // and saving both re-read the visible fields through parseForm.
+        internal fun restoreForm(internet: Boolean, fields: List<String>) =
+            readFields(internet, fields, stored = true)
+
+        private fun readFields(internet: Boolean, fields: List<String>, stored: Boolean): VpnProfile {
             require(fields.size == 6)
             // The saved form puts the TLS endpoint before the optional relay.
-            return parse(internet, fields[0], fields[2], fields[1], fields[3], fields[4], fields[5])
+            return decode(internet, fields[0], fields[2], fields[1], fields[3], fields[4], fields[5], stored)
         }
 
         private fun id(pin: String): String {
@@ -48,31 +59,42 @@ data class VpnProfile(
             require(addr.usableUnicast()) { "Choose a usable unicast address" }
             return addr
         }
-        private fun endpoint(value: String): String {
+        private fun endpoint(value: String, stored: Boolean = false): String {
             val delimiter = value.lastIndexOf(':')
-            require(delimiter > 0) { "Enter a numeric TLS address and port" }
+            if (delimiter <= 0) throw InvalidContact()
             val port = value.substring(delimiter + 1).takeIf { s -> s.all { it in '0'..'9' } }?.toIntOrNull()
-            require(port != null && port in 1..65535) { "TLS port must be between 1 and 65535" }
+            if (port == null || port !in 1..65535) throw InvalidContact()
             val host = value.substring(0, delimiter)
-            val addr = address(host.removeSurrounding("[", "]"))
+            val bare = host.removeSurrounding("[", "]")
+            // Without brackets an IPv6 address can itself look like host:port.
+            val bracketed = bare != host
+            if (!stored && bracketed != (':' in bare)) throw InvalidContact()
+            val addr = try { address(bare) } catch (_: IllegalArgumentException) { throw InvalidContact() }
             val numeric = requireNotNull(addr.hostAddress)
             return if (addr is Inet6Address) "[$numeric]:$port" else "$numeric:$port"
         }
         fun parse(internet: Boolean, target: String, firstHop: String, endpoint: String,
-                  local4: String, local6: String, dns: String): VpnProfile {
+                  local4: String, local6: String, dns: String) =
+            decode(internet, target, firstHop, endpoint, local4, local6, dns, stored = false)
+
+        private fun decode(internet: Boolean, target: String, firstHop: String, endpoint: String,
+                           local4: String, local6: String, dns: String, stored: Boolean): VpnProfile {
             require(listOf(target, firstHop, endpoint, local4, local6, dns).all { it.length <= MAX_FORM_FIELD }) {
                 "Connection field is too long"
             }
             val pin = id(target)
-            val contact = endpoint(endpoint)
+            val contact = endpoint(endpoint, stored)
             if (!internet) return VpnProfile(false, pin, pin, contact, emptyList(), emptyList())
             val v4 = address(local4)
             val v6 = address(local6)
             require(v4 !is Inet6Address && v6 is Inet6Address) { "Enter an assigned IPv4 and IPv6 address" }
-            val resolvers = dns.split(',').map(String::trim).filter(String::isNotEmpty).map(::address).distinct()
-            require(resolvers.size in 1..2 && resolvers.none { it == v4 || it == v6 }) {
-                "Enter one or two numeric DNS resolver addresses"
-            }
+            val entries = dns.split(',').map(String::trim)
+            if (!stored && (entries.size !in 1..2 || entries.any(String::isEmpty))) throw InvalidDns()
+            val resolvers = try {
+                entries.filter(String::isNotEmpty).map(::address).distinct()
+            } catch (_: IllegalArgumentException) { throw InvalidDns() }
+            if (resolvers.size !in 1..2 || resolvers.any { it == v4 || it == v6 } ||
+                (!stored && entries.size != resolvers.size)) throw InvalidDns()
             return VpnProfile(true, pin, if (firstHop.isBlank()) pin else id(firstHop), contact, listOf(v4, v6), resolvers)
                 .also { it.checkTunnelAddresses() }
         }
@@ -119,6 +141,7 @@ data class VpnProfile(
                 val pin = id(row.getString("pin"))
                 val raw = row.getString("endpoint")
                 try {
+                    // Backup contacts are persisted in normalized form by saveContacts.
                     usable.add(pin to endpoint(raw))
                 } catch (_: IllegalArgumentException) {
                     rejected.add(pin to raw)
@@ -137,11 +160,13 @@ data class VpnProfile(
             rows.forEach { (pin, addr) -> array.put(JSONObject().put("pin", id(pin)).put("endpoint", endpoint(addr))) }
             return prefs.edit().putString("contacts-" + id(target), array.toString()).commit()
         }
-        fun saved(prefs: SharedPreferences): VpnProfile = parse(
+        // Preserve the normalized address and DNS list covered by an older
+        // approval. A different normalized profile still fails the approval check.
+        fun saved(prefs: SharedPreferences): VpnProfile = decode(
             prefs.getBoolean("internet", false), prefs.getString("id", "") ?: "",
             prefs.getString("first_hop", "") ?: "", prefs.getString("endpoint", "") ?: "",
             prefs.getString("local4", "") ?: "", prefs.getString("local6", "") ?: "",
-            prefs.getString("dns", "") ?: ""
+            prefs.getString("dns", "") ?: "", stored = true
         ).let { profile ->
             // Revalidate on every service start, including Always-on and a sticky restart.
             if (profile.internet) {

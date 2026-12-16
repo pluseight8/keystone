@@ -1,6 +1,6 @@
 # Keystone for Android
 
-## One-button connection · 0.1.50-alpha-test (51)
+## One-button connection · 0.1.51-alpha-test (52)
 
 **DNS after a forced stop.** On [Android 10](../../../docs/network-protocol/evidence/android-v46-api29-lockdown-failure.json) and [Android 15](../../../docs/network-protocol/evidence/android-v49-job-153430088680.json), an isolated test detected DNS outside the VPN with Android blocking enabled. On Android 10 the independent app received direct A and AAAA answers while direct TCP and UDP were denied on both IP families. On Android 15 the private listener saw both record types. The controller rechecked blocking, the absent VPN process and the missing tunnel routes. It did not establish whether the app received the replies. Avoid relying on system blocking for DNS confidentiality after process loss. Test your own OS and device separately.
 
@@ -15,6 +15,8 @@ From code 46, when the VPN service observes the device become interactive after 
 From code 45, expand Android Quick Settings, choose **Edit** and add **Keystone** or **Keystone Preview** for the app you use. With the phone unlocked and the VPN authenticated, tap the tile to change the session mode without opening the main screen. The tile shows the effective mode. The dialog marks your choice and shows any reason for temporary Economy mode. The choice ends when the VPN disconnects.
 
 The tile cannot connect or stop the VPN. While the device is locked, the session is missing or the service cannot confirm the connection, use the main screen after unlocking to check status. Android can take a moment to refresh the tile. If your device omits it, the same control is available under **Session mode**.
+
+From code 52, the tile chooser accepts a selection for up to two minutes. An Android service rebind alone no longer dismisses it. Android may still close the window. If the session or its mode has changed, the screen has locked, or the chooser has expired, reopen the tile and check the current mode. Applying a selection still requires a current authenticated session.
 
 From code 44, the internet session dialog compares each assigned IP address and default route with the active VPN Android reports for Keystone's UID. It also compares the DNS server list and warns when Android reports Private DNS. Android 11 and later must confirm the VPN owner UID. Android 10 exposes no owner UID, so the comparison is limited to the current default VPN. Missing or changing network information clears the previous result. The comparison runs only while this dialog is visible and sends no packets.
 
@@ -67,6 +69,10 @@ Use [Keystone Preview](#test-alongside-an-existing-installation) to try the clie
 Before saving a tunnel profile, Keystone checks that its destination, first hop and selected backup contacts refer to other devices. Their TLS addresses must differ from the tunnel addresses. The separate foreground peer mode over an existing VPN uses that VPN's routes.
 
 Use unscoped unicast IPs for TLS contacts, tunnel addresses and DNS. Manual input, setup codes, signed contacts and packaged peers reject loopback, link-local, unspecified, multicast, IPv4-mapped IPv6 and limited broadcast addresses. For an IPv6 contact use `[address]:port`. A rejected submission leaves the previous saved profile intact.
+
+From code 52, enter a manual contact as `192.0.2.8:443` or `[2001:db8::8]:443`. The port must be between 1 and 65535. For internet access, enter one DNS server IP or two different IPs separated by a comma, for example `192.0.2.53, 2001:db8::53`. Keep IPv6 resolver addresses bare. Empty entries, duplicates including equivalent spellings of IPv6, and the tunnel's own addresses are rejected. Replace the example addresses with the operator's values.
+
+An older named profile can still open for editing. Correct an ambiguous address before connecting manually or saving again. Service restarts still compare the normalized internet profile with the original approval. Setup codes continue to use separate host and port fields.
 
 If a backup saved by an older build has an unsupported address, connection stays blocked. In **Settings → Manage backup contacts** review the affected NodeIds and addresses. **Cancel** leaves the list untouched. **Remove listed** discards only the rejected entries. Valid backups and the existing exit approval are preserved. If needed, request a corrected signed invitation and verify the NodeId again.
 
@@ -231,7 +237,7 @@ The [languages guest](emulator_language.py) accepts the optional notification pr
 
 The same guest runs [`--check-session-profile`](emulator_profile.py) in both languages and again with Low Latency active after a manual exit restart. It requires the verified primary label, original Normal preference, exact exit, primary address, assigned IPv4 and IPv6 and DNS in a protected dialog. It also checks that the session button disappears and an editable form returns after disconnect.
 
-[`--check-mode-tile`](emulator_tile.py) opens Quick Settings over a foreground test app with an ordinary TCP socket. The controller leaves the first picker open for at least six seconds and rechecks its protective window flag and selected item. It requires Normal → Low Latency → Normal, cancels the last dialog, removes the tile and confirms the original VPN process and interface. Each row in `mode_tile` includes the time from observing the protected dialog to acting on it in `visible_ms`, and pre-action and post-action exchange counts.
+[`--check-mode-tile`](emulator_tile.py) opens Quick Settings over a foreground test app with an ordinary TCP socket. The controller leaves the first picker open for at least 35 seconds and rechecks its protective window flag and selected item. It requires Normal → Low Latency → Normal, cancels the last dialog, removes the tile and confirms the original VPN process and interface. Each row in `mode_tile` includes the time from observing the protected dialog to acting on it in `visible_ms`, and pre-action and post-action exchange counts.
 
 For a configured upgrade, run [the internet fixture](emulator_internet.py) on a fresh disposable emulator with isolated DNS as in the setup scenario. Use the previous trusted Preview as `--apk`. Add `--preview --check-setup-code --check-direct-families --check-dns-paths --upgrade-preview NEW_APK NEW_SHA256 SIGNER_SHA256`. The two APKs must have the same trusted signing certificate. Use a newer build that includes the session profile and route display. This separate test never uses a personal phone.
 

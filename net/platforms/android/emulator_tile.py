@@ -13,6 +13,7 @@ from emulator_session import progress
 PROBE = "org.keystone.net.probe"
 TILE = "org.keystone.net.ModeTileService"
 ORDER = ("Normal", "Low Latency", "Normal")
+READ_SECONDS = 35
 
 
 def installed(raw, package):
@@ -130,9 +131,9 @@ def check_tile(guest):
             options = show_tile(guest, component, previous)
             opened = time.monotonic()
             if index == 0:
-                # The shade has closed. Read the chooser for longer than
-                # the native four-second window before selecting a mode.
-                time.sleep(6)
+                # Allow both the four-second worker sample and AOSP's
+                # 30-second binding delay to elapse while the picker is open.
+                time.sleep(READ_SECONDS)
                 options = after_reading(guest, previous)
             unchanged()
             before = exchanges()
@@ -171,7 +172,7 @@ def summary(output):
                            markers[2 + index * 2])
         require(row, error)
         before, after, maximum, delayed, visible_ms = map(int, row.groups())
-        require((index != 0 or visible_ms >= 6000)
+        require((index != 0 or visible_ms >= READ_SECONDS * 1000)
                 and last <= before <= after - 2 and after < 720 and peak <= maximum
                 and late <= delayed <= late + after - (last if index else 0)
                 and (maximum > 3500) == (delayed > 0)

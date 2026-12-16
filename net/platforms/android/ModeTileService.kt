@@ -7,10 +7,12 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.view.WindowManager
 import android.widget.Toast
+import java.lang.ref.WeakReference
 import org.json.JSONObject
 
 internal fun Context.modeLabel(mode: String): String = when (mode) {
@@ -58,7 +60,23 @@ internal fun Context.modeDialog(live: KeystoneVpnService.Session, titlePrefix: S
 class ModeTileService : TileService() {
     private val handler = Handler(Looper.getMainLooper())
     private var listening = false
-    private var picker: AlertDialog? = null
+
+    companion object {
+        // System UI can rebind a new service while the previous window is
+        // still visible. Do not hold its context alive from a static field.
+        private var picker = WeakReference<AlertDialog>(null)
+
+        internal fun dismissPicker() {
+            val dialog = picker.get() ?: return
+            picker.clear()
+            // The token may already have been removed by System UI. A lost
+            // window must never interrupt VPN teardown.
+            if (dialog.window?.decorView?.isAttachedToWindow == true) {
+                try { dialog.dismiss() } catch (_: IllegalArgumentException) { /* already removed */ }
+            }
+        }
+    }
+
     private val update = object : Runnable {
         override fun run() {
             if (!listening) return
@@ -94,13 +112,16 @@ class ModeTileService : TileService() {
     }
 
     override fun onClick() {
-        if (!unlocked() || picker?.isShowing == true) return
+        if (!unlocked() || picker.get()?.isShowing == true) return
         val session = KeystoneVpnService.activeSession ?: return
         val current = session.confirmed() ?: return
+        val selection = TileSelection(session.choice, SystemClock.elapsedRealtime())
+        fun permitted() = selection.current(KeystoneVpnService.activeSession?.choice,
+            SystemClock.elapsedRealtime(), unlocked())
         val title = if (current.optBoolean("mode_limited"))
             clientName + " · " + modeLabel("Economy") + "\n" + limitLabel(current) + "\n"
         else "$clientName · "
-        val dialog = modeDialog(session, title, ::unlocked) {
+        val dialog = modeDialog(session, title, ::permitted) {
             handler.removeCallbacks(update)
             update.run()
         }.create()
@@ -110,9 +131,9 @@ class ModeTileService : TileService() {
         // four-second detail window. Keep sampling only for this dialog.
         val refreshPicker = object : Runnable {
             override fun run() {
-                if (picker !== dialog || !dialog.isShowing) return
-                if (!unlocked() || KeystoneVpnService.activeSession !== session) {
-                    dialog.dismiss()
+                if (picker.get() !== dialog || !dialog.isShowing) return
+                if (!permitted() || dialog.window?.decorView?.isAttachedToWindow != true) {
+                    dismissPicker()
                     return
                 }
                 if (!listening) session.confirmed()
@@ -121,25 +142,30 @@ class ModeTileService : TileService() {
         }
         dialog.setOnDismissListener {
             handler.removeCallbacks(refreshPicker)
-            if (picker === it) picker = null
+            if (picker.get() === it) picker.clear()
         }
-        picker = dialog
+        picker = WeakReference(dialog)
         try {
             showDialog(dialog)
             handler.postDelayed(refreshPicker, 1500)
         } catch (_: WindowManager.BadTokenException) {
             // System UI can revoke the tile token while the shade is closing.
-            picker = null
+            dismissPicker()
         } catch (_: SecurityException) {
-            picker = null
+            dismissPicker()
         }
+    }
+
+    override fun onTileRemoved() {
+        dismissPicker()
+        super.onTileRemoved()
     }
 
     override fun onDestroy() {
         listening = false
-        handler.removeCallbacksAndMessages(null)
-        picker?.dismiss()
-        picker = null
+        // The shade's binding can end while the user reads the chooser.
+        // Only the window's bounded refresh survives, until dismissal.
+        handler.removeCallbacks(update)
         super.onDestroy()
     }
 }
