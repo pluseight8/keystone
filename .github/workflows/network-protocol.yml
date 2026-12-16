@@ -465,7 +465,7 @@ jobs:
                   jq -er '"::notice title=Android VPN protection::\({scenario,apk_sha256,binary_sha256,exit_suites,direct_paths,vpn_protection} | tojson)"' "$evidence/summary.json"
                 fi
                 if [[ "$scenario" == document ]]; then
-                  jq -er '"::notice title=Android resources::\({apk_sha256,binary_sha256,exit_suites,endurance} | tojson)"' "$evidence/summary.json"
+                  jq -er '"::notice title=Android resources::\({apk_sha256,binary_sha256,exit_suites,resumed_file,endurance} | tojson)"' "$evidence/summary.json"
                   if [[ "$EXTENDED_DOCUMENT" == yes ]]; then
                     test -s "$evidence/android-endurance.json"
                     echo "android_endurance_verified=true" >> "$GITHUB_ENV"
@@ -478,7 +478,7 @@ jobs:
               elif [[ "$scenario" == preview36 ]]; then
                 test "$(jq -er .apk_sha256 "$evidence/summary.json")" = "$PREVIEW_SHA"
                 test "$(jq -er .binary_sha256 "$evidence/summary.json")" = "$(sha256sum "$binary" | cut -d' ' -f1)"
-                jq -er '"::notice title=Android Preview::\({scenario,android_api,apk_sha256,binary_sha256,exit_suites,direct_paths,upload,doze_outage,endurance} | tojson)"' "$evidence/summary.json"
+                jq -er '"::notice title=Android Preview::\({scenario,android_api,apk_sha256,binary_sha256,exit_suites,direct_paths,upload,doze_outage,resumed_file,endurance} | tojson)"' "$evidence/summary.json"
               elif [[ "$scenario" == idle ]]; then
                 jq -er '"::notice title=Android idle::\({apk_sha256,binary_sha256,modes} | tojson)"' "$evidence/summary.json"
               fi

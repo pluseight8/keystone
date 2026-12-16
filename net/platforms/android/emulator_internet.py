@@ -211,6 +211,11 @@ class ExitFixture:
         self.gateway_port = int(cfg["tls_tcp_addr"].rsplit(":", 1)[-1])
         self.pin = cfg["node_id"]
 
+    def release_download(self):
+        if self.node.poll() is None:
+            raise RuntimeError("Cannot release the file before the exit stops")
+        (self.work / "exit-stopped").touch(exist_ok=False)
+
     @staticmethod
     def stop(process):
         if process.poll() is None:
@@ -970,6 +975,8 @@ def main():
                       help="repeat the load test in Normal, Low Latency, Economy and again in Normal")
     parser.add_argument("--check-upload", action="store_true",
                         help="measure TCP replies while writing verified HTTPS uploads over IPv4 and IPv6")
+    parser.add_argument("--resume-download", choices=("v4", "v6"),
+                        help="interrupt an HTTPS download and verify range recovery in a fresh app process")
     parser.add_argument("--endurance-minutes", type=int,
                         help="repeat the application suite after gateway recovery for a fixed duration")
     parser.add_argument("--endurance-interval-seconds", type=int, choices=INTERVALS,
@@ -1030,6 +1037,8 @@ def main():
     args = parser.parse_args()
     if args.check_direct_families and args.focus_lockdown:
         parser.error("direct family controls require the gateway restart test")
+    if args.resume_download and (not args.check_direct_families or args.check_backup or args.check_handover):
+        parser.error("download recovery requires direct controls and a single exit")
     if args.check_doze_outage and (not args.check_direct_families or args.check_lockdown):
         parser.error("Doze outage requires dual-stack controls on an independent guest without lockdown")
     report = args.evidence / "android-endurance.json"
@@ -1248,7 +1257,12 @@ def main():
                 if page_size not in (4096, 16384, 65536):
                     raise RuntimeError("Unexpected Android kernel units")
                 prior_session = vpn_session(guest, page_size)
+            if args.resume_download:
+                from emulator_resume import Transfer
+                download = Transfer(guest, args.resume_download)
             fixture.stop(fixture.node)
+            if args.resume_download:
+                download.interrupted(guest, fixture)
             guest.probe("socket", "NO CONNECTION", fixture.direct_port)
             guest.tunnel(True)
             if controls:
@@ -1274,6 +1288,8 @@ def main():
                 print("KNP:doze:recovered", flush=True)
             if dns:
                 dns.check(guest, "recovered")
+            if args.resume_download:
+                download.finish(guest)
             if args.endurance_minutes is not None:
                 from emulator_endurance import measure, summarize
                 print("KNP:phase:endurance", flush=True)

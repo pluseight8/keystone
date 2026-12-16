@@ -15,7 +15,7 @@ public final class PrivateLoad {
     private static final String V4 = "11.77.0.10";
     private static final String V6 = "2001:4860:fe::10";
 
-    private static boolean active(NetworkInterface expected) {
+    static boolean active(NetworkInterface expected) {
         try {
             NetworkInterface current = NetworkInterface.getByIndex(expected.getIndex());
             return current != null && current.equals(expected) && current.isUp();
@@ -38,9 +38,7 @@ public final class PrivateLoad {
         throw new AssertionError("no initial echo");
     }
 
-    public static void main(String[] args) throws Exception {
-        boolean upload = args.length == 1 && args[0].equals("--upload");
-        if (args.length != 0 && !upload) throw new IllegalArgumentException("unknown workload");
+    static NetworkInterface verifiedNetwork() throws Exception {
         NetworkInterface expected = NetworkInterface.getByName("ks0");
         if (expected == null || !active(expected)) throw new AssertionError("missing interface");
         for (NetworkInterface link : Collections.list(NetworkInterface.getNetworkInterfaces())) {
@@ -54,6 +52,13 @@ public final class PrivateLoad {
         if (!InetAddress.getByName("v4.knp.test").equals(InetAddress.getByName(V4)) ||
             !InetAddress.getByName("v6.knp.test").equals(InetAddress.getByName(V6)))
             throw new AssertionError("wrong test host");
+        return expected;
+    }
+
+    public static void main(String[] args) throws Exception {
+        boolean upload = args.length == 1 && args[0].equals("--upload");
+        if (args.length != 0 && !upload) throw new IllegalArgumentException("unknown workload");
+        NetworkInterface expected = verifiedNetwork();
         String tag = upload ? "UPLOAD " : "LATENCY ";
         System.out.println(tag + "v4 " + LoadProbe.measure("v4.knp.test", 4, () -> active(expected), upload));
         System.out.println(tag + "v6 " + LoadProbe.measure("v6.knp.test", 16, () -> active(expected), upload));

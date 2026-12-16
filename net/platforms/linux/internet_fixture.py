@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import base64
 import contextlib
+import functools
 import hashlib
 import http.server
 import json
@@ -13,6 +14,7 @@ import socketserver
 import ssl
 import struct
 import threading
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -24,6 +26,7 @@ NAME4, NAME6 = "v4.knp.test", "v6.knp.test"
 ECHO_PORT = 15000
 BULK = bytes(range(256)) * 8192
 BULK_SHA256 = hashlib.sha256(BULK).hexdigest()
+CHECKPOINT = 512 * 1024
 HTML = b"<!doctype html><title>KNP HTTPS</title><p>Verified HTTPS through KNP exit</p>"
 
 
@@ -106,6 +109,13 @@ def observed(kind, peer):
     print(json.dumps({"service": kind, "source": peer[0]}), flush=True)
 
 
+@functools.cache
+def mobile_file():
+    # Distinct bytes at each offset catch shifted or repeated segments.
+    data = hashlib.shake_256(b"keystone android interruption v1").digest(len(BULK))
+    return data, '"' + hashlib.sha256(data).hexdigest() + '"'
+
+
 def dns_answer(query):
     if len(query) < 17 or query[4:6] != b"\x00\x01":
         raise ValueError("fixture requires a single DNS question")
@@ -154,7 +164,9 @@ class Https(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         target = urlsplit(self.path)
-        if target.path == "/dns-query":
+        if self.path == "/mobile-file":
+            self.mobile_download()
+        elif target.path == "/dns-query":
             param = parse_qs(target.query)["dns"][0]
             self.doh(base64.urlsafe_b64decode(param + "=" * (-len(param) % 4)))
         elif target.path == "/bulk":
@@ -163,6 +175,49 @@ class Https(http.server.BaseHTTPRequestHandler):
         else:
             observed("https", self.client_address)
             self.send_body(HTML, "text/html")
+
+    def mobile_download(self):
+        # The controller, outside the network service, releases the rest of
+        # the first response only once the exit process has actually stopped.
+        gate = self.server.download_gate
+        data, tag = mobile_file()
+        offset = self.headers.get_all("Range", [])
+        condition = self.headers.get_all("If-Match", [])
+        if offset and offset != [f"bytes={CHECKPOINT}-"]:
+            self.send_error(416)
+            return
+        if condition != ([tag] if offset else []):
+            self.send_error(412)
+            return
+        if bool(offset) != gate.exists():
+            self.send_error(409)
+            return
+        self.connection.settimeout(20)
+        self.send_response(206 if offset else 200)
+        self.send_header("ETag", tag)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Accept-Ranges", "bytes")
+        if offset:
+            self.send_header("Content-Range", f"bytes {CHECKPOINT}-{len(data)-1}/{len(data)}")
+        self.send_header("Content-Length", str(len(data) - (CHECKPOINT if offset else 0)))
+        self.end_headers()
+        if offset:
+            observed("https-resume", self.client_address)
+            self.wfile.write(data[CHECKPOINT:])
+            return
+        observed("https-initial", self.client_address)
+        self.wfile.write(data[:CHECKPOINT])
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            if gate.is_file():
+                observed("https-release", self.client_address)
+                # The first connection is expected to fail here.
+                with contextlib.suppress(OSError):
+                    self.wfile.write(data[CHECKPOINT:])
+                return
+            time.sleep(0.05)
+        raise TimeoutError("Interrupted download was never released")
 
     def do_POST(self):
         lengths = self.headers.get_all("Content-Length", [])
@@ -283,6 +338,7 @@ def serve(directory, http3):
                 FixtureHttps if family == socket.AF_INET else V6Https
             )
             https = stack.enter_context(server_cls((host, 443), Https))
+            https.download_gate = directory / "exit-stopped"
             https.socket = ctx.wrap_socket(https.socket, server_side=True)
             threading.Thread(target=https.serve_forever, daemon=True).start()
             for port, kind in [

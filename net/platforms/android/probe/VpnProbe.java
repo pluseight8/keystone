@@ -156,6 +156,25 @@ public final class VpnProbe extends Activity {
                         report("CONTROL UDP " + family + " " + udpControl(address, marker));
                     }
                     report("PASS controls");
+                } else if ("interrupt-v4".equals(action) || "interrupt-v6".equals(action)
+                        || "resume-v4".equals(action) || "resume-v6".equals(action)) {
+                    String family = action.endsWith("v6") ? "v6" : "v4";
+                    String domain = family + ".knp.test";
+                    ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+                    Network vpn = activeVpn(cm);
+                    check(vpn != null, "VPN required");
+                    check(InetAddress.getByName(domain).equals(DnsProbe.expectedAddress(family.equals("v6"))),
+                          "wrong test destination");
+                    java.io.File partial = new java.io.File(getFilesDir(), "partial-" + family);
+                    if (action.startsWith("interrupt-")) {
+                        String cause = RangeProbe.interrupt(partial, domain, () -> vpn.equals(activeVpn(cm)),
+                                () -> report("FILE checkpoint " + family));
+                        report("FILE interrupted " + cause);
+                        report("PASS interruption");
+                    } else {
+                        RangeProbe.finish(partial, domain, () -> vpn.equals(activeVpn(cm)));
+                        report("PASS resumed " + family);
+                    }
                 } else if ("latency".equals(action) || "upload".equals(action)) {
                     boolean upload = "upload".equals(action);
                     ConnectivityManager cm = getSystemService(ConnectivityManager.class);
@@ -218,7 +237,8 @@ public final class VpnProbe extends Activity {
                     report("FAIL unknown probe action");
                 }
             } catch (Throwable ex) {
-                boolean privateError = holding || "guard".equals(action) || "dns-path".equals(action);
+                boolean privateError = holding || "guard".equals(action) || "dns-path".equals(action)
+                        || (action != null && (action.startsWith("interrupt-") || action.startsWith("resume-")));
                 report("FAIL " + ex.getClass().getName() + (privateError ? "" : ": " + ex.getMessage()));
             }
         }).start();

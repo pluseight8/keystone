@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,7 +18,7 @@ ANDROID = HERE.parent
 LINUX = ANDROID.parent / "linux"
 sys.path.insert(0, str(ANDROID))
 
-from emulator_internet import ExitFixture, LOCAL4, LOCAL6, SERVICE4, SERVICE6
+from emulator_internet import ExitFixture, LOCAL4, LOCAL6, NAT4, NAT6, SERVICE4, SERVICE6
 from emulator_regression import load_summary
 from idle_counters import require, require_isolation
 from netns_lab import inside
@@ -50,6 +51,42 @@ def counters(fixture, queue=None):
     return rows[0]["txqlen"], values
 
 
+def interrupted_transfer(command, work, fixture, family):
+    """Hold the same application and client worker open. Stop only the controlled exit."""
+    # Do not include the worker's stdout in an application receipt.
+    proc = subprocess.Popen(command, stdout=subprocess.DEVNULL)
+    try:
+        def wait_for(name):
+            def ready():
+                require(proc.poll() is None, "application ended during transfer")
+                return (work / name).is_file()
+            fixture.wait(ready, 100)
+
+        wait_for("prefix")
+        require(not (work / "interrupted").exists(), "transfer ended before exit interruption")
+        fixture.stop(fixture.node)
+        fixture.release_download()
+        wait_for("interrupted")
+        partial = work / "partial"
+        require(digest(partial) == "32282307041a5d59732b23c2741fcaf9cd5aa04e57168696e7d8029be05e37f5",
+                "missing HTTPS prefix")
+        fixture.start_gateway()
+        (work / "restarted").touch(exist_ok=False)
+        require(proc.wait(timeout=150) == 0, "application failed during recovery")
+        match = re.fullmatch(b"PASS resumed " + family.encode() + rb" (timeout|socket|eof)", (work / "result").read_bytes())
+        require(match and not partial.exists(), "did not verify the restored file")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=10)
+    records = [json.loads(row) for row in fixture.evidence.read_bytes().splitlines() if b"https-" in row]
+    expected = [dict(service="https-" + kind, source=NAT4 if family == "v4" else NAT6)
+                for kind in ("initial", "release", "resume")]
+    require(records == expected, "unexpected exit transfer sequence")
+    return dict(family=family, interruption=match[1].decode(), saved_bytes=524288, resumed_bytes=1572864,
+                verified_bytes=2097152)
+
+
 def trial(args, work):
     isolated()
     subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
@@ -57,11 +94,15 @@ def trial(args, work):
     driver = HERE / "PrivateLoad.java"
     inputs = dict(client=args.client, gateway=args.gateway, driver=driver, probe=probe,
                   server=LINUX / "internet_fixture.py")
+    recovery = []
+    if args.resume:
+        inputs.update(recovery=HERE / "PrivateRecovery.java", reader=ANDROID / "probe/RangeProbe.java")
+        recovery = [inputs["recovery"], inputs["reader"]]
     hashes = {name: digest(path) for name, path in inputs.items()}
     java = args.jdk / "bin"
     classes = work / "classes"
     classes.mkdir()
-    subprocess.run([java / "javac", "-encoding", "UTF-8", "-proc:none", "-d", classes, driver, probe],
+    subprocess.run([java / "javac", "-encoding", "UTF-8", "-proc:none", "-d", classes, driver, probe, *recovery],
                    timeout=120, check=True)
     client = work / "client"
     identity = json.loads(subprocess.check_output([args.client, "keygen", "--state-dir", client], timeout=30))
@@ -81,23 +122,30 @@ def trial(args, work):
             "--exit-id", fixture.pin, "--contact", f"{fixture.pin}@-,127.0.0.1:{fixture.protected_port}",
             "--dns", SERVICE4, "--dns", SERVICE6, "--assigned", LOCAL4, "--assigned", LOCAL6,
             "--restarts", "0", "--", java / "java", f"-Djavax.net.ssl.trustStore={trust}",
-            "-Djavax.net.ssl.trustStorePassword=changeit", "-cp", classes, "org.keystone.net.probe.PrivateLoad",
-            *(["--upload"] if args.upload else []),
+            "-Djavax.net.ssl.trustStorePassword=changeit", "-cp", classes,
         ]
-        result = subprocess.run(command, capture_output=True, check=True, timeout=380)
+        if args.resume:
+            command.extend(["org.keystone.net.probe.PrivateRecovery", args.resume, work])
+            measurements = [interrupted_transfer(command, work, fixture, args.resume)]
+            verified = measurements[0]["verified_bytes"]
+        else:
+            command.append("org.keystone.net.probe.PrivateLoad")
+            if args.upload:
+                command.append("--upload")
+            result = subprocess.run(command, capture_output=True, check=True, timeout=380)
+            measurements = load_summary(result.stdout, upload=args.upload)
+            verified = sum(row["verified_mib"] * 1048576 for row in measurements)
         _, after = counters(fixture, length)
         delta = {key: final - before[key] for key, final in after.items()}
         require(all(n >= 0 for n in delta.values()), "exit counters moved backwards")
         require(not fixture.direct_connections and not fixture.direct_bytes and fixture.node.poll() is None,
                 "unexpected direct traffic or gateway failure")
-        measurements = load_summary(result.stdout, upload=args.upload)
-        require(delta["rx_bytes" if args.upload else "tx_bytes"] >= sum(
-                    row["verified_mib"] * 1048576 for row in measurements),
+        require(delta["rx_bytes" if args.upload else "tx_bytes"] >= verified,
                 "verified payload missing from the exit interface")
     isolated()
     require(hashes == {name: digest(path) for name, path in inputs.items()}, "inputs changed during measurement")
     return dict(platform="Linux JVM", kernel=platform.release(), sha256=hashes, bridge_nodelay=args.bridge_nodelay,
-                direction="upload" if args.upload else "download",
+                direction="resume" if args.resume else "upload" if args.upload else "download",
                 original_queue=initial, queue_packets=length, ks0=delta, measurements=measurements)
 
 
@@ -109,7 +157,9 @@ def main():
     parser.add_argument("--queue", type=int, choices=(16, 32, 64, 128, 256, 500),
                         help="only change the private gateway's TUN queue for this run")
     parser.add_argument("--bridge-nodelay", action="store_true", help="set TCP_NODELAY on the lab bridge")
-    parser.add_argument("--upload", action="store_true", help="measure TCP replies during checksummed HTTPS POSTs")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--upload", action="store_true", help="measure TCP replies during checksummed HTTPS POSTs")
+    action.add_argument("--resume", choices=("v4", "v6"), help="verify byte range recovery across a real exit restart")
     args = parser.parse_args()
     args.client = args.client.resolve(strict=True)
     args.gateway = (args.gateway or args.client).resolve(strict=True)
