@@ -18,6 +18,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emulator_internet import APP, Emulator, check_consent_windows, check_decoy
+import emulator_doze
 from emulator_controls import DirectControls, PATHS, STAGES, check_rows
 from emulator_load import compare, live_mode
 from emulator_language import check_languages, notification_matches, session
@@ -41,7 +42,8 @@ from preview_check import check_launch, system_ui_wait, verify_recreation, verif
 class PreviewGuestTests(unittest.TestCase):
     def test_preview_uses_the_android_16_image_and_an_independent_package(self):
         self.assertEqual(scenario_checks("preview36", False),
-                         ["--preview", "--check-setup-code", "--check-direct-families", "--endurance-minutes", "2"])
+                         ["--preview", "--check-setup-code", "--check-direct-families", "--check-doze-outage",
+                          "--endurance-minutes", "2"])
         self.assertEqual(scenario_api("preview36"), 36)
         for name in ("setup", "document", "idle", "backup", "languages", "radio"):
             self.assertEqual(scenario_api(name), 35)
@@ -700,6 +702,122 @@ class EnduranceTests(unittest.TestCase):
                 read()
 
 
+class DozeOutageTests(unittest.TestCase):
+    @staticmethod
+    def guest(enabled=False, fail_after_write=None):
+        state = dict(enabled=enabled, forced=False, powered=True, awake=True)
+        guest = Emulator(["adb", "-s", "emulator-5594"], preview=True)
+
+        def shell(*args):
+            action = " ".join(args)
+            if action == "cmd deviceidle enabled deep":
+                return "1" if state["enabled"] else "0"
+            if action == "cmd deviceidle get deep":
+                return "IDLE" if state["forced"] else "ACTIVE"
+            if action == "dumpsys deviceidle":
+                return (f"mDeepEnabled={str(state['enabled']).lower()} mForceIdle={str(state['forced']).lower()}\n"
+                        f"mScreenOn={str(state['awake']).lower()} mCharging={str(state['powered']).lower()}\n"
+                        f"mState={shell('cmd', 'deviceidle', 'get', 'deep')}\n")
+            if action == "dumpsys power":
+                return (f"mDeviceIdleMode={str(state['forced']).lower()}\n"
+                        f"mWakefulness={'Awake' if state['awake'] else 'Asleep'}")
+            if action == "dumpsys battery":
+                return ("Current Battery Service state:\n  AC powered: true\n"
+                        "  USB powered: false\n  Wireless powered: false\n") if state["powered"] else "UPDATES STOPPED"
+            writes = {"cmd deviceidle enable deep": ("enabled", True), "cmd deviceidle disable deep": ("enabled", False),
+                      "dumpsys battery unplug": ("powered", False), "dumpsys battery reset": ("powered", True),
+                      "input keyevent KEYCODE_SLEEP": ("awake", False), "input keyevent KEYCODE_WAKEUP": ("awake", True),
+                      "cmd deviceidle force-idle deep": ("forced", True), "cmd deviceidle unforce": ("forced", False)}
+            if action in writes:
+                k, v = writes[action]
+                state[k] = v
+                if action == fail_after_write:
+                    raise subprocess.TimeoutExpired("fixture", 4)
+                return ""
+            return {"getprop ro.kernel.qemu": "1", "getprop ro.hardware": "ranchu",
+                    "settings get secure always_on_vpn_app": "null", "settings get secure always_on_vpn_lockdown": "0",
+                    "getprop ro.product.cpu.abi": "x86_64", "cmd deviceidle whitelist": "system,android,1000\n",
+                    "input keyevent KEYCODE_HOME": "", "wm dismiss-keyguard": ""}[action]
+
+        guest.shell = Mock(side_effect=shell)
+        return guest, state
+
+    def test_reject_device_whitelist_overrides_and_conflicting_system_samples(self):
+        guest, _ = self.guest()
+        guest.adb[-1] = "phone"
+        with self.assertRaisesRegex(RuntimeError, "disposable AOSP"), emulator_doze.deep_idle(guest):
+            self.fail()
+        guest.shell.assert_not_called()
+        self.assertTrue(emulator_doze.unlisted("system-excidle,android,1000\n", guest.app))
+        for row in ("user,org.keystone.net.preview,12345", "system,org.keystone.net.probe,12345",
+                    "Unexpected command", "user,unknown", ""):
+            self.assertFalse(emulator_doze.unlisted(row, guest.app))
+        self.assertFalse(emulator_doze.matches("mState=IDLE mState=ACTIVE", {"mState": "IDLE"}))
+        self.assertFalse(emulator_doze.matches("mState=IDLE_MAINTENANCE", {"mState": "IDLE"}))
+
+    def test_power_recovery_runs_after_partial_adb_writes_and_preserves_initial_policy(self):
+        for command in ("cmd deviceidle enable deep", "dumpsys battery unplug", "input keyevent KEYCODE_SLEEP",
+                        "cmd deviceidle force-idle deep", "cmd deviceidle unforce", "input keyevent KEYCODE_WAKEUP"):
+            guest, state = self.guest(fail_after_write=command)
+            original = state.copy()
+            with self.subTest(command=command), self.assertRaises(subprocess.TimeoutExpired):
+                with emulator_doze.deep_idle(guest):
+                    pass
+            self.assertEqual(state, original)
+        guest, state = self.guest(enabled=True)
+        before = state.copy()
+        with self.assertRaisesRegex(RuntimeError, "stop"), emulator_doze.deep_idle(guest):
+            self.assertTrue(emulator_doze.device_state(guest.shell, sleeping=True, enabled=True))
+            raise RuntimeError("stop")
+        self.assertEqual(state, before)
+        self.assertFalse(any("disable" in call.args for call in guest.shell.call_args_list))
+
+    def test_missing_tun_and_vpn_restart_invalidate_idle_and_restore_power(self):
+        guest, state = self.guest()
+        before = state.copy()
+        controls = Mock()
+        with (patch("emulator_doze.vpn_session", side_effect=[1, 2]),
+              self.assertRaisesRegex(RuntimeError, "VPN session changed")):
+            emulator_doze.check_outage(guest, controls, 4096, 1)
+        self.assertEqual(state, before)
+        controls.check.assert_not_called()
+
+    def test_timing_and_recovery_cannot_skip_any_interval_or_wake_control(self):
+        guest, state = self.guest()
+        before = state.copy()
+        controls = Mock()
+        clock = [0.0]
+        def advance(delay):
+            clock[0] += delay
+        with (patch("emulator_doze.vpn_session", return_value=1) as identity,
+              patch("emulator_doze.time.monotonic", side_effect=lambda: clock[0]),
+              patch("emulator_doze.time.sleep", side_effect=advance)):
+            emulator_doze.check_outage(guest, controls, 4096, 1)
+        self.assertEqual(clock[0], 120)
+        self.assertEqual(state, before)
+        self.assertEqual(identity.call_count, 8)
+        controls.check.assert_called_once_with(guest, "wake-offline")
+        with (patch("emulator_doze.vpn_session", return_value=1),
+              patch("emulator_doze.time.monotonic", side_effect=lambda: clock[0]),
+              patch("emulator_doze.time.sleep", side_effect=lambda delay: advance(delay + 10)),
+              self.assertRaisesRegex(RuntimeError, "Missed a Doze observation")):
+            emulator_doze.check_outage(guest, controls, 4096, 1)
+        self.assertEqual(state, before)
+
+    def test_only_all_timed_observations_and_offline_wake_before_recovery_count(self):
+        rows = ["paths:before", "paths:active", "phase:gateway-loss", "paths:gateway-down",
+                "phase:doze-start", "phase:doze-idle", "doze:idle:0", "doze:idle:30005",
+                "doze:idle:60002", "doze:idle:90007", "doze:idle:120004", "phase:doze-wake",
+                "paths:wake-offline", "doze:restored", "paths:recovered", "doze:recovered", "paths:after"]
+        good = b"\n".join(b"KNP:" + row.encode() for row in rows)
+        self.assertEqual(emulator_doze.summary(good)["idle_ms"], [0, 30005, 60002, 90007, 120004])
+        for bad in (good + b"\nKNP:doze:restored", good.replace(b"30005", b"40000"), good.replace(b"0\n", b"00\n"),
+                    good.replace(b"120004", b"119999"), good.replace(b"90007", b"90007 private"),
+                    good.replace(b"paths:wake-offline", b"paths:recovered"), good.replace(b"doze:restored", b"")):
+            with self.assertRaisesRegex(RuntimeError, "inconsistent Android Doze"):
+                emulator_doze.summary(bad)
+
+
 class DirectControlTests(unittest.TestCase):
     @staticmethod
     def responses(outcome):
@@ -746,7 +864,7 @@ class DirectControlTests(unittest.TestCase):
             guest.probe.side_effect = None
             guest.probe.return_value = self.responses("timeout")
             guest.tunnel_routes.return_value = (True, True)
-            for stage in STAGES[1:-1]:
+            for stage in (*STAGES[1:-1], "wake-offline"):
                 controls.check(guest, stage)
             guest.probe.side_effect = exchange
             guest.tunnel_routes.return_value = (False, False)

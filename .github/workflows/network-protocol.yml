@@ -444,7 +444,7 @@ jobs:
                 api=36
                 apk="$RUNNER_TEMP/keystone-preview.apk"
                 binary="$PWD/net/target/release/keystone-node"
-                guest_limit=1250s
+                guest_limit=1450s
               fi
               echo "::group::API $api · $scenario"
               check_guest_acceleration
@@ -477,7 +477,7 @@ jobs:
               elif [[ "$scenario" == preview36 ]]; then
                 test "$(jq -er .apk_sha256 "$evidence/summary.json")" = "$PREVIEW_SHA"
                 test "$(jq -er .binary_sha256 "$evidence/summary.json")" = "$(sha256sum "$binary" | cut -d' ' -f1)"
-                jq -er '"::notice title=Android Preview::\({scenario,android_api,apk_sha256,binary_sha256,exit_suites,direct_paths,endurance} | tojson)"' "$evidence/summary.json"
+                jq -er '"::notice title=Android Preview::\({scenario,android_api,apk_sha256,binary_sha256,exit_suites,direct_paths,doze_outage,endurance} | tojson)"' "$evidence/summary.json"
               elif [[ "$scenario" == idle ]]; then
                 jq -er '"::notice title=Android idle::\({apk_sha256,binary_sha256,modes} | tojson)"' "$evidence/summary.json"
               fi

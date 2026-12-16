@@ -970,6 +970,8 @@ def main():
                         help="measure the ordinary socket and HTTPS app on guests without a working WebView")
     parser.add_argument("--check-direct-families", action="store_true",
                         help="require working TCP and UDP controls on both emulator host aliases before and after VPN")
+    parser.add_argument("--check-doze-outage", action="store_true",
+                        help="verify the original VPN through two minutes of forced deep idle with the gateway stopped")
     parser.add_argument(
         "--check-lockdown",
         action="store_true",
@@ -1014,6 +1016,8 @@ def main():
     args = parser.parse_args()
     if args.check_direct_families and args.focus_lockdown:
         parser.error("direct family controls require the gateway restart test")
+    if args.check_doze_outage and (not args.check_direct_families or args.check_lockdown):
+        parser.error("Doze outage requires dual-stack controls on an independent guest without lockdown")
     report = args.evidence / "android-endurance.json"
     interval = args.endurance_interval_seconds or INTERVAL
     suite_timeout = 60
@@ -1197,12 +1201,22 @@ def main():
             if controls:
                 controls.check(guest, "active")
             print("KNP:phase:gateway-loss", flush=True)
+            if args.check_doze_outage:
+                from emulator_doze import check_outage
+                from emulator_language import vpn_session
+                page_size = int(guest.shell("getconf", "PAGESIZE"))
+                if page_size not in (4096, 16384, 65536):
+                    raise RuntimeError("Unexpected Android kernel units")
+                prior_session = vpn_session(guest, page_size)
             fixture.stop(fixture.node)
             guest.probe("socket", "NO CONNECTION", fixture.direct_port)
             guest.tunnel(True)
             if controls:
                 controls.check(guest, "gateway-down")
             check_decoy(fixture, 1, "VPN leaked when the gateway stopped")
+            if args.check_doze_outage:
+                check_outage(guest, controls, page_size, prior_session)
+                check_decoy(fixture, 1, "Direct traffic on wake with the gateway down")
             print(
                 "Gateway loss kept both VPN default routes and blocked the directly reachable TCP decoy",
                 flush=True,
@@ -1212,6 +1226,10 @@ def main():
             guest.probe("suite", "PASS suite", timeout=suite_timeout)
             if controls:
                 controls.check(guest, "recovered")
+            if args.check_doze_outage:
+                if vpn_session(guest, page_size) != prior_session:
+                    raise RuntimeError("VPN session changed during the Doze outage")
+                print("KNP:doze:recovered", flush=True)
             if args.endurance_minutes is not None:
                 from emulator_endurance import measure, summarize
                 print("KNP:phase:endurance", flush=True)

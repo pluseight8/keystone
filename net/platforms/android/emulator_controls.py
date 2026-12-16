@@ -12,6 +12,7 @@ import threading
 
 PATHS = ("TCP v4", "UDP v4", "TCP v6", "UDP v6")
 STAGES = ("before", "active", "gateway-down", "recovered", "forced-stop", "reboot", "after")
+DOZE_STAGES = ("before", "active", "gateway-down", "wake-offline", "recovered", "after")
 
 
 def check_rows(rows, direct):
@@ -106,7 +107,7 @@ class DirectControls:
                     raise RuntimeError("Unexpected Android direct path traffic for " + path)
 
     def check(self, guest, stage):
-        if stage not in STAGES:
+        if stage not in STAGES and stage not in DOZE_STAGES:
             raise ValueError("Unknown direct path control")
         direct = stage in ("before", "after")
         def boundary():

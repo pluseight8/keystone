@@ -24,6 +24,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import idle_counters
 import emulator_controls
+import emulator_doze
 import emulator_endurance
 import emulator_load
 from emulator_existing_vpn import ADB_PORT, SERIAL, guest_device
@@ -41,7 +42,7 @@ SCENARIOS = {
               "--check-direct-families", "--check-vpn-protection", *EXIT],
     "document": ["--check-setup-document", "--compare-load-modes", "--check-direct-families",
                  "--endurance-minutes", str(DOCUMENT_MINUTES)],
-    "preview36": ["--preview", "--check-setup-code", "--check-direct-families",
+    "preview36": ["--preview", "--check-setup-code", "--check-direct-families", "--check-doze-outage",
                   "--endurance-minutes", str(PREVIEW_MINUTES)],
     "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
     "languages": ["--check-languages", "--check-session-modes", "--check-battery-saver", "--check-direct-families"],
@@ -314,6 +315,13 @@ def failure_hint(output):
                    b"Missing continuous TCP session across the mode switch", b"Missing initial TCP reply",
                    b"Missing TCP replies after mode switch", b"VPN session restarted during mode switch",
                    b"Unexpected direct traffic during mode switch",
+                   b"Expected a powered, awake emulator before Doze",
+                   b"Expected no Doze exemption for the VPN or application",
+                   b"Screen did not sleep before Doze", b"Android did not enter deep Doze",
+                   b"Android power state was not restored after Doze", b"Android left deep Doze early",
+                   b"Missed a Doze observation", b"Doze observation overran its interval",
+                   b"Unexpected Android policy during the Doze outage",
+                   b"VPN session changed during the Doze outage", b"Direct traffic on wake with the gateway down",
                    b"Expected a powered guest without a Battery Saver override",
                    b"Emulator battery did not disconnect from power", b"Android did not enter Battery Saver",
                    b"Battery Saver ended before verification", b"Emulator battery state was not restored",
@@ -526,12 +534,14 @@ def observations(output):
                         rb"language-(?:switch|ui|notification|session)|"
                         rb"session-(?:start|switch|restore)|"
                         rb"battery-(?:start|enable|restore)|"
+                        rb"doze-(?:start|idle|wake)|"
                         rb"protection-(?:off|always|blocked|reboot)|"
                         rb"peer-(?:consent|authentication)|(?:initial|metered|wake|cellular|wifi|restart|reboot)-echo|"
                         rb"sleep-entry|idle-measurement|idle-wake|switch-[123]-(?:hold|bound|sleep|select|fresh|outcome)|"
                         rb"exit-consent|initial-route|handover|load|applications|gateway-loss|endurance|lockdown|disconnect|revoke)$",
                         output, re.M)
-    path_labels = {b"KNP:paths:" + stage.encode(): stage for stage in emulator_controls.STAGES}
+    path_labels = {b"KNP:paths:" + stage.encode(): stage
+                   for stage in (*emulator_controls.STAGES, *emulator_controls.DOZE_STAGES)}
     paths = [path_labels.get(line, "invalid") for line in lines if line.startswith(b"KNP:paths:")]
     return dict(observed=[key for key, pattern in markers.items()
                           if (pattern in lines if key in ("webview_https", "notifications_denied", "secure_windows",
@@ -593,7 +603,7 @@ def main():
                 *(["--extended-document"] if args.extended_document else []),
                 "--apk", args.apk.resolve(), "--binary", args.binary.resolve(), "--evidence", args.evidence.resolve(),
             ], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                timeout=(17 + duration) * 60)
+                timeout=(17 + duration + (3 if "--check-doze-outage" in result["checks"] else 0)) * 60)
             output = child.stdout
             result.update(observations(output))
             if child.returncode or child.stdout.splitlines().count(b"KNP:passed") != 1:
@@ -649,6 +659,11 @@ def main():
             result.setdefault("hint", "Expected four complete application suites")
         if args.scenario == "preview36" and not preview_checks(output, result.get("observed", [])):
             result.setdefault("hint", "Expected Preview approval, installer refusal, recovery and disconnect")
+        if "--check-doze-outage" in result["checks"] and "hint" not in result:
+            try:
+                result["doze_outage"] = emulator_doze.summary(output)
+            except RuntimeError:
+                result["hint"] = "Missing or inconsistent Android Doze observations"
         if args.scenario in ("document", "preview36") and "hint" not in result:
             try:
                 result["endurance"] = endurance_summary(
@@ -665,6 +680,8 @@ def main():
         if "--check-direct-families" in SCENARIOS[args.scenario]:
             expected = [stage for stage in emulator_controls.STAGES
                         if args.scenario == "setup" or stage not in ("forced-stop", "reboot")]
+            if "--check-doze-outage" in result["checks"]:
+                expected = list(emulator_controls.DOZE_STAGES)
             if result.get("direct_paths") != expected:
                 result.setdefault("hint", "Expected all IPv4 and IPv6 direct TCP and UDP controls")
         if args.scenario == "radio" and result.get("authenticated_echoes") != 28:
