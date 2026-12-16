@@ -1,0 +1,61 @@
+{
+  "completed_utc": "2026-12-16",
+  "source_commit": "150d4c349373985fd1b0127eedd44eb49ec71156",
+  "source_archive_sha256": "a1812cf9bdf2f611268019df93715d34243dc992474dd277c86ab0b63030bfb9",
+  "system": "Bazzite 45.20261207 Silverblue x86-64 in QEMU TCG, direct kernel boot",
+  "kernel": "7.3.6-ogc4.1.fc45.x86_64",
+  "kernel_sha256": "bdf8e89daa152f482a73aadff4878cf89fe05e6ceab6716de732fe0fe7381562",
+  "isolation": {
+    "external_network_devices": 0,
+    "default_routes": 0,
+    "selinux": "Enforcing",
+    "uid": 1000,
+    "session": "PAM login",
+    "preinstalled_lab_sdk": false
+  },
+  "installer": "setup-linux.sh --offline",
+  "archives": {
+    "OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz": "0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4",
+    "build-tools_r35_linux.zip": "bd3a4966912eb8b30ed0d00b0cda6b6543b949d5ffe00bea54c04c81e1561d88",
+    "platform-tools_r37.0.3-linux.zip": "214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1"
+  },
+  "tools": {
+    "jdk": "17.0.21.1",
+    "build_tools": "35.0.0",
+    "platform_tools": "37.0.3-16887417"
+  },
+  "setup_tests_passed": 4,
+  "private_directory_mode": "0700",
+  "offline_bundles": [
+    {
+      "version_code": 37,
+      "zip_sha256": "3155114b7e1002bb713e1ad77da5d388b45cb807cb310491c748895e88484937",
+      "owner_apk_sha256": "763e8ae3a6c6a67c550c5ee03f9438d351776739da20285ebeb808f7d547d09d",
+      "certificate_sha256": "fd2059c9aeb712b12cc10a7caee06cebec3b84fe9b417e97078567d9fb7131ce",
+      "matching_payload_entries": 13
+    },
+    {
+      "version_code": 52,
+      "zip_sha256": "9bf9779e00009fec5a4d1473099b50d3b3618ab829e053b07b593b2a68e8ba8c",
+      "owner_apk_sha256": "538625064235e15ad75edabeffc660d08b986b77e69ce80b3a772ec731446d00",
+      "certificate_sha256": "fd2059c9aeb712b12cc10a7caee06cebec3b84fe9b417e97078567d9fb7131ce",
+      "matching_payload_entries": 13
+    }
+  ],
+  "refused_before_prompt": [
+    "signing key overwrite",
+    "repeated source hash or issuer option",
+    "conflicting device commands",
+    "existing APK destination"
+  ],
+  "failed_guest_units": [
+    "bazzite-hardware-setup.service",
+    "bootloader-update.service",
+    "greenboot-healthcheck.service"
+  ],
+  "zram": "startup timeout",
+  "limitations": [
+    "Disposable signing identity in a networkless VM. No real device, USB or VPN traffic in this check.",
+    "Direct kernel boot and virtual hardware. The guest unit failures require separate investigation."
+  ]
+}
