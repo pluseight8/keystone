@@ -1,8 +1,10 @@
 # Keystone for Android
 
-## One-button connection · 0.1.46-alpha-test (47)
+## One-button connection · 0.1.47-alpha-test (48)
 
 **Android 10 DNS limitation.** In an [isolated AOSP 29 test on Preview 46](../../../docs/network-protocol/evidence/android-v46-api29-lockdown-failure.json), a separate app received direct A and AAAA answers after Keystone was force-stopped despite Android lockdown. Direct TCP and UDP on both IP families were denied. The same resolver used the authenticated exit while connected and timed out during the gateway outage with the VPN still running. Avoid this configuration if DNS confidentiality must survive process loss. Other Android versions and OEM builds require their own checks.
+
+From code 48, the exit approval and the **Block without VPN** help dialog start with a DNS warning. On Android 10 the main internet screen also shows it during the session and before reconnecting to a saved exit. This change informs the user. It cannot change Android's resolver behavior while Keystone is stopped.
 
 On codes 45 and 46, the Quick Settings dialog can lose its fresh session sample if you pause before choosing a mode. Check the resulting mode on the tile and use **Session mode** in Keystone if needed. Code 47 keeps the sample fresh while the dialog is visible for that unlocked session. A mode change still requires a fresh, authenticated connection.
 
