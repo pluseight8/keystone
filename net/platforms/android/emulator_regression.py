@@ -158,6 +158,7 @@ def failure_hint(output):
                    b"exit review omitted the identity, TLS contact or DNS", b"code field did not gain focus",
                    b"exit review omitted the assigned tunnel addresses", b"fresh UI dump unavailable",
                    b"profile field did not gain focus", b"profile field did not match test input",
+                   b"Profile validation failed before the name prompt", b"Profile name prompt did not become editable",
                    b"profile keyboard did not close", b"guest did not reach Asleep before the sample",
                    b"guest was not asleep at the end of the sample",
                    b"no stable authenticated echo after underlay change",

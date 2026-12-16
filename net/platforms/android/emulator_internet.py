@@ -498,10 +498,6 @@ class Emulator:
         return False
 
     def enter(self, label, value):
-        def focused():
-            return [n for n in self.nodes() if n.get("class") == "android.widget.EditText"
-                    and n.get("package") == self.app and n.get("focused") == "true"]
-
         for _ in range(5):
             tree = self.nodes()
             field = next(
@@ -519,20 +515,58 @@ class Emulator:
                     raise RuntimeError("Profile field is not editable")
                 if not self.reveal_field(tree, field):
                     continue
-                self.tap(field)
-                wait(lambda: any(n.get("text") in ("", label) and n.get("hint") in (None, "", label)
-                                 for n in focused()),
-                     "profile field did not gain focus", 10)
-                self.type_text(value)
-                wait(lambda: any(n.get("text") == value for n in focused()),
-                     "profile field did not match test input", 10)
-                if "mInputShown=true" in self.shell("dumpsys", "input_method"):
-                    self.shell("input", "keyevent", "KEYCODE_BACK")
-                    wait(lambda: "mInputShown=true" not in self.shell("dumpsys", "input_method"),
-                         "profile keyboard did not close", 10)
+                self.fill_field(field, label, value)
                 return
             self.swipe()
         raise LookupError(f"input {label} not visible")
+
+    def enter_profile_name(self, value):
+        # The name prompt is a separate window. A snapshot can still show
+        # the underlying form, or Android may omit the blank field's hint.
+        # Never scroll, tap or type until this specific dialog is visible.
+        label = "Profile name"
+
+        def prompt():
+            tree = [n for n in self.nodes() if n.get("package") == self.app]
+            if any(n.get("text") == "Complete the connection fields first." for n in tree):
+                raise RuntimeError("Profile validation failed before the name prompt")
+            for role, title in (("button1", "Save"), ("button2", "Cancel")):
+                matches = [n for n in tree if n.get("resource-id") == "android:id/" + role
+                           and n.get("text", "").casefold() == title.casefold()
+                           and n.get("enabled") == "true" and n.get("clickable") == "true"]
+                if len(matches) != 1:
+                    return None
+            fields = [n for n in tree if n.get("class") == "android.widget.EditText"]
+            if len(fields) != 1:
+                return None
+            field = fields[0]
+            if (field.get("text") not in ("", label) or field.get("hint") not in (None, "", label)
+                    or field.get("enabled") != "true" or field.get("focusable") != "true"):
+                return None
+            return fields
+
+        try:
+            field = ExitFixture.wait(prompt, 15)[0]
+        except TimeoutError:
+            raise RuntimeError("Profile name prompt did not become editable") from None
+        self.fill_field(field, label, value)
+
+    def fill_field(self, field, label, value):
+        def focused():
+            return [n for n in self.nodes() if n.get("class") == "android.widget.EditText"
+                    and n.get("package") == self.app and n.get("focused") == "true"]
+
+        self.tap(field)
+        wait(lambda: any(n.get("text") in ("", label) and n.get("hint") in (None, "", label)
+                         for n in focused()),
+             "profile field did not gain focus", 10)
+        self.type_text(value)
+        wait(lambda: any(n.get("text") == value for n in focused()),
+             "profile field did not match test input", 10)
+        if "mInputShown=true" in self.shell("dumpsys", "input_method"):
+            self.shell("input", "keyevent", "KEYCODE_BACK")
+            wait(lambda: "mInputShown=true" not in self.shell("dumpsys", "input_method"),
+                 "profile keyboard did not close", 10)
 
     def probe_start(self, action, port=0, reset=True):
         record = uuid.uuid4().hex[:12]
@@ -960,9 +994,9 @@ def main():
         if args.check_backup:
             print("KNP:phase:profile-restore", flush=True)
             guest.click("Saved profiles", scroll=True)
-            guest.click("Save current settings…")
-            guest.enter("Profile name", "Fixture")
-            guest.click("Save")
+            guest.click("Save current settings…", package=guest.app)
+            guest.enter_profile_name("Fixture")
+            guest.click("Save", package=guest.app)
             guest.click("Saved profiles", scroll=True)
             guest.click("Fixture")
             guest.click("Load profile")

@@ -868,6 +868,35 @@ class GuestInputTests(unittest.TestCase):
         self.assertEqual([c.args for c in guest.shell.call_args_list],
                          [("input", "text", "Fixture"), ("dumpsys", "input_method")])
 
+    def test_profile_name_prompt_rejects_wrong_windows_and_never_scrolls(self):
+        guest = Emulator([])
+        field = {"package": APP, "class": "android.widget.EditText", "text": "",
+                 "focusable": "true", "enabled": "true", "bounds": "[20,100][480,168]"}
+        save = {"package": APP, "resource-id": "android:id/button1", "text": "SAVE",
+                "enabled": "true", "clickable": "true"}
+        cancel = dict(save, text="Cancel", **{"resource-id": "android:id/button2"})
+        prompt = [save, cancel, field]
+        invalid = [[field], [dict(save, package="android"), cancel, field], [save, field],
+                   [save, cancel, dict(field, hint="Another field")], [save, cancel, dict(field, text="other")],
+                   [save, cancel, dict(field, enabled="false")], [save, cancel, dict(field, focusable="false")],
+                   [dict(save, clickable="false"), cancel, field], prompt + [field], prompt + [save]]
+        guest.nodes = Mock(side_effect=invalid + [prompt, [dict(field, focused="true")],
+                                                 [dict(field, focused="true", text="Fixture")]])
+        guest.shell = Mock(return_value="mInputShown=false")
+        with patch("emulator_internet.time.sleep"):
+            guest.enter_profile_name("Fixture")
+        self.assertEqual([call.args for call in guest.shell.call_args_list], [
+            ("input", "tap", "250", "134"), ("input", "text", "Fixture"), ("dumpsys", "input_method")])
+
+    def test_invalid_profile_is_never_retried_as_a_name_prompt(self):
+        guest = Emulator([])
+        guest.nodes = Mock(return_value=[{"package": APP, "text": "Complete the connection fields first."}])
+        guest.shell = Mock()
+        with self.assertRaisesRegex(RuntimeError, "Profile validation failed"):
+            guest.enter_profile_name("Fixture")
+        guest.shell.assert_not_called()
+        guest.nodes.assert_called_once()
+
     def test_scroll_past_clipped_profile_field_before_one_tap(self):
         view = {"class": "android.widget.ScrollView", "package": APP, "bounds": "[0,100][480,720]"}
         field = {"class": "android.widget.EditText", "package": APP, "text": "Numeric IP and port",
