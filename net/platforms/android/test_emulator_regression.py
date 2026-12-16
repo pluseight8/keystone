@@ -983,6 +983,24 @@ class EnduranceTests(unittest.TestCase):
                 guest.probe_rows("id")
 
     @patch("builtins.print")
+    def test_download_failure_only_refines_the_current_family_and_never_credits_a_suite(self, log):
+        for family, count in (("v4", 7), ("v6", 15)):
+            for phase in ("open", "first", "body", "eof", "length", "digest", "close"):
+                guest = Emulator([])
+                detail = "https-" + family + "-" + phase
+                rows = self.suite()[:count] + ["STEP " + detail, "FAIL java.net.SocketTimeoutException"]
+                guest.run = Mock(return_value="id SUITE/1 " + json.dumps(rows))
+                with self.assertRaisesRegex(RuntimeError, "Incomplete Android application suite"):
+                    guest.probe_result("id", "PASS suite", timeout=1)
+                result = observations(log.call_args.args[0].encode())
+                self.assertEqual(result["suite_step"], detail)
+                self.assertEqual(result["suite_error"], "SocketTimeoutException")
+                self.assertEqual(result["exit_suites"], 0)
+        for invalid in ("v4-first extra", "v6-body", "v4-url", "v4-body-private"):
+            result = observations(f"STEP https-v4\nSTEP https-{invalid}\nFAIL java.io.IOException\n".encode())
+            self.assertEqual(result["suite_step"], "https-v4")
+
+    @patch("builtins.print")
     def test_doh_error_reports_only_the_allowed_record_family_and_call(self, log):
         guest = Emulator([])
         for family in ("a-v6", "aaaa-v4"):

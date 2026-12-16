@@ -550,7 +550,7 @@ public final class VpnProbe extends Activity {
             }
             rows.put("TCP held 5 seconds " + address.getHostAddress());
             rows.put("STEP https-" + family);
-            LoadProbe.download(domain);
+            LoadProbe.download(domain, phase -> rows.put("STEP https-" + family + "-" + phase));
             rows.put("HTTPS 2 MiB SHA-256 " + address.getHostAddress());
         }
         rows.put("STEP doh");

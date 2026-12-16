@@ -797,6 +797,10 @@ def observations(output):
     failure = {}
     lines = output.splitlines()
     for line in lines:
+        download = re.fullmatch(rb"STEP (https-v[46])-(open|first|body|eof|length|digest|close)", line)
+        if download and active == download[1].decode():
+            active += "-" + download[2].decode()
+            continue
         step = re.fullmatch(rb"STEP ((?:dns|udp|tcp|https)-v[46]|doh|ca-scope|"
                             rb"doh-(?:aaaa-v4|a-v6)-(?:open|write|headers|body))", line)
         if step:
