@@ -37,7 +37,7 @@ fixture's intermediate connection. The Android controller's default stays
 unchanged. `--queue 64` changes only the disposable gateway TUN's transmit queue.
 Check the recorded TX drops before interpreting any latency improvement.
 
-Each successful invocation prints one JSON record with input SHA-256 digests,
+Each successful latency measurement prints one JSON record with input SHA-256 digests,
 link counter deltas and both address families. The controller requires 24 idle
 and 24 concurrent echoes per family. Each HTTPS body is 2 MiB and the client
 checks its digest. A transfer can finish before all the echoes fit. The probe
@@ -58,6 +58,18 @@ both families, body durations, counts and drops. Linux JVM results do not
 measure Android VPN permission, mobile radio behaviour, WebView, battery use
 or Android's choice of the underlying network. Run the separate
 [Android acceptance tests](../README.md#full-internet-acceptance) for that client.
+
+## Resume a file across loss of the exit
+
+Run `run_keystone_jvm_load --resume v4` and `run_keystone_jvm_load --resume v6`
+separately. The server holds the suffix of a 2 MiB HTTPS file until the exit
+process has stopped. The reader requires a verified 512 KiB prefix on disk,
+an interrupted read, a conditional byte range after restart and a matching
+SHA-256 for the complete file. The harness checks both echo services and the
+same application interface before it resumes. It also checks that the private
+server observed exactly one initial request, one release and one range request
+from the expected exit. The [Android variant](../emulator_resume.py) additionally
+restarts the test app. These runs use the same Java reader.
 
 ## Compare the Android native modes on Linux
 

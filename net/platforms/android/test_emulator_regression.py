@@ -20,9 +20,10 @@ from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emulator_internet import APP, Emulator, check_consent_windows, check_decoy
-from internet_fixture import BULK, Https, NAT4, NAT6
+from emulator_internet import APP, Emulator, ExitFixture, check_consent_windows, check_decoy
+from internet_fixture import BULK, CHECKPOINT, Https, NAT4, NAT6, mobile_file
 import emulator_doze
+import emulator_resume
 from emulator_controls import DirectControls, PATHS, STAGES, check_rows
 from emulator_dns import DnsControls, LOCKDOWN_STAGES, STAGES as DNS_STAGES, WAKE_STAGES, answer, stopped_and_blocked
 from internet_fixture import SERVICE4, SERVICE6, dns_answer
@@ -51,7 +52,7 @@ class PreviewGuestTests(unittest.TestCase):
     def test_preview_uses_the_android_16_image_and_an_independent_package(self):
         self.assertEqual(scenario_checks("preview36", False),
                          ["--preview", "--check-setup-code", "--check-direct-families", "--check-dns-paths",
-                          "--check-upload", "--check-doze-outage",
+                          "--check-upload", "--check-doze-outage", "--resume-download", "v6",
                           "--endurance-minutes", "2"])
         self.assertEqual(scenario_api("preview36"), 36)
         for name in ("setup", "document", "idle", "backup", "languages", "radio"):
@@ -247,6 +248,96 @@ class StateBoundaryTests(unittest.TestCase):
         with patch("emulator_existing_vpn.vpn_route", return_value="tun1"):
             self.assertEqual(start_vpn(guest, previous="tun0"), "tun1")
         guest.tap.assert_not_called()
+
+
+class ResumeTests(unittest.TestCase):
+    def test_server_requires_exit_stop_and_exact_range(self):
+        data, tag = mobile_file()
+        self.assertEqual(len(data), 2097152)
+        self.assertEqual(hashlib.sha256(data[:CHECKPOINT]).hexdigest(),
+                         "32282307041a5d59732b23c2741fcaf9cd5aa04e57168696e7d8029be05e37f5")
+        self.assertEqual(tag, '"a092a54b01266475db8f0600bbf5be2a697c96764ef1f1e266b076b18d703421"')
+        with tempfile.TemporaryDirectory() as work, patch("internet_fixture.observed") as seen:
+            fixture = Mock(work=Path(work))
+            gate = fixture.work / "exit-stopped"
+
+            def request(offset="bytes=524288-", conditions=(tag,)):
+                client = Mock(headers=Message(), wfile=io.BytesIO(), client_address=(NAT6, 443))
+                client.server.download_gate = gate
+                if offset:
+                    client.headers["Range"] = offset
+                for value in conditions:
+                    client.headers["If-Match"] = value
+                Https.mobile_download(client)
+                return client
+
+            fixture.node.poll.return_value = None
+            with self.assertRaisesRegex(RuntimeError, "before the exit stops"):
+                ExitFixture.release_download(fixture)
+            self.assertFalse(gate.exists())
+            request().send_error.assert_called_once_with(409)
+            fixture.node.poll.return_value = 0
+            ExitFixture.release_download(fixture)
+            with self.assertRaises(FileExistsError):
+                ExitFixture.release_download(fixture)
+            request(None, ()).send_error.assert_called_once_with(409)
+            for offset in ("bytes=524287-", "bytes=524289-", "bytes=0-", "bytes=524288-,0-5"):
+                request(offset).send_error.assert_called_once_with(416)
+            for condition in ((), ("*",), (tag, tag), ("W/" + tag,), ('"old"',)):
+                request(conditions=condition).send_error.assert_called_once_with(412)
+            seen.assert_not_called()
+            transfer = request()
+            transfer.send_response.assert_called_once_with(206)
+            transfer.send_header.assert_any_call("Content-Range", "bytes 524288-2097151/2097152")
+            transfer.send_header.assert_any_call("Content-Length", "1572864")
+            transfer.send_header.assert_any_call("ETag", tag)
+            seen.assert_called_once_with("https-resume", (NAT6, 443))
+            self.assertEqual(transfer.wfile.getvalue(), data[CHECKPOINT:])
+
+    def test_same_tunnel_and_fresh_app_are_mandatory(self):
+        for fresh, same in ((False, True), (True, False), (True, True)):
+            guest = Mock()
+            guest.shell.side_effect = ["4096", "42", "43" if fresh else "42"]
+            guest.probe_result.side_effect = [["FILE checkpoint v4"],
+                ["FILE checkpoint v4", "FILE interrupted socket", "PASS interruption"]]
+            guest.probe.return_value = ["PASS resumed v4"]
+            with patch("emulator_resume.vpn_session", side_effect=[1, 1, 1, 1 if same else 2]):
+                download = emulator_resume.Transfer(guest, "v4")
+                fixture = Mock()
+                download.interrupted(guest, fixture)
+                fixture.release_download.assert_called_once_with()
+                if fresh and same:
+                    download.finish(guest)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        download.finish(guest)
+
+    def test_match_both_observers_and_exact_order(self):
+        for family, address in (("v4", NAT4), ("v6", NAT6)):
+            prefix = "FILE checkpoint " + family
+            rows = ["KNP:paths:active", "KNP:phase:gateway-loss", "KNP:phase:file-prefix", prefix,
+                    "KNP:phase:file-interrupted", prefix, "FILE interrupted timeout", "PASS interruption",
+                    "KNP:paths:gateway-down", "KNP:paths:recovered", "KNP:phase:file-resume",
+                    "PASS resumed " + family, "KNP:range:complete", "KNP:phase:disconnect", "KNP:paths:after"]
+            events = [json.dumps(dict(service="https-" + key, source=address))
+                      for key in ("initial", "release", "resume")]
+
+            def read(client=rows, server=events):
+                return emulator_resume.summary("\n".join(client).encode(), "\n".join(server).encode(), family)
+
+            receipt = read()
+            self.assertTrue(receipt["same_vpn"] and receipt["fresh_process"])
+            self.assertEqual(receipt["saved_bytes"] + receipt["resumed_bytes"], 2097152)
+            self.assertEqual(receipt["verified_bytes"], 2097152)
+            for group in rows, events:
+                for index in range(len(group)):
+                    for change in ([], [group[index]] * 2, [group[index].replace(address, "other") + " private"]):
+                        edited = group[:index] + change + group[index + 1:]
+                        with self.assertRaises((RuntimeError, ValueError)):
+                            read(edited) if group is rows else read(server=edited)
+            for server in (events[::-1], [e.replace(address, "unknown") for e in events]):
+                with self.assertRaises(RuntimeError):
+                    read(server=server)
 
 
 class UploadTests(unittest.TestCase):
@@ -749,6 +840,7 @@ class EnduranceTests(unittest.TestCase):
 
     def test_manual_document_does_not_change_the_standard_guest(self):
         expected = ["--check-setup-document", "--compare-load-modes", "--check-direct-families",
+                    "--resume-download", "v4",
                     "--endurance-minutes"]
         self.assertEqual(scenario_checks("document", True), expected + ["240"])
         self.assertEqual(scenario_checks("document", False), expected + ["6"])

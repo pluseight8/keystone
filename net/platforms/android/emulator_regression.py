@@ -28,6 +28,7 @@ import emulator_doze
 import emulator_endurance
 import emulator_load
 from emulator_internet import NAT4, NAT6
+import emulator_resume
 from emulator_existing_vpn import ADB_PORT, SERIAL, guest_device
 from emulator_nearby import AVD, command, require, system_image
 
@@ -42,9 +43,10 @@ SCENARIOS = {
     "setup": ["--check-notification-denial", "--check-setup-code", "--check-load",
               "--check-direct-families", "--check-dns-paths", "--check-vpn-protection", *EXIT],
     "document": ["--check-setup-document", "--compare-load-modes", "--check-direct-families",
+                 "--resume-download", "v4",
                  "--endurance-minutes", str(DOCUMENT_MINUTES)],
     "preview36": ["--preview", "--check-setup-code", "--check-direct-families", "--check-dns-paths",
-                  "--check-upload", "--check-doze-outage",
+                  "--check-upload", "--check-doze-outage", "--resume-download", "v6",
                   "--endurance-minutes", str(PREVIEW_MINUTES)],
     "backup": ["--check-backup", "--check-backup-contact", "--check-handover", "--compare-bound", "first", *EXIT],
     "languages": ["--check-languages", "--check-session-modes", "--check-session-profile", "--check-battery-saver",
@@ -348,7 +350,7 @@ def failure_hint(output):
         return "Check KVM access, ADB, the requested AOSP x86_64 image and emulator boot"
     if b"KNP:verify" in output:
         return "Check the installed APK digest and final network isolation"
-    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language|session|saver|protection|retry|dns|profile)\.py)", line (\d{1,5})', output)
+    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language|session|saver|protection|retry|dns|profile|resume)\.py)", line (\d{1,5})', output)
     location = " at " + " → ".join(f"{name.decode()} line {number.decode()}"
                                     for name, number in frames[-3:]) if frames else ""
     echo = re.search(rb"^RuntimeError: (peer echo (?:TCP|UDP) v[46] (?:empty|payload|timeout|command) "
@@ -651,7 +653,7 @@ def observations(output):
             failure = {"suite_step": active, "suite_error": category[1].decode() if category else "other"}
             active = None
     phases = re.findall(rb"^KNP:phase:(notifications|setup-code|manual-profile|profile-restore|backup-invitation|file-picker|"
-                        rb"language-(?:switch|ui|notification|session)|"
+                        rb"file-(?:prefix|interrupted|resume)|language-(?:switch|ui|notification|session)|"
                         rb"session-(?:start|background|transfer|switch|restore)|"
                         rb"battery-(?:start|enable|restore)|"
                         rb"doze-(?:start|idle|wake)|"
@@ -807,6 +809,13 @@ def main():
                 result["doze_outage"] = emulator_doze.summary(output)
             except RuntimeError:
                 result["hint"] = "Missing or inconsistent Android Doze observations"
+        if "--resume-download" in result["checks"] and "hint" not in result:
+            try:
+                services = Path(home) / "private-exit/exit-services.jsonl"
+                family = "v6" if args.scenario == "preview36" else "v4"
+                result["resumed_file"] = emulator_resume.summary(output, services.read_bytes(), family)
+            except (OSError, ValueError, RuntimeError, RecursionError):
+                result["hint"] = emulator_resume.FAILURE
         if args.scenario in ("document", "preview36") and "hint" not in result:
             try:
                 result["endurance"] = endurance_summary(
