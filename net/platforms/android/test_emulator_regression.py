@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emulator_internet import APP, Emulator, ExitFixture, check_consent_windows, check_decoy
 from internet_fixture import BULK, CHECKPOINT, Https, NAT4, NAT6, mobile_file
 import emulator_doze
+import emulator_preview_upgrade as upgrade
 import emulator_resume
 import endurance_annotations
 from emulator_controls import DirectControls, PATHS, STAGES, check_rows
@@ -96,6 +97,81 @@ class PreviewGuestTests(unittest.TestCase):
             self.assertFalse(preview_checks(marker, seen - {step}))
         for output in (b"", b"Error: " + marker, 2 * marker, marker + b"KNP:installer:other"):
             self.assertFalse(preview_checks(output, seen))
+
+
+class PreviewUpgradeTests(unittest.TestCase):
+    def setUp(self):
+        self.guest = Mock(app=APP + ".preview", adb=["adb", "-P", "5049", "-s", "emulator-5580"])
+        self.guest.shell.return_value = "1\n"
+        self.args = Mock(serial="emulator-5580", adb_port=5049, apk=Path("previous.apk"),
+                         upgrade_preview=["next.apk", "b" * 64, "c" * 64])
+
+    @patch("subprocess.run")
+    def test_installer_requires_the_exact_result_and_reason(self, run):
+        header = "Verified org.keystone.net.preview version code 46.\n"
+        reason = "Keystone VPN service is running. Keep the installed app and update after the session ends."
+        done = "Update installed and verified.\n"
+        for code, result, error, flags in (
+                (0, header, "", {}), (1, header, reason + "\n", {"active": True}),
+                (0, header + done, "", {"update": True})):
+            run.return_value = subprocess.CompletedProcess([], code, result, error)
+            self.assertEqual(upgrade.verified([], **flags), 46)
+            for change in ({"returncode": 2}, {"stderr": "private"}, {"stdout": result + header},
+                           {"stdout": result.replace(".preview", "")}, {"stdout": ""}):
+                run.return_value = subprocess.CompletedProcess([], code, result, error)
+                for key, value in change.items():
+                    setattr(run.return_value, key, value)
+                with self.assertRaises(RuntimeError) as failure:
+                    upgrade.verified([], **flags)
+                self.assertNotIn("private", str(failure.exception))
+
+    @patch.object(upgrade, "verified")
+    def test_requires_isolated_preview_and_increasing_version_before_install(self, verify):
+        for attr, value in (("app", APP), ("adb", ["adb"])):
+            with patch.object(self.guest, attr, value), self.assertRaises(RuntimeError):
+                upgrade.PreviewUpgrade(self.args, self.guest, "a" * 64)
+        self.guest.shell.return_value = "0"
+        with self.assertRaises(RuntimeError):
+            upgrade.PreviewUpgrade(self.args, self.guest, "a" * 64)
+        verify.assert_not_called()
+        self.guest.shell.return_value = "1"
+        for versions in ([46, 46], [46, 37]):
+            verify.side_effect = versions
+            with self.assertRaises(RuntimeError):
+                upgrade.PreviewUpgrade(self.args, self.guest, "a" * 64)
+        for call in verify.call_args_list:
+            self.assertNotIn("--install", call.args[0])
+            self.assertIn("c" * 64, call.args[0])
+
+    @patch("builtins.print")
+    @patch.object(upgrade, "vpn_session")
+    @patch.object(upgrade, "verified")
+    def test_same_session_before_stop_and_same_uid_and_identity_before_reconnect(self, verify, session, log):
+        for fault in ("session", "uid", "identity", None):
+            with self.subTest(fault=fault):
+                guest = self.guest
+                guest.reset_mock()
+                verify.reset_mock()
+                verify.side_effect = [37, 46, 46, 46]
+                uid = "package:org.keystone.net.preview uid:10010"
+                guest.shell.side_effect = ["1", uid, "4096", uid + ("1" if fault == "uid" else "")]
+                guest.device_id.return_value = "changed" if fault == "identity" else "original"
+                session.side_effect = [(3, 102), (3, 103 if fault == "session" else 102)]
+                plan = upgrade.PreviewUpgrade(self.args, guest, "a" * 64)
+                self.assertEqual(plan.command[-4:], ["--install", "emulator-5580", "--adb-port", "5049"])
+                if fault:
+                    with self.assertRaises(RuntimeError):
+                        plan.exercise(guest, "original", Mock(), Mock())
+                    self.assertNotIn("Connect", [call.args[0] for call in guest.click.call_args_list])
+                    self.assertEqual(verify.call_count, 3 if fault == "session" else 4)
+                else:
+                    plan.exercise(guest, "original", Mock(), Mock())
+                    self.assertEqual([call.args[0] for call in guest.click.call_args_list],
+                                     ["Disconnect", "Done", "Connect"])
+                    self.assertEqual([call.args[1] for call in guest.verify_apk.call_args_list],
+                                     ["a" * 64, "b" * 64])
+                    self.assertEqual([call.kwargs for call in verify.call_args_list[2:]],
+                                     [{"active": True}, {"update": True}])
 
 
 class PeerFixtureTests(unittest.TestCase):
@@ -1440,8 +1516,8 @@ class DnsControlTests(unittest.TestCase):
             self.assertEqual(dns_answer(query.replace(b"ks-", b"no-"))[3], 0x83)
 
     def exercise(self, *, leak=None, wrong=None, skip=None, repeat=False, broken=False,
-                 lockdown=False, doze=False, stop_result=("none", "denied", "unreachable")):
-        control = DnsControls(lockdown=lockdown, doze=doze)
+                 lockdown=False, doze=False, upgrade=False, stop_result=("none", "denied", "unreachable")):
+        control = DnsControls(lockdown=lockdown, doze=doze, upgrade=upgrade)
         control.threads = [Mock(), Mock()]
         if broken:
             control.threads[0].is_alive.return_value = False
@@ -1523,6 +1599,19 @@ class DnsControlTests(unittest.TestCase):
                        ("wifi", "timeout", "exit"), ("none", "invalid", "unreachable")):
             with self.assertRaises(RuntimeError):
                 self.exercise(lockdown=True, stop_result=result)
+
+    @patch("builtins.print")
+    def test_upgrade_keeps_listeners_running_across_both_approved_sessions(self, log):
+        control = self.exercise(upgrade=True)
+        self.assertEqual(control.stages, ("before", "active", "after", *DNS_STAGES))
+        self.assertEqual(len(control.used), 8)
+        self.assertEqual(sum(control.received.values()), 8)
+        for name in ("lockdown", "doze"):
+            with self.assertRaises(ValueError):
+                DnsControls(upgrade=True, **{name: True})
+        for fault in ({"repeat": True}, {"leak": "active"}, {"skip": "after"}, {"wrong": "recovered"}):
+            with self.assertRaises(RuntimeError):
+                self.exercise(upgrade=True, **fault)
 
     def test_dns_hint_reports_only_an_allowlisted_stage(self):
         prefix = (b"KNP:modem\nKNP:boot\nKNP:scenario\nKNP:paths:gateway-down\nKNP:paths:private\n")

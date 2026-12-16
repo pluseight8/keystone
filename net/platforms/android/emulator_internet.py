@@ -970,6 +970,8 @@ def main():
     parser.add_argument("--adb-port", type=int, default=5049)
     parser.add_argument("--apk", type=Path, required=True)
     parser.add_argument("--preview", action="store_true", help="expect the separate Keystone Preview APK")
+    parser.add_argument("--upgrade-preview", nargs=3, metavar=("NEW_APK", "NEW_SHA256", "SIGNER_SHA256"),
+                        help="update a configured Preview, then reconnect with the original approved profile")
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--evidence", type=Path, required=True)
     load = parser.add_mutually_exclusive_group()
@@ -1043,6 +1045,13 @@ def main():
                         help="import a signed alternative using DocumentsUI and recover from an unreachable primary")
     parser.add_argument("--offline-boot", action="store_true", help="boot under lockdown with both virtual radios off, then restore fixture Wi-Fi")
     args = parser.parse_args()
+    if args.upgrade_preview:
+        if not (args.preview and args.check_setup_code and args.check_direct_families and args.check_dns_paths):
+            parser.error("--upgrade-preview requires --preview --check-setup-code --check-direct-families --check-dns-paths")
+        if (args.check_lockdown or args.check_doze_outage or args.check_handover or args.check_languages or
+                args.endurance_minutes is not None):
+            parser.error("use a separate guest for the Preview upgrade")
+        args.check_session_profile = True
     if args.check_direct_families and args.focus_lockdown:
         parser.error("direct family controls require the gateway restart test")
     if args.resume_download and (not args.check_direct_families or args.check_backup or args.check_handover):
@@ -1104,6 +1113,10 @@ def main():
         ).stdout.strip():
             parser.error("requires a fresh emulator without the VPN and probe APKs")
     client_hash = hashlib.sha256(args.apk.read_bytes()).hexdigest()
+    upgrade = None
+    if args.upgrade_preview:
+        from emulator_preview_upgrade import PreviewUpgrade
+        upgrade = PreviewUpgrade(args, guest, client_hash)
     guest.run("install", str(args.apk.resolve()))
     guest.verify_apk(guest.app, client_hash)
     guest.start_app()
@@ -1127,7 +1140,7 @@ def main():
             args.evidence / "exit-services.jsonl",
         ) as fixture,
         (DirectControls() if args.check_direct_families else contextlib.nullcontext()) as controls,
-        (DnsControls(lockdown=args.check_lockdown, doze=args.check_doze_outage)
+        (DnsControls(lockdown=args.check_lockdown, doze=args.check_doze_outage, upgrade=upgrade is not None)
          if args.check_dns_paths else contextlib.nullcontext()) as dns,
     ):
         probe = Path(work, "probe.apk")
@@ -1212,6 +1225,8 @@ def main():
         print(
             "Android installed IPv4 and IPv6 default routes through the VPN", flush=True
         )
+        if upgrade:
+            upgrade.exercise(guest, node, controls, dns)
         if args.check_session_profile:
             from emulator_profile import profile_check
             profile_check(guest, fixture, "en")

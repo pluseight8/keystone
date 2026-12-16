@@ -16,6 +16,7 @@ from emulator_protection import agrees_with_android
 
 
 STAGES = ("before", "active", "gateway-down", "recovered", "after")
+UPGRADE_STAGES = ("before", "active", "after", *STAGES)
 LOCKDOWN_STAGES = (*STAGES[:-1], "forced-stop", "reboot", "after")
 WAKE_STAGES = (*STAGES[:3], "wake-offline", *STAGES[3:])
 SUFFIX = b"\x03knp\x04test\0"
@@ -54,10 +55,16 @@ def stopped_and_blocked(guest):
 
 
 class DnsControls:
-    def __init__(self, *, lockdown=False, doze=False):
-        if lockdown and doze:
-            raise ValueError("Use distinct lockdown and Doze guests")
-        self.stages = LOCKDOWN_STAGES if lockdown else WAKE_STAGES if doze else STAGES
+    def __init__(self, *, lockdown=False, doze=False, upgrade=False):
+        if sum((lockdown, doze, upgrade)) > 1:
+            raise ValueError("Use distinct lockdown, Doze and upgrade guests")
+        self.stages = STAGES
+        if lockdown:
+            self.stages = LOCKDOWN_STAGES
+        elif doze:
+            self.stages = WAKE_STAGES
+        elif upgrade:
+            self.stages = UPGRADE_STAGES
         self.received = Counter()
         self.expected = Counter()
         self.used = set()
