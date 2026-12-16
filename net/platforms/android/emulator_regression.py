@@ -271,11 +271,12 @@ def load_summary(output):
         idle, rounds = data
         check(type(idle) is list and type(rounds) is list and 1 <= len(rounds) <= 8)
         baseline = stats(idle)
-        loaded, outside = [], []
+        loaded, outside, windows = [], [], []
         for row in rounds:
             check(type(row) is list and len(row) == 2 and len(loaded) < 24)
             duration, samples = row
             check(time_ns(duration) and type(samples) is list and len(samples) <= 24 - len(loaded))
+            before = len(loaded)
             previous = 0
             for sample in samples:
                 check(type(sample) is list and len(sample) == 2)
@@ -283,7 +284,9 @@ def load_summary(output):
                 check(type(start) is int and time_ns(end) and previous <= start < end and previous <= duration)
                 (loaded if end <= duration else outside).append(end - start)
                 previous = end
+            windows.append(dict(body_ms=duration / 1_000_000, echoes=len(loaded) - before))
         result.append(dict(family=family, verified_mib=2 * len(rounds), idle=baseline, loaded=stats(loaded),
+                           transfers=windows,
                            outside_window_ms=[round(v / 1e6, 3) for v in outside]))
     return result
 

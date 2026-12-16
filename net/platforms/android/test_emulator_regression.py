@@ -199,9 +199,17 @@ class LoadEvidenceTests(unittest.TestCase):
         result = load_summary(b"private logs\n" + self.output())
         self.assertEqual(result, [
             dict(family=family, verified_mib=4, outside_window_ms=[2.0],
+                 transfers=[dict(body_ms=25.0, echoes=12), dict(body_ms=24.0, echoes=12)],
                  idle=dict(samples=24, p50_ms=12.0, p95_ms=23.0, max_ms=24.0),
                  loaded=dict(samples=24, p50_ms=2.0, p95_ms=2.0, max_ms=2.0))
             for family in ("v4", "v6")])
+
+    def test_completed_download_without_an_overlapping_echo_still_counts_as_load(self):
+        self.record[1].insert(0, [1_234_567, []])
+        for result in load_summary(self.output()):
+            self.assertEqual(result["verified_mib"], 6)
+            self.assertEqual(result["transfers"][0], dict(body_ms=1.234567, echoes=0))
+            self.assertEqual(sum(t["echoes"] for t in result["transfers"]), 24)
 
     def test_compare_requires_confirmed_profiles_and_two_complete_baselines(self):
         modes = ("Normal", "Low Latency", "Economy", "Normal")
