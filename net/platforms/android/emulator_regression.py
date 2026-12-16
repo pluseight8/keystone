@@ -4,7 +4,8 @@
 
 Use a Linux KVM runner with TUN, IPv6, user namespaces and Python 3.12+.
 Use the separate Preview on API 36 for preview36, the regular client on
-API 35 otherwise. Supply an APK without a packaged contact and a Linux worker.
+API 35 otherwise. To repeat the same setup test on a newer system, add
+--setup-api 36 or --setup-api 37. Supply an APK without a packaged contact and a Linux worker.
 Only the aggregate summary.json belongs in CI artifacts.
 """
 
@@ -59,7 +60,11 @@ SCENARIOS = {
 }
 
 
-def scenario_api(scenario):
+def scenario_api(scenario, setup_api=None):
+    if setup_api is not None:
+        require(scenario == "setup" and type(setup_api) is int and setup_api in (35, 36, 37),
+                "Only the setup guest supports an explicit system API")
+        return setup_api
     return 36 if scenario == "preview36" else 35
 
 
@@ -103,7 +108,7 @@ def run_guest(args):
     isolated = {"lo", "modem-fixture"}
     avd = AVD + args.scenario.capitalize()
     with guest_device(args, install_fixture=False, before_boot=prepare_modem, avd=avd,
-                      api=scenario_api(args.scenario), preview=args.scenario == "preview36",
+                      api=scenario_api(args.scenario, args.setup_api), preview=args.scenario == "preview36",
                       dns_control=any(flag in SCENARIOS[args.scenario]
                                       for flag in ("--check-dns-paths", "--check-backup-dns"))) as guest:
         # Allow Android's virtual Wi-Fi and cellular services to settle after first boot.
@@ -837,18 +842,22 @@ def observations(output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", required=True, choices=SCENARIOS)
+    parser.add_argument("--setup-api", type=int, choices=(35, 36, 37),
+                        help="Select the AOSP system for the complete setup and lockdown test (default 35)")
     parser.add_argument("--extended-document", action="store_true",
                         help="Run the document scenario for four hours and retain validated resource counters")
     for name in ("apk", "binary", "sdk", "evidence"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.setup_api is not None and args.scenario != "setup":
+        parser.error("--setup-api requires --scenario setup")
     if args.extended_document and args.scenario != "document":
         parser.error("--extended-document requires --scenario document")
     os.umask(0o077)
     if args.inside:
         return run_guest(args)
-    api = scenario_api(args.scenario)
+    api = scenario_api(args.scenario, args.setup_api)
     if not (args.sdk / system_image(api) / "system.img").is_file() or not (args.sdk / "platform-tools/adb").is_file():
         parser.error(f"expected AOSP API {api} default x86_64 and platform-tools in --sdk")
     if not args.apk.is_file() or not args.binary.is_file() or not os.access(args.binary, os.X_OK):
@@ -876,6 +885,7 @@ def main():
             child = subprocess.run([
                 "unshare", "-Urnpf", "--kill-child", "--mount-proc", "--", sys.executable, "-IB",
                 Path(__file__).resolve(), "--inside", "--scenario", args.scenario, "--sdk", sdk,
+                *(["--setup-api", str(api)] if args.setup_api is not None else []),
                 *(["--extended-document"] if args.extended_document else []),
                 "--apk", args.apk.resolve(), "--binary", args.binary.resolve(), "--evidence", args.evidence.resolve(),
             ], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

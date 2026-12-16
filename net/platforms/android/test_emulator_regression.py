@@ -72,16 +72,57 @@ class PreviewGuestTests(unittest.TestCase):
             self.assertEqual(scenario_api(name), 35)
             self.assertNotIn("--preview", scenario_checks(name, False))
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, ANDROID_AVD_HOME=directory):
-            for api, memory in ((35, 1536), (36, 2560)):
+            for api, memory in ((35, 1536), (36, 2560), (37, 3072)):
                 name = f"PreviewTest{api}"
                 make_avd(name, api=api)
-                self.assertIn(f"target=android-{api}", Path(directory, name + ".ini").read_text().splitlines())
+                target = "37.0" if api == 37 else str(api)
+                self.assertIn(f"target=android-{target}", Path(directory, name + ".ini").read_text().splitlines())
                 cfg = Path(directory, name + ".avd/config.ini").read_text().splitlines()
-                self.assertIn(f"image.sysdir.1=system-images/android-{api}/default/x86_64/", cfg)
+                self.assertIn(f"image.sysdir.1=system-images/android-{target}/default/x86_64/", cfg)
                 self.assertIn(f"hw.ramSize={memory}", cfg)
-            for invalid in (True, 36.0, "36", 34, None):
+            for invalid in (True, 36.0, "36", "37.0", 34, 38, None):
                 with self.assertRaises(RuntimeError):
                     system_image(invalid)
+
+    def test_setup_api_preserves_the_full_control_sequence_and_other_guest_versions(self):
+        flags = scenario_checks("setup", False)
+        for flag in ("--check-direct-families", "--check-dns-paths", "--check-vpn-protection",
+                     "--check-lockdown", "--offline-boot", "--check-revoke", "--check-load"):
+            self.assertIn(flag, flags)
+        for api in (35, 36, 37):
+            self.assertEqual(scenario_api("setup", api), api)
+            for scenario in ("document", "preview36", "radio", "backup", "languages", "idle"):
+                with self.assertRaises(RuntimeError):
+                    scenario_api(scenario, api)
+        for invalid in (True, 36.0, "37", 34, 38):
+            with self.assertRaises(RuntimeError):
+                scenario_api("setup", invalid)
+
+    def test_setup_api_reaches_the_isolated_command_and_does_not_credit_a_failed_guest(self):
+        import emulator_regression
+        with tempfile.TemporaryDirectory() as directory:
+            sdk = Path(directory)
+            (sdk / "platform-tools").mkdir()
+            (sdk / "platform-tools/adb").touch()
+            for api in (35, 36, 37):
+                image = sdk / system_image(api)
+                image.mkdir(parents=True)
+                (image / "system.img").touch()
+                evidence = sdk / f"case-{api}"
+                argv = ["runner", "--scenario", "setup", "--setup-api", str(api), "--sdk", directory,
+                        "--binary", sys.executable, "--apk", __file__, "--evidence", str(evidence)]
+                failed = subprocess.CompletedProcess([], 1, b"KNP:boot\n")
+                with (patch.object(sys, "argv", argv), patch.dict(os.environ, JAVA_HOME=directory),
+                      patch("subprocess.run", return_value=failed) as launch, patch("builtins.print")):
+                    self.assertEqual(emulator_regression.main(), 1)
+                launch.assert_called_once()
+                command = launch.call_args.args[0]
+                self.assertIn("--inside", command)
+                self.assertEqual(command[command.index("--setup-api") + 1], str(api))
+                summary = json.loads((evidence / "summary.json").read_text())
+                self.assertEqual(summary["android_api"], api)
+                self.assertEqual(summary["checks"], scenario_checks("setup", False))
+                self.assertFalse(summary["passed"])
 
     def test_service_restart_and_unmounted_storage_break_the_stability_window(self):
         def checks(predicate, reason, seconds):

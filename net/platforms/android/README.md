@@ -225,6 +225,15 @@ python3 -IB net/platforms/android/emulator_regression.py --scenario preview36 \
 
 The setup guest runs [`--check-vpn-protection`](emulator_protection.py) with the existing lockdown test on a disposable emulator. It compares the app's button and disconnect control with Android's settings before Always-on, with Always-on alone, with blocking and again after an offline boot and recovery. It also opens the protected explanation and checks the shortcut to Android VPN settings. The reader requires the separate IPv4 and IPv6 TCP and UDP controls across gateway loss, force-stop, restart and manual disconnect. Never run the lockdown fixture on a daily-use device.
 
+To compare Android versions, use the manual **Network protocol** workflow with `android_setup_matrix` enabled. This adds fresh Android 16 and 17 guests to the regular suite. All three setup runs use the same ordinary APK and debug worker. Select the four-hour document workload in a separate run to stay within the six-hour job limit. A failed API 35 result still fails the job. A boot failure or an unavailable system image provides no DNS evidence.
+
+On a Linux KVM host, use the same isolation prerequisites as above. Install the default AOSP x86_64 system images for API 35, 36 and 37. The SDK package for Android 17 is `system-images;android-37.0;default;x86_64`. Use a new evidence directory for each invocation. The controller verifies each running guest's API and leaves the application target unchanged.
+
+~~~sh
+python3 -IB net/platforms/android/emulator_regression.py --scenario setup --setup-api 37 \
+    --sdk "$ANDROID_HOME" --binary "$WORKER" --apk "$APK" --evidence "$EVIDENCE"
+~~~
+
 The setup and Android 16 Preview guests start the emulator with `-dns-server 127.0.0.1` inside its private namespace for [`--check-dns-paths`](emulator_dns.py). A separate app calls Android DnsResolver with the default network, fresh test names and flags that disable cache lookup and storage. The A and AAAA answers differ between the loopback listener and the exit. The listener must see each test query before connection and after deliberate disconnect. While connected, only the exit may answer. During gateway loss and immediately after waking with the exit still offline, both calls must report timeout or unreachable. Even one test query at the direct listener during protection fails the check.
 
 The setup guest also queries both record types under Android lockdown, after force-stopping the VPN. The VPN process and both default tunnel routes must be absent. A timeout, a network unreachable error or an explicit permission denial counts as blocked only while the direct listener stays silent. After reboot with Always-on and blocking enabled, both answers must again come from the exit. Missing callbacks, parser errors and negative DNS answers fail the check. These checks cover the Android system resolver in this AOSP configuration. Apps with custom resolvers and a phone with strict Private DNS need separate tests.
