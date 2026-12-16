@@ -4,19 +4,29 @@ package org.keystone.identitytest
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Context
+import android.content.res.AssetFileDescriptor
 import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
+import android.os.ParcelFileDescriptor
 import android.view.MotionEvent
 import org.json.JSONArray
 import org.json.JSONObject
 import org.keystone.net.DeviceKey
+import org.keystone.net.DocumentIo
 import org.keystone.net.ScreenDraft
 import org.keystone.net.TouchGuard
 import org.keystone.net.VpnProfile
 import org.keystone.net.readDocument
 import java.io.ByteArrayInputStream
 import java.io.EOFException
+import java.io.File
+import java.io.InputStream
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import javax.crypto.AEADBadTagException
 
 class IdentityCheck : Instrumentation() {
@@ -89,20 +99,22 @@ class IdentityCheck : Instrumentation() {
         val code = "KNP1|$device|$exit|192.0.2.1|443|198.51.100.2|2001:db8::2|198.51.100.53"
         val profile = VpnProfile.setupCode(code, device)
         stage = "setup-document"
+        fun parse(input: InputStream) =
+            VpnProfile.setupDocument(input.readDocument(VpnProfile.SETUP_DOCUMENT_LIMIT), device)
         for (ending in listOf("", "\n", "\r\n")) {
             val input = object : ByteArrayInputStream((code + ending).toByteArray()) {
                 override fun read(bytes: ByteArray, offset: Int, count: Int) =
                     super.read(bytes, offset, minOf(3, count))
             }
-            check(VpnProfile.setupDocument(input, device) == profile)
+            check(parse(input) == profile)
         }
         for (invalid in listOf("", " $code", "$code\r", "$code\n\n", "$code\n$code", "$code\u0000",
                 "\ufeff$code", code.replace(device, relay), code.replace("192.0.2.1", "127.0.0.1"),
                 "KNPPEER1|$exit|198.51.100.12|443")) {
-            check(runCatching { VpnProfile.setupDocument(invalid.byteInputStream(), device) }.isFailure)
+            check(runCatching { parse(invalid.byteInputStream()) }.isFailure)
         }
         val huge = ByteArrayInputStream(ByteArray(8192))
-        check(runCatching { VpnProfile.setupDocument(huge, device) }.isFailure)
+        check(runCatching { parse(huge) }.isFailure)
         check(huge.available() == 8192 - 323)
         stage = "invitation-read"
         val maximum = ByteArray(32768) { (it % 251).toByte() }
@@ -247,6 +259,59 @@ class IdentityCheck : Instrumentation() {
         check(prefs.edit().clear().commit())
     }
 
+    private fun checkDocumentFiles(ctx: Context) {
+        val data = byteArrayOf(1, 2, 3)
+        val file = File.createTempFile("document", ".tmp", ctx.cacheDir)
+        fun asset(offset: Long, length: Long) = AssetFileDescriptor(
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE), offset, length)
+        try {
+            file.writeBytes(byteArrayOf(5, 6, 7, 8, 9))
+            stage = "document-output-short"
+            asset(1, 2).use {
+                val io = DocumentIo(it, CancellationSignal())
+                check(runCatching { io.write(data) }.exceptionOrNull() is IllegalArgumentException)
+            }
+            check(file.readBytes().contentEquals(byteArrayOf(5, 6, 7, 8, 9)))
+            stage = "document-slice"
+            asset(1, 3).use { DocumentIo(it, CancellationSignal()).write(data) }
+            check(file.readBytes().contentEquals(byteArrayOf(5, 1, 2, 3, 9)))
+            asset(1, 3).use { check(DocumentIo(it, CancellationSignal()).read(3).contentEquals(data)) }
+            stage = "document-input-short"
+            asset(0, 6).use { check(runCatching { DocumentIo(it, CancellationSignal()).read(6) }.isFailure) }
+        } finally {
+            check(file.delete())
+        }
+        for (writing in listOf(false, true)) {
+            stage = if (writing) "document-stalled-output" else "document-stalled-input"
+            val ends = ParcelFileDescriptor.createPipe()
+            val signal = CancellationSignal()
+            val started = CountDownLatch(1)
+            ends[if (writing) 0 else 1].use {
+                AssetFileDescriptor(ends[if (writing) 1 else 0], 0, AssetFileDescriptor.UNKNOWN_LENGTH).use { asset ->
+                    val io = DocumentIo(asset, signal)
+                    val work = FutureTask {
+                        started.countDown()
+                        runCatching { if (writing) io.write(ByteArray(1_048_577)) else io.read(322) }.exceptionOrNull()
+                    }
+                    Thread(work).start()
+                    check(started.await(10, TimeUnit.SECONDS))
+                    Thread.sleep(400)
+                    check(!work.isDone)
+                    signal.cancel()
+                    check(work.get(10, TimeUnit.SECONDS) is OperationCanceledException)
+                }
+            }
+        }
+        stage = "document-stream-after-cancel"
+        val (reader, writer) = ParcelFileDescriptor.createReliablePipe()
+        reader.use {
+            ParcelFileDescriptor.AutoCloseOutputStream(writer).use { it.write(data) }
+            AssetFileDescriptor(reader, 0, AssetFileDescriptor.UNKNOWN_LENGTH).use {
+                check(DocumentIo(it, CancellationSignal()).read(3).contentEquals(data))
+            }
+        }
+    }
+
     private fun runChecks(ctx: Context) {
         check(ctx.packageName == "org.keystone.identitytest")
         val dir = ctx.noBackupFilesDir
@@ -279,6 +344,7 @@ class IdentityCheck : Instrumentation() {
         }
 
         checkApproval(ctx)
+        checkDocumentFiles(ctx)
         fresh()
         stage = "underlay"
         checkUnderlay()

@@ -40,7 +40,7 @@ def compile_driver(work, apk):
     stdlib = kotlin / "kotlin-stdlib-2.0.21.jar"
     classes = work / "classes.jar"
     # Same compiler inputs as build.sh. No Bridge implementation in driver.dex.
-    sources = ("DeviceKey", "VpnProfile", "KeystoneVpnService", "UnderlayTracker", "LocalParticipant",
+    sources = ("DeviceKey", "DocumentIo", "VpnProfile", "KeystoneVpnService", "UnderlayTracker", "LocalParticipant",
                "UiProtection", "VpnProtection", "ModeTileService", "MainActivity")
     subprocess.run(["java", "-cp", str(kotlin / "*"), "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
                     "-no-jdk", "-no-stdlib", "-no-reflect", "-jvm-target", "1.8",

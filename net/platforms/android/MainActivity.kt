@@ -8,7 +8,6 @@ import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
-import android.content.res.AssetFileDescriptor
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
@@ -673,7 +672,7 @@ class MainActivity : Activity() {
             }.showProtected()
     }
 
-    private fun <T : Any> transferDocument(uri: Uri, mode: String, work: (AssetFileDescriptor) -> T?,
+    private fun <T : Any> transferDocument(uri: Uri, mode: String, work: (DocumentIo) -> T?,
                                            display: MainActivity.(T?) -> Unit) {
         if (!documentBusy.compareAndSet(false, true)) {
             message(words("Another file operation is still in progress. You can enter a code manually.",
@@ -704,7 +703,7 @@ class MainActivity : Activity() {
                 require(uri.scheme == ContentResolver.SCHEME_CONTENT && !uri.authority.isNullOrBlank())
                 requireNotNull(resolver.openAssetFileDescriptor(uri, mode, request)).use { file ->
                     request.throwIfCanceled()
-                    work(file)
+                    work(DocumentIo(file, request))
                 }
             }.getOrNull()
             main.removeCallbacks(timeout)
@@ -720,7 +719,7 @@ class MainActivity : Activity() {
 
     private fun readSetupFile(uri: Uri, device: String) {
         transferDocument(uri, "r", { file ->
-            file.createInputStream().use { VpnProfile.setupDocument(it, device) }
+            VpnProfile.setupDocument(file.read(VpnProfile.SETUP_DOCUMENT_LIMIT), device)
         }) { reviewSetup(it) }
     }
 
@@ -805,7 +804,7 @@ class MainActivity : Activity() {
 
     private fun importContact(uri: Uri, target: String?, pin: String) {
         transferDocument(uri, "r", { file ->
-            val bytes = file.createInputStream().use { it.readDocument(32768) }
+            val bytes = file.read(32768)
             Bridge.invitation(bytes, pin)
         }) { endpoint -> reviewContact(target, pin, endpoint) }
     }
@@ -1567,7 +1566,7 @@ class MainActivity : Activity() {
             if (resultCode == RESULT_OK && contents != null) {
                 val uri = resultUri ?: return
                 transferDocument(uri, "wt", { file ->
-                    file.createOutputStream().use { it.write(contents.toByteArray(Charsets.UTF_8)) }
+                    file.write(contents.toByteArray(Charsets.UTF_8))
                     true
                 }) { saved ->
                     message(if (saved == true) words("Diagnostics saved", "Диагностика сохранена")
