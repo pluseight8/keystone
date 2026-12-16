@@ -16,8 +16,10 @@ def matches_profile(message, pin, port, russian, *, backup=False, offline=False)
         contact = "Подтверждённый контакт TLS · Резервный 1" if russian else "Verified TLS contact · Backup 1"
     else:
         contact = "Подтверждённый контакт TLS · Основной" if russian else "Verified TLS contact · Primary"
+    route = "адрес и основной маршрут совпадают" if russian else "address and default route match"
     expected = [
-        contact, "",
+        contact, "Android VPN", f"IPv4 · {route}", f"IPv6 · {route}",
+        "DNS · список серверов совпадает" if russian else "DNS · server list matches", "",
         ("Параметры текущего сеанса VPN. Состояние подключения показано на главном экране." if russian else
          "Configured for this VPN session. Check the main screen for connection status."),
         "", "NodeId выхода" if russian else "Exit NodeId", pin, "",

@@ -1206,7 +1206,10 @@ class SessionProfileTests(unittest.TestCase):
     pin = "e" * 64
 
     def message(self, ru=False):
-        return (("Подтверждённый контакт TLS · Основной" if ru else "Verified TLS contact · Primary") + "\n\n" +
+        route = "адрес и основной маршрут совпадают" if ru else "address and default route match"
+        return (("Подтверждённый контакт TLS · Основной" if ru else "Verified TLS contact · Primary")
+                + f"\nAndroid VPN\nIPv4 · {route}\nIPv6 · {route}\n"
+                + ("DNS · список серверов совпадает" if ru else "DNS · server list matches") + "\n\n" +
                 ("Параметры текущего сеанса VPN. Состояние подключения показано на главном экране.\n\nNodeId выхода"
                  if ru else "Configured for this VPN session. Check the main screen for connection status.\n\nExit NodeId")
                 + "\n" + self.pin + "\n\n" + ("Основной адрес TLS" if ru else "Primary TLS address")
@@ -1225,6 +1228,20 @@ class SessionProfileTests(unittest.TestCase):
                                           (message.splitlines()[-1], "Saved mode · Low Latency")):
                 self.assertFalse(matches_profile(message.replace(original, replacement), self.pin, 4444, ru))
             self.assertFalse(matches_profile(message + "\nprivate", self.pin, 4444, ru))
+
+    def test_profile_requires_live_android_routes_as_well_as_the_saved_values(self):
+        for ru in (False, True):
+            text = self.message(ru)
+            lines = text.splitlines()
+            for index in range(1, 5):
+                for line in ("", "Android VPN routes unavailable", lines[index] + " extra"):
+                    broken = text.replace(lines[index], line)
+                    self.assertFalse(matches_profile(broken, self.pin, 4444, ru))
+            wrong_family = text.replace("IPv4 ·", "IPv6 ·")
+            self.assertFalse(matches_profile(wrong_family, self.pin, 4444, ru))
+        offline = self.backup_message().replace("Verified TLS contact · Backup 1", "TLS contact unconfirmed")
+        self.assertFalse(matches_profile(offline.replace("DNS · server list matches", "DNS · check server list"),
+                                         self.pin, 4444, False, backup=True, offline=True))
 
     def backup_message(self):
         return self.message().replace("Verified TLS contact · Primary", "Verified TLS contact · Backup 1").replace(

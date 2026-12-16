@@ -1,6 +1,10 @@
 # Keystone for Android
 
-## One-button connection · 0.1.42-alpha-test (43)
+## One-button connection · 0.1.43-alpha-test (44)
+
+From code 44, the internet session dialog compares each assigned IP address and default route with the active VPN Android reports for Keystone's UID. It also compares the DNS server list and warns when Android reports Private DNS. Android 11 and later must confirm the VPN owner UID. Android 10 exposes no owner UID, so the comparison is limited to the current default VPN. Missing or changing network information clears the previous result. The comparison runs only while this dialog is visible and sends no packets.
+
+These observations cover the addresses, default routes and listed resolvers. They cannot confirm individual sites, traffic from other Android users or the DNS service a browser chooses. Check the [actual paths](../../../docs/network-protocol/phone-stage-eight.ru.md#проверка-маршрута-через-выход-keystone) independently. Pause transfers if an address, route or resolver still differs after the network settles.
 
 Open **Settings → VPN session profile** to check the destination, primary TLS contact, any configured backup contacts and the saved mode used to start this VPN. For an internet exit, the dialog also shows the assigned addresses and DNS resolvers. The profile comes directly from the running service. It describes approved parameters. A backup can be carrying traffic and the exit can be temporarily unavailable. Check the main screen for the current connection status and active mode.
 
