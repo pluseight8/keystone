@@ -1070,7 +1070,7 @@ def main():
         probe_hash = hashlib.sha256(probe.read_bytes()).hexdigest()
         guest.run("install", "-r", str(probe))
         guest.verify_apk(PROBE, probe_hash)
-        if args.endurance_minutes is not None or args.check_session_modes:
+        if args.endurance_minutes is not None or args.check_session_modes or args.compare_bound:
             print("KNP:probe-sha256:" + probe_hash, flush=True)
         guest.await_fixture_wifi()
         guest.probe("initial", "PASS direct socket", fixture.direct_port)

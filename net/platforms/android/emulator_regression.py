@@ -146,6 +146,53 @@ def endurance_summary(path, output, apk, worker, *, extended=False, counters=Non
     return dict(duration_seconds=report["duration_seconds"], probe_sha256=report["probe_sha256"], **counts)
 
 
+def handover_summary(output, path):
+    """Bind three typed guest-clock pairs to the independently observed radio switches."""
+    failure = "Missing or inconsistent paired handover results"
+    timeline = [line for line in output.splitlines()
+                if line.startswith((b"KNP:probe-sha256:", b"KNP:phase:handover", b"KNP:phase:switch-"))]
+    require(timeline and re.fullmatch(rb"KNP:probe-sha256:[0-9a-f]{64}", timeline[0]), failure)
+    stages = [timeline[0], b"KNP:phase:handover"]
+    transitions = observations(output)["handovers"]
+    pairs = json.loads(path.read_text(), object_pairs_hook=idle_counters.unique_fields)
+    require(type(pairs) is list and len(pairs) == len(transitions) == 3, failure)
+    offsets = ("selected_ms", "first_dial_ms", "authenticated_ms", "fresh_echo_ms")
+    counts = {"replies", "before_marker", "last_reply_ms", "terminal_ms", "peak_echo_ms", "over_3500_ms"}
+    for index, (transition, pair) in enumerate(zip(transitions, pairs), 1):
+        phases = ["bound", "hold"] + (["sleep"] if index == 3 else []) + ["select", "fresh", "outcome"]
+        stages.extend(f"KNP:phase:switch-{index}-{phase}".encode() for phase in phases)
+        require(type(pair) is dict and pair.keys() == {*offsets, "index", "original", "bound"}
+                and type(pair["index"]) is int and pair["index"] == transition["index"] == index
+                and transition["radio"] == ("Wifi" if index == 2 else "Cellular")
+                and transition["locked"] == (index == 3)
+                and 0 <= transition["verified_seconds"] <= transition["fresh_tcp_seconds"] <= 1020, failure)
+        times = [pair[field] for field in offsets]
+        require(all(type(t) is int and 0 <= t <= 1_020_000 for t in times) and times == sorted(times), failure)
+        for socket in ("original", "bound"):
+            row = pair[socket]
+            require(type(row) is dict and row.keys() == counts | {"outcome", "operation", "reason", "vpn_snapshot"}
+                    and all(type(row[k]) is int for k in counts)
+                    and row["vpn_snapshot"] in ("same", "absent", "changed")
+                    and 0 <= row["before_marker"] <= row["replies"] and 1 <= row["replies"] <= 96
+                    and (row["last_reply_ms"] < 0) == (row["before_marker"] == row["replies"])
+                    and -1_020_000 <= row["last_reply_ms"] <= row["terminal_ms"] <= 1_020_000
+                    and row["terminal_ms"] >= 0 and 0 <= row["peak_echo_ms"] <= 999_999
+                    and 0 <= row["over_3500_ms"] <= row["replies"]
+                    and (row["peak_echo_ms"] > 3500) == (row["over_3500_ms"] > 0), failure)
+            if row["outcome"] == "finished":
+                require(row["operation"] == "done" and row["reason"] == "ok" and row["replies"] == 96
+                        and row["last_reply_ms"] >= pair["authenticated_ms"], failure)
+            else:
+                require(row["outcome"] in ("closed", "interrupted") and row["replies"] < 96
+                        and row["operation"] in ("read", "write")
+                        and row["reason"] in ("timeout", "eof", "aborted", "reset", "pipe", "network", "socket", "io")
+                        and (row["outcome"] != "interrupted" or row["reason"] == "timeout"), failure)
+        require(pair["original"]["outcome"] == transition["original_tcp"], failure)
+        transition["guest_timing"] = pair
+    require(timeline == stages, failure)
+    return dict(probe_sha256=timeline[0].split(b":")[-1].decode(), handovers=transitions)
+
+
 def session_summary(output):
     """Validate the two in-place changes independently of fresh socket success."""
     lines = output.splitlines()
@@ -478,6 +525,7 @@ def main():
                    ANDROID_EMULATOR_HOME=f"{home}/.android", ANDROID_AVD_HOME=f"{home}/.android/avd",
                    ANDROID_ADB_SERVER_PORT=ADB_PORT, ADB_LOCAL_TRANSPORT_MAX_PORT=str(int(SERIAL.split("-")[1]) + 1),
                    ADB_MDNS_AUTO_CONNECT="0", KNP_OUTER_NETNS=os.readlink("/proc/self/ns/net"))
+        output = b""
         try:
             child = subprocess.run([
                 "unshare", "-Urnpf", "--kill-child", "--mount-proc", "--", sys.executable, "-IB",
@@ -486,7 +534,8 @@ def main():
                 "--apk", args.apk.resolve(), "--binary", args.binary.resolve(), "--evidence", args.evidence.resolve(),
             ], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 timeout=(17 + (duration if args.scenario == "document" else 0)) * 60)
-            result.update(observations(child.stdout))
+            output = child.stdout
+            result.update(observations(output))
             if child.returncode or b"KNP:passed" not in child.stdout:
                 result["hint"] = failure_hint(child.stdout)
                 if b"KNP:scenario" not in child.stdout:
@@ -501,8 +550,9 @@ def main():
                 except (ValueError, RecursionError):
                     result["hint"] = "Missing, inconsistent or incomplete Android load timings"
         except subprocess.TimeoutExpired as error:
-            result.update(observations(error.stdout or b""))
-            result["hint"] = "Time limit exceeded. " + failure_hint(error.stdout or b"")
+            output = error.stdout or b""
+            result.update(observations(output))
+            result["hint"] = "Time limit exceeded. " + failure_hint(output)
         except OSError:
             result["hint"] = "Check permissions and availability of unshare on the runner PATH"
         # The paired measurement finishes before reboot and lockdown. Keep
@@ -510,14 +560,9 @@ def main():
         if args.scenario == "backup":
             path = Path(home) / "private-exit/paired-timing.json"
             if path.is_file():
-                paired = json.loads(path.read_text())
-                transitions = result.get("handovers", [])
-                if (len(paired) == len(transitions) == 3 and
-                        all(p["index"] == h["index"] and p["original"]["outcome"] == h["original_tcp"]
-                            for p, h in zip(paired, transitions))):
-                    for p, h in zip(paired, transitions):
-                        h["guest_timing"] = p
-                else:
+                try:
+                    result.update(handover_summary(output, path))
+                except (OSError, ValueError, TypeError, RuntimeError, RecursionError, OverflowError):
                     result.setdefault("hint", "Unexpected paired handover results")
             else:
                 result.setdefault("hint", "Missing paired handover results")

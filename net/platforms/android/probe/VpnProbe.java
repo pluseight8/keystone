@@ -98,6 +98,8 @@ public final class VpnProbe extends Activity {
                     latency("v6.knp.test", 16);
                     report("PASS load");
                 } else if ("ready".equals(action)) {
+                    ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+                    Network vpn = activeVpn(cm);
                     try (Socket conn = new Socket()) {
                         if (!connectControl(conn, new InetSocketAddress("11.77.0.10", 15000), 1500)) return;
                         conn.setSoTimeout(1500);
@@ -105,6 +107,7 @@ public final class VpnProbe extends Activity {
                         out.writeInt(1);
                         out.write(12);
                         check(conn.getInputStream().read() == 12, "missing exit echo");
+                        check("same".equals(vpnChange(cm, vpn)), "default VPN changed during fresh echo");
                         report("PASS exit ready");
                     }
                 } else if ("socket".equals(action) || "initial".equals(action)) {
@@ -275,11 +278,8 @@ public final class VpnProbe extends Activity {
         try (Socket conn = new Socket()) {
             ConnectivityManager cm = getSystemService(ConnectivityManager.class);
             Network vpn = activeVpn(cm);
-            if (session) check(vpn != null, "VPN required");
-            if (bind) {
-                check(vpn != null, "VPN required");
-                vpn.bindSocket(conn);
-            }
+            check(vpn != null, "VPN required");
+            if (bind) vpn.bindSocket(conn);
             conn.connect(new InetSocketAddress("11.77.0.10", 15000), 2500);
             // Preserve the original socket after the former 3.5 s deadline.
             // A delayed reply is counted separately from a failed exchange.
@@ -303,7 +303,7 @@ public final class VpnProbe extends Activity {
                     op = "read";
                     in.readFully(received);
                     check(Arrays.equals(sent, received), "held echo changed");
-                    if (session) check("same".equals(vpnChange(cm, vpn)), "default VPN changed");
+                    if (!opened || session) check("same".equals(vpnChange(cm, vpn)), "default VPN changed");
                     if (!opened) {
                         report("HOLD opened before transition");
                         opened = true;

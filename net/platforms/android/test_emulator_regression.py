@@ -23,7 +23,7 @@ from emulator_language import check_languages, notification_matches, session
 from emulator_session import progress, select
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
 from emulator_regression import (
-    comparison_summary, endurance_summary, failure_hint, idle_summary, load_summary, observations, scenario_checks,
+    comparison_summary, endurance_summary, failure_hint, handover_summary, idle_summary, load_summary, observations, scenario_checks,
     session_summary,
 )
 from emulator_handover import active_generation, paired_timing
@@ -1425,6 +1425,8 @@ class DefaultNetworkTests(unittest.TestCase):
 
 class PairedTimingTests(unittest.TestCase):
     def setUp(self):
+        self.starts = ["9.899 I KeystoneProbe: left HOLD opened before transition",
+                       "9.949 I KeystoneProbe: right HOLD opened before transition"]
         self.rows = [
             "9.900 I KeystoneProbe: left HOLD exchange 1 peak_ms=5 late=0",
             "9.950 I KeystoneProbe: right HOLD exchange 1 peak_ms=8 late=0",
@@ -1440,7 +1442,17 @@ class PairedTimingTests(unittest.TestCase):
         self.rows.append("34.000 I KeystoneProbe: right HOLD finished on original socket op=done cause=ok vpn=same")
 
     def parse(self, rows):
-        return paired_timing("\n".join(rows), 2, "Wifi", 7, "fresh", {"Original": "left", "Bound": "right"})
+        return paired_timing("\n".join([*self.starts, *rows]), 2, "Wifi", 7, "fresh",
+                             {"Original": "left", "Bound": "right"})
+
+    def test_two_distinct_sockets_must_open_before_the_first_replies(self):
+        data = "\n".join([*self.starts, *self.rows])
+        for original, bound, text in (("left", "left", data), ("left", "fresh", data),
+                                       ("left", "right", data.replace(self.starts[0], "")),
+                                       ("left", "right", data.replace("9.899", "10.001")),
+                                       ("left", "right", data + "\n" + self.starts[1])):
+            with self.assertRaises(RuntimeError):
+                paired_timing(text, 2, "Wifi", 7, "fresh", {"Original": original, "Bound": bound})
 
     def test_offsets_and_terminal_categories(self):
         self.assertEqual(self.parse(self.rows), dict(
@@ -1456,6 +1468,8 @@ class PairedTimingTests(unittest.TestCase):
         rows = self.rows
         for reason, invalid in {
             "missing switch": rows[:2] + rows[3:],
+            "duplicate switch": rows[:2] + [rows[2]] + rows[2:],
+            "duplicate fresh reply": rows + [rows[7]],
             "late dial": rows[:4] + [rows[4].replace("10.020", "10.120")] + rows[5:],
             "reply gap": rows[:8] + rows[9:],
             "only 95 replies": rows[:-2] + rows[-1:],
@@ -1465,6 +1479,59 @@ class PairedTimingTests(unittest.TestCase):
         }.items():
             with self.subTest(reason=reason), self.assertRaises(RuntimeError):
                 self.parse(invalid)
+
+    def test_reject_impossible_clock_counts_and_socket_results(self):
+        data = "\n".join(self.rows)
+        for old, new in (("closed after 1", "closed after 2"), ("op=read", "op=done"),
+                         ("cause=reset", "cause=ok"), ("peak_ms=5 late=0", "peak_ms=3501 late=0"),
+                         ("exchange 2 peak_ms=8", "exchange 2 peak_ms=3"),
+                         ("exchange 2 peak_ms=8 late=0", "exchange 2 peak_ms=3800 late=2"),
+                         ("10.200 I", "9.900 I"), ("10.090 I", "10.190 I")):
+            with self.subTest(old=old):
+                self.assertIn(old, data)
+                with self.assertRaises(RuntimeError):
+                    self.parse(data.replace(old, new).splitlines())
+
+    def test_require_three_ordered_paired_switches_and_only_public_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "measurements"
+            lines = ["private row", "KNP:probe-sha256:" + "a" * 64, "KNP:phase:handover"]
+            pairs = []
+            for i, radio in enumerate(("Cellular", "Wifi", "Cellular"), 1):
+                events = ["bound", "hold"] + (["sleep"] if i == 3 else []) + ["select", "fresh", "outcome"]
+                lines.extend(f"KNP:phase:switch-{i}-{event}" for event in events)
+                lines.append(f"Handover {i}: selected {radio}, generation {i}, locked={i == 3}, "
+                             "KNP verified in 1.25s, fresh TCP in 2.50s; HOLD closed after 1 "
+                             "(IOException) op=read cause=reset vpn=changed, "
+                             "original socket replies before/after trigger=1/1")
+                pairs.append(dict(self.parse(self.rows), index=i))
+            output = "\n".join(lines).encode()
+            source = json.dumps(pairs)
+            path.write_text(source)
+            summary = handover_summary(output, path)
+            self.assertNotIn("private", json.dumps(summary))
+            self.assertEqual([h["guest_timing"] for h in summary["handovers"]], pairs)
+            self.assertEqual(summary["probe_sha256"], "a" * 64)
+            for a, b in ((b"3-sleep", b"3-hold"), (b"1-bound", b"1-hold"), (b"locked=True", b"locked=False"),
+                         (b"selected Wifi", b"selected Cellular"), (b"HOLD closed", b"HOLD finished"),
+                         (b"probe-sha256:", b"probe-sha256:bad"), (b"2.50s", b"0.23s")):
+                with self.subTest(marker=a), self.assertRaises(RuntimeError):
+                    handover_summary(output.replace(a, b), path)
+            for rejected in (pairs[:-1], pairs[::-1], [dict(pairs[0], index=True), *pairs[1:]],
+                             [dict(pairs[0], private="private"), *pairs[1:]],
+                             [dict(pairs[0], selected_ms=75), *pairs[1:]]):
+                path.write_text(json.dumps(rejected))
+                with self.assertRaises(RuntimeError):
+                    handover_summary(output, path)
+            for changes in (dict(reason="private"), dict(extra="private"), dict(peak_echo_ms=-1), dict(replies=True),
+                            dict(last_reply_ms=5), dict(terminal_ms=0), dict(over_3500_ms=1), dict(replies=95)):
+                modified = dict(pairs[0], bound=dict(pairs[0]["bound"], **changes))
+                path.write_text(json.dumps([modified, *pairs[1:]]))
+                with self.subTest(changes=changes), self.assertRaises(RuntimeError):
+                    handover_summary(output, path)
+            path.write_text(source.replace('"index": 1', '"index": 1, "index": 1'))
+            with self.assertRaises(ValueError):
+                handover_summary(output, path)
 
 
 if __name__ == "__main__":
