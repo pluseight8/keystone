@@ -1,0 +1,114 @@
+{
+  "client_revision": "370fa69eb7300be20e54c5df4af64dffc29410cc",
+  "version_code": 46,
+  "apk_sha256": "24d73cde54b31f15456ebfd913b53ad8a988927d60c54b0bde99e63cb9784f8f",
+  "probe_sha256": "f4b42fcf7fe971ed334115a38f32040e21696c9e6810d3f69bd93a2e1f5c2782",
+  "controller": "6490623740d76d9fe571df79b5edcd2d3fff7681",
+  "linux_worker_revision": "9592555e1735f635fd002f4aa0802b70601c28a8",
+  "worker_sha256": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+  "gateway_image_sha256": "334501db3eb1ffc67655ff4cf9c23514deb129c4b89c5dc5ece4c467df872878",
+  "gateway": "Linux UML 6.12.117, private test exit",
+  "android": "AOSP 29 x86_64 software emulator. Host timeouts and startup sequencing adjusted for TCG.",
+  "observed": [
+    "initial_direct",
+    "secure_windows",
+    "setup",
+    "webview_https",
+    "gateway_loss",
+    "manual_disconnect"
+  ],
+  "exit_suites": 2,
+  "direct_controls": {
+    "before": {
+      "TCP v4": "echo",
+      "UDP v4": "echo",
+      "TCP v6": "echo",
+      "UDP v6": "echo"
+    },
+    "active": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "gateway-down": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "wake-offline": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "recovered": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "after": {
+      "TCP v4": "echo",
+      "UDP v4": "echo",
+      "TCP v6": "echo",
+      "UDP v6": "echo"
+    }
+  },
+  "dns": {
+    "before": {
+      "A": "direct",
+      "AAAA": "direct"
+    },
+    "active": {
+      "A": "exit",
+      "AAAA": "exit"
+    },
+    "gateway-down": {
+      "A": "timeout",
+      "AAAA": "timeout"
+    },
+    "wake-offline": {
+      "A": "timeout",
+      "AAAA": "timeout"
+    },
+    "recovered": {
+      "A": "exit",
+      "AAAA": "exit"
+    },
+    "after": {
+      "A": "direct",
+      "AAAA": "direct"
+    }
+  },
+  "doze_outage": {
+    "idle_ms": [
+      2,
+      30000,
+      60002,
+      90000,
+      120000
+    ],
+    "wake": "blocked",
+    "recovery": "same-session",
+    "ready_ms": 28683,
+    "dns_paths": [
+      "before",
+      "active",
+      "gateway-down",
+      "wake-offline",
+      "recovered",
+      "after"
+    ]
+  },
+  "resumed_file": {
+    "family": "v4",
+    "interruption": "timeout",
+    "saved_bytes": 524288,
+    "resumed_bytes": 1572864,
+    "verified_bytes": 2097152,
+    "fresh_process": true,
+    "same_vpn": true
+  }
+}
