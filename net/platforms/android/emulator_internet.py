@@ -598,11 +598,15 @@ class Emulator:
 
     def probe_rows(self, record):
         prefix = record + " "
-        return [
+        rows = [
             line[len(prefix):]
             for line in self.run("logcat", "-b", "main", "-d", "-v", "raw", "-s", "KeystoneProbe:I").splitlines()
             if line.startswith(prefix)
         ]
+        if any(line.startswith("SUITE/") or line == "PASS suite" for line in rows):
+            from emulator_endurance import suite_receipt
+            return suite_receipt(rows)
+        return rows
 
     def probe_result(self, record, expected, timeout=35):
         def read():

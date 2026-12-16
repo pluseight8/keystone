@@ -64,6 +64,27 @@ def check_suite(rows):
                 ], error)
 
 
+def suite_receipt(records):
+    """Decode one terminal log record. Partial, duplicate or mixed reports fail."""
+    prefix = "SUITE/1 "
+    error = "Invalid Android suite receipt"
+    require(len(records) == 1 and records[0].startswith(prefix) and len(records[0]) <= 3000, error)
+    try:
+        rows = json.loads(records[0][len(prefix):])
+    except (ValueError, RecursionError):
+        raise RuntimeError(error) from None
+    require(isinstance(rows, list) and 1 <= len(rows) <= 21
+            and all(isinstance(s, str) and s and s.isascii() and s.isprintable() for s in rows)
+            and not any(s.startswith(("PASS ", "FAIL ", "NO CONNECTION")) for s in rows[:-1]), error)
+    if rows[-1] == "PASS suite":
+        check_suite(rows)
+    else:
+        # Preserve the failing step and exception type for the private
+        # controller. A failed attempt never satisfies check_suite().
+        require(re.fullmatch(r"FAIL [A-Za-z0-9_.$]+", rows[-1]), error)
+    return rows
+
+
 def measure(guest, fixture, minutes, interval=INTERVAL):
     """Run to an absolute deadline. Missed intervals and restarted processes fail the trial."""
     require(interval in INTERVALS and 2 <= minutes <= 1440 and minutes * 60 % interval == 0,

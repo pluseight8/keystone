@@ -179,6 +179,8 @@ def failure_hint(output):
             kind = " (" + connection[1].decode() + ")" if connection else ""
             return "Direct TCP control failed before VPN setup" + kind
         return "Direct TCP control failed after VPN teardown"
+    if b"RuntimeError: Invalid Android suite receipt" in output:
+        return "Invalid Android suite receipt" + location
     if b"RuntimeError: probe missing 'PASS suite'" in output or b"Incomplete Android application suite" in output:
         return "Application suite did not complete" + location
     if b"FAIL WebView renderer" in output:

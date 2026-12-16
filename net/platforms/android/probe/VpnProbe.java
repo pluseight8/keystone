@@ -123,9 +123,21 @@ public final class VpnProbe extends Activity {
                         }
                         report("PASS direct socket");
                     }
+                } else if ("suite".equals(action)) {
+                    // Earlier log entries can rotate out during a long transfer
+                    // or a busy Android restart. Send all checks as one record.
+                    JSONArray rows = new JSONArray();
+                    try {
+                        suite(rows);
+                        rows.put("PASS suite");
+                    } catch (Throwable failure) {
+                        rows.put("FAIL " + failure.getClass().getName());
+                    }
+                    String receipt = "SUITE/1 " + rows;
+                    check(receipt.getBytes(StandardCharsets.UTF_8).length <= 3000, "suite receipt too large");
+                    report(receipt);
                 } else {
-                    suite();
-                    report("PASS suite");
+                    report("FAIL unknown probe action");
                 }
             } catch (Throwable ex) {
                 report("FAIL " + ex.getClass().getName() + (holding ? "" : ": " + ex.getMessage()));
@@ -317,15 +329,15 @@ public final class VpnProbe extends Activity {
         report("LATENCY " + domain.substring(0, 2) + " " + samples);
     }
 
-    private void suite() throws Exception {
+    private void suite(JSONArray rows) throws Exception {
         byte[] text = "KNP connected UDP".getBytes(StandardCharsets.US_ASCII);
         for (String domain : new String[] {"v4.knp.test", "v6.knp.test"}) {
             String family = domain.startsWith("v4") ? "v4" : "v6";
-            report("STEP dns-" + family);
+            rows.put("STEP dns-" + family);
             InetAddress address = InetAddress.getByName(domain);
             check(address.equals(DnsProbe.expectedAddress(family.equals("v6"))), "wrong system DNS record");
-            report("DNS " + address.getHostAddress());
-            report("STEP udp-" + family);
+            rows.put("DNS " + address.getHostAddress());
+            rows.put("STEP udp-" + family);
             try (DatagramSocket socket = new DatagramSocket()) {
                 socket.connect(address, 15000);
                 socket.setSoTimeout(5000);
@@ -334,8 +346,8 @@ public final class VpnProbe extends Activity {
                 socket.receive(response);
                 check(Arrays.equals(text, Arrays.copyOf(response.getData(), response.getLength())), "wrong UDP reply");
             }
-            report("UDP " + address.getHostAddress());
-            report("STEP tcp-" + family);
+            rows.put("UDP " + address.getHostAddress());
+            rows.put("STEP tcp-" + family);
             try (Socket socket = new Socket()) {
                 socket.connect(new InetSocketAddress(address, 15000), 5000);
                 socket.setSoTimeout(5000);
@@ -350,17 +362,17 @@ public final class VpnProbe extends Activity {
                     if (i < 5) Thread.sleep(1000);
                 }
             }
-            report("TCP held 5 seconds " + address.getHostAddress());
-            report("STEP https-" + family);
+            rows.put("TCP held 5 seconds " + address.getHostAddress());
+            rows.put("STEP https-" + family);
             LoadProbe.download(domain);
-            report("HTTPS 2 MiB SHA-256 " + address.getHostAddress());
+            rows.put("HTTPS 2 MiB SHA-256 " + address.getHostAddress());
         }
-        report("STEP doh");
+        rows.put("STEP doh");
         // Resolve A over IPv6 and AAAA over IPv4 independently of the system lookup.
         doh("v6.knp.test", false);
         doh("v4.knp.test", true);
-        report("DoH A and AAAA with server certificate verification");
-        report("STEP ca-scope");
+        rows.put("DoH A and AAAA with server certificate verification");
+        rows.put("STEP ca-scope");
         HttpsURLConnection unrelated = open("11.77.0.10", "/");
         boolean rejected = false;
         try (InputStream ignored = unrelated.getInputStream()) {
@@ -369,7 +381,7 @@ public final class VpnProbe extends Activity {
             rejected = true;
         } finally { unrelated.disconnect(); }
         check(rejected, "expected TLS rejection");
-        report("Rejected test certificate outside its explicit name scope");
+        rows.put("Rejected test certificate outside its explicit name scope");
     }
 
     private static void doh(String host, boolean ipv6) throws Exception {

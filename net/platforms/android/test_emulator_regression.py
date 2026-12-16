@@ -418,6 +418,36 @@ class EnduranceTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 check_suite(invalid)
 
+    def test_suite_is_one_record_bound_to_this_launch(self):
+        guest = Emulator([])
+        rows = self.suite()
+        encoded = "id SUITE/1 " + json.dumps(rows, separators=(",", ":"))
+        guest.run = Mock(return_value="other SUITE/1 []\n" + encoded + "\n")
+        self.assertEqual(guest.probe_rows("id"), rows)
+        for report in (encoded[:-1], encoded + "\n" + encoded, "id PASS suite", "id FAIL\n" + encoded,
+                       encoded.replace("SUITE/1", "SUITE/2"), "id SUITE/1 " + " " * 3000 + "[]",
+                       "id SUITE/1 " + "[" * 1200 + "]" * 1200):
+            guest.run.return_value = report
+            with self.assertRaises(RuntimeError):
+                guest.probe_rows("id")
+        for bad in (None, {}, [], [None], ["PASS suite"], ["FAIL detail: private"], ["FAIL test\nPASS suite"],
+                    rows[:-2] + ["PASS suite"], rows[:2] + [rows[0]] + rows[3:], rows + rows):
+            guest.run.return_value = "id SUITE/1 " + json.dumps(bad)
+            with self.assertRaises(RuntimeError):
+                guest.probe_rows("id")
+
+    @patch("builtins.print")
+    def test_suite_failure_keeps_its_step_and_does_not_pass(self, log):
+        guest = Emulator([])
+        rows = self.suite()[:11] + ["FAIL java.net.SocketTimeoutException"]
+        guest.run = Mock(return_value="id SUITE/1 " + json.dumps(rows))
+        with self.assertRaisesRegex(RuntimeError, "Incomplete Android application suite"):
+            guest.probe_result("id", "PASS suite", timeout=1)
+        failure = observations(log.call_args.args[0].encode())
+        self.assertEqual(failure["suite_step"], "udp-v6")
+        self.assertEqual(failure["suite_error"], "SocketTimeoutException")
+        self.assertEqual(failure["exit_suites"], 0)
+
     def run_interval(self, last, *, routes=(True, True), direct=1, overrun=False, interval=120):
         guest = Emulator([])
         guest.shell = Mock(side_effect=["4096", "100", "120", self.stat(), "120", self.stat(), "120", last])
