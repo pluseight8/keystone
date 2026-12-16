@@ -18,6 +18,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import javax.net.ssl.HttpsURLConnection;
 
 /** Ordinary sockets and HTTPS transfers. All elapsed times are monotonic nanoseconds. */
@@ -31,10 +32,19 @@ final class LoadProbe {
     private static final class Window {
         final CountDownLatch started = new CountDownLatch(1);
         volatile long first, last, receipt;
+        String phase = "open";
     }
 
-    static void download(String domain) throws Exception {
-        download(domain, new Window());
+    static void download(String domain, Consumer<String> failure) throws Exception {
+        Window window = new Window();
+        try {
+            download(domain, window);
+        } catch (Exception e) {
+            // getInputStream() includes the connection and response headers.
+            // Keep exception messages, URLs and network data out of the log.
+            failure.accept(window.phase);
+            throw e;
+        }
     }
 
     private static void download(String domain, Window window) throws Exception {
@@ -44,6 +54,7 @@ final class LoadProbe {
         file.setInstanceFollowRedirects(false);
         file.setUseCaches(false);
         try (InputStream source = file.getInputStream()) {
+            window.phase = "first";
             MessageDigest hash = MessageDigest.getInstance("SHA-256");
             byte[] buffer = new byte[8192];
             int read;
@@ -53,15 +64,26 @@ final class LoadProbe {
                 if (total == 0) {
                     window.first = System.nanoTime();
                     window.started.countDown();
+                    window.phase = "body";
                 }
                 total += read;
-                if (total == 2097152) window.last = System.nanoTime();
+                if (total == 2097152) {
+                    window.last = System.nanoTime();
+                    window.phase = "eof";
+                }
+                if (total > 2097152) {
+                    window.phase = "length";
+                    throw new IllegalStateException("oversized HTTPS response");
+                }
                 hash.update(buffer, 0, read);
             }
+            window.phase = "length";
             check(total == 2097152, "wrong file size");
+            window.phase = "digest";
             StringBuilder hex = new StringBuilder();
             for (byte b : hash.digest()) hex.append(String.format("%02x", b & 255));
             check(BULK_SHA.equals(hex.toString()), "wrong HTTPS SHA-256");
+            window.phase = "close";
         } finally { file.disconnect(); }
     }
 
