@@ -1,6 +1,6 @@
 # Keystone for Android
 
-## One-button connection · 0.1.52-alpha-test (53)
+## One-button connection · 0.1.53-alpha-test (54)
 
 **DNS after a forced stop.** On [Android 10](../../../docs/network-protocol/evidence/android-v46-api29-lockdown-failure.json) and [Android 15](../../../docs/network-protocol/evidence/android-v51-job-153562907511.json), a separate app received direct A and AAAA answers from the private test network with Android blocking enabled. On Android 15 the app reported no active default network. The controller rechecked blocking, the absent VPN process and both missing tunnel routes. These tests used Android's DnsResolver. Do not rely on system blocking for DNS confidentiality after process loss. Test your own OS and device separately.
 
@@ -229,7 +229,9 @@ The setup and Android 16 Preview guests start the emulator with `-dns-server 127
 
 The setup guest also queries both record types under Android lockdown, after force-stopping the VPN. The VPN process and both default tunnel routes must be absent. A timeout, a network unreachable error or an explicit permission denial counts as blocked only while the direct listener stays silent. After reboot with Always-on and blocking enabled, both answers must again come from the exit. Missing callbacks, parser errors and negative DNS answers fail the check. These checks cover the Android system resolver in this AOSP configuration. Apps with custom resolvers and a phone with strict Private DNS need separate tests.
 
-On this failure the listener reports the query types it observed. When one complete pair of system resolver results immediately precedes that observation, the failure hint also reports the probe's default network and its A and AAAA results. For example, `app network=none A=direct AAAA=direct` means Android returned both direct control answers even though the probe saw no default network. Missing or inconsistent rows leave these details out. The first unexpected direct query still fails the run, even if the app only receives an error.
+Setup and backup guests also call `InetAddress.getAllByName` in the independent application, using a separate fresh hostname at every step. Android can choose IPv4, IPv6 or both. The `host_lookup` results record each returned family (`4`, `6` or `46`) and its source (`direct` or `exit`). The two explicit A and AAAA checks remain mandatory. Duplicate, mixed and unknown answers fail. During an outage or a forced stop the ordinary lookup must return `unresolved`, the typed calls must meet the blocking checks above, and the direct listener must see no test queries. The backup guest skips the forced stop and checks recovery after reboot independently.
+
+On failure the listener reports the query types it observed. The `host queries` field counts only the separate ordinary lookup. When one complete set of resolver results immediately precedes that observation, the failure hint also reports the probe's default network, A and AAAA results and ordinary lookup result. For example, `app network=none A=direct AAAA=direct` means Android returned both direct control answers even though the probe saw no default network. Missing or inconsistent rows leave the corresponding details out. The first unexpected direct query still fails the run, even if the app receives an error.
 
 If the direct listener observes the current test request, the controller rechecks lockdown, the missing VPN process and both routes before reporting the observed record types. Any unexpected test query still fails the scenario, including a query whose reply never arrived. The failure hint omits names, addresses and Android logs.
 
@@ -346,6 +348,12 @@ Use a new destination. The reader checks the sample cadence, digest and
 aggregate, including the APK, worker and probe hashes. A successful replay
 does not establish the result of any other scenario. The sample digest
 detects mixed or changed batches. It is not a signature.
+
+### Review a saved fallback before approving an exit
+
+From code 54, **Use the selected exit?** lists the saved backup contacts Keystone may try for that destination. The order matches the session profile. Check each full NodeId and TLS address independently, including when importing a new code for an exit you used before. To remove an old contact, cancel the prompt and open **Settings → Manage backup contacts** for that destination. A list change while the prompt is open requires another review before the app saves this selection or requests VPN consent.
+
+The existing approval for a saved exit and the separate invitation checks remain in effect. Reconnecting to an approved profile still uses the saved selection. The current `--check-backup-contact` guest requires a matching client. It verifies the secure dialog, DNS warning, primary and fallback contacts, assignments and resolvers before approval. The report records `backup_review` without the identities or addresses.
 
 ### Prepare Android tools on Linux
 
