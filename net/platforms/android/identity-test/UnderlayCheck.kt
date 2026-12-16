@@ -8,6 +8,8 @@ import org.keystone.net.SourceAddress
 import org.keystone.net.coversContact
 import org.keystone.net.VpnProtection
 import org.keystone.net.VpnProtection.State
+import org.keystone.net.VpnRoutes
+import org.keystone.net.VpnRoutes.DefaultRoute
 import java.net.InetAddress
 
 private fun checkContacts() {
@@ -67,8 +69,47 @@ private fun checkVpnProtection() {
         .current(50) == State.UNKNOWN)
 }
 
+private fun checkSessionRoutes() {
+    val v4 = InetAddress.getByName("10.77.0.2")
+    val v6 = InetAddress.getByName("fd42:77::2")
+    val one = InetAddress.getByName("10.77.0.10")
+    val two = InetAddress.getByName("fd42:77::10")
+    val sources = listOf(SourceAddress(v4, 32, true), SourceAddress(v6, 128, true))
+    val routes = listOf(DefaultRoute(32, true), DefaultRoute(128, true))
+    val resolvers = listOf(one, two)
+    fun view(assigned: List<SourceAddress> = sources, defaults: List<DefaultRoute> = routes,
+             dns: List<InetAddress> = resolvers, privateDns: Boolean = false) =
+        VpnRoutes.compare(listOf(v4, v6), resolvers, assigned, defaults, dns, privateDns)
+
+    val both = view(sources.reversed(), routes.reversed(), resolvers.reversed())
+    check(both.ipv4 && both.ipv6 && both.dns && !both.privateDns)
+    val private = view(privateDns = true)
+    check(private.ipv4 && private.ipv6 && private.dns && private.privateDns)
+    check(!view(dns = emptyList()).dns && !view(dns = listOf(two, two)).dns)
+    check(!view(dns = listOf(two)).dns && !view(dns = listOf(two, v4)).dns)
+    check(!view(dns = resolvers + v4).dns)
+    for (i in sources.indices) {
+        val other = 1 - i
+        val address = sources[i]
+        val default = routes[i]
+        for (changed in listOf(
+                view(listOf(sources[other])),
+                view(listOf(sources[other], address.copy(ready = false))),
+                view(listOf(sources[other], address.copy(prefixLength = 24))),
+                view(listOf(sources[other], address.copy(address = resolvers[i]))),
+                view(sources + address),
+                view(defaults = listOf(routes[other])),
+                view(defaults = listOf(routes[other], default.copy(forwards = false))),
+                view(defaults = routes + default.copy(forwards = false)),
+                view(defaults = routes + default))) {
+            check(changed.ipv4 == (i == 1) && changed.ipv6 == (i == 0) && changed.dns)
+        }
+    }
+}
+
 internal fun checkUnderlay() {
     checkVpnProtection()
+    checkSessionRoutes()
     checkContacts()
     val paths = UnderlayTracker<String>()
     var calls = 0

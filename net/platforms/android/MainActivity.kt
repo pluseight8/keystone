@@ -19,6 +19,8 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.RouteInfo
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -115,10 +117,10 @@ class MainActivity : Activity() {
     private lateinit var profileControls: LinearLayout
     private lateinit var reviewProfile: Button
     private class ProfileReview(val session: KeystoneVpnService.Session, val dialog: AlertDialog,
-                                private val body: String, private var contact: String) {
-        fun showContact(next: String) {
-            if (next != contact) {
-                contact = next
+                                private val body: String, private var heading: String) {
+        fun update(next: String) {
+            if (next != heading) {
+                heading = next
                 dialog.setMessage("$next\n\n$body")
             }
         }
@@ -181,7 +183,7 @@ class MainActivity : Activity() {
                 review.dialog.dismiss()
                 profileReview = null
             } else {
-                review.showContact(contactLabel(review.session.profile, result))
+                review.update(profileHeading(review.session.profile, result))
             }
         }
         val displayed = when {
@@ -312,12 +314,51 @@ class MainActivity : Activity() {
             else words("Verified TLS contact · Backup $index", "Подтверждённый контакт TLS · Резервный $index")
     }
 
+    // Inspect only the VPN Android currently exposes as the default to this UID.
+    // Do not query a resolver or start traffic to test an unconfirmed route.
+    private fun readVpnRoutes(profile: VpnProfile): VpnRoutes? {
+        val vpn = cm.activeNetwork ?: return null
+        val caps = cm.getNetworkCapabilities(vpn) ?: return null
+        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+            (Build.VERSION.SDK_INT >= 30 && caps.ownerUid != android.os.Process.myUid())) return null
+        val link = cm.getLinkProperties(vpn) ?: return null
+        val name = link.interfaceName?.takeIf(String::isNotEmpty) ?: return null
+        val defaults = link.routes.filter { it.destination.prefixLength == 0 }.map {
+            VpnRoutes.DefaultRoute(it.destination.address.address.size * 8, it.isDefaultRoute &&
+                it.getInterface() == name && (Build.VERSION.SDK_INT < 33 || it.type == RouteInfo.RTN_UNICAST))
+        }
+        if (cm.activeNetwork != vpn) return null
+        return VpnRoutes.compare(profile.assigned, profile.resolvers, link.linkAddresses.map { it.sourceAddress() },
+            defaults, link.dnsServers, link.isPrivateDnsActive || link.privateDnsServerName != null)
+    }
+
+    private fun profileHeading(profile: VpnProfile, snapshot: JSONObject?): String {
+        val contact = contactLabel(profile, snapshot.takeIf { foreground })
+        if (!profile.internet) return contact
+        val routes = if (!foreground) null else try {
+            readVpnRoutes(profile)
+        } catch (_: RuntimeException) { null }
+        if (routes == null) return contact + "\n" + words("Android VPN routes unavailable",
+            "Нет данных о маршрутах VPN в Android")
+        fun route(matches: Boolean) = if (matches) words("address and default route match",
+            "адрес и основной маршрут совпадают") else words("check address and default route",
+            "проверьте адрес и основной маршрут")
+        return buildString {
+            append(contact)
+            append("\nAndroid VPN\nIPv4 · " + route(routes.ipv4) + "\nIPv6 · " + route(routes.ipv6))
+            append("\nDNS · " + if (routes.dns) words("server list matches", "список серверов совпадает")
+                else words("check server list", "проверьте список серверов"))
+            if (routes.privateDns) append("\n" + words("Android reports Private DNS. The resolver may differ.",
+                "В Android включён частный DNS. Запросы могут идти к другому серверу."))
+        }
+    }
+
     private fun showSessionProfile() {
         val session = KeystoneVpnService.activeSession ?: return
         val state = currentStatus()
         if (state == "Stopped" || local.active || profileReview?.dialog?.isShowing == true) return
         val profile = session.profile
-        val contact = contactLabel(profile, KeystoneVpnService.currentDetails(state))
+        val heading = profileHeading(profile, KeystoneVpnService.currentDetails(state))
         val text = buildString {
             append(words("Configured for this VPN session. Check the main screen for connection status.",
                 "Параметры текущего сеанса VPN. Состояние подключения показано на главном экране."))
@@ -341,10 +382,10 @@ class MainActivity : Activity() {
         }
         val dialog = AlertDialog.Builder(this)
             .setTitle(words("VPN session profile", "Профиль сеанса VPN"))
-            .setMessage("$contact\n\n$text")
+            .setMessage("$heading\n\n$text")
             .setPositiveButton(android.R.string.ok, null)
             .showProtected()
-        profileReview = ProfileReview(session, dialog, text, contact)
+        profileReview = ProfileReview(session, dialog, text, heading)
         dialog.setOnDismissListener {
             if (profileReview?.dialog === it) profileReview = null
         }
@@ -1601,7 +1642,7 @@ class MainActivity : Activity() {
     }
     override fun onPause() {
         foreground = false
-        profileReview?.let { it.showContact(contactLabel(it.session.profile, null)) }
+        profileReview?.let { it.update(profileHeading(it.session.profile, null)) }
         handler.removeCallbacks(refresh)
         super.onPause()
     }

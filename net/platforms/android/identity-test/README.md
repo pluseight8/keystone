@@ -8,6 +8,8 @@ The test also compiles [VpnProtection.kt](../VpnProtection.kt). It checks all fo
 
 The exit retry checks require a matching saved internet profile and either a resume request or Android Always-on. They reject peer-only routes, withdrawn consent and changes to the exit, address, DNS, contacts or saved mode. The separate VPN guest exercises Android permission, the restart dialog and real traffic.
 
+The same checks compare both assigned VPN addresses and the default routes independently. A missing, ambiguous, rejected or tentative entry cannot confirm the corresponding family. DNS ordering can vary. A missing, extra or substituted resolver fails the comparison. The Private DNS indicator is independent of the configured list.
+
 ## Run on Linux
 
 The full [Android CI job](../../../../.github/workflows/network-protocol.yml) runs the identity and installation checks twice with the same signed main and Preview packages. It uses a clean API 35 guest, then a clean Android 16 guest after the API 35 network checks. Each has its own private ADB server and data directory. Failure on either API fails the job. A pass here covers identity, consent and installation only. The [separate network checks](../emulator_regression.py) use the main package on API 35 and the same signed Preview in a fresh API 36 guest.
