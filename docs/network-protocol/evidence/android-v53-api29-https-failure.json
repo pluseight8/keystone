@@ -1,0 +1,86 @@
+{
+  "status": "failed",
+  "client_revision": "5c6cd9e90c949f2fe5570bc4afdce8c824f57260",
+  "version_code": 53,
+  "preview_sha256": "0902a69afa0aa091821a3aa1fddde7ff956c6a9ae77da37ad63929f5412f4dbe",
+  "controller_revision": "0204a8ad64c156fbdb43f82a2a22a2ebecfeb3cd",
+  "probe_sha256": "230268606a7cc6c43c938b47ed5580926ed0c65a068f4e5e572e62f107d6931c",
+  "trial_script_sha256": "13cca9f1157e429ffcd732c17ab8dea0eeac82ade672fc5bf7259c61773276f8",
+  "linux_worker_revision": "6307ae4e02a1cefde93e1bc00e84fe6526a1ad46",
+  "worker_sha256": "e0608aa25fd6cbc27a15e71bb4549f0b653a754e28026b7729094cc554a5d481",
+  "gateway_initrd_sha256": "7c75d3c94dd03e2a1cff1d4ee093e2db9930c90163866a24bbc9758b1bc51a1a",
+  "gateway_image_sha256": "d5e5325e148bd04f2e3bc9c799893b9d008cc42c1c485ea2c3965b51b65f1f00",
+  "android": "AOSP API 29 x86_64, software emulation",
+  "lab": "Isolated Linux 6.12.117 UML gateway. One System UI Wait response before installing the client.",
+  "controls_before_timing": [
+    "initial_direct",
+    "secure_windows",
+    "setup",
+    "webview_https",
+    "gateway_loss"
+  ],
+  "verified_dns_and_direct_stages": [
+    "before",
+    "active",
+    "gateway-down",
+    "recovered"
+  ],
+  "suites_outside_schedule": 2,
+  "completed_scheduled_offsets_s": [
+    0,
+    600,
+    1200,
+    1800
+  ],
+  "requested_duration_s": 64800,
+  "failed_scheduled_offset_s": 2400,
+  "failed_step": "IPv4 HTTPS 2 MiB",
+  "error_class": "SocketTimeoutException",
+  "endurance_seconds_credited": 0,
+  "resource_counters_accepted": false,
+  "limitation": "The original probe cannot distinguish connection setup, an initial wait or a stalled body. The isolated JVM replay checks diagnostics only.",
+  "subsequent_probe_check": {
+    "controller_revision": "2f3b1300aacb59a7e9c705abfe57ba34ccae117f",
+    "controller_sha256": "cbe3ad7b8f65e7bdab2295de335f6529ad5a603100fb599284dfcd5c71741bf9",
+    "application_unchanged": true,
+    "connect_timeout_ms": 5000,
+    "read_timeout_ms": 12000,
+    "tests": [
+      {
+        "case": "pass",
+        "outcome": "ok",
+        "wall_ms": 3745
+      },
+      {
+        "case": "open",
+        "outcome": "FileNotFoundException",
+        "wall_ms": 223
+      },
+      {
+        "case": "digest",
+        "outcome": "IllegalStateException",
+        "wall_ms": 551
+      },
+      {
+        "case": "length",
+        "outcome": "IllegalStateException",
+        "wall_ms": 346
+      },
+      {
+        "case": "extra",
+        "outcome": "IllegalStateException",
+        "wall_ms": 1758
+      },
+      {
+        "case": "first",
+        "outcome": "SocketTimeoutException",
+        "wall_ms": 15883
+      },
+      {
+        "case": "body",
+        "outcome": "SocketTimeoutException",
+        "wall_ms": 16733
+      }
+    ]
+  }
+}
