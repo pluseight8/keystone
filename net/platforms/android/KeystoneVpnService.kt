@@ -228,6 +228,7 @@ class KeystoneVpnService : VpnService() {
             put("roaming", caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING))
             put("os_data_saver", cm.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED)
             put("os_power_saver", pm.isPowerSaveMode)
+            put("interactive", pm.isInteractive && !pm.isDeviceIdleMode)
             put("captive_portal", caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL))
             put("interface_id", selected?.generation?.toString() ?: "")
             put("battery_percent", bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100))

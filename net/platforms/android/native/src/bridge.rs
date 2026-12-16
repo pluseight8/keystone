@@ -26,6 +26,7 @@ struct Client {
     screen: Arc<Mutex<ScreenCache>>,
     binding: watch::Sender<Binding>,
     policy: watch::Sender<PolicyUpdate>,
+    resume: watch::Sender<()>,
     internet: bool,
 }
 
@@ -289,6 +290,80 @@ struct PolicyUpdate {
     #[serde(flatten)]
     underlay: UnderlayState,
     session_mode: Option<SessionMode>,
+    interactive: Option<bool>,
+}
+
+// Only a real return from a non-interactive state may interrupt retry
+// backoff. Keep it separate from the radio binding. A healthy transport
+// must not be closed because the screen or power policy changed.
+fn publish_policy(
+    policy: &watch::Sender<PolicyUpdate>,
+    resume: &watch::Sender<()>,
+    update: PolicyUpdate,
+) {
+    let active = update.interactive;
+    let previous = policy.send_replace(update);
+    if previous.interactive == Some(false) && active == Some(true) {
+        resume.send_replace(());
+    }
+}
+
+async fn retry_delay(resume: &mut watch::Receiver<()>, seconds: u64) -> bool {
+    tokio::select! {
+        Ok(()) = resume.changed(), if seconds > 2 => true,
+        _ = tokio::time::sleep(Duration::from_secs(seconds)) => false,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_new_wake_shortens_an_existing_long_retry() {
+    use tokio::time::{sleep, Instant};
+
+    let update = |interactive| PolicyUpdate {
+        underlay: UnderlayState::unknown(),
+        session_mode: None,
+        interactive,
+    };
+    let (policy, _) = watch::channel(update(None));
+    let (signal, mut events) = watch::channel(());
+    let send = |state| publish_policy(&policy, &signal, update(state));
+    send(Some(true));
+    send(Some(false));
+    assert!(!events.has_changed().unwrap());
+    let start = Instant::now();
+    let (woke, _) = tokio::join!(retry_delay(&mut events, 120), async {
+        sleep(Duration::from_secs(15)).await;
+        send(Some(false));
+        let mut changed = update(Some(false));
+        changed.session_mode = Some(SessionMode::Economy);
+        changed.underlay.os_power_saver = true;
+        publish_policy(&policy, &signal, changed);
+        sleep(Duration::from_secs(10)).await;
+        send(Some(true));
+        send(Some(true));
+    });
+    assert!(woke);
+    assert_eq!(start.elapsed(), Duration::from_secs(25));
+    assert!(!events.has_changed().unwrap());
+    assert!(!retry_delay(&mut events, 120).await);
+    assert_eq!(start.elapsed(), Duration::from_secs(145));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wake_cannot_skip_the_dial_floor_or_shorten_a_later_outage() {
+    use tokio::time::Instant;
+
+    let (signal, mut events) = watch::channel(());
+    let start = Instant::now();
+    signal.send_replace(());
+    assert!(!retry_delay(&mut events, 2).await);
+    assert_eq!(start.elapsed(), Duration::from_secs(2));
+    events.borrow_and_update();
+    assert!(!retry_delay(&mut events, 32).await);
+    assert_eq!(start.elapsed(), Duration::from_secs(34));
+    drop(signal);
+    assert!(!retry_delay(&mut events, 16).await);
+    assert_eq!(start.elapsed(), Duration::from_secs(50));
 }
 
 async fn apply_session_policy(
@@ -310,7 +385,11 @@ fn policy_updates_bind_a_single_choice_to_the_same_observed_network() {
     let mut value = serde_json::to_value(&cost).unwrap();
     let previous: PolicyUpdate = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(previous.session_mode, None);
+    assert_eq!(previous.interactive, None);
     assert!(!previous.underlay.os_power_saver);
+    value["interactive"] = "true".into();
+    assert!(serde_json::from_value::<PolicyUpdate>(value.clone()).is_err());
+    value["interactive"] = true.into();
     value["os_power_saver"] = true.into();
     assert!(
         serde_json::from_value::<PolicyUpdate>(value.clone())
@@ -328,6 +407,7 @@ fn policy_updates_bind_a_single_choice_to_the_same_observed_network() {
         let update: PolicyUpdate = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(update.underlay, cost);
         assert_eq!(update.session_mode, Some(mode));
+        assert_eq!(update.interactive, Some(true));
     }
     for invalid in [
         serde_json::json!("MaxAssist"),
@@ -373,6 +453,7 @@ async fn live_preferences_preserve_the_participant_and_follow_cost_recovery() {
                 ..Default::default()
             },
             session_mode,
+            interactive: Some(true),
         };
         assert_eq!(
             apply_session_policy(&node, &mut applied, update).await,
@@ -530,7 +611,9 @@ fn start(
     let (policy, mut policy_changes) = watch::channel(PolicyUpdate {
         underlay: UnderlayState::unknown(),
         session_mode: None,
+        interactive: None,
     });
+    let (resume, mut resumed) = watch::channel(());
     let (interval, mut probe_period) = watch::channel(
         runtime
             .block_on(node.effective_policy())
@@ -573,6 +656,9 @@ fn start(
                 _ = tokio::time::sleep_until(next_dial) => {},
             }
             next_dial = tokio::time::Instant::now() + Duration::from_secs(2);
+            // Discard wakes predating this attempt. A wake during the
+            // dial itself still counts if the attempt subsequently fails.
+            resumed.borrow_and_update();
             // Every stage is cancellable on a binding change, even if a stale
             // socket is still connecting or waiting for the old peer to reply.
             let (first_hop, endpoint) = contacts[contact_index];
@@ -680,14 +766,19 @@ fn start(
                 continue;
             }
             contact_index = (contact_index + 1) % contacts.len();
-            let retry_delay = if contact_index == 0 { backoff } else { 2 };
+            let delay = if contact_index == 0 { backoff } else { 2 };
             transport.event(opened.generation, "retry-backoff");
             let woke = tokio::select! {
                 open = changed_binding(&mut changes, opened) => {
                     if !open { return; }
                     true
                 }
-                _ = tokio::time::sleep(Duration::from_secs(retry_delay)) => false,
+                active = retry_delay(&mut resumed, delay) => {
+                    if active {
+                        transport.event(opened.generation, "retry-after-wake");
+                    }
+                    active
+                }
             };
             if woke {
                 backoff = 2;
@@ -822,6 +913,7 @@ fn start(
         screen,
         binding,
         policy,
+        resume,
         internet,
     })
 }
@@ -921,7 +1013,7 @@ pub extern "system" fn Java_org_keystone_net_Bridge_underlay(
             *previous = next;
             true
         });
-        client.policy.send_replace(update);
+        publish_policy(&client.policy, &client.resume, update);
     }
 }
 

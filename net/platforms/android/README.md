@@ -1,6 +1,8 @@
 # Keystone for Android
 
-## One-button connection · 0.1.44-alpha-test (45)
+## One-button connection · 0.1.45-alpha-test (46)
+
+From code 46, when the VPN service observes the device become interactive after sleep, it can interrupt a long wait before retrying an unavailable contact. The next attempt still uses the selected Android network and the approved contact list. The two-second limit between connection attempts stays in force. Waking the device leaves a working connection alone. This change does not grant a Doze exemption, wake the phone or guarantee a specific recovery time.
 
 From code 45, expand Android Quick Settings, choose **Edit** and add **Keystone** or **Keystone Preview** for the app you use. With the phone unlocked and the VPN authenticated, tap the tile to change the session mode without opening the main screen. The tile shows the effective mode. The dialog marks your choice and shows any reason for temporary Economy mode. The choice ends when the VPN disconnects.
 
