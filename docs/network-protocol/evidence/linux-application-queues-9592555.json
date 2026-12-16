@@ -1,0 +1,178 @@
+{
+  "platform": "Linux 6.12.117 UML",
+  "scope": "Four saved-profile full_ip_lab.py runs, each with its own two-hop relay, worker restarts, PMTU changes and controlled network loss. The earlier overlapping candidate trial timed out during IPv4 HTTPS and is excluded.",
+  "kernel_sha256": "ce657afbe3360d47a5ac43ea0dde27f0d4e0dbbda1bd558dd759aca37063f505",
+  "controller": "9548cbb7dfd76d911d9043df11e0b51b2aeeaaf3",
+  "baseline": "9592555e1735f635fd002f4aa0802b70601c28a8",
+  "gateway_patch_sha256": "084e8579976b2c1641256c8f0138caa62d1e9e8a14d488690981db9b9e57b819",
+  "suites": [
+    {
+      "worker_sha256": "6d48fcdcf543f670482fc7b3a7d03db870d6e1bbfe4251328fdea84c8292700e",
+      "candidate": true,
+      "log_sha256": "47593c56b73553586bd061ae9d114dcfece13693906069209afdfc32db7e029c",
+      "traffic": {
+        "v4.knp.test": {
+          "https_bytes": 2097152,
+          "seconds": 6.819021
+        },
+        "v6.knp.test": {
+          "https_bytes": 2097152,
+          "seconds": 8.311557
+        }
+      },
+      "recovery_seconds": {
+        "same-tcp": 0.16,
+        "destination-failed": 0.779,
+        "destination-recovered": 0.168,
+        "egress-failed": 2.923,
+        "egress-recovered": 0.165,
+        "partition-failed": 2.893,
+        "partition-recovered": 3.361,
+        "worker-recovered": 2.304,
+        "exit-failed": 2.866,
+        "exit-recovered": 8.213,
+        "pmtu": 0.093,
+        "tun-failed": 0.089
+      },
+      "service_observations": {
+        "dns": 10,
+        "doh": 2,
+        "https": 1,
+        "https-bulk": 2,
+        "tcp": 9,
+        "udp": 5
+      },
+      "alternate_relay_verified": true,
+      "observed_ipv4_pmtu": 1100,
+      "underlay_capture_packets": 9448,
+      "plain_outer_service_packets": 0,
+      "capture_dropped_packets": 0
+    },
+    {
+      "worker_sha256": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+      "candidate": false,
+      "log_sha256": "05f429f1e0da3fc8af7310298db7e48e6225130375324f0e8cd72135ff213314",
+      "traffic": {
+        "v4.knp.test": {
+          "https_bytes": 2097152,
+          "seconds": 8.345592
+        },
+        "v6.knp.test": {
+          "https_bytes": 2097152,
+          "seconds": 4.892359
+        }
+      },
+      "recovery_seconds": {
+        "same-tcp": 0.247,
+        "destination-failed": 0.777,
+        "destination-recovered": 0.086,
+        "egress-failed": 2.915,
+        "egress-recovered": 0.092,
+        "partition-failed": 2.912,
+        "partition-recovered": 3.451,
+        "worker-recovered": 3.108,
+        "exit-failed": 2.87,
+        "exit-recovered": 7.539,
+        "pmtu": 0.086,
+        "tun-failed": 0.084
+      },
+      "service_observations": {
+        "dns": 10,
+        "doh": 2,
+        "https": 1,
+        "https-bulk": 2,
+        "tcp": 9,
+        "udp": 5
+      },
+      "alternate_relay_verified": true,
+      "observed_ipv4_pmtu": 1100,
+      "underlay_capture_packets": 9497,
+      "plain_outer_service_packets": 0,
+      "capture_dropped_packets": 0
+    },
+    {
+      "worker_sha256": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+      "candidate": false,
+      "log_sha256": "5e158c02a4d404d6c42956440fea1acb817fb7b25f15d76f448fa76d7dde2287",
+      "traffic": {
+        "v4.knp.test": {
+          "https_bytes": 2097152,
+          "seconds": 8.421055
+        },
+        "v6.knp.test": {
+          "https_bytes": 2097152,
+          "seconds": 6.569989
+        }
+      },
+      "recovery_seconds": {
+        "same-tcp": 0.162,
+        "destination-failed": 0.785,
+        "destination-recovered": 0.096,
+        "egress-failed": 2.9,
+        "egress-recovered": 0.168,
+        "partition-failed": 2.911,
+        "partition-recovered": 3.837,
+        "worker-recovered": 3.008,
+        "exit-failed": 2.869,
+        "exit-recovered": 7.75,
+        "pmtu": 0.101,
+        "tun-failed": 0.09
+      },
+      "service_observations": {
+        "dns": 10,
+        "doh": 2,
+        "https": 1,
+        "https-bulk": 2,
+        "tcp": 9,
+        "udp": 5
+      },
+      "alternate_relay_verified": true,
+      "observed_ipv4_pmtu": 1100,
+      "underlay_capture_packets": 9669,
+      "plain_outer_service_packets": 0,
+      "capture_dropped_packets": 0
+    },
+    {
+      "worker_sha256": "6d48fcdcf543f670482fc7b3a7d03db870d6e1bbfe4251328fdea84c8292700e",
+      "candidate": true,
+      "log_sha256": "f0339fbbeff4850bdb345d844d5a293b5b02863370015fb62893d269e06b6010",
+      "traffic": {
+        "v4.knp.test": {
+          "https_bytes": 2097152,
+          "seconds": 11.13429
+        },
+        "v6.knp.test": {
+          "https_bytes": 2097152,
+          "seconds": 5.323752
+        }
+      },
+      "recovery_seconds": {
+        "same-tcp": 0.11,
+        "destination-failed": 0.786,
+        "destination-recovered": 0.162,
+        "egress-failed": 2.896,
+        "egress-recovered": 0.197,
+        "partition-failed": 3.011,
+        "partition-recovered": 3.37,
+        "worker-recovered": 3.255,
+        "exit-failed": 2.95,
+        "exit-recovered": 8.371,
+        "pmtu": 0.204,
+        "tun-failed": 0.103
+      },
+      "service_observations": {
+        "dns": 10,
+        "doh": 2,
+        "https": 1,
+        "https-bulk": 2,
+        "tcp": 9,
+        "udp": 5
+      },
+      "alternate_relay_verified": true,
+      "observed_ipv4_pmtu": 1100,
+      "underlay_capture_packets": 9798,
+      "plain_outer_service_packets": 0,
+      "capture_dropped_packets": 0
+    }
+  ]
+}
