@@ -839,6 +839,12 @@ class LanguageTests(unittest.TestCase):
         guest.shell = Mock(return_value="1: lo: <LOOPBACK>\n6: tun0: <UP>")
         with patch("emulator_language.process_sample", return_value=(("55", 100), {})):
             self.assertEqual(session(guest, 4096), ("6", ("55", 100)))
+            guest.shell.assert_called_once_with("ip", "addr", "show")
+            guest.shell.return_value = "1: lo: <LOOPBACK>\n    inet 127.0.0.1/8 scope host lo\n"
+            with self.assertRaisesRegex(RuntimeError, "interface"):
+                session(guest, 4096)
+            guest.shell.return_value += "8: tun0: <POINTOPOINT,UP>\n    inet 10.77.0.2/32 scope global tun0"
+            self.assertNotEqual(session(guest, 4096), ("6", ("55", 100)))
             guest.shell.return_value += "\n7: tun1: <UP>"
             with self.assertRaisesRegex(RuntimeError, "interface"):
                 session(guest, 4096)

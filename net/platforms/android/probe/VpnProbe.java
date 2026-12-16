@@ -114,7 +114,7 @@ public final class VpnProbe extends Activity {
                     String destination = getIntent().getStringExtra("destination");
                     int port = getIntent().getIntExtra("port", 0);
                     InetSocketAddress address = new InetSocketAddress(destination, port);
-                    Network initial = "initial".equals(action) ? awaitInitialWifi(address.getAddress()) : null;
+                    Network initial = "initial".equals(action) ? awaitInitialWifi(address) : null;
                     try (Socket conn = new Socket()) {
                         if (!connectControl(conn, address, 2500)) return;
                         conn.setSoTimeout(2500);
@@ -149,24 +149,48 @@ public final class VpnProbe extends Activity {
         }).start();
     }
 
-    // The shell's default network may precede delivery to the application's
-    // UID. Observe the default twice before the single positive connection.
-    // Never bind the socket or wait for Wi-Fi in a protected/negative test.
-    private Network awaitInitialWifi(InetAddress destination) throws InterruptedException {
+    // A matching LinkProperties route can precede the app UID's kernel route.
+    // UDP connect selects a source without sending a datagram. Require that
+    // source on this Wi-Fi link before making the single positive TCP attempt.
+    private static InetAddress selectedSource(InetSocketAddress destination, LinkProperties link) {
+        if (link == null || link.getRoutes().stream().noneMatch(r -> r.matches(destination.getAddress())))
+            return null;
+        try (DatagramSocket socket = new DatagramSocket()) {
+            socket.connect(destination);
+            InetAddress selected = socket.getLocalAddress();
+            if (!selected.isAnyLocalAddress() && !selected.isLoopbackAddress()
+                    && link.getLinkAddresses().stream().anyMatch(a -> selected.equals(a.getAddress())))
+                return selected;
+        } catch (IOException ignored) {
+            // DHCP or UID routing may still be settling.
+        }
+        return null;
+    }
+
+    // No socket binding or wait for Wi-Fi in a protected or negative test.
+    private Network awaitInitialWifi(InetSocketAddress destination) throws InterruptedException {
         ConnectivityManager cm = getSystemService(ConnectivityManager.class);
-        long deadline = SystemClock.elapsedRealtime() + 10000;
+        long deadline = SystemClock.elapsedRealtime() + 20000;
         Network previous = null;
+        InetAddress lastSource = null;
+        long since = 0;
         while (SystemClock.elapsedRealtime() < deadline) {
             Network network = cm.getActiveNetwork();
             NetworkCapabilities caps = network == null ? null : cm.getNetworkCapabilities(network);
             LinkProperties link = network == null ? null : cm.getLinkProperties(network);
-            if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+            InetAddress source = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                     && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                    && link != null && link.getRoutes().stream().anyMatch(route -> route.matches(destination))) {
-                if (network.equals(previous)) return network;
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
+                    ? selectedSource(destination, link) : null;
+            if (source != null && network.equals(cm.getActiveNetwork())) {
+                long now = SystemClock.elapsedRealtime();
+                if (!network.equals(previous) || !source.equals(lastSource)) since = now;
+                else if (now - since >= 2000) return network;
                 previous = network;
+                lastSource = source;
             } else {
                 previous = null;
+                lastSource = null;
             }
             Thread.sleep(500);
         }

@@ -37,7 +37,9 @@ def session(guest, page_size):
 
 def vpn_session(guest, page_size):
     require(guest.tunnel_routes() == (True, True), "VPN routes changed during session check")
-    links = re.findall(r"(?m)^([1-9][0-9]*): tun[0-9]+:", guest.shell("ip", "-o", "link", "show"))
+    # The stock ADB shell can read addresses even where RTM_GETLINK is
+    # denied. The address header carries the same kernel interface index.
+    links = re.findall(r"(?m)^([1-9][0-9]*): tun[0-9]+:", guest.shell("ip", "addr", "show"))
     require(len(links) == 1, "Expected one active Android VPN interface")
     return links[0], process_sample(guest, page_size)[0]
 
