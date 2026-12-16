@@ -286,20 +286,7 @@ jobs:
           /usr/bin/python3 -IB net/platforms/android/test_install.py
       - name: Install exact Android toolchain and Kotlin distribution
         shell: bash
-        run: |
-          export JAVA_HOME="$JAVA_HOME_17_X64"
-          export PATH="$JAVA_HOME/bin:$PATH"
-          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          "$sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-          rustup target add aarch64-linux-android x86_64-linux-android
-          archive="$RUNNER_TEMP/gradle-8.13-bin.zip"
-          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
-            --retry 3 --max-time 180 --output "$archive" \
-            https://services.gradle.org/distributions/gradle-8.13-bin.zip
-          printf '%s  %s\n' 20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78 "$archive" \
-            | sha256sum --check
-          unzip -q "$archive" -d "$RUNNER_TEMP"
+        run: bash .github/scripts/android-tools.sh build
       - name: Build and verify the two-ABI main and Preview APKs
         shell: bash
         run: |
@@ -345,8 +332,7 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            'emulator' 'platform-tools' 'system-images;android-35;default;x86_64'
+          bash .github/scripts/android-tools.sh 35
           cargo build --locked --manifest-path net/Cargo.toml -p keystone-node --bin keystone-node
           test -c /dev/net/tun || sudo modprobe tun
           test -c /dev/kvm
@@ -368,7 +354,8 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == push && "$PREVIOUS" == "$(git rev-parse HEAD^)" ]] &&
              git diff --quiet "$PREVIOUS" HEAD -- net/platforms/android net/crates net/Cargo.toml net/Cargo.lock \
                net/platforms/linux/internet_fixture.py net/platforms/linux/ip_gateway.py net/platforms/linux/connection_code.py \
-               net/platforms/linux/netns_lab.py .github/scripts/isolated-network.sh .github/workflows/network-protocol.yml; then
+               net/platforms/linux/netns_lab.py .github/scripts/isolated-network.sh .github/scripts/android-tools.sh \
+               .github/workflows/network-protocol.yml; then
             deep=0
           fi
           if [[ "$deep" == 1 ]] && { ! command -v nft >/dev/null || ! command -v dnsmasq >/dev/null; }; then
@@ -465,7 +452,7 @@ jobs:
             done
             # Install the second image only after all API 35 guests have
             # shut down. Reuse the exact signed pair on a fresh Android 16.
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'system-images;android-36;default;x86_64'
+            bash .github/scripts/android-tools.sh 36
             check_android_identity 36
             if [[ "$failed" == 0 && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
               # Only the compiled UI, manifest and storage rules from the exact tested APK.
