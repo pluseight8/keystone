@@ -55,7 +55,7 @@ def open_retry(guest):
     check_secure_windows(guest.shell("dumpsys", "window", "windows"), guest.app, dialog=True)
 
 
-def check_retry(guest, fixture, controls):
+def check_retry(guest, fixture, controls, *, review=False):
     print("KNP:phase:retry-cancel", flush=True)
     require(controls is not None and guest.shell("getprop", "ro.kernel.qemu").strip() == "1",
             "Isolated emulator controls required")
@@ -121,6 +121,9 @@ def check_retry(guest, fixture, controls):
             "No new authentication after exit restart")
     verify_mode(guest, "Low Latency")
     guest.click("Done", package=guest.app)
+    if review:
+        from emulator_profile import profile_check
+        profile_check(guest, fixture, "retry")
     select(guest, "Low Latency", "Normal")
     guest.probe("ready", "PASS exit ready")
     intact()

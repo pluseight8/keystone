@@ -1015,6 +1015,8 @@ def main():
                                help="approve notifications and verify English and Russian on an active AOSP 35 VPN")
     parser.add_argument("--check-session-modes", action="store_true",
                         help="change live mode with one ordinary TCP socket and reconnect with saved settings")
+    parser.add_argument("--check-session-profile", action="store_true",
+                        help="verify a protected session profile for the direct fixture and restore the editor")
     parser.add_argument("--check-battery-saver", action="store_true",
                         help="check automatic Economy and recovery with Android Battery Saver on a fresh emulator")
     setup = parser.add_mutually_exclusive_group()
@@ -1060,6 +1062,8 @@ def main():
         parser.error("--check-dns-paths requires --check-direct-families")
     if args.check_dns_paths and args.focus_lockdown:
         parser.error("--check-dns-paths requires the gateway failure and recovery stages")
+    if args.check_session_profile and (args.check_backup or args.focus_lockdown or args.check_handover):
+        parser.error("--check-session-profile requires the direct exit fixture")
     if args.focus_lockdown and not args.check_lockdown:
         parser.error("--focus-lockdown requires --check-lockdown")
     default4 = subprocess.check_output(["ip", "route", "show", "default"])
@@ -1189,9 +1193,12 @@ def main():
         print(
             "Android installed IPv4 and IPv6 default routes through the VPN", flush=True
         )
+        if args.check_session_profile:
+            from emulator_profile import profile_check
+            profile_check(guest, fixture, "en")
         if args.check_languages:
             from emulator_language import check_languages
-            check_languages(guest, node)
+            check_languages(guest, node, review=fixture if args.check_session_profile else None)
         if args.check_session_modes:
             from emulator_session import check_session_modes
             check_session_modes(guest, fixture)
@@ -1200,7 +1207,7 @@ def main():
             check_battery_saver(guest, fixture)
         if args.check_exit_retry:
             from emulator_retry import check_retry
-            check_retry(guest, fixture, controls)
+            check_retry(guest, fixture, controls, review=args.check_session_profile)
         if args.check_handover:
             from emulator_handover import verify_handover
 
@@ -1296,6 +1303,9 @@ def main():
             controls.check(guest, "after")
         if dns:
             dns.check(guest, "after")
+        if args.check_session_profile:
+            from emulator_profile import stopped_check
+            stopped_check(guest)
         check_decoy(fixture, 2, "manual stop did not restore ordinary routing cleanly")
         print(
             "Manual disconnect removed both VPN routes and the underlay decoy became reachable again",

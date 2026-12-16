@@ -1,6 +1,10 @@
 # Keystone for Android
 
-## One-button connection · 0.1.40-alpha-test (41)
+## One-button connection · 0.1.41-alpha-test (42)
+
+Open **Settings → VPN session profile** to check the destination, primary TLS contact, any configured backup contacts and the saved mode used to start this VPN. For an internet exit, the dialog also shows the assigned addresses and DNS resolvers. The profile comes directly from the running service. It describes approved parameters. A backup can be carrying traffic and the exit can be temporarily unavailable. Check the main screen for the current connection status and active mode.
+
+The editor is hidden while the VPN is running, including Android Always-on starts. It returns when the VPN stops. An unsaved draft can still appear there. The profile dialog closes when the observed session changes or the activity leaves the screen.
 
 If the internet exit stops responding, Keystone automatically tries to recover. To start a fresh connection yourself, tap **Reconnect to exit** on the recovery screen or at the bottom of **Settings** and confirm. Existing app connections can break. The service keeps the Android VPN interface, routes, DNS configuration and session mode selection. It restarts the transfer worker with the same approved profile, including its backup contacts. If the profile or VPN permission changed, review the settings before starting another session.
 
@@ -153,6 +157,8 @@ The **Android handovers** report ties the backup guest's client, worker and prob
 In `guest_timing`, offsets in milliseconds use one device clock from the switch marker. A negative `last_reply_ms` puts the last verified reply before the trigger. `before_marker` counts completed replies before that marker. `vpn_snapshot` compares the network at the start and end only. The controller's seconds include host polling and wake-up time on the locked round. Keep the two clocks separate. The report excludes logcat text, addresses and device identifiers.
 
 The [languages guest](emulator_language.py) accepts the optional notification prompt through Android's permission dialog. The setup guest declines that prompt. With an authenticated exit, the language check switches from English to Russian and back, reads the private service notification, channel name and protected app screen, and checks the VPN process start time, interface index, both default routes and device identity. The ordinary application verifies connectivity after the changes and again after a gateway restart. Only fixed outcomes and validated counters leave the fixture. The guest's screen contents and notification dumps stay private.
+
+The same guest runs [`--check-session-profile`](emulator_profile.py) in both languages and again with Low Latency active after a manual exit restart. It requires the original Normal preference, exact exit, primary address, assigned IPv4 and IPv6 and DNS in a protected dialog. It also checks that the session button disappears and an editable form returns after disconnect.
 
 The same guest runs [`--check-session-modes`](emulator_session.py) on unmetered Wi-Fi. First, the test app opens an ordinary TCP socket. Keystone stays in Normal while the test activity is hidden for at least 12 seconds. The controller records whether the socket still works when the app returns. A fresh connection must succeed. Android can close sockets of cached apps even when the VPN stays up. The report keeps this observation separate from the mode changes.
 

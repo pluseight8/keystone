@@ -474,7 +474,7 @@ jobs:
               elif [[ "$scenario" == backup ]]; then
                 jq -er '"::notice title=Android handovers::\({scenario,apk_sha256,binary_sha256,probe_sha256,exit_suites,handovers} | tojson)"' "$evidence/summary.json"
               elif [[ "$scenario" == languages ]]; then
-                jq -er '"::notice title=Android session::\({scenario,apk_sha256,binary_sha256,direct_paths,exit_suites,session_modes,exit_retry} | tojson)"' "$evidence/summary.json"
+                jq -er '"::notice title=Android session::\({scenario,apk_sha256,binary_sha256,direct_paths,exit_suites,session_modes,exit_retry,profile_views} | tojson)"' "$evidence/summary.json"
               elif [[ "$scenario" == preview36 ]]; then
                 test "$(jq -er .apk_sha256 "$evidence/summary.json")" = "$PREVIEW_SHA"
                 test "$(jq -er .binary_sha256 "$evidence/summary.json")" = "$(sha256sum "$binary" | cut -d' ' -f1)"

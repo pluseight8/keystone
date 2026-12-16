@@ -30,12 +30,13 @@ from emulator_load import compare, live_mode
 from emulator_language import check_languages, notification_matches, session
 from emulator_session import background_result, check_background, progress, select
 from emulator_retry import guard_progress, worker_restarted
+from emulator_profile import matches_profile, profile_check, stopped_check
 from emulator_saver import battery_saver, battery_source, power_state, check_battery_saver
 from emulator_protection import LABELS, UNKNOWN, agrees_with_android, check_protection, state_button
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
 from emulator_regression import (
     comparison_summary, endurance_summary, failure_hint, handover_summary, idle_summary, load_summary, observations, scenario_checks,
-    preview_checks, protection_summary, retry_summary, scenario_api, session_summary, upload_summary,
+    preview_checks, profile_summary, protection_summary, retry_summary, scenario_api, session_summary, upload_summary,
 )
 from emulator_handover import active_generation, paired_timing
 from emulator_peer import serve_echoes
@@ -1107,6 +1108,77 @@ class VpnProtectionTests(unittest.TestCase):
                     protection_summary(b"\n".join(invalid))
         with self.assertRaises(RuntimeError):
             protection_summary(b"\n".join(lines[:12] + lines[14:16] + lines[12:14] + lines[16:]))
+
+
+class SessionProfileTests(unittest.TestCase):
+    pin = "e" * 64
+
+    def message(self, ru=False):
+        return (("Параметры текущего сеанса VPN. Состояние подключения показано на главном экране.\n\nNodeId выхода"
+                 if ru else "Configured for this VPN session. Check the main screen for connection status.\n\nExit NodeId")
+                + "\n" + self.pin + "\n\n" + ("Основной адрес TLS" if ru else "Primary TLS address")
+                + "\n10.0.2.2:4444\n\nIP  10.77.0.2, fd42:77::2\nDNS  11.77.0.10\n\n"
+                + ("Сохранённый режим · Обычный" if ru else "Saved mode · Normal"))
+
+    def test_full_session_profile_in_both_languages(self):
+        for ru in (False, True):
+            message = self.message(ru)
+            self.assertTrue(matches_profile(message, self.pin, 4444, ru))
+            self.assertTrue(matches_profile(message.replace("::", ":0:0:0:0:0:"), self.pin, 4444, ru))
+            self.assertFalse(matches_profile(message, self.pin, 4444, not ru))
+            for original, replacement in ((self.pin, "b" * 64), ("4444", "4445"), ("10.0.2.2", "10.0.2.3"),
+                                          ("10.77.0.2,", "10.77.0.3,"), ("fd42:77::2", "fd42:77::3"),
+                                          ("fd42:77::2", "bad"), ("11.77.0.10", "11.77.0.11"),
+                                          (message.splitlines()[-1], "Saved mode · Low Latency")):
+                self.assertFalse(matches_profile(message.replace(original, replacement), self.pin, 4444, ru))
+            self.assertFalse(matches_profile(message + "\nprivate", self.pin, 4444, ru))
+
+    @patch("builtins.print")
+    def test_profile_check_requires_a_secure_dialog_and_the_original_vpn(self, log):
+        for final in (17, 18):
+            guest = Mock(app=APP)
+            guest.shell.return_value = "4096"
+            def node(**kwargs):
+                return dict(package=APP, **kwargs)
+            guest.nodes.side_effect = [
+                [node(text="Settings")], [node(text="VPN session profile", enabled="true")],
+                [node(text=self.message(), **{"resource-id": "android:id/message"}),
+                 node(**{"resource-id": "android:id/button1"})]]
+            with patch("emulator_profile.vpn_session", side_effect=[17, final]), \
+                    patch("emulator_profile.check_secure_windows") as secure:
+                if final == 17:
+                    profile_check(guest, Mock(pin=self.pin, protected_port=4444), "retry")
+                    log.assert_called_with("KNP:session-profile:retry", flush=True)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "restarted"):
+                        profile_check(guest, Mock(pin=self.pin, protected_port=4444), "retry")
+                    log.assert_called_with("KNP:phase:profile-view-retry", flush=True)
+                secure.assert_called_once_with("4096", APP, dialog=True)
+        guest.nodes.side_effect = None
+        guest.nodes.return_value = [dict(package=APP, text="VPN session profile", enabled="true"),
+                                    {"package": APP, "class": "android.widget.EditText", "enabled": "true"}]
+        with self.assertRaisesRegex(RuntimeError, "previous VPN profile"):
+            stopped_check(guest)
+        with patch("emulator_profile.vpn_session", return_value=17), self.assertRaisesRegex(RuntimeError, "draft"):
+            profile_check(guest, Mock(), "en")
+
+    def test_ordered_profile_markers_include_restart_and_disconnect(self):
+        self.assertIn("--check-session-profile", scenario_checks("languages", False))
+        trace = [
+            b"KNP:phase:profile-view-en", b"KNP:session-profile:en", b"KNP:phase:language-switch",
+            b"KNP:phase:profile-view-ru", b"KNP:session-profile:ru", b"KNP:phase:language-switch",
+            b"KNP:languages:en-ru-en", b"KNP:phase:retry-restore", b"KNP:phase:profile-view-retry",
+            b"KNP:session-profile:retry", b"KNP:retry:restored", b"KNP:phase:disconnect",
+            b"KNP:phase:profile-view-stopped", b"KNP:session-profile:stopped"]
+        good = b"\n".join(trace)
+        self.assertEqual(profile_summary(good), ["en", "ru", "retry", "stopped"])
+        self.assertEqual(observations(good)["last_phase"], "profile-view-stopped")
+        for index in range(len(trace)):
+            for invalid in (trace[:index] + trace[index+1:], trace[:index+1] + trace[index:]):
+                with self.assertRaises(RuntimeError):
+                    profile_summary(b"\n".join(invalid))
+        with self.assertRaises(RuntimeError):
+            profile_summary(good.replace(b":retry\n", b":ru\n"))
 
 
 class DnsControlTests(unittest.TestCase):

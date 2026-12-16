@@ -44,7 +44,7 @@ def vpn_session(guest, page_size):
     return links[0], process_sample(guest, page_size)[0]
 
 
-def check_languages(guest, identity):
+def check_languages(guest, identity, *, review=None):
     page_size = int(guest.shell("getconf", "PAGESIZE"))
     require(page_size in (4096, 16384, 65536), "Unexpected Android kernel units")
     original = session(guest, page_size)
@@ -84,6 +84,9 @@ def check_languages(guest, identity):
         require(result == f"Locales for {guest.app} for user 0 are [{tag}]", "Android app locale did not change")
         print("KNP:phase:language-ui", flush=True)
         verify(tag)
+        if tag == "ru-RU" and review is not None:
+            from emulator_profile import profile_check
+            profile_check(guest, review, "ru")
     print("KNP:phase:language-session", flush=True)
     require(guest.device_id() == identity, "Android identity changed during language check")
     guest.click("Done", package=guest.app)

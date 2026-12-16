@@ -47,7 +47,7 @@ SCENARIOS = {
                   "--check-upload", "--check-doze-outage",
                   "--endurance-minutes", str(PREVIEW_MINUTES)],
     "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
-    "languages": ["--check-languages", "--check-session-modes", "--check-battery-saver",
+    "languages": ["--check-languages", "--check-session-modes", "--check-session-profile", "--check-battery-saver",
                   "--check-exit-retry", "--check-direct-families"],
     "idle": ["--compare-idle"],
 }
@@ -306,6 +306,21 @@ def retry_summary(output):
                 restored_mode="Low Latency")
 
 
+def profile_summary(output):
+    """Only four successful observations in the same multilingual scenario count."""
+    timeline = [line for line in output.splitlines() if line.startswith((
+        b"KNP:phase:profile-view-", b"KNP:session-profile:", b"KNP:phase:language-switch",
+        b"KNP:languages:", b"KNP:phase:retry-restore", b"KNP:retry:restored", b"KNP:phase:disconnect"))]
+    expected = [
+        b"KNP:phase:profile-view-en", b"KNP:session-profile:en", b"KNP:phase:language-switch",
+        b"KNP:phase:profile-view-ru", b"KNP:session-profile:ru", b"KNP:phase:language-switch",
+        b"KNP:languages:en-ru-en", b"KNP:phase:retry-restore", b"KNP:phase:profile-view-retry",
+        b"KNP:session-profile:retry", b"KNP:retry:restored", b"KNP:phase:disconnect",
+        b"KNP:phase:profile-view-stopped", b"KNP:session-profile:stopped"]
+    require(timeline == expected, "Incomplete Android session profile verification")
+    return ["en", "ru", "retry", "stopped"]
+
+
 def failure_hint(output):
     # Never forward a command, exception, Android log or identity from the child.
     if b"KNP:modem" not in output:
@@ -316,7 +331,7 @@ def failure_hint(output):
         return "Check KVM access, ADB, the requested AOSP x86_64 image and emulator boot"
     if b"KNP:verify" in output:
         return "Check the installed APK digest and final network isolation"
-    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language|session|saver|protection|retry|dns)\.py)", line (\d{1,5})', output)
+    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language|session|saver|protection|retry|dns|profile)\.py)", line (\d{1,5})', output)
     location = " at " + " → ".join(f"{name.decode()} line {number.decode()}"
                                     for name, number in frames[-3:]) if frames else ""
     echo = re.search(rb"^RuntimeError: (peer echo (?:TCP|UDP) v[46] (?:empty|payload|timeout|command) "
@@ -390,6 +405,10 @@ def failure_hint(output):
                    b"Exit worker did not restart", b"Android VPN guard traffic stopped",
                    b"Incomplete Android VPN guard traffic", b"Unexpected gateway after exit restart",
                    b"No new authentication after exit restart",
+                   b"Editable draft visible during VPN session", b"Missing Android session profile",
+                   b"Android session profile did not match the active exit", b"VPN restarted during profile review",
+                   b"Android exposed the previous VPN profile after disconnect",
+                   b"Profile editor did not return after disconnect",
                    b"Android identity changed during language check", b"Localized VPN status did not become visible",
                    b"Localized service notification did not match",
                    b"profile keyboard did not close", b"guest did not reach Asleep before the sample",
@@ -619,6 +638,7 @@ def observations(output):
                         rb"battery-(?:start|enable|restore)|"
                         rb"doze-(?:start|idle|wake)|"
                         rb"retry-(?:cancel|outage|guard|restore)|"
+                        rb"profile-view-(?:en|ru|retry|stopped)|"
                         rb"protection-(?:off|always|blocked|reboot)|"
                         rb"peer-(?:consent|authentication)|(?:initial|metered|wake|cellular|wifi|restart|reboot)-echo|"
                         rb"sleep-entry|idle-measurement|idle-wake|switch-[123]-(?:hold|bound|sleep|select|fresh|outcome)|"
@@ -742,6 +762,11 @@ def main():
                     result["exit_retry"] = retry_summary(child.stdout)
                 except RuntimeError:
                     result["hint"] = "Incomplete Android exit restart measurements"
+            if "hint" not in result:
+                try:
+                    result["profile_views"] = profile_summary(child.stdout)
+                except RuntimeError:
+                    result["hint"] = "Incomplete Android session profile verification"
         if args.scenario in ("setup", "document") and "secure_windows" not in result.get("observed", []):
             result.setdefault("hint", "Expected secure Android activity and consent windows")
         if args.scenario in ("setup", "backup") and result.get("exit_suites") != 4:
