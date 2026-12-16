@@ -15,6 +15,7 @@ import org.keystone.net.VpnRoutes
 import org.keystone.net.DefaultVpnRoutes
 import org.keystone.net.VpnRoutes.DefaultRoute
 import org.keystone.net.SessionModes
+import org.keystone.net.SessionDisconnect
 import org.keystone.net.TileSelection
 import org.keystone.net.VpnShutdown
 import java.net.InetAddress
@@ -74,6 +75,40 @@ private fun checkVpnProtection() {
     check(unavailable.current(50) == State.UNKNOWN && !unavailable.internet && unavailable.watching)
     check(VpnProtection.read(true, true, 50L, { true }, { error("service unavailable") })
         .current(50) == State.UNKNOWN)
+}
+
+private fun checkDisconnect() {
+    var always = false
+    var blocked = false
+    var reads = 0
+    var stops = 0
+    fun bind() = SessionDisconnect({ ++reads; always }, { ++reads; blocked }) { ++stops }
+    val previous = bind()
+    previous.close()
+    val live = bind()
+    check(!previous.request() && reads == 0)
+    // No cached UI value can authorize a stop after a policy change.
+    always = true
+    check(!live.request())
+    blocked = true
+    check(!live.request())
+    always = false
+    check(!live.request() && reads == 6 && stops == 0)
+    blocked = false
+    check(live.request() && stops == 1)
+    check(!live.request() && reads == 8 && stops == 1)
+    live.close()
+    check(!SessionDisconnect({ throw SecurityException() }, { false }) { ++stops }.request())
+    check(!SessionDisconnect({ false }, { error("unavailable") }) { ++stops }.request())
+    lateinit var stale: SessionDisconnect
+    stale = SessionDisconnect({ false }, { stale.close(); false }) { ++stops }
+    check(!stale.request() && stops == 1)
+    lateinit var nested: SessionDisconnect
+    nested = SessionDisconnect({ false }, { false }) {
+        check(!nested.request())
+        ++stops
+    }
+    check(nested.request() && stops == 2)
 }
 
 private fun checkNotices() {
@@ -323,6 +358,7 @@ internal fun checkUnderlay() {
     checkNetworkCostEvents()
     checkSessionModes()
     checkVpnProtection()
+    checkDisconnect()
     checkSessionRoutes()
     checkNotices()
     checkRegistrationLifetime()

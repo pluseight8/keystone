@@ -1,6 +1,10 @@
 # Keystone for Android
 
-## One-button connection · 0.1.57-alpha-test (58)
+## One-button connection · 0.1.58-alpha-test (59)
+
+In code 59, pause sensitive transfers before disconnecting an internet exit. **Disconnect** opens a protected warning because ordinary apps and DNS queries may immediately return to the underlying network. **Cancel** leaves the session running. **Disconnect VPN** asks the current service to close that particular session. Switching away dismisses the warning. If Android has taken over the VPN, or its policy cannot be read, check Android VPN settings. A new connection needs a new decision. Personal peer sessions keep their single-tap disconnect.
+
+The `languages` check requires cancellation on the original VPN interface and process, then a second protected confirmation and removal of both VPN routes. Updating an older Preview still follows that installed version's disconnect flow. Closing a running session is separate from revoking its saved exit approval.
 
 In code 58 the lock icon and **internet via exit** in the VPN notification require an authenticated exit and a matching Android VPN configuration. When the route report is missing or inconsistent, or Android reports Private DNS, open **Settings → VPN session profile**. Pause sensitive transfers until you understand the discrepancy. A matching configuration cannot prove how every application resolves names. The forced-stop limitation below still applies.
 

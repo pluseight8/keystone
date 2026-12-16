@@ -72,7 +72,7 @@ class PreviewUpgrade:
 
         print("KNP:phase:upgrade-stopped", flush=True)
         guest.start_app()
-        guest.click("Disconnect", package=guest.app)
+        guest.disconnect_exit()
         guest.tunnel(False)
         controls.check(guest, "after")
         dns.check(guest, "after")

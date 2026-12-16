@@ -132,6 +132,8 @@ class MainActivity : Activity() {
     private lateinit var showSettings: (Boolean) -> Unit
     private var expanded = false
     private var showConnect = true
+    private var displayedSession: KeystoneVpnService.Session? = null
+    private var disconnectDialog: AlertDialog? = null
     private val dark by lazy { resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES }
     private val primaryText by lazy { Color.parseColor(if (dark) "#EFF7F4" else "#142723") }
     private val accent by lazy { Color.parseColor(if (dark) "#73E1CA" else "#006854") }
@@ -163,6 +165,8 @@ class MainActivity : Activity() {
         displayedVpn = vpn
         val vpnOnly = vpnChoice.selected
         val live = KeystoneVpnService.activeSession.takeUnless { stopped || local.active }
+        if (displayedSession !== live) disconnectDialog?.dismiss()
+        displayedSession = live
         val routing = VpnRoutes.report(live?.takeIf { foreground && !disconnecting }?.routes)
         // An unsaved form may differ from an Always-on connection started
         // by Android. Never present draft fields as the current VPN profile.
@@ -222,7 +226,7 @@ class MainActivity : Activity() {
         val button = if (showConnect) words("Connect", "Подключиться") else words("Disconnect", "Отключиться")
         if (action.text != button) action.text = button
         action.isEnabled = if (showConnect) hasKey && (!vpnOnly || (vpn != null && rememberedVpnPeers != null))
-            else !disconnecting && (local.active || !managed)
+            else !disconnecting && (local.active || (live != null && !managed))
         action.alpha = if (action.isEnabled) 1f else .5f
         editable.forEach { it.isEnabled = showConnect }
         notificationSettings.isEnabled = !local.active
@@ -344,6 +348,36 @@ class MainActivity : Activity() {
             if (routes.privateDns) append("\n" + words("Android reports Private DNS. The resolver may differ.",
                 "В Android включён частный DNS. Запросы могут идти к другому серверу."))
         }
+    }
+
+    private fun requestDisconnect() {
+        val session = displayedSession ?: return
+        if (!foreground || session !== KeystoneVpnService.activeSession || disconnectDialog?.isShowing == true) return
+        val policy = KeystoneVpnService.protection?.current(SystemClock.elapsedRealtime())
+        if (policy == Protection.ALWAYS_ON || policy == Protection.LOCKDOWN) return
+
+        fun confirm() {
+            if (!foreground || isFinishing || isDestroyed || displayedSession !== session) return
+            if (!session.disconnect()) {
+                message(words("VPN changed or is managed by Android. Check VPN settings.",
+                    "Сеанс изменился или VPN управляет Android. Проверьте настройки VPN."))
+            }
+            render()
+        }
+        if (!session.profile.internet) {
+            confirm()
+            return
+        }
+        disconnectDialog = AlertDialog.Builder(this)
+            .setTitle(words("Disconnect internet VPN?", "Отключить интернет через VPN?"))
+            .setMessage(words("Apps and DNS queries may immediately use the network outside Keystone. Pause sensitive transfers first.",
+                "Трафик приложений и запросы DNS могут сразу пойти в обход Keystone. Сначала приостановите передачу конфиденциальных данных."))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(words("Disconnect VPN", "Отключить VPN")) { dialog, _ ->
+                if (disconnectDialog === dialog && disconnectDialog?.isShowing == true) confirm()
+            }
+            .setOnDismissListener { if (disconnectDialog === it) disconnectDialog = null }
+            .showProtected()
     }
 
     private fun showSessionProfile() {
@@ -1511,11 +1545,7 @@ class MainActivity : Activity() {
                 if (local.active) {
                     local.stop()
                 } else if (!showConnect) {
-                    val blocking = KeystoneVpnService.protection?.current(SystemClock.elapsedRealtime())
-                    if (blocking != Protection.ALWAYS_ON && blocking != Protection.LOCKDOWN) {
-                        isEnabled = false
-                        startService(Intent(this@MainActivity, KeystoneVpnService::class.java).setAction(KeystoneVpnService.DISCONNECT))
-                    }
+                    requestDisconnect()
                 } else if (vpn != displayedVpn) {
                     vpnChanged()
                 } else if (vpnChoice.selected) {
@@ -1714,6 +1744,7 @@ class MainActivity : Activity() {
     }
     override fun onPause() {
         foreground = false
+        disconnectDialog?.dismiss()
         profileReview?.let { it.update(profileHeading(it.session.profile, null)) }
         handler.removeCallbacks(refresh)
         super.onPause()

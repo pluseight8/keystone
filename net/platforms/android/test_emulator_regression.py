@@ -205,7 +205,8 @@ class PreviewUpgradeTests(unittest.TestCase):
                 verify.reset_mock()
                 verify.side_effect = [37, 46, 46, 46, 46]
                 uid = "package:org.keystone.net.preview uid:10010"
-                guest.shell.side_effect = ["1", uid, "4096", uid + ("1" if fault == "uid" else "")]
+                guest.disconnect_exit.side_effect = lambda: Emulator.disconnect_exit(guest)
+                guest.shell.side_effect = ["1", uid, "4096", "versionCode=37", uid + ("1" if fault == "uid" else "")]
                 guest.device_id.return_value = "changed" if fault == "identity" else "original"
                 session.side_effect = [(3, 102), (3, 102), (3, 103 if fault == "session" else 102)]
                 plan = upgrade.PreviewUpgrade(self.args, guest, "a" * 64)
@@ -1695,7 +1696,8 @@ class SessionProfileTests(unittest.TestCase):
     def test_exit_approval_checks_follow_manual_stop_and_require_reopened_app(self):
         self.assertIn("--check-exit-approval", scenario_checks("languages", False))
         expected = ["cancelled", "revoked", "reopened", "review-required"]
-        trace = [b"KNP:phase:disconnect", b"KNP:session-profile:stopped", b"KNP:phase:exit-approval",
+        trace = [b"KNP:phase:disconnect", b"KNP:disconnect-review:cancelled", b"KNP:disconnect-review:confirmed",
+                 b"KNP:session-profile:stopped", b"KNP:phase:exit-approval",
                  *(b"KNP:exit-approval:" + step.encode() for step in expected),
                  b"Manual disconnect removed both VPN routes and the underlay decoy became reachable again"]
         good = b"\n".join(trace)
@@ -3024,6 +3026,75 @@ class LanguageTests(unittest.TestCase):
         for changed in (("7", ("55", 100)), ("6", ("55", 120))):
             with self.assertRaisesRegex(RuntimeError, "session restarted"):
                 exercise(changed)
+
+
+class DisconnectReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.title = dict(package=APP, text="Disconnect internet VPN?")
+        self.warning = {"package": APP, "resource-id": "android:id/message",
+                        "text": "Apps and DNS queries may immediately use the network outside Keystone. "
+                                "Pause sensitive transfers first."}
+        self.confirm = {"package": APP, "resource-id": "android:id/button1", "text": "DISCONNECT VPN", "enabled": "true"}
+        self.cancel = {**self.confirm, "resource-id": "android:id/button2", "text": "Cancel"}
+        self.dialog = [self.title, self.warning, self.confirm, self.cancel]
+        self.home = [dict(package=APP, text="Disconnect", enabled="true")]
+
+    def test_dialog_requires_exact_message_package_and_both_enabled_actions(self):
+        from emulator_profile import disconnect_dialog
+        self.assertEqual(disconnect_dialog(self.dialog, APP), {"button1": self.confirm, "button2": self.cancel})
+        for index, row in enumerate(self.dialog):
+            for changes in ([], [row, row], [dict(row, text="other")], [dict(row, package="other")]):
+                self.assertFalse(disconnect_dialog(self.dialog[:index] + changes + self.dialog[index+1:], APP))
+        for button in (self.confirm, self.cancel):
+            with patch.dict(button, enabled="false"):
+                self.assertFalse(disconnect_dialog(self.dialog, APP))
+
+    def test_confirm_only_after_cancel_preserves_original_vpn_and_both_windows_are_secure(self):
+        guest = Mock(app=APP)
+        guest.shell.side_effect = ["versionCode=59 minSdk=29", "4096", "window", "window"]
+        guest.nodes.side_effect = [self.dialog, self.dialog, self.home, self.dialog, self.dialog]
+        with patch("emulator_profile.vpn_session", return_value=("41", (432, 20))) as session, \
+                patch("emulator_profile.check_secure_windows") as secure, patch("sys.stdout", io.StringIO()) as output:
+            Emulator.disconnect_exit(guest, review=True)
+        self.assertEqual([c.args[0] for c in guest.tap.call_args_list], [self.cancel, self.confirm])
+        self.assertEqual(guest.click.call_count, 2)
+        self.assertEqual(session.call_count, 3)
+        self.assertEqual(secure.call_count, 2)
+        secure.assert_called_with("window", APP, dialog=True)
+        self.assertEqual(output.getvalue().splitlines(),
+                         ["KNP:disconnect-review:cancelled", "KNP:disconnect-review:confirmed"])
+
+    def test_replaced_session_insecure_or_stale_window_never_confirmed(self):
+        for failure in ("window", "stale", "on-cancel", "on-review"):
+            guest = Mock(app=APP)
+            guest.shell.side_effect = ["versionCode=59", "4096", "window", "window"]
+            guest.nodes.side_effect = [self.dialog, [] if failure == "stale" else self.dialog,
+                                       self.home, self.dialog, self.dialog]
+            sessions = ["first", "other" if failure == "on-cancel" else "first", "other"]
+            with patch("emulator_profile.vpn_session", side_effect=sessions), \
+                    patch("emulator_profile.check_secure_windows",
+                          side_effect=RuntimeError() if failure == "window" else None), \
+                    patch("sys.stdout", io.StringIO()), self.assertRaises(RuntimeError):
+                Emulator.disconnect_exit(guest, review=True)
+            self.assertEqual([c.args[0] for c in guest.tap.call_args_list],
+                             [] if failure in ("stale", "window") else [self.cancel])
+
+    def test_upgrade_uses_installed_version_and_refuses_ambiguous_or_outdated_reviews(self):
+        guest = Mock(app=APP)
+        guest.shell.return_value = "versionCode=58"
+        Emulator.disconnect_exit(guest)
+        guest.click.assert_called_once_with("Disconnect", package=APP)
+        guest.tap.assert_not_called()
+        for version in ("versionCode=58", "versionCode=0", "versionCode=59\nversionCode=58", ""):
+            guest.shell.return_value = version
+            with self.assertRaises(RuntimeError):
+                Emulator.disconnect_exit(guest, review=True)
+        self.assertEqual(guest.click.call_count, 1)
+        guest.shell.side_effect = ["versionCode=59", "window"]
+        guest.nodes.return_value = self.dialog
+        with patch("emulator_profile.check_secure_windows"):
+            Emulator.disconnect_exit(guest)
+        guest.tap.assert_called_once_with(self.confirm)
 
 
 class GuestInputTests(unittest.TestCase):
