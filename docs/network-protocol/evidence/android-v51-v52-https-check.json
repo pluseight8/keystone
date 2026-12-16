@@ -1,0 +1,92 @@
+{
+  "environment": "Private Android 10 x86_64 (TCG), UML gateway and one pre-install wait on each guest",
+  "worker_revision": "6307ae4e02a1cefde93e1bc00e84fe6526a1ad46",
+  "worker_sha256": "e0608aa25fd6cbc27a15e71bb4549f0b653a754e28026b7729094cc554a5d481",
+  "failed_runs": [
+    {
+      "code": 51,
+      "revision": "6307ae4e02a1cefde93e1bc00e84fe6526a1ad46",
+      "preview_sha256": "53d40ae7c003a610dddf54f14dfd56128eb0d8240b88c2cef166e28d5b466b01",
+      "probe_sha256": "4da44d12a49840763ccb4d302460fc8f3e40be76bb0579494525bee3820596c3",
+      "status": "failed",
+      "api": 29,
+      "progress": [
+        "direct TCP and UDP over both families",
+        "direct A and AAAA",
+        "exit ready",
+        "both VPN default routes",
+        "IPv4 DNS, UDP and held TCP"
+      ],
+      "failure": "java.net.ProtocolException at first IPv4 HTTPS step",
+      "completed_suites": 0,
+      "endurance_seconds_credited": 0,
+      "system_ui_wait_before_install": 1,
+      "controller_adapter_sha256": "6e514f8f64626d3e026b57a99b2de95b8fa44c0a0aa3ea70b6122b5e73093156"
+    },
+    {
+      "code": 52,
+      "revision": "fc10a74be24a16a698aef2a5223387cde388c373",
+      "preview_sha256": "e9e6ffe645d553799ee5726156cf56338882ef714f4ed2c6e4f3758f4918133f",
+      "probe_sha256": "0ab2e013362177e047b4a328156ba890e4a1cc042ef6ffe46181189b364a2cc2",
+      "status": "failed",
+      "api": 29,
+      "progress": [
+        "direct TCP and UDP over both families",
+        "direct A and AAAA",
+        "exit ready",
+        "both VPN default routes",
+        "IPv4 DNS, UDP and held TCP"
+      ],
+      "failure": "java.net.ProtocolException at first IPv4 HTTPS step",
+      "completed_suites": 0,
+      "endurance_seconds_credited": 0,
+      "system_ui_wait_before_install": 1,
+      "controller_adapter_sha256": "9a6aa6a7341259f793e2f98e37c4aa21a46b34781d5eea475356e127b757358e",
+      "partial_tile_measurements": [
+        {
+          "mode": "Normal",
+          "before": 213,
+          "after": 253,
+          "peak_ms": 1452,
+          "late": 0,
+          "visible_ms": 55140
+        },
+        {
+          "mode": "Low Latency",
+          "before": 342,
+          "after": 379,
+          "peak_ms": 1452,
+          "late": 0,
+          "visible_ms": 6761
+        },
+        {
+          "mode": "Normal",
+          "before": 465,
+          "after": 505,
+          "peak_ms": 2181,
+          "late": 0,
+          "visible_ms": 6627
+        }
+      ]
+    }
+  ],
+  "slow_reader": {
+    "transport": "TLS loopback, isolated network namespace, verified test CA and v4.knp.test, 16384 bytes per read, 115 ms pause, 12 second socket timeout",
+    "before": {
+      "revision": "6307ae4e02a1cefde93e1bc00e84fe6526a1ad46",
+      "elapsed_ms": 12271,
+      "bytes_received": 1736704,
+      "error": "TimeoutError during response body",
+      "script_sha256": "e4435539cd323ac1352c1cb3f8d81f1ef125d7fe2d3eb54ce66dad8719251938"
+    },
+    "after": {
+      "revision": "0204a8ad64c156fbdb43f82a2a22a2ebecfeb3cd",
+      "elapsed_ms": 14900,
+      "bytes_received": 2097152,
+      "sha256": "91d3beb88a9b2f778a6c44a1c53b63d3c79931845a9aef84b3fb414610bd1938",
+      "script_sha256": "a7f78e48e2b5e71aafe21fecba758462a3e7c4adeb23f803cabc5fcd01b20152",
+      "write_limit_bytes": 65536
+    },
+    "scope": "Reproduced the server truncation on loopback. The original Android runs did not record the precise server error. No simulated time or device success was counted."
+  }
+}
