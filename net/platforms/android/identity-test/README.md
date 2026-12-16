@@ -4,6 +4,8 @@ The [runner](run.sh) compiles [DeviceKey.kt](../DeviceKey.kt), [VpnProfile.kt](.
 
 Before installation, `--check-device` must leave Preview absent. In an upgrade trial, the same check with a newer APK must identify the previous version and leave the old APK and UID intact. The runner uses `--check-installed` to verify the old bytes and reject a comparison with the newer file. The subsequent explicit update must install the newer version in place. The final comparison must match.
 
+The input checks apply [the connection field limit](../UiProtection.kt) to a real Android editable buffer. They replace the entire selection, including a cut through a UTF-16 surrogate pair. A clipped paste consisting of a valid code, padding and a second record must fail even if trimming would leave the first code. The test also checks recovery on a fresh edit, the order of the six profile fields and changes to the relay or resolver. These checks run without a keyboard or a clipboard.
+
 The same test APK compiles [DocumentIo.kt](../DocumentIo.kt). It checks nonzero file offsets, a short declared output slice, and premature end of input. It cancels a read from an empty pipe and a write to a full pipe while keeping the opposite end open, then reads from a fresh reliable pipe. The separate VPN guest uses Android's document picker for setup.
 
 The test also compiles [VpnProtection.kt](../VpnProtection.kt). It checks all four pairs of Android Always-on and lockdown flags, failures of each platform query, the five-second freshness boundary and a clock reversal. Observing the real Android setting requires the separate internet VPN guest.

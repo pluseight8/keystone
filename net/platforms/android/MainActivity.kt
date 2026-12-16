@@ -535,6 +535,7 @@ class MainActivity : Activity() {
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         isSaveEnabled = false
         if (!multiline) setSingleLine()
+        filters = arrayOf(connectionLimit(multiline))
     }
 
     private fun openSystemScreen(intent: Intent, request: Int? = null): Boolean {
@@ -737,7 +738,7 @@ class MainActivity : Activity() {
                 "Получите у владельца узла полный NodeId отдельно от подписанного файла. Введите его здесь и выберите файл на устройстве."))
         }
         dialog.setView(pin).setPositiveButton(words("Choose file", "Выбрать файл")) { _, _ ->
-            val expected = pin.text.toString().trim().lowercase(java.util.Locale.ROOT)
+            val expected = VpnProfile.fieldValue(pin.text).orEmpty().lowercase(java.util.Locale.ROOT)
             if (!expected.matches(Regex("[0-9a-f]{64}"))) {
                 message(words("A full 64-digit NodeId is required.", "Нужны все 64 цифры NodeId."))
             } else {
@@ -811,7 +812,7 @@ class MainActivity : Activity() {
 
     private fun reviewContact(target: String?, pin: String, endpoint: String?) {
         fun editableTarget() = hasKey && !local.active && currentStatus() == "Stopped" &&
-            if (target == null) !internetMode.isChecked else selectedTarget.text.toString().trim() == target
+            if (target == null) !internetMode.isChecked else VpnProfile.fieldValue(selectedTarget.text) == target
         if (endpoint == null) {
             message(words("Check the invitation signature, expiry, NodeId and TLS address.",
                 "Проверьте подпись, срок действия, NodeId и TLS-адрес приглашения."))
@@ -1125,12 +1126,21 @@ class MainActivity : Activity() {
         editable.add(resourceMode)
         val manage = Button(this).apply {
             text = words("Manage backup contacts", "Резервные контакты")
-            setOnClickListener { manageContacts(peer.text.toString().trim()) }
+            setOnClickListener { manageContacts(VpnProfile.fieldValue(peer.text).orEmpty()) }
         }
         form.addView(manage)
         editable.add(manage)
         val named = getSharedPreferences("named-profiles", MODE_PRIVATE)
         val fields = listOf(peer, endpoint, firstHop, local4, local6, dns)
+        fun formValues(): List<String>? {
+            return fields.map { field ->
+                VpnProfile.fieldValue(field.text) ?: run {
+                    message(words("A connection field is too long. Check the complete value before continuing.",
+                        "Слишком длинное поле подключения. Проверьте значение целиком."))
+                    return null
+                }
+            }
+        }
         draftFields = fields
         val draft = screen?.fields
         if (draft != null && draft.size == fields.size && currentStatus() == "Stopped") {
@@ -1162,13 +1172,13 @@ class MainActivity : Activity() {
                 AlertDialog.Builder(this@MainActivity).setTitle(text)
                     .setItems(actions.toTypedArray()) { _, index ->
                         if (index == names.size) {
-                            val values = fields.map { it.text.toString().trim() }
-                            if (runCatching { VpnProfile.parse(mode.isChecked, values[0], values[2], values[1], values[3], values[4], values[5]) }.isFailure) {
+                            val values = formValues() ?: return@setItems
+                            if (runCatching { VpnProfile.parseForm(mode.isChecked, values) }.isFailure) {
                                 message(words("Complete the connection fields first.", "Заполните данные подключения."))
                             } else {
                                 val name = EditText(this@MainActivity).apply { setSingleLine(); hint = words("Profile name", "Имя профиля") }
                                 AlertDialog.Builder(this@MainActivity).setView(name).setPositiveButton(words("Save", "Сохранить")) { _, _ ->
-                                    val key = name.text.toString().trim()
+                                    val key = VpnProfile.fieldValue(name.text).orEmpty()
                                     val record = org.json.JSONObject().put("fields", org.json.JSONArray(values))
                                         .put("internet", mode.isChecked).put("mode", modes[resourceMode.selectedItemPosition])
                                     if (key.isEmpty() || key.length > 40 || named.contains(key) ||
@@ -1185,7 +1195,7 @@ class MainActivity : Activity() {
                                         val values = r.getJSONArray("fields")
                                         require(values.length() == fields.size)
                                         val strings = List(fields.size) { values.getString(it) }
-                                        VpnProfile.parse(r.getBoolean("internet"), strings[0], strings[2], strings[1], strings[3], strings[4], strings[5])
+                                        VpnProfile.parseForm(r.getBoolean("internet"), strings)
                                         fields.zip(strings).forEach { (field, value) -> field.setText(value) }
                                         mode.isChecked = r.getBoolean("internet")
                                         nearby.isChecked = false
@@ -1251,10 +1261,17 @@ class MainActivity : Activity() {
                     mode.isChecked = true
                     nearby.isChecked = false
                 }
-                if (!prefs.edit().putString("id", selected.target).putString("endpoint", endpoint.text.toString().trim())
-                        .putString("first_hop", firstHop.text.toString().trim())
-                        .putString("local4", local4.text.toString().trim()).putString("local6", local6.text.toString().trim())
-                        .putString("dns", dns.text.toString().trim()).putBoolean("internet", selected.internet)
+                val values = formValues() ?: return
+                val current = runCatching { VpnProfile.parseForm(mode.isChecked, values) }.getOrNull()
+                if (current != selected) {
+                    message(words("The connection changed. Review it again.",
+                        "Параметры подключения изменились. Проверьте их ещё раз."))
+                    return
+                }
+                if (!prefs.edit().putString("id", selected.target).putString("endpoint", values[1])
+                        .putString("first_hop", values[2])
+                        .putString("local4", values[3]).putString("local6", values[4])
+                        .putString("dns", values[5]).putBoolean("internet", selected.internet)
                         .putString("resource_mode", modes[resourceMode.selectedItemPosition])
                         .putString("approved_profile", approval).putBoolean("resume", false).commit()) {
                     message(words("Could not save this profile", "Не удалось сохранить профиль"))
@@ -1438,7 +1455,8 @@ class MainActivity : Activity() {
                         promptVpnPeer(vpn)
                     } else {
                         val selected = runCatching {
-                            VpnProfile.parse(false, peer.text.toString().trim(), "", endpoint.text.toString().trim(), "", "", "")
+                            VpnProfile.parse(false, requireNotNull(VpnProfile.fieldValue(peer.text)), "",
+                                requireNotNull(VpnProfile.fieldValue(endpoint.text)), "", "", "")
                         }.getOrNull()
                         if (selected == null) message(words("Check the personal peer ID and address.",
                             "Проверьте ID и адрес личного контакта."))
@@ -1451,10 +1469,8 @@ class MainActivity : Activity() {
                 } else if (!expanded && fields.all { it.text.isBlank() }) {
                     promptCode()
                 } else {
-                    val values = fields.map { it.text.toString().trim() }
-                    val selected = runCatching {
-                        VpnProfile.parse(mode.isChecked, values[0], values[2], values[1], values[3], values[4], values[5])
-                    }.getOrElse {
+                    val values = formValues() ?: return@setOnClickListener
+                    val selected = runCatching { VpnProfile.parseForm(mode.isChecked, values) }.getOrElse {
                         message(words(it.message ?: "Check the tunnel profile", "Проверьте данные подключения в настройках."))
                         return@setOnClickListener
                     }

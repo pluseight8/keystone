@@ -24,6 +24,17 @@ data class VpnProfile(
         const val MAX_FORM_FIELD = 512
         val MODES = listOf("Normal", "Economy", "Low Latency")
 
+        // Android can clip a long paste. Reject a clipped field before
+        // trimming, even when the visible tail contains only spaces.
+        internal fun fieldValue(raw: CharSequence): String? =
+            if (raw.length <= MAX_FORM_FIELD) raw.toString().trim() else null
+
+        internal fun parseForm(internet: Boolean, fields: List<String>): VpnProfile {
+            require(fields.size == 6)
+            // The saved form puts the TLS endpoint before the optional relay.
+            return parse(internet, fields[0], fields[2], fields[1], fields[3], fields[4], fields[5])
+        }
+
         private fun id(pin: String): String {
             require(pin.matches(Regex("[a-fA-F0-9]{64}"))) { "Enter a full 64-digit NodeId" }
             return pin.lowercase(java.util.Locale.ROOT)
@@ -86,7 +97,7 @@ data class VpnProfile(
         }
         // A setup code describes a direct exit. Its source and public pin
         // still need independent approval before it can become a profile.
-        fun setupCode(raw: String, device: String) = setup(raw.trim(), device, false)
+        fun setupCode(raw: String, device: String) = setup(requireNotNull(fieldValue(raw)), device, false)
         const val SETUP_DOCUMENT_LIMIT = 322
         fun setupDocument(bytes: ByteArray, device: String): VpnProfile {
             // One 320-byte ASCII code with an optional LF or CRLF.
@@ -208,11 +219,12 @@ internal class VpnPeerChoice(context: Context) {
 
     companion object {
         const val MAX_PEERS = 8
+        const val MAX_INPUT = MAX_PEERS * VpnProfile.SETUP_DOCUMENT_LIMIT
 
         // A v19 choice is already a one-line list. Never silently truncate a
         // pasted list or ignore a malformed contact during revalidation.
         fun parse(raw: String, device: String): List<VpnProfile> {
-            require(raw.length <= MAX_PEERS * 322)
+            require(raw.length <= MAX_INPUT)
             val rows = raw.trim().lines()
             require(rows.size in 1..MAX_PEERS)
             val peers = rows.map { VpnProfile.packagedPeer(it.trim(), device) }

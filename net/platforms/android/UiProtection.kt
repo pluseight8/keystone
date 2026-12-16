@@ -3,9 +3,17 @@ package org.keystone.net
 
 import android.app.AlertDialog
 import android.os.Build
+import android.text.InputFilter
 import android.view.MotionEvent
 import android.view.Window
 import android.view.WindowManager
+
+// LengthFilter may drop one trailing high surrogate. Keep two extra
+// UTF-16 units so even that clipped input exceeds the parser's limit.
+internal fun connectionLimit(multiline: Boolean): InputFilter.LengthFilter {
+    val limit = if (multiline) VpnPeerChoice.MAX_INPUT else VpnProfile.MAX_FORM_FIELD
+    return InputFilter.LengthFilter(limit + 2)
+}
 
 // Keep only bounded, immutable text across a configuration change. A draft
 // must never become a different valid profile through silent truncation.

@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
 import android.os.ParcelFileDescriptor
+import android.text.SpannableStringBuilder
 import android.view.MotionEvent
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,7 +17,9 @@ import org.keystone.net.DeviceKey
 import org.keystone.net.DocumentIo
 import org.keystone.net.ScreenDraft
 import org.keystone.net.TouchGuard
+import org.keystone.net.VpnPeerChoice
 import org.keystone.net.VpnProfile
+import org.keystone.net.connectionLimit
 import org.keystone.net.readDocument
 import java.io.ByteArrayInputStream
 import java.io.EOFException
@@ -89,6 +92,33 @@ class IdentityCheck : Instrumentation() {
         }
     }
 
+    private fun checkInputLimits(code: String, device: String, exit: String) {
+        val peer = "KNPPEER1|$exit|192.0.2.1|443"
+        for (multi in listOf(false, true)) {
+            val limit = if (multi) VpnPeerChoice.MAX_INPUT else VpnProfile.MAX_FORM_FIELD
+            val value = if (multi) peer else code
+            fun accepted(raw: String) = runCatching {
+                if (multi) VpnPeerChoice.parse(raw, device).single()
+                else VpnProfile.setupCode(raw, device)
+            }.isSuccess
+            val field = SpannableStringBuilder().apply { filters = arrayOf(connectionLimit(multi)) }
+            field.append(value.padEnd(limit))
+            check(accepted(field.toString()))
+            field.append(' ')
+            check(!accepted(field.toString()))
+            for (tail in listOf("  \n$value", " \uD83D\uDD12\n$value")) {
+                // Clip ordinary text and a surrogate pair at the filter boundary.
+                field.replace(0, field.length, value.padEnd(limit) + tail)
+                check(field.length in (limit + 1)..(limit + 2))
+                check(field.toString().trim() == value && !accepted(field.toString()))
+            }
+            field.replace(0, field.length, " $value\r\n")
+            check(accepted(field.toString()))
+        }
+        check(VpnProfile.fieldValue(" $exit ") == exit)
+        check(VpnProfile.fieldValue(exit.padEnd(VpnProfile.MAX_FORM_FIELD + 1)) == null)
+    }
+
     private fun checkApproval(ctx: Context) {
         stage = "exit-review"
         val prefs = ctx.getSharedPreferences("peer", Context.MODE_PRIVATE)
@@ -98,6 +128,12 @@ class IdentityCheck : Instrumentation() {
         val relay = "c".repeat(64)
         val code = "KNP1|$device|$exit|192.0.2.1|443|198.51.100.2|2001:db8::2|198.51.100.53"
         val profile = VpnProfile.setupCode(code, device)
+        checkInputLimits(code, device, exit)
+        val form = listOf(exit, profile.endpoint, "", "198.51.100.2", "2001:db8::2", "198.51.100.53")
+        check(VpnProfile.parseForm(true, form) == profile)
+        check(VpnProfile.parseForm(true, form.toMutableList().apply { set(2, relay) }) == profile.copy(firstHop = relay))
+        check(VpnProfile.parseForm(true, form.dropLast(1) + "198.51.100.54") != profile)
+        check(runCatching { VpnProfile.parseForm(true, form.dropLast(1)) }.isFailure)
         stage = "setup-document"
         fun parse(input: InputStream) =
             VpnProfile.setupDocument(input.readDocument(VpnProfile.SETUP_DOCUMENT_LIMIT), device)

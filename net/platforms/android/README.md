@@ -40,6 +40,8 @@ This choice lasts until the VPN stops. A new VPN session uses the saved profile.
 
 From code 37, Android 13 and later can select English or Russian for this app. In Android Settings, open **Apps → Keystone → Language**. For a separate Preview installation choose **Keystone Preview**. Menu names depend on the device. Changing the language also updates the active VPN status notification when notifications are enabled. The notification channel and permission choice stay the same. Earlier Android versions use the system language.
 
+From code 51, Keystone checks the raw size of pasted setup codes and connection fields before trimming spaces. A long paste can be clipped by Android. If Keystone rejects the field, clear it and paste the complete value again. For setup, the local text file option accepts one code with an optional line ending. Before writing a tunnel profile, Keystone checks that the fields still describe the approved connection.
+
 Code 36 keeps the manual form, pending contact selection and an unsaved diagnostics export in app memory across rotation. It excludes this screen from Android's saved view state. If Android ends the process, review the last saved profile and start any interrupted permission or document request again. A six-field draft is retained only when every field fits within 512 characters. A longer entry discards the whole draft on recreation to avoid applying a truncated address or contact.
 
 From code 35 the main launcher icon has round nodes on teal. **Keystone Preview** has diamond-shaped nodes on purple. The shapes distinguish the two apps on monochrome launchers, too. Before sharing a NodeId, check the app name at the top of the page. A launcher icon cannot establish who signed a package.
