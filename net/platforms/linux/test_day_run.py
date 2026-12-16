@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import day_run as d
+import full_ip_lab as lab
 from netns_lab import child_pids
 
 HERE = Path(__file__).resolve().parent
@@ -67,6 +68,33 @@ def sample(seconds=1):
             "underlay_recovery_pending": False,
         },
     }
+
+
+class HttpsObservations(unittest.TestCase):
+    def test_partial_response_is_counted_once_and_kept_out_of_diagnostics(self):
+        curl = ["curl", "--max-time", "22", "--cacert", "/private/fixture.pem"]
+        failure = subprocess.CalledProcessError(28, curl, output=b"payload", stderr=b"details")
+        with (
+            patch.object(lab, "run", side_effect=failure) as transfer,
+            patch.object(lab.time, "monotonic", side_effect=[2.0, 24.019]),
+            self.assertRaises(RuntimeError) as caught,
+        ):
+            lab.fixture_https(curl, lab.NAME4, "/bulk")
+        transfer.assert_called_once_with(*curl, f"https://{lab.NAME4}/bulk", capture_output=True)
+        self.assertEqual(
+            str(caught.exception),
+            "HTTPS ipv4 bulk failed with curl exit 28 after 22.019 s and 7 response bytes",
+        )
+        self.assertTrue(caught.exception.__suppress_context__)
+
+    def test_no_body_and_successful_ipv6_page(self):
+        failure = subprocess.CalledProcessError(6, ["curl"])
+        success = subprocess.CompletedProcess(["curl"], 0, stdout=lab.HTML)
+        with patch.object(lab, "run", side_effect=[failure, success]) as transfer:
+            with self.assertRaisesRegex(RuntimeError, "ipv6 page.*exit 6 .* 0 response bytes"):
+                lab.fixture_https(["curl"], lab.NAME6, "/")
+            self.assertIs(success, lab.fixture_https(["curl"], lab.NAME6, "/"))
+        self.assertEqual(2, transfer.call_count)
 
 
 class ProcessTests(unittest.TestCase):
