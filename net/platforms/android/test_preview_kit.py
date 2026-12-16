@@ -29,6 +29,7 @@ class PreviewKitTests(unittest.TestCase):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("trusted " + name)
+        (self.root / kit.bundle.SDK_HELPER).chmod(0o755)
         (self.root / kit.ANDROID / "other.txt").write_text("excluded")
         self.commit()
 
@@ -58,6 +59,7 @@ class PreviewKitTests(unittest.TestCase):
         with zipfile.ZipFile(BytesIO(data)) as archive:
             expected = {"SOURCE_COMMIT", "README.ru.txt", "SHA256SUMS", "net/LICENSE.md",
                         "net/licenses/Apache-2.0.txt", "net/licenses/MIT.txt",
+                        kit.bundle.SDK_HELPER,
                         *(kit.ANDROID + script for script in ("preview_key.py", "install.py", "ui_payload.py"))}
             self.assertEqual(archive.namelist(), sorted(prefix + f for f in expected))
             self.assertEqual(archive.read(prefix + "SOURCE_COMMIT"), (first + "\n").encode())
@@ -82,6 +84,62 @@ class PreviewKitTests(unittest.TestCase):
         for ref in ("HEAD", self.revision[:12], "--help", self.git("rev-parse", "HEAD^{tree}")):
             with self.assertRaises(ValueError):
                 kit.contents(self.root, ref)
+
+    def test_only_sdk_helper_has_executable_source_mode(self):
+        for name in (kit.bundle.SDK_HELPER, kit.ANDROID + "preview_key.py"):
+            path = self.root / name
+            with self.subTest(script=name):
+                previous = path.stat().st_mode
+                path.chmod(0o644 if name == kit.bundle.SDK_HELPER else 0o755)
+                self.commit()
+                with self.assertRaises(ValueError):
+                    kit.contents(self.root)
+                path.chmod(previous)
+
+    @patch.dict(os.environ, ANDROID_HOME="/sdk")
+    def test_setup_via_zip_preserves_arguments_and_never_signs_or_extracts_the_apk(self):
+        source = Path(__file__).resolve().parent
+        for name in ("setup-linux.sh", "preview_bundle.py"):
+            (self.root / kit.ANDROID / name).write_bytes((source / name).read_bytes())
+        self.commit()
+        with patch.object(kit.install, "inspect", return_value=53):
+            _, data = kit.contents(self.root, **self.source())
+        path = self.root / "Preview 'offline'.zip"
+        path.write_bytes(data)
+        marker = self.root / "executed"
+        startup = self.root / "startup"
+        startup.write_text("touch executed\n")
+
+        def run(*args):
+            return subprocess.run([sys.executable, "-IB", path, *args], cwd=self.root, text=True,
+                                  env=dict(os.environ, BASH_ENV=str(startup), TMPDIR=str(self.root)),
+                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+
+        before = set(self.root.iterdir())
+        with zipfile.ZipFile(path) as archive, tempfile.TemporaryDirectory() as work:
+            destination = Path(work)
+            with patch.object(kit.bundle.subprocess, "run") as invoke:
+                args = ["--download", "tool $HOME 'name'"]
+                kit.bundle.setup_sdk(archive, destination, args)
+                invoke.assert_called_once()
+                self.assertEqual(invoke.call_args.args[0][-2:], args)
+                self.assertNotIn("BASH_ENV", invoke.call_args.kwargs["env"])
+            self.assertEqual(list(destination.iterdir()), [destination / "setup-linux.sh"])
+            self.assertEqual((destination / "setup-linux.sh").read_bytes(), (source / "setup-linux.sh").read_bytes())
+        listing = run("sdk", "--list")
+        self.assertEqual(listing.returncode, 0, listing)
+        self.assertEqual(listing.stdout, subprocess.check_output(
+            ["bash", source / "setup-linux.sh", "--list"], text=True))
+        self.assertIn("sdk", run("--help").stdout)
+        for args in (("sdk",), ("sdk", "--install", "unwanted"), ("sdk", "--download"),
+                     ("sdk", "--list", "extra"), ("sdk", "--offline", "path"),
+                     ("sdk", "--download", "test", "--output", "unwanted.apk")):
+            self.assertEqual(run(*args).returncode, 2, args)
+        rejected = run("sdk", "--offline", self.root, "tool $(touch executed)")
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("desktop user" if os.geteuid() == 0 else "Missing archive", rejected.stderr)
+        self.assertFalse(marker.exists())
+        self.assertEqual(before, set(self.root.iterdir()))
 
     def test_output_is_new_and_complete(self):
         name, data = kit.contents(self.root)
@@ -126,7 +184,7 @@ class PreviewKitTests(unittest.TestCase):
         with zipfile.ZipFile(BytesIO(data)) as archive, tempfile.TemporaryDirectory() as temp:
             expected = {"__main__.py", "SOURCE_COMMIT", "README.ru.txt", "SHA256SUMS",
                         "net/LICENSE.md", "net/licenses/Apache-2.0.txt", "net/licenses/MIT.txt",
-                        kit.bundle.APK, kit.bundle.INFO, *kit.bundle.TOOLS}
+                        kit.bundle.APK, kit.bundle.INFO, kit.bundle.SDK_HELPER, *kit.bundle.TOOLS}
             self.assertEqual(archive.namelist(), sorted(expected))
             self.assertEqual(archive.read("__main__.py"), b"trusted net/platforms/android/preview_bundle.py")
             self.assertEqual(archive.read("README.ru.txt"), b"trusted net/platforms/android/preview-bundle.ru.txt")

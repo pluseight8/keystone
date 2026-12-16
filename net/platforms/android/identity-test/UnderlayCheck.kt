@@ -13,6 +13,7 @@ import org.keystone.net.VpnRoutes
 import org.keystone.net.VpnRoutes.DefaultRoute
 import org.keystone.net.SessionModes
 import org.keystone.net.TileSelection
+import org.keystone.net.VpnShutdown
 import java.net.InetAddress
 
 private fun checkContacts() {
@@ -154,7 +155,50 @@ private fun checkNetworkCostEvents() {
     check(metered.copy(generation = 2L).reportsCostSince(metered))
 }
 
+private fun checkShutdown() {
+    val queue = java.util.ArrayDeque<Runnable>()
+    val shutdown = VpnShutdown { queue.addLast(it) }
+    var native = "Authenticated internet exit"
+    var closed = false
+    fun closing() {
+        check(shutdown.pending)
+        check(shutdown.status { error("read native state during VPN shutdown") } == "Disconnecting")
+    }
+    check(shutdown.status { native } == native)
+    val guard = java.io.Closeable {
+        check(native == "Stopped" && !closed)
+        closing()
+        closed = true
+    }
+    shutdown.enqueue(guard) {
+        closing()
+        native = "Stopped"
+        closing()
+    }
+    closing()
+    check(!closed)
+    queue.removeFirst().run()
+    check(closed && !shutdown.pending && shutdown.status { native } == "Stopped")
+
+    // A previous service completing its stop cannot enable a new start
+    // while a later release is already queued on the same worker.
+    shutdown.enqueue(null) { closing() }
+    shutdown.enqueue(null) { closing() }
+    queue.removeFirst().run()
+    closing()
+    queue.removeFirst().run()
+    check(!shutdown.pending && queue.isEmpty())
+    closed = false
+    val failed = IllegalStateException("stop")
+    shutdown.enqueue(guard) { throw failed }
+    check(runCatching { queue.removeFirst().run() }.exceptionOrNull() === failed)
+    check(closed && !shutdown.pending)
+    native = "Recovering"
+    check(shutdown.status { native } == native)
+}
+
 internal fun checkUnderlay() {
+    checkShutdown()
     checkNetworkCostEvents()
     checkSessionModes()
     checkVpnProtection()

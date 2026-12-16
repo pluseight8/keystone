@@ -1,12 +1,14 @@
 # Keystone for Android
 
-## One-button connection · 0.1.51-alpha-test (52)
+## One-button connection · 0.1.52-alpha-test (53)
 
 **DNS after a forced stop.** On [Android 10](../../../docs/network-protocol/evidence/android-v46-api29-lockdown-failure.json) and [Android 15](../../../docs/network-protocol/evidence/android-v49-job-153430088680.json), an isolated test detected DNS outside the VPN with Android blocking enabled. On Android 10 the independent app received direct A and AAAA answers while direct TCP and UDP were denied on both IP families. On Android 15 the private listener saw both record types. The controller rechecked blocking, the absent VPN process and the missing tunnel routes. It did not establish whether the app received the replies. Avoid relying on system blocking for DNS confidentiality after process loss. Test your own OS and device separately.
 
 Starting with code 49, all supported Android versions show this risk before exit approval, in **Block without VPN** help, during the internet session and before reconnecting to a saved exit. Code 48 used the explicit warning only on Android 10. The indicator reports Android's policy. A stopped app cannot control the system resolver.
 
 Use a matching client for the current regression suite. The hosted setup, document and Preview scenarios require the disclosure before cancellation and approval. Setup also opens the English help dialog. The language scenario opens the Russian one. The `dns_disclosure` field records these UI checks separately from the DNS path tests.
+
+From code 53 the app keeps the connection action disabled while the worker stops and releases the tunnel descriptor. If this takes time, **Disconnecting…** appears. Android may restore regular routing during this transition. Wait for **Connect** before starting again. The disposable internet test checks the enabled Connect button, the selected VPN service and all IPv4 and IPv6 tunnel routes after a manual stop, then checks that ordinary traffic works again.
 
 On codes 45 and 46, the Quick Settings dialog can lose its fresh session sample if you pause before choosing a mode. Check the resulting mode on the tile and use **Session mode** in Keystone if needed. From code 47, the tile requests fresh samples while the dialog is visible for that unlocked session. On a slow Android 10 emulator, a second check could not confirm the protected dialog after a pause. If the dialog closes or your choice does not take effect, reopen the tile or use **Session mode** in Keystone. A change still requires a fresh, authenticated connection.
 
@@ -114,6 +116,8 @@ Choose a signer **before first installing Preview**. An existing Preview needs i
 
 **One ZIP with Preview included.** On Linux, including Bazzite, first compare the SHA-256 of the complete ZIP against an independently trusted value. Python executes code from this archive. A checksum inside the ZIP cannot authenticate it. Read the [Russian walkthrough](preview-bundle.ru.txt) before installing on a test device. The bundle requires Python 3.11+, JDK 17 or 21 and Android SDK Build-Tools 35.0.0 in `ANDROID_HOME`. Device checks and installation also require Platform-Tools.
 
+For bundles whose `--help` lists `sdk`, you can [prepare the Android tools](#prepare-android-tools-on-linux) without a checkout. Read the SDK terms and review `python3 -IB "$BUNDLE" sdk --list` first. If you accept the terms, run `python3 -IB "$BUNDLE" sdk --download "$tools"` or `python3 -IB "$BUNDLE" sdk --offline "$ARCHIVES" "$tools"` with a new destination. Use `source "$tools/activate"` in Bash. Only the explicit download command fetches archives. The SDK action runs separately from APK preparation, signing and installation.
+
 ```sh
 python3 -IB "$BUNDLE" --help
 key="$HOME/.local/share/keystone-preview/preview.p12"
@@ -135,6 +139,8 @@ python3 -IB net/platforms/android/preview_kit.py --commit "$TRUSTED_COMMIT" --ap
 ```
 
 **Separate APK and tools.**
+
+Use the packaging script from the trusted source revision when checking historical kits. Recent kits include the pinned setup script for Linux. After verifying and extracting one, use `bash net/platforms/android/setup-linux.sh --list` to review the archives.
 
 The [Linux installation kit](preview-kit.ru.txt) contains the three Python tools, a Russian guide, license files, the source commit and a list of file digests. Obtain an independent SHA-256 for the entire ZIP before extracting it to a fresh directory. Run `sha256sum --check SHA256SUMS` inside the extracted folder. The kit supports `init`, `prepare` and `install.py` for a separately downloaded Preview APK. It includes no SDK, APK, configuration or signing key.
 
@@ -341,6 +347,21 @@ aggregate, including the APK, worker and probe hashes. A successful replay
 does not establish the result of any other scenario. The sample digest
 detects mixed or changed batches. It is not a signature.
 
+### Prepare Android tools on Linux
+
+On Linux x86-64, skip this step if you already have a suitable JDK and Android SDK. For a private installation, start in the repository root as your desktop user. Review the [Android SDK terms](https://developer.android.com/studio/terms) and the archive list before downloading. Use only tools whose terms you accept. The helper requires Bash, GNU coreutils, tar, gzip, unzip and curl for online downloads. The installer also needs Python 3.11+.
+
+```bash
+tools="$HOME/.local/share/keystone/android-tools"
+net/platforms/android/setup-linux.sh --list
+net/platforms/android/setup-linux.sh --download "$tools"
+source "$tools/activate"
+```
+
+The helper checks SHA-256 before unpacking each original archive. It installs Temurin 17, build-tools 35.0.0 and platform-tools 37.0.3 in a **new** directory. It leaves your shell profile and devices alone. Source the activation file in each Bash session that needs these tools. Keep the directory at its original location.
+
+For an offline install, copy the original files from the listed URLs into one directory, preserving their names. Replace the download command with `net/platforms/android/setup-linux.sh --offline "$ARCHIVES" "$tools"`. For a source build, put `--build` before `--list`, `--download` or `--offline` throughout and use a fresh destination. This adds platform 35, NDK r28c and the Kotlin compiler from Gradle 8.13. Install Rust 1.99.1, both Rust targets and `zip` separately. An offline tools installation does not populate the Cargo cache.
+
 ### Verify and install from Linux
 
 Use Python 3.11+, a JDK and Android SDK build-tools 35.0.0 under `ANDROID_HOME`. Obtain both expected SHA-256 values independently from the trusted builder. Deriving them from an unknown download would let a substituted APK supply its own expected values.
@@ -464,6 +485,8 @@ Choose **Android VPN settings → Keystone → Always-on VPN → Block connectio
 The app generates a device seed with the platform CSPRNG. Android Keystore generates the local AES-GCM wrapping key. The encrypted seed lives in an atomic file in the app's no-backup directory. Uninstalling the app discards its identity. The UI shows the public NodeId for pairing, recovery state, peer probe p50/p95, policy, and daily KNP counters. `NetworkCapabilities`, Data Saver, charge and thermal readings feed the policy engine. The client never enables relay or exit. A Wi-Fi hotspot with no cost signal remains indistinguishable from ordinary Wi-Fi. Normal and Low Latency inherit the chosen underlay’s metered status. Selecting Economy explicitly marks the VPN as metered. [Builder meteredness contract](https://developer.android.com/reference/android/net/VpnService.Builder#setMetered(boolean))
 
 ## Build
+
+After [setting up the build tools](#prepare-android-tools-on-linux) with `--build`, the activation file sets the three variables below. Skip the manual exports in that case.
 
 On Linux x86-64 install Python 3.11+, Android platform 35, build-tools 35.0.0, NDK r28c, a JDK, Gradle 8.13 (used for its bundled Kotlin 2.0.21 compiler), Rust and the `zip` utility. The script uses the two Android Rust targets. Set these environment variables to the local tool directories.
 

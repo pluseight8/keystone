@@ -34,6 +34,7 @@ internal val Context.clientName: String
 
 internal fun Context.sessionLabel(state: String): String = when (state) {
     "Starting" -> words(state, "Запуск")
+    VpnShutdown.STATUS -> words("Disconnecting…", "Отключение…")
     "Stopped" -> words(state, "Не подключено")
     "Authenticated internet exit" -> words(state, "Выход подтверждён")
     "Authenticated peer route" -> words(state, "Связь с устройством подтверждена")
@@ -129,15 +130,16 @@ class KeystoneVpnService : VpnService() {
         const val DISCONNECT = "org.keystone.net.DISCONNECT"
         const val START_DIGEST = "org.keystone.net.START_DIGEST"
         private val worker = Executors.newSingleThreadExecutor()
+        private val shutdown = VpnShutdown(worker)
         @Volatile internal var protection: VpnProtection? = null
             private set
         @Volatile private var serviceStatus: String? = null
         @Volatile private var underlayGeneration = 0L
 
-        fun currentStatus() = serviceStatus ?: Bridge.status(underlayGeneration)
+        fun currentStatus() = serviceStatus ?: shutdown.status { Bridge.status(underlayGeneration) }
 
         fun currentDetails(state: String): JSONObject? {
-            if (serviceStatus != null || state == "Stopped") return null
+            if (serviceStatus != null || shutdown.pending || state == VpnShutdown.STATUS || state == "Stopped") return null
             val value = Bridge.details(underlayGeneration).takeIf { it.isNotEmpty() } ?: return null
             return JSONObject(value).takeIf { it.optString("session_state") == state }
         }
@@ -477,9 +479,7 @@ class KeystoneVpnService : VpnService() {
             running = false
             val guard = guardTun
             guardTun = null
-            worker.execute {
-                try { Bridge.stop() } finally { guard?.close() }
-            }
+            shutdown.enqueue(guard) { Bridge.stop() }
         }
         serviceStatus = null
         underlayGeneration = 0L

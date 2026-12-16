@@ -35,6 +35,8 @@ The runner starts with an empty environment apart from the supplied tool paths a
 
 ## Checks
 
+The shutdown check hands a real Android pipe descriptor to the VPN shutdown queue. While the worker is busy, the descriptor must remain valid and the status must say **Disconnecting** even when the native slot reports **Stopped**. The test requires a closed descriptor and end of file at the reader before accepting completion. Separate checks cover two queued stops, a peer session with no extra descriptor, and cleanup after a failed stop. The pipe check runs without VPN permission. The internet fixture separately checks the actual service, tunnel routes and connection button.
+
 The private draft test checks the 512-character boundary and copies plain text from a mutable field. Later edits must leave the snapshot unchanged. Oversized or incomplete drafts are discarded as a unit. The launcher check below requires Settings to stay open through both display changes in the same Android process.
 
 The test package also builds [UiProtection.kt](../UiProtection.kt). It checks that fully or partially obscured touches cannot activate a confirmation. A gesture covered after it starts must send one cancellation, remain blocked after the overlay disappears and leave the next clean gesture available. These sequence checks exercise the filter. Overlay detection depends on the device. The separate API 35 setup regression declines the optional Android notification permission, checks that it remains denied and then exercises VPN consent and the full application route.

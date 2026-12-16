@@ -34,6 +34,22 @@ Preview имеют разные данные и ключи устройства.
   sha256sum --check SHA256SUMS
   key="$HOME/.local/share/keystone/preview-signing/preview.p12"
 
+Если у вас ещё нет JDK и SDK, установите их в новую личную папку.
+На Linux x86-64 нужны Bash, GNU coreutils, tar, gzip, unzip и для загрузки
+curl. Изучите https://developer.android.com/studio/terms и список архивов.
+Запускайте загрузку, только если принимаете условия поставщиков.
+
+  tools="$HOME/.local/share/keystone/android-tools"
+  bash net/platforms/android/setup-linux.sh --list
+  bash net/platforms/android/setup-linux.sh --download "$tools"
+  source "$tools/activate"
+
+Для установки без сети вместо команды загрузки используйте следующую.
+Положите все три архива из списка в указанную папку, сохранив имена.
+После установки выполните команду source из примера выше.
+
+  bash net/platforms/android/setup-linux.sh --offline "$HOME/Downloads/android" "$tools"
+
 3. Только один раз, до первой установки, создайте ключ.
 
   python3 -IB net/platforms/android/preview_key.py init "$key"

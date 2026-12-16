@@ -22,7 +22,8 @@ from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emulator_internet import APP, Emulator, ExitFixture, check_consent_windows, check_decoy, profile_resolvers
+from emulator_internet import (APP, Emulator, ExitFixture, check_consent_windows, check_decoy,
+                               check_disconnect_screen, profile_resolvers)
 from internet_fixture import BULK, CHECKPOINT, Https, NAT4, NAT6, mobile_file
 import emulator_doze
 import emulator_preview_upgrade as upgrade
@@ -2593,6 +2594,56 @@ class LanguageTests(unittest.TestCase):
 
 
 class GuestInputTests(unittest.TestCase):
+    def test_manual_disconnect_requires_an_enabled_footer_and_no_remaining_tunnel(self):
+        from install import Refused
+        guest = Mock(app=APP)
+        action = {"package": APP, "text": "Connect", "class": "android.widget.Button",
+                  "enabled": "true", "clickable": "true"}
+        guest.nodes.return_value = [action]
+        guest.tunnel_routes.return_value = (False, False)
+        heading = "ACTIVITY MANAGER SERVICES (dumpsys activity services)\n"
+        def shell(*args):
+            if args[0] == "ip":
+                return ""
+            self.assertEqual(args, ("dumpsys", "activity", "services", f"{APP}/{APP}.KeystoneVpnService"))
+            return heading + "  (nothing)"
+        guest.shell.side_effect = shell
+        check_disconnect_screen(guest)
+
+        def once(predicate, seconds):
+            if not predicate():
+                raise TimeoutError()
+
+        with patch.object(ExitFixture, "wait", side_effect=once):
+            for tree in ([], [dict(action, package="other")], [dict(action, text="Disconnect")],
+                         [dict(action, enabled="false")], [dict(action, clickable="false")],
+                         [{**action, "class": "android.widget.TextView"}], [action, action],
+                         [action, dict(action, text="Disconnecting…")],
+                         [action, dict(action, text="VPN session profile")]):
+                guest.nodes.return_value = tree
+                with self.subTest(tree=tree), self.assertRaisesRegex(RuntimeError, "shutdown not confirmed"):
+                    check_disconnect_screen(guest)
+            guest.nodes.return_value = [action]
+            for routes in ((True, False), (False, True), (True, True)):
+                guest.tunnel_routes.return_value = routes
+                with self.assertRaisesRegex(RuntimeError, "shutdown not confirmed"):
+                    check_disconnect_screen(guest)
+            guest.tunnel_routes.return_value = (False, False)
+            guest.shell.side_effect = None
+            guest.shell.return_value = heading + "  * ServiceRecord{123 u0 " + APP + "/.KeystoneVpnService}"
+            with self.assertRaisesRegex(RuntimeError, "shutdown not confirmed"):
+                check_disconnect_screen(guest)
+            guest.shell.return_value = heading + "  Permission Denial\n  (nothing)"
+            with self.assertRaises(Refused):
+                check_disconnect_screen(guest)
+            def stale(*args):
+                if args[:2] == ("ip", "-6"):
+                    return "2001:db8:1::2 dev tun2 table 1023"
+                return shell(*args)
+            guest.shell.side_effect = stale
+            with patch("emulator_smoke.time.sleep"), self.assertRaisesRegex(RuntimeError, "after disconnect .*v6"):
+                check_disconnect_screen(guest)
+
     def test_launch_diagnostics_ignore_private_output_and_require_one_ok(self):
         check_launch("Starting\nStatus: ok\nLaunchState: COLD")
         for failure in ("Status: timeout", "Status: ok\nStatus: ok", "Status: ok\nError: private", "no status"):

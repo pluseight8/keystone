@@ -23,7 +23,7 @@ ANDROID = "net/platforms/android/"
 FILES = (
     "net/LICENSE.md", "net/licenses/Apache-2.0.txt", "net/licenses/MIT.txt",
     ANDROID + "install.py", ANDROID + "preview_key.py", ANDROID + "ui_payload.py",
-    ANDROID + "preview-kit.ru.txt",
+    bundle.SDK_HELPER, ANDROID + "preview-kit.ru.txt",
 )
 BUNDLE_FILES = (*FILES[:-1], ANDROID + "preview_bundle.py", ANDROID + "preview-bundle.ru.txt")
 
@@ -69,7 +69,8 @@ def contents(root, commit=None, *, apk=None, sha256=None, signer=None):
             continue
         fields, path = row.decode("ascii").split("\t", 1)
         mode, kind, blob = fields.split()
-        if mode != "100644" or kind != "blob" or path not in files or path in blobs:
+        expected_mode = "100755" if path == bundle.SDK_HELPER else "100644"
+        if mode != expected_mode or kind != "blob" or path not in files or path in blobs:
             raise ValueError("Unexpected installation kit input")
         blobs[path] = git(root, "cat-file", "blob", blob)
     if set(blobs) != set(files) or not all(blobs.values()):
