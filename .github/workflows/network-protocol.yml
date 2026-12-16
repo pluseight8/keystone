@@ -11,14 +11,19 @@ on:
         type: boolean
         required: false
         default: false
+      android_setup_matrix:
+        description: Also repeat the full VPN and DNS setup test on Android 16 and 17 in a separate run from endurance
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.android_endurance && 'endurance-' || '' }}${{ github.ref }}
-  # Keep the explicitly requested long measurement on its original commit.
-  cancel-in-progress: ${{ !inputs.android_endurance && github.ref != 'refs/heads/main' }}
+  group: ${{ github.workflow }}-${{ inputs.android_endurance && 'endurance-' || inputs.android_setup_matrix && 'setup-' || '' }}${{ github.ref }}
+  # Keep explicit device trials on their original commits.
+  cancel-in-progress: ${{ !inputs.android_endurance && !inputs.android_setup_matrix && github.ref != 'refs/heads/main' }}
 
 env:
   RUSTUP_TOOLCHAIN: '1.99.1'
@@ -284,8 +289,13 @@ jobs:
   android:
     name: Android debug package (arm64-v8a and x86_64)
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.android_endurance && 357 || 130 }}
+    timeout-minutes: ${{ inputs.android_endurance && 357 || inputs.android_setup_matrix && 180 || 130 }}
     steps:
+      - name: Keep long device trials within the hosted six-hour job limit
+        if: ${{ inputs.android_endurance && inputs.android_setup_matrix }}
+        run: |
+          echo "::error::Select either the four-hour workload or the additional Android setup tests per run."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -362,10 +372,11 @@ jobs:
             sudo apt-get install -y --no-install-recommends acl
           fi
       - name: Verify Android VPN contacts and run fresh guest regressions for client changes
-        timeout-minutes: ${{ inputs.android_endurance && 335 || 108 }}
+        timeout-minutes: ${{ inputs.android_endurance && 335 || inputs.android_setup_matrix && 158 || 108 }}
         env:
           PREVIOUS: ${{ github.event.before }}
           EXTENDED_DOCUMENT: ${{ inputs.android_endurance && 'yes' || 'no' }}
+          EXTRA_SETUP: ${{ inputs.android_setup_matrix && 'yes' || 'no' }}
         shell: bash
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
@@ -439,6 +450,7 @@ jobs:
               failed=1
             fi
             echo "::endgroup::"
+            setup_worker=$(sha256sum "$PWD/net/target/debug/keystone-node" | cut -d' ' -f1)
             for scenario in radio setup backup languages idle document preview36; do
               api=35
               apk="$RUNNER_TEMP/keystone-debug.apk"
@@ -480,7 +492,7 @@ jobs:
                 # Keep the complete comparison within the per-step annotation limit.
                 jq -er '"::notice title=Android TCP load::\({scenario,apk_sha256,binary_sha256,direct_paths,load} | tojson)"' "$evidence/summary.json"
                 if [[ "$scenario" == setup ]]; then
-                  jq -er '"::notice title=Android VPN protection::\({scenario,apk_sha256,binary_sha256,exit_suites,direct_paths,vpn_protection,dns_disclosure} | tojson)"' "$evidence/summary.json"
+                  jq -er '"::notice title=Android VPN protection::\({scenario,apk_sha256,binary_sha256,exit_suites,direct_paths,vpn_protection,dns_disclosure,host_lookup} | tojson)"' "$evidence/summary.json"
                 fi
                 if [[ "$scenario" == document ]]; then
                   jq -er '"::notice title=Android resources::\({apk_sha256,binary_sha256,exit_suites,resumed_file,endurance,dns_disclosure} | tojson)"' "$evidence/summary.json"
@@ -490,7 +502,7 @@ jobs:
                   fi
                 fi
               elif [[ "$scenario" == backup ]]; then
-                jq -er '"::notice title=Android handovers::\({scenario,apk_sha256,binary_sha256,probe_sha256,exit_suites,handovers,backup_contact,direct_paths,backup_dns} | tojson)"' "$evidence/summary.json"
+                jq -er '"::notice title=Android handovers::\({scenario,apk_sha256,binary_sha256,probe_sha256,exit_suites,handovers,backup_review,backup_contact,direct_paths,backup_dns,host_lookup} | tojson)"' "$evidence/summary.json"
               elif [[ "$scenario" == languages ]]; then
                 jq -er '"::notice title=Android session::\({scenario,apk_sha256,binary_sha256,direct_paths,exit_suites,session_modes,exit_retry,profile_views,mode_tile,dns_disclosure} | tojson)"' "$evidence/summary.json"
               elif [[ "$scenario" == preview36 ]]; then
@@ -502,6 +514,39 @@ jobs:
               fi
               echo "::endgroup::"
             done
+            if [[ "$EXTRA_SETUP" == yes ]]; then
+              # The ordinary API 35 setup result is still mandatory. Reuse its debug pair
+              # and run independent guests even if the earlier lockdown check failed.
+              apk="$RUNNER_TEMP/keystone-debug.apk"
+              binary="$PWD/net/target/debug/keystone-node"
+              for api in 36 37; do
+                if [[ "$api" == 37 ]]; then bash .github/scripts/android-tools.sh 37; fi
+                echo "::group::API $api · setup"
+                check_guest_acceleration
+                evidence="$RUNNER_TEMP/knp-setup-$api"
+                test "$(sha256sum "$apk" | cut -d' ' -f1)" = "$CLIENT_SHA"
+                test "$(sha256sum "$binary" | cut -d' ' -f1)" = "$setup_worker"
+                passed=true
+                if ! timeout --foreground --kill-after=20s 1150s /usr/bin/python3 -IB net/platforms/android/emulator_regression.py \
+                  --scenario setup --setup-api "$api" --sdk "$ANDROID_HOME" --binary "$binary" \
+                  --apk "$apk" --evidence "$evidence"; then
+                  passed=false
+                  echo "::error::Failed isolated Android setup on API $api"
+                  failed=1
+                fi
+                if [[ -s "$evidence/summary.json" ]]; then
+                  jq -es --argjson api "$api" --argjson passed "$passed" --arg apk "$CLIENT_SHA" --arg worker "$setup_worker" \
+                    'length == 1 and (.[0] | .scenario == "setup" and .android_api == $api and .passed == $passed
+                      and .apk_sha256 == $apk and .binary_sha256 == $worker)' \
+                    "$evidence/summary.json" >/dev/null
+                  jq -er '"::notice title=Android DNS checks::\({scenario,android_api,apk_sha256,binary_sha256,passed,last_phase,exit_suites,direct_paths,vpn_protection,host_lookup,dns_disclosure,hint} | tojson)"' "$evidence/summary.json"
+                else
+                  echo "::error::Missing Android setup result on API $api"
+                  failed=1
+                fi
+                echo "::endgroup::"
+              done
+            fi
             if [[ "$failed" == 0 && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
               # The exporter requires the exact tested digest and a new directory.
               # Include only compiled UI files from an unconfigured build.

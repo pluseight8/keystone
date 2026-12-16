@@ -295,6 +295,24 @@ class IdentityCheck : Instrumentation() {
             check(runCatching { profile.withTunnelContacts(prefs) }.exceptionOrNull() is IllegalArgumentException)
         }
         val backup = relay to "192.0.2.3:443"
+        stage = "backup-review"
+        val other = exit to "192.0.2.4:444"
+        val primary = exit to profile.endpoint
+        check(profile.backupDetails("Backup contact").isEmpty())
+        check(VpnProfile.saveContacts(prefs, exit, listOf(backup, primary, other)))
+        val reviewed = profile.withTunnelContacts(prefs)
+        check(reviewed.contactsUnchanged(prefs) && !profile.contactsUnchanged(prefs))
+        check(reviewed.backups == listOf(backup, other))
+        for (label in listOf("Backup contact", "Резервный контакт")) {
+            check(reviewed.backupDetails(label) ==
+                "\n\n$label 1\n$relay\nTLS  192.0.2.3:443\n\n$label 2\n$exit\nTLS  192.0.2.4:444")
+        }
+        check(VpnProfile.saveContacts(prefs, exit, listOf(backup, other)))
+        check(reviewed.contactsUnchanged(prefs))
+        for (changed in listOf(listOf(other, backup), listOf(backup), emptyList())) {
+            check(VpnProfile.saveContacts(prefs, exit, changed))
+            check(!reviewed.contactsUnchanged(prefs))
+        }
         stage = "legacy-contacts"
         val legacy = JSONArray().apply {
             put(JSONObject().put("pin", relay).put("endpoint", backup.second))
@@ -303,6 +321,7 @@ class IdentityCheck : Instrumentation() {
         }.toString()
         check(prefs.edit().putString("contacts-$exit", legacy).commit())
         denied()
+        check(!reviewed.contactsUnchanged(prefs) && !profile.contactsUnchanged(prefs))
         val review = VpnProfile.reviewContacts(prefs, exit)
         check(review.usable == listOf(backup))
         check(review.rejected == listOf(relay to "127.0.0.1:443", relay to "2001:db8::1:443"))

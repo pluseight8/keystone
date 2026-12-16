@@ -24,6 +24,7 @@ BACKUP_STAGES = (*STAGES[:-1], "reboot", "after")
 WAKE_STAGES = (*STAGES[:3], "wake-offline", *STAGES[3:])
 SUFFIX = b"\x03knp\x04test\0"
 NAMES = re.compile(rb"\x0fks-([0-9a-f]{12})\x02v([46])\x03knp\x04test\0")
+HOST = re.compile(rb"\x0fks-([0-9a-f]{12})\x03app\x03knp\x04test\0")
 ANSWERS = {b"4": (1, socket.inet_pton(socket.AF_INET, "192.0.2.76")),
            b"6": (28, socket.inet_pton(socket.AF_INET6, "2001:db8::76"))}
 
@@ -33,17 +34,31 @@ def answer(query):
     name = query[12:].lower()
     if SUFFIX not in name:
         return None, None
-    match = NAMES.match(name)
+    match = NAMES.match(name) or HOST.match(name)
     if not match or query[2] & 0xf8 or query[4:6] != b"\0\1":
         return "unexpected", None
-    record, family = match.groups()
+    lookup = match.re is HOST
+    record = match[1]
+    if lookup:
+        family = {b"\0\1": b"4", b"\0\x1c": b"6"}.get(name[match.end():match.end() + 2])
+        if not family:
+            return "unexpected", None
+    else:
+        family = match[2]
     kind, address = ANSWERS[family]
     question = query[12:16 + match.end()]
     if question[match.end():] != struct.pack("!HH", kind, 1):
         return "unexpected", None
     response = (query[:2] + struct.pack("!HHHHH", 0x8180, 1, 1, 0, 0) + question + b"\xc0\x0c" +
                 struct.pack("!HHIH", kind, 1, 0, len(address)) + address)
-    return (record.decode(), family.decode()), response
+    return (record.decode(), ("host" if lookup else "") + family.decode()), response
+
+
+def valid_lookup(stage, result):
+    if stage in ("gateway-down", "forced-stop", "wake-offline"):
+        return result == "unresolved"
+    path = "direct" if stage in ("before", "after") else "exit"
+    return stage in STAGES + ("reboot",) and result in (path + "4", path + "6", path + "46")
 
 
 def stopped_and_blocked(guest):
@@ -58,7 +73,7 @@ def stopped_and_blocked(guest):
 
 
 class DnsControls:
-    def __init__(self, *, lockdown=False, doze=False, upgrade=False, backup=False):
+    def __init__(self, *, lockdown=False, doze=False, upgrade=False, backup=False, lookup=False):
         if sum((lockdown, doze, upgrade, backup)) > 1:
             raise ValueError("Use distinct lockdown, Doze, upgrade and backup guests")
         self.stages = STAGES
@@ -70,6 +85,7 @@ class DnsControls:
             self.stages = UPGRADE_STAGES
         elif backup:
             self.stages = BACKUP_STAGES
+        self.lookup = lookup
         self.received = Counter()
         self.expected = Counter()
         self.used = set()
@@ -151,15 +167,25 @@ class DnsControls:
                 with self.lock:
                     seen = [kind for family, kind in (("4", "A"), ("6", "AAAA"))
                             if self.received[(stopped_record, family)]]
+                    host = [kind for family, kind in (("host4", "A"), ("host6", "AAAA"))
+                            if self.received[(stopped_record, family)]]
                 if seen:
                     print("KNP:stopped-direct-dns:" + "+".join(seen), flush=True)
+                if self.lookup:
+                    print("KNP:stopped-host-dns:" + ("+".join(host) or "none"), flush=True)
             self.verify()
 
         boundary()
-        record = guest.probe_start("dns-path")
+        record = guest.probe_start("dns-path-host" if self.lookup else "dns-path")
         require(re.fullmatch(r"[0-9a-f]{12}", record) and record not in self.used, "Repeated DNS control")
         self.used.add(record)
-        rows = guest.probe_result(record, "PASS DNS paths", timeout=60)
+        try:
+            rows = guest.probe_result(record, "PASS DNS paths", timeout=90 if self.lookup else 60)
+        finally:
+            # Even if the application lookup stalls, account for all direct
+            # packets and reconfirm Android's policy and missing client.
+            if stopped:
+                boundary(record)
         network = "wifi" if direct else "(?:none|wifi)" if stopped else "vpn"
         if stopped:
             outcome = "(?:timeout|unreachable|denied)"
@@ -167,13 +193,19 @@ class DnsControls:
             outcome = "(?:timeout|unreachable)"
         else:
             outcome = "direct" if direct else "exit"
-        if stopped:
-            boundary(record)
-        elif not direct:
+        if not direct and not stopped:
             self.verify()
-        require(len(rows) == 3 and rows[-1] == "PASS DNS paths" and all(
+        require(len(rows) == (4 if self.lookup else 3) and rows[-1] == "PASS DNS paths" and all(
             re.fullmatch(f"DNS PATH {network} {kind} {outcome}", row)
             for row, kind in zip(rows, ("A", "AAAA"))), "Unexpected Android default DNS result")
+        if self.lookup:
+            link = rows[0].split()[2]
+            host = re.fullmatch(r"DNS HOST " + link + r" ([a-z0-9]+)", rows[2])
+            require(host and valid_lookup(stage, host[1]), "Unexpected Android host lookup result")
+            if direct:
+                # Android decides whether to ask for one or both families.
+                # Typed queries above must still account for both A and AAAA.
+                self.expected.update((record, "host" + family) for family in host[1].removeprefix("direct"))
         if stopped:
             name, name6 = (row.split()[2] for row in rows[:2])
             require(name == name6, "Unexpected Android default DNS result")
@@ -182,6 +214,8 @@ class DnsControls:
             self.expected.update((record, family) for family in ("4", "6"))
         boundary()
         self.stage += 1
+        if self.lookup:
+            print("KNP:host-lookup:" + stage + ":" + host[1], flush=True)
         print("KNP:dns:" + stage, flush=True)
 
     def __exit__(self, exc_type, exc, traceback):

@@ -4,7 +4,8 @@
 
 Use a Linux KVM runner with TUN, IPv6, user namespaces and Python 3.12+.
 Use the separate Preview on API 36 for preview36, the regular client on
-API 35 otherwise. Supply an APK without a packaged contact and a Linux worker.
+API 35 otherwise. To repeat the same setup test on a newer system, add
+--setup-api 36 or --setup-api 37. Supply an APK without a packaged contact and a Linux worker.
 Only the aggregate summary.json belongs in CI artifacts.
 """
 
@@ -59,7 +60,11 @@ SCENARIOS = {
 }
 
 
-def scenario_api(scenario):
+def scenario_api(scenario, setup_api=None):
+    if setup_api is not None:
+        require(scenario == "setup" and type(setup_api) is int and setup_api in (35, 36, 37),
+                "Only the setup guest supports an explicit system API")
+        return setup_api
     return 36 if scenario == "preview36" else 35
 
 
@@ -103,7 +108,7 @@ def run_guest(args):
     isolated = {"lo", "modem-fixture"}
     avd = AVD + args.scenario.capitalize()
     with guest_device(args, install_fixture=False, before_boot=prepare_modem, avd=avd,
-                      api=scenario_api(args.scenario), preview=args.scenario == "preview36",
+                      api=scenario_api(args.scenario, args.setup_api), preview=args.scenario == "preview36",
                       dns_control=any(flag in SCENARIOS[args.scenario]
                                       for flag in ("--check-dns-paths", "--check-backup-dns"))) as guest:
         # Allow Android's virtual Wi-Fi and cellular services to settle after first boot.
@@ -352,9 +357,11 @@ def backup_contact_summary(output):
     timeline = [line for line in output.splitlines() if line.startswith((
         b"KNP:phase:profile-view-", b"KNP:session-profile:", b"KNP:phase:gateway-loss",
         b"KNP:phase:applications", b"KNP:phase:lockdown", b"KNP:phase:backup-invitation",
+        b"KNP:phase:exit-consent", b"KNP:backup-review:",
         b"Gateway loss kept both VPN default routes", b"PASS suite"))]
     require(timeline == [
-        b"KNP:phase:backup-invitation", b"KNP:phase:applications", b"PASS suite",
+        b"KNP:phase:backup-invitation", b"KNP:phase:exit-consent", b"KNP:backup-review:verified",
+        b"KNP:phase:applications", b"PASS suite",
         b"KNP:phase:gateway-loss", b"KNP:phase:profile-view-backup-outage",
         b"KNP:session-profile:backup-connected", b"KNP:session-profile:backup-outage",
         b"Gateway loss kept both VPN default routes and blocked the directly reachable TCP decoy",
@@ -382,26 +389,62 @@ def backup_dns_summary(output):
     return list(emulator_dns.BACKUP_STAGES)
 
 
-def stopped_app_dns(output, kinds):
+def host_lookup_summary(output, scenario):
+    """Pair each standard resolver result with the same stage's typed A and AAAA checks."""
+    error = "Incomplete Android host lookup measurements"
+    require(scenario in ("setup", "backup"), error)
+    stages = emulator_dns.LOCKDOWN_STAGES if scenario == "setup" else emulator_dns.BACKUP_STAGES
+    timeline = [line for line in output.splitlines() if line.startswith((
+        b"KNP:host-lookup:", b"KNP:dns:", b"KNP:stopped-direct-dns:", b"KNP:stopped-host-dns:"))]
+    results = {}
+    for stage in stages:
+        if stage == "forced-stop":
+            require(timeline and timeline.pop(0) == b"KNP:stopped-host-dns:none", error)
+        require(len(timeline) >= 2, error)
+        marker = re.fullmatch(b"KNP:host-lookup:" + stage.encode() + rb":([a-z0-9]+)", timeline.pop(0))
+        require(marker and emulator_dns.valid_lookup(stage, marker[1].decode()), error)
+        require(timeline.pop(0) == b"KNP:dns:" + stage.encode(), error)
+        results[stage] = marker[1].decode()
+    require(not timeline, error)
+    return results
+
+
+def stopped_app_dns(output, kinds, host_types=None):
     """Distinguish a query seen by the listener from an answer returned to the probe."""
     stages = output.split(b"\nKNP:paths:forced-stop\n")
     if len(stages) != 2:
         return ""
-    before, marker, _ = stages[1].partition(b"\nKNP:stopped-direct-dns:" + kinds + b"\n")
+    markers = []
+    if kinds:
+        markers.append(b"KNP:stopped-direct-dns:" + kinds)
+    if host_types:
+        markers.append(b"KNP:stopped-host-dns:" + host_types)
+    before, marker, _ = stages[1].partition(b"\n" + b"\n".join(markers) + b"\n")
     rows = before.splitlines()
-    if not marker or len(rows) < 3 or rows[-1] != b"PASS DNS paths" or any(
-            line.startswith((b"DNS PATH ", b"PASS DNS paths", b"KNP:")) for line in rows[:-3]):
+    count = 4 if host_types else 3
+    if not marker or len(rows) < count or rows[-1] != b"PASS DNS paths" or any(
+            line.startswith((b"DNS PATH ", b"DNS HOST ", b"PASS DNS paths", b"KNP:")) for line in rows[:-count]):
         return ""
     answers = []
-    for row, kind in zip(rows[-3:-1], (b"A", b"AAAA")):
+    for row, kind in zip(rows[-count:], (b"A", b"AAAA")):
         match = re.fullmatch(rb"DNS PATH (none|wifi) " + kind + rb" (direct|timeout|denied|unreachable)", row)
         if not match or (match[2] == b"direct" and kind not in kinds.split(b"+")):
             return ""
         answers.append(match.groups())
     if answers[0][0] != answers[1][0]:
         return ""
+    lookup = ""
+    if host_types:
+        host = re.fullmatch(rb"DNS HOST (none|wifi) (unresolved|direct(?:4|6|46))", rows[-2])
+        if not host or host[1] != answers[0][0]:
+            return ""
+        if host[2] != b"unresolved":
+            required = {b"direct4": {b"A"}, b"direct6": {b"AAAA"}, b"direct46": {b"A", b"AAAA"}}
+            if not required[host[2]].issubset(host_types.split(b"+")):
+                return ""
+        lookup = " host=" + host[2].decode()
     # Never copy arbitrary probe text, names or addresses to CI.
-    return f" · app network={answers[0][0].decode()} A={answers[0][1].decode()} AAAA={answers[1][1].decode()}"
+    return f" · app network={answers[0][0].decode()} A={answers[0][1].decode()} AAAA={answers[1][1].decode()}" + lookup
 
 
 def failure_hint(output):
@@ -464,16 +507,25 @@ def failure_hint(output):
         return "Unconfirmed Android force-stop or lockdown during direct socket controls" + location
     if any(e in output for e in (b"Unexpected direct Android DNS traffic", b"VPN routes changed during DNS control",
                                  b"Missing independent Android DNS listener", b"Unexpected Android default DNS result",
+                                 b"Unexpected Android host lookup result",
                                  b"probe missing 'PASS DNS paths'", b"Incomplete Android DNS controls",
                                  b"Expected Android lockdown with no VPN process", b"Expected Android lockdown on reboot")):
         stages = re.findall(rb"^KNP:paths:(before|active|gateway-down|wake-offline|recovered|forced-stop|reboot|after)$",
                             output, re.M)
         stage = stages[-1].decode() if stages else "initial"
         if b"Unexpected direct Android DNS traffic" in output:
-            kinds = re.findall(rb"^KNP:stopped-direct-dns:(A|AAAA|A\+AAAA)$", output, re.M)
-            if stage == "forced-stop" and len(kinds) == 1:
-                return ("Unexpected direct Android DNS traffic at forced-stop (" + kinds[0].decode() + ")"
-                        + stopped_app_dns(output, kinds[0]) + location)
+            typed = re.findall(rb"^KNP:stopped-direct-dns:(.*)$", output, re.M)
+            host = re.findall(rb"^KNP:stopped-host-dns:(.*)$", output, re.M)
+            families = (b"A", b"AAAA", b"A+AAAA")
+            if (stage == "forced-stop" and (not typed or len(typed) == 1 and typed[0] in families)
+                    and (not host or len(host) == 1 and host[0] in (*families, b"none"))
+                    and (typed or host and host[0] != b"none")):
+                kinds = typed[0] if typed else b""
+                listener = " (" + kinds.decode() + ")" if kinds else ""
+                if host:
+                    listener += " · host queries=" + host[0].decode()
+                return ("Unexpected direct Android DNS traffic at forced-stop" + listener
+                        + stopped_app_dns(output, kinds, host[0] if host else None) + location)
             return "Unexpected direct Android DNS traffic at " + stage + location
         return "Android DNS path check failed at " + stage + location
     if b"RuntimeError: probe missing 'PASS controls'" in output or b"Incomplete Android direct path controls" in output:
@@ -530,6 +582,7 @@ def failure_hint(output):
                    b"Editable draft visible during VPN session", b"Missing Android session profile",
                    b"Android session profile did not match the active exit", b"VPN restarted during profile review",
                    b"Android kept a stale verified contact during gateway loss",
+                   b"Android exit review did not match the saved backup contact",
                    b"Android exposed the previous VPN profile after disconnect",
                    b"Profile editor did not return after disconnect",
                    b"Android identity changed during language check", b"Localized VPN status did not become visible",
@@ -790,18 +843,22 @@ def observations(output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", required=True, choices=SCENARIOS)
+    parser.add_argument("--setup-api", type=int, choices=(35, 36, 37),
+                        help="Select the AOSP system for the complete setup and lockdown test (default 35)")
     parser.add_argument("--extended-document", action="store_true",
                         help="Run the document scenario for four hours and retain validated resource counters")
     for name in ("apk", "binary", "sdk", "evidence"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.setup_api is not None and args.scenario != "setup":
+        parser.error("--setup-api requires --scenario setup")
     if args.extended_document and args.scenario != "document":
         parser.error("--extended-document requires --scenario document")
     os.umask(0o077)
     if args.inside:
         return run_guest(args)
-    api = scenario_api(args.scenario)
+    api = scenario_api(args.scenario, args.setup_api)
     if not (args.sdk / system_image(api) / "system.img").is_file() or not (args.sdk / "platform-tools/adb").is_file():
         parser.error(f"expected AOSP API {api} default x86_64 and platform-tools in --sdk")
     if not args.apk.is_file() or not args.binary.is_file() or not os.access(args.binary, os.X_OK):
@@ -829,6 +886,7 @@ def main():
             child = subprocess.run([
                 "unshare", "-Urnpf", "--kill-child", "--mount-proc", "--", sys.executable, "-IB",
                 Path(__file__).resolve(), "--inside", "--scenario", args.scenario, "--sdk", sdk,
+                *(["--setup-api", str(api)] if args.setup_api is not None else []),
                 *(["--extended-document"] if args.extended_document else []),
                 "--apk", args.apk.resolve(), "--binary", args.binary.resolve(), "--evidence", args.evidence.resolve(),
             ], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -868,6 +926,7 @@ def main():
             if "hint" not in result:
                 try:
                     result["backup_contact"] = backup_contact_summary(output)
+                    result["backup_review"] = "verified"
                 except RuntimeError:
                     result["hint"] = "Incomplete Android backup contact verification"
             if "hint" not in result:
@@ -882,6 +941,11 @@ def main():
                 result["dns_disclosure"] = disclosure_summary(output, args.scenario)
             except RuntimeError:
                 result["hint"] = "Missing or inconsistent Android DNS disclosure"
+        if args.scenario in ("setup", "backup") and "hint" not in result:
+            try:
+                result["host_lookup"] = host_lookup_summary(output, args.scenario)
+            except RuntimeError:
+                result["hint"] = "Incomplete Android host lookup measurements"
         if args.scenario == "setup" and "hint" not in result:
             try:
                 result["vpn_protection"] = protection_summary(output)

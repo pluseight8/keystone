@@ -39,7 +39,8 @@ from emulator_language import check_languages, notification_matches, session
 from emulator_session import background_result, check_background, progress, select
 import emulator_tile
 from emulator_retry import guard_progress, worker_restarted
-from emulator_profile import matches_profile, profile_check, profile_mismatch, stopped_check
+from emulator_profile import (check_backup_review, matches_backup_review, matches_profile,
+                              profile_check, profile_mismatch, stopped_check)
 from emulator_saver import battery_saver, battery_source, power_state, check_battery_saver
 from emulator_protection import (LABELS, UNKNOWN, agrees_with_android, check_dns_help, check_protection,
                                  dns_notice, notice_visible, state_button)
@@ -47,7 +48,8 @@ from emulator_endurance import STEPS, check_suite, measure, process_sample, summ
 from emulator_regression import (
     comparison_summary, disclosure_summary, endurance_summary, failure_hint, handover_summary,
     idle_summary, load_summary, observations, scenario_checks,
-    backup_contact_summary, backup_dns_summary, preview_checks, profile_summary, protection_summary, retry_summary,
+    backup_contact_summary, backup_dns_summary, host_lookup_summary, preview_checks, profile_summary,
+    protection_summary, retry_summary,
     scenario_api, session_summary, upload_summary,
 )
 from emulator_handover import active_generation, paired_timing
@@ -70,16 +72,57 @@ class PreviewGuestTests(unittest.TestCase):
             self.assertEqual(scenario_api(name), 35)
             self.assertNotIn("--preview", scenario_checks(name, False))
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, ANDROID_AVD_HOME=directory):
-            for api, memory in ((35, 1536), (36, 2560)):
+            for api, memory in ((35, 1536), (36, 2560), (37, 3072)):
                 name = f"PreviewTest{api}"
                 make_avd(name, api=api)
-                self.assertIn(f"target=android-{api}", Path(directory, name + ".ini").read_text().splitlines())
+                target = "37.0" if api == 37 else str(api)
+                self.assertIn(f"target=android-{target}", Path(directory, name + ".ini").read_text().splitlines())
                 cfg = Path(directory, name + ".avd/config.ini").read_text().splitlines()
-                self.assertIn(f"image.sysdir.1=system-images/android-{api}/default/x86_64/", cfg)
+                self.assertIn(f"image.sysdir.1=system-images/android-{target}/default/x86_64/", cfg)
                 self.assertIn(f"hw.ramSize={memory}", cfg)
-            for invalid in (True, 36.0, "36", 34, None):
+            for invalid in (True, 36.0, "36", "37.0", 34, 38, None):
                 with self.assertRaises(RuntimeError):
                     system_image(invalid)
+
+    def test_setup_api_preserves_the_full_control_sequence_and_other_guest_versions(self):
+        flags = scenario_checks("setup", False)
+        for flag in ("--check-direct-families", "--check-dns-paths", "--check-vpn-protection",
+                     "--check-lockdown", "--offline-boot", "--check-revoke", "--check-load"):
+            self.assertIn(flag, flags)
+        for api in (35, 36, 37):
+            self.assertEqual(scenario_api("setup", api), api)
+            for scenario in ("document", "preview36", "radio", "backup", "languages", "idle"):
+                with self.assertRaises(RuntimeError):
+                    scenario_api(scenario, api)
+        for invalid in (True, 36.0, "37", 34, 38):
+            with self.assertRaises(RuntimeError):
+                scenario_api("setup", invalid)
+
+    def test_setup_api_reaches_the_isolated_command_and_does_not_credit_a_failed_guest(self):
+        import emulator_regression
+        with tempfile.TemporaryDirectory() as directory:
+            sdk = Path(directory)
+            (sdk / "platform-tools").mkdir()
+            (sdk / "platform-tools/adb").touch()
+            for api in (35, 36, 37):
+                image = sdk / system_image(api)
+                image.mkdir(parents=True)
+                (image / "system.img").touch()
+                evidence = sdk / f"case-{api}"
+                argv = ["runner", "--scenario", "setup", "--setup-api", str(api), "--sdk", directory,
+                        "--binary", sys.executable, "--apk", __file__, "--evidence", str(evidence)]
+                failed = subprocess.CompletedProcess([], 1, b"KNP:boot\n")
+                with (patch.object(sys, "argv", argv), patch.dict(os.environ, JAVA_HOME=directory),
+                      patch("subprocess.run", return_value=failed) as launch, patch("builtins.print")):
+                    self.assertEqual(emulator_regression.main(), 1)
+                launch.assert_called_once()
+                command = launch.call_args.args[0]
+                self.assertIn("--inside", command)
+                self.assertEqual(command[command.index("--setup-api") + 1], str(api))
+                summary = json.loads((evidence / "summary.json").read_text())
+                self.assertEqual(summary["android_api"], api)
+                self.assertEqual(summary["checks"], scenario_checks("setup", False))
+                self.assertFalse(summary["passed"])
 
     def test_service_restart_and_unmounted_storage_break_the_stability_window(self):
         def checks(predicate, reason, seconds):
@@ -1704,9 +1747,53 @@ class SessionProfileTests(unittest.TestCase):
             self.assertEqual(secure.call_count, 2)
         log.assert_called_with("KNP:session-profile:backup-outage", flush=True)
 
+    def backup_review(self):
+        return (dns_notice(35, version=54) + "\n\nCheck the exit NodeId independently with its operator.\n"
+                + self.pin + "\n\nTLS  10.0.2.2:1\n\nKeystone can switch to these saved contacts automatically. "
+                "Check each NodeId and TLS address.\n\nBackup contact 1\n" + self.pin + "\nTLS  10.0.2.2:4444"
+                "\nIP  10.77.0.2, fd42:77:0:0:0:0:0:2\nDNS  11.77.0.10, 2001:4860:fe::10\n\n"
+                "While connected, internet traffic and system DNS use this exit. Its operator can read unencrypted traffic.")
+
+    def test_approval_shows_primary_and_only_the_signed_fallback_before_connecting(self):
+        def node(text):
+            return {"package": APP, "resource-id": "android:id/message", "text": text}
+
+        def matches(tree):
+            return matches_backup_review(tree, APP, 35, self.pin, 4444, self.dual)
+
+        text = self.backup_review()
+        self.assertTrue(matches([node(text)]))
+        for tree in ([], [node(text), node(text)], [dict(node(text), package=APP + ".preview")],
+                     [dict(node(text), **{"resource-id": "android:id/title"})]):
+            self.assertFalse(matches(tree))
+        lines = text.splitlines()
+        for i in range(len(lines)):
+            self.assertFalse(matches([node("\n".join(lines[:i] + lines[i + 1:]))]))
+        for bad in (text.replace(self.pin, "a" * 64, 1), text.replace("4444", "4445"),
+                    text.replace("1\n" + self.pin, "1\n" + "d" * 64),
+                    text.replace("contact 1", "contact 2"), text.replace("10.77.0.2", "10.77.0.3"),
+                    text.replace("2001:4860:fe::10", "2001:4860:fe::11"),
+                    text.replace("10.0.2.2:1", "10.0.2.2:4444"), text + "\n\nBackup contact 2"):
+            self.assertFalse(matches([node(bad)]))
+
+    @patch("builtins.print")
+    def test_backup_approval_reports_only_a_secure_dialog_without_its_values(self, log):
+        guest = Mock(app=APP)
+        guest.nodes.return_value = [{"package": APP, "resource-id": "android:id/message", "text": self.backup_review()}]
+        fixture = Mock(pin=self.pin, protected_port=4444, profile_resolvers=self.dual)
+        guest.shell.side_effect = ["35", "missing windows", "35", "report"]
+        with self.assertRaises(RuntimeError):
+            check_backup_review(guest, fixture)
+        log.assert_not_called()
+        with patch("emulator_profile.check_secure_windows") as secure:
+            check_backup_review(guest, fixture)
+        secure.assert_called_once_with("report", APP, dialog=True)
+        log.assert_called_once_with("KNP:backup-review:verified", flush=True)
+
     def test_backup_contact_requires_both_verified_states_and_the_outage(self):
         self.assertIn("--check-backup-contact", scenario_checks("backup", False))
-        lines = [b"KNP:phase:backup-invitation", b"KNP:phase:applications", b"PASS suite",
+        lines = [b"KNP:phase:backup-invitation", b"KNP:phase:exit-consent", b"KNP:backup-review:verified",
+                 b"KNP:phase:applications", b"PASS suite",
                  b"KNP:phase:gateway-loss", b"KNP:phase:profile-view-backup-outage",
                  b"KNP:session-profile:backup-connected", b"KNP:session-profile:backup-outage",
                  b"Gateway loss kept both VPN default routes and blocked the directly reachable TCP decoy",
@@ -1847,10 +1934,30 @@ class DnsControlTests(unittest.TestCase):
                 self.assertIsNone(answer(query[:length])[1])
             self.assertEqual(dns_answer(query.replace(b"ks-", b"no-"))[3], 0x83)
 
+    def host_question(self, record, family):
+        return self.question(record, family).replace(b"\x02v" + family.encode(), b"\x03app")
+
+    def test_address_lookup_uses_one_fresh_host_with_separate_query_counters(self):
+        key = "123456789abc"
+        for family, direct, exit_ip, af in (("4", "192.0.2.76", SERVICE4, socket.AF_INET),
+                                            ("6", "2001:db8::76", SERVICE6, socket.AF_INET6)):
+            query = self.host_question(key, family)
+            for q in (query, query + b"\0" * 11):
+                marker, reply = answer(q)
+                self.assertEqual(marker, (key, "host" + family))
+                self.assertTrue(reply.endswith(socket.inet_pton(af, direct)))
+                self.assertTrue(dns_answer(q).endswith(socket.inet_pton(af, exit_ip)))
+            for bad in (query.replace(b"app", b"aaa"), query.replace(b"ks-", b"ks_"),
+                        query[:-4] + b"\0\x0f\0\1", query[:-1] + b"\2"):
+                self.assertEqual(answer(bad), ("unexpected", None))
+            for length in range(len(query)):
+                self.assertIsNone(answer(query[:length])[1])
+
     def exercise(self, *, leak=None, wrong=None, skip=None, repeat=False, broken=False,
                  lockdown=False, doze=False, upgrade=False, stop_result=("none", "denied", "unreachable"),
-                 stop_queries=(), changed=False, backup=False):
-        control = DnsControls(lockdown=lockdown, doze=doze, upgrade=upgrade, backup=backup)
+                 stop_queries=(), changed=False, backup=False, lookup=False, host_leak=None,
+                 host_families="46", host_change=None, host_missing=None, host_crash=None):
+        control = DnsControls(lockdown=lockdown, doze=doze, upgrade=upgrade, backup=backup, lookup=lookup)
         control.threads = [Mock(), Mock()]
         if broken:
             control.threads[0].is_alive.return_value = False
@@ -1869,6 +1976,24 @@ class DnsControlTests(unittest.TestCase):
 
             def probe(key, expected, timeout):
                 self.assertEqual(key, record)
+                guest.probe_start.assert_called_with("dns-path-host" if lookup else "dns-path")
+                host = []
+                if lookup:
+                    label = "wifi" if direct else stop_result[0] if stage == "forced-stop" else "vpn"
+                    question = ("direct" if direct else "exit") + host_families
+                    if stage in ("forced-stop", "gateway-down", "wake-offline"):
+                        question = "unresolved"
+                    if direct and host_missing != stage:
+                        for family in host_families:
+                            control.receive(self.host_question(record, family))
+                    if stage == host_leak:
+                        for family in host_families:
+                            control.receive(self.host_question(record, family))
+                    if stage == host_crash:
+                        raise RuntimeError("Timed out waiting for host lookup")
+                    if host_change and host_change[0] == stage:
+                        label, question = host_change[1:]
+                    host = [f"DNS HOST {label} {question}"]
                 if direct and stage != skip:
                     control.receive(self.question(record, "4"))
                     control.receive(self.question(record, "6"))
@@ -1883,16 +2008,58 @@ class DnsControlTests(unittest.TestCase):
                     network, v4, v6 = stop_result
                     if wrong == stage:
                         v6 = "direct"
-                    return [f"DNS PATH {network} A {v4}", f"DNS PATH {network} AAAA {v6}", expected]
+                    return [f"DNS PATH {network} A {v4}", f"DNS PATH {network} AAAA {v6}", *host, expected]
                 result = "direct" if direct else "timeout" if stage in ("gateway-down", "wake-offline") else "exit"
                 label = "wifi" if direct else "vpn"
                 return [f"DNS PATH {label} A {result}", f"DNS PATH {label} AAAA " +
-                        ("invalid" if stage == wrong else result), expected]
+                        ("invalid" if stage == wrong else result), *host, expected]
 
             guest.probe_result.side_effect = probe
             control.check(guest, stage)
         control.__exit__(None, None, None)
         return control
+
+    @patch("builtins.print")
+    def test_standard_lookup_requires_typed_controls_and_the_same_network(self, log):
+        for scenario, phases in (("setup", LOCKDOWN_STAGES), ("backup", BACKUP_STAGES)):
+            for families in ("4", "6", "46"):
+                log.reset_mock()
+                control = self.exercise(lookup=True, lockdown=scenario == "setup", backup=scenario == "backup",
+                                        host_families=families)
+                self.assertEqual(sum(control.received.values()), 4 + len(families) * 2)
+                rows = [call.args[0].encode() for call in log.call_args_list]
+                results = host_lookup_summary(b"\n".join(rows), scenario)
+                self.assertEqual(list(results), list(phases))
+                self.assertEqual(results["before"], "direct" + families)
+                self.assertEqual(results["active"], "exit" + families)
+                self.assertEqual(results["gateway-down"], "unresolved")
+                self.assertEqual(results["reboot"], "exit" + families)
+                if scenario == "setup":
+                    self.assertEqual(results["forced-stop"], "unresolved")
+                for i, row in enumerate(rows):
+                    if row.startswith(b"KNP:dns-stop:"):
+                        continue
+                    for sub in ([], [row, row], [row + b"-private"]):
+                        with self.assertRaises(RuntimeError):
+                            host_lookup_summary(b"\n".join(rows[:i] + sub + rows[i + 1:]), scenario)
+                for extra in (b"stopped-host-dns:AAAA", b"stopped-direct-dns:A", b"host-lookup:active:exit6"):
+                    with self.assertRaises(RuntimeError):
+                        host_lookup_summary(b"\n".join(rows + [b"KNP:" + extra]), scenario)
+        for phase in LOCKDOWN_STAGES:
+            with self.subTest(phase=phase), self.assertRaisesRegex(RuntimeError, "Unexpected direct"):
+                self.exercise(lockdown=True, lookup=True, host_leak=phase)
+        for phase in ("before", "after"):
+            with self.assertRaisesRegex(RuntimeError, "Unexpected direct"):
+                self.exercise(lookup=True, host_missing=phase)
+        for wrong in (("active", "wifi", "exit4"), ("active", "vpn", "direct4"), ("before", "wifi", "direct64"),
+                      ("forced-stop", "none", "direct6"), ("forced-stop", "wifi", "unresolved"),
+                      ("reboot", "vpn", "unresolved"), ("gateway-down", "vpn", "exit6")):
+            with self.assertRaisesRegex(RuntimeError, "host lookup"):
+                self.exercise(lockdown=True, lookup=True, host_change=wrong)
+        log.reset_mock()
+        with self.assertRaisesRegex(RuntimeError, "Unexpected direct"):
+            self.exercise(lockdown=True, lookup=True, host_leak="forced-stop", host_crash="forced-stop")
+        log.assert_called_with("KNP:stopped-host-dns:A+AAAA", flush=True)
 
     @patch("builtins.print")
     def test_every_checked_stage_requires_fresh_queries_and_an_independent_observer(self, log):
@@ -2079,6 +2246,26 @@ class DnsControlTests(unittest.TestCase):
         self.assertEqual(failure_hint(start + rows + end.replace(b"PASS DNS paths", b"FAIL")), observed)
         self.assertEqual(failure_hint(start + rows + end.replace(b"A+AAAA", b"A")),
                          reason + " at forced-stop (A)")
+
+
+    def test_stopped_standard_lookup_listener_and_app_remain_separate_and_private(self):
+        start = b"KNP:modem\nKNP:boot\nKNP:scenario\nKNP:paths:forced-stop\n"
+        reason = b"RuntimeError: Unexpected direct Android DNS traffic"
+        rows = b"DNS PATH none A direct\nDNS PATH none AAAA direct\nDNS HOST none unresolved\nPASS DNS paths\n"
+        markers = b"KNP:stopped-direct-dns:A+AAAA\nKNP:stopped-host-dns:none\n"
+        complete = start + rows + markers + reason
+        self.assertIn("host queries=none · app network=none A=direct AAAA=direct host=unresolved", failure_hint(complete))
+        both = complete.replace(b"host-dns:none", b"host-dns:A+AAAA").replace(b"unresolved", b"direct46")
+        self.assertIn("host queries=A+AAAA · app network=none A=direct AAAA=direct host=direct46", failure_hint(both))
+        host_only = (start + rows.replace(b" direct", b" denied") + b"KNP:stopped-host-dns:AAAA\n" + reason)
+        self.assertIn("host queries=AAAA · app network=none A=denied AAAA=denied host=unresolved",
+                      failure_hint(host_only))
+        for bad in (both.replace(b"HOST none", b"HOST wifi"), both.replace(b"direct46", b"private"),
+                    both.replace(b"host-dns:A+AAAA", b"host-dns:A"), both.replace(b"host-dns:A", b"host-dns:private"),
+                    both.replace(b"DNS HOST", b"DNS HOST none unresolved\nDNS HOST"),
+                    complete.replace(markers, markers * 2)):
+            self.assertNotIn("app network", failure_hint(bad))
+            self.assertNotIn("private", failure_hint(bad))
 
 
 class ExitRetryTests(unittest.TestCase):

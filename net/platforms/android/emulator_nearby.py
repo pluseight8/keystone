@@ -205,9 +205,18 @@ def check_isolation():
         require(not command("ip", family, "route", "show", "default"), "unexpected default route")
 
 
+def system_target(api):
+    require(type(api) is int and api in (35, 36, 37), "Expected an API 35, 36 or 37 guest")
+    # Android 17 uses a dotted SDK package name and an integer ro.build.version.sdk.
+    return "android-37.0" if api == 37 else f"android-{api}"
+
+
 def system_image(api):
-    require(type(api) is int and api in (35, 36), "Expected an API 35 or 36 guest")
-    return f"system-images/android-{api}/default/x86_64/"
+    return f"system-images/{system_target(api)}/default/x86_64/"
+
+
+def guest_memory(api):
+    return {35: 1536, 36: 2560, 37: 3072}[api]
 
 
 def make_avd(name=AVD, *, api=35):
@@ -215,13 +224,13 @@ def make_avd(name=AVD, *, api=35):
     avds = Path(os.environ["ANDROID_AVD_HOME"])
     folder = avds / (name + ".avd")
     folder.mkdir(parents=True)
-    (avds / (name + ".ini")).write_text(f"avd.ini.encoding=UTF-8\npath={folder}\ntarget=android-{api}\n")
+    (avds / (name + ".ini")).write_text(f"avd.ini.encoding=UTF-8\npath={folder}\ntarget={system_target(api)}\n")
     (folder / "config.ini").write_text(f"""AvdId={name}
 avd.ini.displayname={name}
 abi.type=x86_64
 hw.cpu.arch=x86_64
 hw.cpu.ncore=2
-hw.ramSize={2560 if api == 36 else 1536}
+hw.ramSize={guest_memory(api)}
 hw.lcd.width=720
 hw.lcd.height=1280
 hw.lcd.density=320

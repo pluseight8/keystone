@@ -37,7 +37,7 @@ import time
 import traceback
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emulator_nearby import AVD, IMAGE, command, make_avd, require, wait, wait_for_device
+from emulator_nearby import AVD, IMAGE, command, guest_memory, make_avd, require, wait, wait_for_device
 from emulator_internet import APP, Emulator
 from netns_lab import inside, make_namespace, tun
 
@@ -103,12 +103,12 @@ def guest_device(args, *, install_fixture=True, before_boot=None, avd=AVD, api=3
                                  "-port", SERIAL.split("-")[1], "-no-window", "-no-audio",
                                  "-no-snapshot", "-no-boot-anim", "-no-metrics", "-gpu", "off",
                                  "-feature", "-Vulkan", "-no-skin", "-cores", "2",
-                                 "-memory", "2560" if api == 36 else "1536",
+                                 "-memory", str(guest_memory(api)),
                                  *(("-dns-server", "127.0.0.1") if dns_control else ()),
                                  "-accel", "on"], stdout=log, stderr=subprocess.STDOUT)
         try:
             wait_for_device(guest.run, proc)
-            if api == 36:
+            if api >= 36:
                 wait_for_android_services(guest.shell)
             else:
                 wait(lambda: guest.shell("getprop", "sys.boot_completed").strip() == "1", "boot incomplete", 140)

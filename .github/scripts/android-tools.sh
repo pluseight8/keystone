@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # The runner's latest sdkmanager can be a bootstrapper for a second CLI.
-# Use the same verified standalone SDK manager for all three CI phases.
+# Use the same verified standalone SDK manager for each CI phase.
 set -Eeuo pipefail
 stage="environment"
-trap 'code=$?; echo "::error title=Android tools::Failed during $stage (exit $code)"; exit "$code"' ERR
+fail_stage() {
+    local code="$1"
+    echo "::error title=Android tools::Failed during $stage (exit $code)"
+    exit "$code"
+}
+trap 'fail_stage "$?"' ERR
 : "${ANDROID_HOME:?}" "${RUNNER_TEMP:?}" "${JAVA_HOME_17_X64:?}"
 export JAVA_HOME="$JAVA_HOME_17_X64"
 export PATH="$JAVA_HOME/bin:$PATH"
@@ -92,15 +97,19 @@ case "${1:-}" in
         unzip -q "$tools/gradle.zip" -d "$RUNNER_TEMP"
         test -s "$RUNNER_TEMP/gradle-8.13/lib/kotlin-stdlib-2.0.21.jar"
         ;;
-    35|36)
+    35|36|37)
         stage="AOSP API $1 emulator installation"
-        packages=("system-images;android-$1;default;x86_64")
+        target="android-$1"
+        if [[ "$1" == 37 ]]; then target=android-37.0; fi
+        packages=("system-images;$target;default;x86_64")
         if [[ "$1" == 35 ]]; then packages+=('emulator' 'platform-tools'); fi
         install_packages "${packages[@]}"
         stage="AOSP API $1 emulator verification"
         test -x "$ANDROID_HOME/platform-tools/adb"
         test -x "$ANDROID_HOME/emulator/emulator"
-        test -s "$ANDROID_HOME/system-images/android-$1/default/x86_64/system.img"
+        image="$ANDROID_HOME/system-images/$target/default/x86_64"
+        test -s "$image/system.img"
+        grep -Fxq "ro.build.version.sdk=$1" "$image/build.prop"
         ;;
-    *) echo "Expected build, 35 or 36" >&2; exit 2 ;;
+    *) echo "Expected build, 35, 36 or 37" >&2; exit 2 ;;
 esac

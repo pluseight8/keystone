@@ -35,7 +35,7 @@ final class DnsPath {
                 || !record.matches("[a-f0-9]{12}")) throw new IllegalArgumentException();
         String name = "ks-" + record + (v6 ? ".v6.knp.test." : ".v4.knp.test.");
         int flags = DnsResolver.FLAG_NO_CACHE_LOOKUP | DnsResolver.FLAG_NO_CACHE_STORE | DnsResolver.FLAG_NO_RETRY;
-        InetAddress direct = InetAddress.getByName(v6 ? "2001:db8::76" : "192.0.2.76");
+        InetAddress direct = DnsProbe.directAddress(v6);
         InetAddress exit = DnsProbe.expectedAddress(v6);
         CountDownLatch completed = new CountDownLatch(1);
         CancellationSignal cancel = new CancellationSignal();

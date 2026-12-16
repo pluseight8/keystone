@@ -378,9 +378,7 @@ class MainActivity : Activity() {
             if (profile.firstHop != profile.target)
                 append("\n\n" + words("First relay", "Первый ретранслятор") + "\n" + profile.firstHop)
             append("\n\n" + words("Primary TLS address", "Основной адрес TLS") + "\n" + profile.endpoint)
-            profile.backups.forEachIndexed { i, (pin, endpoint) ->
-                append("\n\n" + words("Backup contact", "Резервный контакт") + " " + (i + 1) + "\n" + pin + "\nTLS  " + endpoint)
-            }
+            append(profile.backupDetails(words("Backup contact", "Резервный контакт")))
             if (profile.internet) {
                 append("\n\nIP  " + profile.assigned.joinToString(", ") { it.hostAddress.orEmpty() })
                 append("\nDNS  " + profile.resolvers.joinToString(", ") { it.hostAddress.orEmpty() })
@@ -1269,6 +1267,11 @@ class MainActivity : Activity() {
             fun save() {
                 if (currentStatus() != "Stopped" || local.active || !hasKey) return
                 if (vpnChoice.selected || cm.activeVpn() != null) return vpnChanged()
+                if (!route.contactsUnchanged(prefs)) {
+                    message(words("Backup contacts changed. Review the connection again.",
+                        "Резервные контакты изменились. Проверьте подключение ещё раз."))
+                    return
+                }
                 if (fromCode) {
                     peer.setText(selected.target)
                     endpoint.setText(selected.endpoint)
@@ -1310,9 +1313,13 @@ class MainActivity : Activity() {
             if (selected.internet && (fromCode || prefs.getString("approved_profile", "") != approval)) {
                 val relay = if (selected.firstHop == selected.target) "" else
                     "\n\n" + words("First relay", "Первый ретранслятор") + "\n" + selected.firstHop
+                val backups = if (route.backups.isEmpty()) "" else
+                    "\n\n" + words("Keystone can switch to these saved contacts automatically. Check each NodeId and TLS address.",
+                        "Keystone может автоматически перейти на сохранённые резервные контакты. Проверьте каждый NodeId и адрес TLS.") +
+                    route.backupDetails(words("Backup contact", "Резервный контакт"))
                 val review = stoppedDnsNotice() + "\n\n" + words("Check the exit NodeId independently with its operator.",
                     "Сверьте NodeId выхода с оператором по другому каналу.") +
-                    "\n" + selected.target + relay + "\n\nTLS  " + selected.endpoint +
+                    "\n" + selected.target + relay + "\n\nTLS  " + selected.endpoint + backups +
                     "\nIP  " + selected.assigned.joinToString(", ") { it.hostAddress.orEmpty() } +
                     "\nDNS  " + selected.resolvers.joinToString(", ") { it.hostAddress.orEmpty() } +
                     "\n\n" + words("While connected, internet traffic and system DNS use this exit. Its operator can read unencrypted traffic.",
