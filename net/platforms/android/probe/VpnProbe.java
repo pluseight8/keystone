@@ -548,8 +548,8 @@ public final class VpnProbe extends Activity {
         }
         rows.put("STEP doh");
         // Resolve A over IPv6 and AAAA over IPv4 independently of the system lookup.
-        doh("v6.knp.test", false);
-        doh("v4.knp.test", true);
+        doh(rows, false);
+        doh(rows, true);
         rows.put("DoH A and AAAA with server certificate verification");
         rows.put("STEP ca-scope");
         HttpsURLConnection unrelated = open("11.77.0.10", "/");
@@ -563,17 +563,23 @@ public final class VpnProbe extends Activity {
         rows.put("Rejected test certificate outside its explicit name scope");
     }
 
-    private static void doh(String host, boolean ipv6) throws Exception {
-        byte[] query = DnsProbe.question(ipv6);
-        HttpsURLConnection dns = open(host, "/dns-query");
+    private static void doh(JSONArray rows, boolean aaaa) throws Exception {
+        byte[] query = DnsProbe.question(aaaa);
+        HttpsURLConnection dns = open(aaaa ? "v4.knp.test" : "v6.knp.test", "/dns-query");
         dns.setRequestProperty("Content-Type", "application/dns-message");
         dns.setRequestProperty("Accept", "application/dns-message");
         dns.setRequestMethod("POST");
         dns.setDoOutput(true);
+        String stage = "open";
         try {
-            try (java.io.OutputStream out = dns.getOutputStream()) { out.write(query); }
+            try (java.io.OutputStream out = dns.getOutputStream()) {
+                stage = "write";
+                out.write(query);
+            }
+            stage = "headers";
             check(dns.getResponseCode() == 200 && "application/dns-message".equals(dns.getContentType()),
                   "unexpected DoH status or content type");
+            stage = "body";
             try (DataInputStream in = new DataInputStream(dns.getInputStream())) {
                 // The controlled DNS fixture provides Content-Length. A single
                 // TLS read need not contain the entire response.
@@ -581,8 +587,13 @@ public final class VpnProbe extends Activity {
                 check(size >= query.length + 16 && size <= 128, "invalid test DoH size");
                 byte[] response = new byte[size];
                 in.readFully(response);
-                check(DnsProbe.validAnswer(ipv6, response), "wrong application DoH response");
+                check(DnsProbe.validAnswer(aaaa, response), "wrong application DoH response");
             }
+        } catch (Exception failure) {
+            // Record only the failing API call, record type and transport
+            // family. HttpsURLConnection may defer network I/O until headers.
+            rows.put("STEP doh-" + (aaaa ? "aaaa-v4-" : "a-v6-") + stage);
+            throw failure;
         } finally { dns.disconnect(); }
     }
 

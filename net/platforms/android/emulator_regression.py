@@ -686,7 +686,8 @@ def observations(output):
     failure = {}
     lines = output.splitlines()
     for line in lines:
-        step = re.fullmatch(rb"STEP ((?:dns|udp|tcp|https)-v[46]|doh|ca-scope)", line)
+        step = re.fullmatch(rb"STEP ((?:dns|udp|tcp|https)-v[46]|doh|ca-scope|"
+                            rb"doh-(?:aaaa-v4|a-v6)-(?:open|write|headers|body))", line)
         if step:
             active = step[1].decode()
         elif line == b"PASS suite":

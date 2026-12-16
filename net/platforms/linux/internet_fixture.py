@@ -59,6 +59,10 @@ def certificate(directory, workload_seconds=0):
         days,
         "-subj",
         "/CN=Keystone isolated test CA",
+        "-addext",
+        "basicConstraints=critical,CA:TRUE,pathlen:0",
+        "-addext",
+        "keyUsage=critical,keyCertSign,cRLSign",
         "-keyout",
         signing,
         "-out",
@@ -78,6 +82,7 @@ def certificate(directory, workload_seconds=0):
         csr,
     )
     ext.write_text(
+        "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n"
         f"subjectAltName=DNS:{NAME4},DNS:{NAME6},IP:{SERVICE4},IP:{SERVICE6}\nextendedKeyUsage=serverAuth\n"
     )
     openssl(
@@ -251,6 +256,43 @@ class Https(http.server.BaseHTTPRequestHandler):
 
 
 class FixtureHttps(http.server.ThreadingHTTPServer):
+    def __init__(self, address, tls):
+        self._slots = threading.BoundedSemaphore(16)
+        super().__init__(address, Https)
+        try:
+            # SSL on the listening socket normally blocks accept() until the
+            # client sends its handshake. An idle peer must not stall a new
+            # Android HTTPS transfer or DoH query on this address family.
+            self.socket = tls.wrap_socket(self.socket, server_side=True, do_handshake_on_connect=False)
+        except BaseException:
+            self.server_close()
+            raise
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+    def finish_request(self, request, client_address):
+        request.settimeout(12)
+        try:
+            request.do_handshake()
+        except OSError:
+            # A rejected test CA or abandoned TCP connection never reaches HTTP.
+            return
+        super().finish_request(request, client_address)
+
     def server_bind(self):
         # HTTPServer normally performs a reverse lookup on this isolated interface.
         # The resolver is part of this same fixture and starts after the listener.
@@ -337,9 +379,8 @@ def serve(directory, http3):
             server_cls = (
                 FixtureHttps if family == socket.AF_INET else V6Https
             )
-            https = stack.enter_context(server_cls((host, 443), Https))
+            https = stack.enter_context(server_cls((host, 443), ctx))
             https.download_gate = directory / "exit-stopped"
-            https.socket = ctx.wrap_socket(https.socket, server_side=True)
             threading.Thread(target=https.serve_forever, daemon=True).start()
             for port, kind in [
                 (53, socket.SOCK_DGRAM),

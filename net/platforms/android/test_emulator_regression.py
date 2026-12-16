@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from email.message import Message
 import hashlib
+from http.client import HTTPResponse
 import io
 import json
 import os
@@ -12,6 +13,7 @@ from pathlib import Path
 import selectors
 import shlex
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -29,7 +31,7 @@ import endurance_annotations
 import session_endurance as native_trials
 from emulator_controls import DirectControls, PATHS, STAGES, check_rows
 from emulator_dns import DnsControls, LOCKDOWN_STAGES, STAGES as DNS_STAGES, WAKE_STAGES, answer, stopped_and_blocked
-from internet_fixture import SERVICE4, SERVICE6, dns_answer
+from internet_fixture import FixtureHttps, SERVICE4, SERVICE6, V6Https, certificate, dns_answer
 from emulator_load import compare, live_mode
 from emulator_language import check_languages, notification_matches, session
 from emulator_session import background_result, check_background, progress, select
@@ -883,6 +885,24 @@ class EnduranceTests(unittest.TestCase):
                 guest.probe_rows("id")
 
     @patch("builtins.print")
+    def test_doh_error_reports_only_the_allowed_record_family_and_call(self, log):
+        guest = Emulator([])
+        for family in ("a-v6", "aaaa-v4"):
+            for stage in ("open", "write", "headers", "body"):
+                step = f"doh-{family}-{stage}"
+                rows = self.suite()[:17] + ["STEP " + step, "FAIL java.net.SocketTimeoutException"]
+                guest.run = Mock(return_value="id SUITE/1 " + json.dumps(rows))
+                with self.assertRaisesRegex(RuntimeError, "Incomplete Android application suite"):
+                    guest.probe_result("id", "PASS suite", timeout=1)
+                result = observations(log.call_args.args[0].encode())
+                self.assertEqual(result["suite_step"], step)
+                self.assertEqual(result["suite_error"], "SocketTimeoutException")
+                self.assertEqual(result["exit_suites"], 0)
+        for invalid in ("a-v4-open", "aaaa-v6-body", "a-v6-private", "aaaa-v4-write extra"):
+            result = observations(f"STEP doh\nSTEP doh-{invalid}\nFAIL java.io.IOException\n".encode())
+            self.assertEqual(result["suite_step"], "doh")
+
+    @patch("builtins.print")
     def test_suite_failure_keeps_its_step_and_does_not_pass(self, log):
         guest = Emulator([])
         rows = self.suite()[:11] + ["FAIL java.net.SocketTimeoutException"]
@@ -1651,6 +1671,39 @@ class SessionProfileTests(unittest.TestCase):
 
 
 class DnsControlTests(unittest.TestCase):
+    def test_idle_handshake_does_not_serialize_verified_doh(self):
+        with tempfile.TemporaryDirectory() as work, patch("internet_fixture.observed") as events:
+            directory = Path(work)
+            client = ssl.create_default_context(cafile=str(certificate(directory)))
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.load_cert_chain(directory / "server.pem", directory / "server-key.pem")
+            for server, host, name, family in ((FixtureHttps, "127.0.0.1", "v4.knp.test", "6"),
+                                                (V6Https, "::1", "v6.knp.test", "4")):
+                query = self.question("123456789abc", family)
+                with server((host, 0), tls) as listener, ThreadPoolExecutor(1) as executor:
+                    address = listener.server_address[:2]
+                    running = executor.submit(listener.serve_forever, 0.05)
+                    try:
+                        # Keep a TCP connection open without sending ClientHello.
+                        with (socket.create_connection(address, timeout=3),
+                              socket.create_connection(address, timeout=3) as peer,
+                              client.wrap_socket(peer, server_hostname=name) as connection):
+                            connection.sendall(
+                                (f"POST /dns-query HTTP/1.0\r\nHost: {name}\r\n"
+                                 f"Content-Type: application/dns-message\r\n"
+                                 f"Content-Length: {len(query)}\r\n\r\n").encode("ascii") + query)
+                            with HTTPResponse(connection) as response:
+                                response.begin()
+                                self.assertEqual(response.status, 200)
+                                self.assertEqual(response.getheader("Content-Type"), "application/dns-message")
+                                self.assertEqual(response.read(), dns_answer(query))
+                        events.assert_called_once()
+                        self.assertEqual(events.call_args.args[0], "doh")
+                        events.reset_mock()
+                    finally:
+                        listener.shutdown()
+                        running.result(timeout=3)
+
     @staticmethod
     def question(record, family):
         kind = b"\1" if family == "4" else b"\x1c"
