@@ -399,7 +399,8 @@ class KeystoneVpnService : VpnService() {
         } catch (_: Exception) { null }
         if (tun == null) return refused(StartIssue.INTERFACE)
         // Keep the all-destination route during an unexpected packet-pump stop.
-        // Android's optional lockdown protects the separate whole-process loss case.
+        // After whole-process loss Android owns blocking. DNS may still
+        // leave the device outside the VPN even with lockdown enabled.
         guardTun = if (internet) tun else null
         activeSession = Session(profile)
         running = true

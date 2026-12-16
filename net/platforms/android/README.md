@@ -1,6 +1,6 @@
 # Keystone for Android
 
-## One-button connection · 0.1.48-alpha-test (49)
+## One-button connection · 0.1.49-alpha-test (50)
 
 **DNS after a forced stop.** With system blocking enabled, the private test resolver saw traffic outside the VPN on both [Android 10](../../../docs/network-protocol/evidence/android-v46-api29-lockdown-failure.json) and [Android 15](https://github.com/pluseight8/keystone/actions/runs/49780973907/job/153363853914) after the VPN process was force-stopped. On Android 10, an independent app received direct A and AAAA answers while direct TCP and UDP on both IP families were denied. The Android 15 failure annotation does not identify the record types. Avoid relying on Android blocking for DNS confidentiality after process loss. Test your own OS and device separately.
 
@@ -74,7 +74,7 @@ Keystone waits for Android to accept a network change before using the new path 
 
 The stopped screen explains failed profile checks, missing VPN permission and tunnel creation failures. Connection fields request no autofill, predictive text or personalized keyboard learning. Use a trusted keyboard. The app still keeps the manual form draft across rotation. Android's document picker supplies content URIs for invitations and diagnostic files.
 
-Setup, signed invitation and diagnostic transfers share one worker slot across screen rotations. Keystone requests cancellation when the screen stops or after 30 seconds and discards a late result. While waiting for pipe or socket readiness it checks for cancellation every 200 ms. A provider blocked during open or an in-progress file operation can still occupy the slot. Code entry remains available. Signed invitations are limited to 32 KiB.
+Setup, signed invitation and diagnostic transfers share one worker slot across screen rotations. Keystone requests cancellation when the screen stops or after 30 seconds and discards a late result. From code 50, while waiting for pipe or socket readiness it checks for cancellation every 200 ms. A provider blocked during open or an in-progress file operation can still occupy the slot. Code entry remains available. Signed invitations are limited to 32 KiB.
 
 An input with a declared length must provide the whole slice. Keystone rejects a declared output slice too short for the diagnostics before sending JSON. Opening a destination can already truncate an old file. An interrupted write can leave a partial file, and a provider can complete a write after cancellation. Check the destination before retrying.
 
