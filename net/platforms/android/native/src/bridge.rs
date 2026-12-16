@@ -2,7 +2,7 @@
 
 use super::*;
 use std::fs::File;
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::{AsRawFd, BorrowedFd};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
@@ -704,6 +704,33 @@ fn start(
     })
 }
 
+fn pump_file(tun: BorrowedFd<'_>) -> std::io::Result<File> {
+    tun.try_clone_to_owned().map(File::from)
+}
+
+#[cfg(test)]
+#[test]
+fn packet_pump_and_android_guard_have_independent_lifetimes() {
+    use std::io::{Read, Write};
+    use std::os::fd::AsFd;
+    use std::os::unix::net::UnixStream;
+    let (mut guard, mut android) = UnixStream::pair().unwrap();
+    // Failure after the duplicate was made must leave the guard intact.
+    drop(pump_file(guard.as_fd()).unwrap());
+    android.write_all(b"ab").unwrap();
+    let mut byte = [0];
+    guard.read_exact(&mut byte).unwrap();
+    assert_eq!(byte, *b"a");
+    // Peer mode releases Android's copy immediately after start returns.
+    let mut pump = pump_file(guard.as_fd()).unwrap();
+    drop(guard);
+    pump.read_exact(&mut byte).unwrap();
+    assert_eq!(byte, *b"b");
+    drop(pump);
+    android.set_nonblocking(true).unwrap();
+    assert_eq!(android.read(&mut byte).unwrap(), 0);
+}
+
 #[no_mangle]
 pub extern "system" fn Java_org_keystone_net_Bridge_start(
     mut env: JNIEnv,
@@ -717,9 +744,10 @@ pub extern "system" fn Java_org_keystone_net_Bridge_start(
     if tun_fd < 0 {
         return -1;
     }
-    // SAFETY: Android transfers exactly one ParcelFileDescriptor via detachFd().
-    let tun = unsafe { File::from_raw_fd(tun_fd) };
     let result = (|| -> Result<()> {
+        // SAFETY: the service worker owns the ParcelFileDescriptor through
+        // this call. Its close is serialized on that same worker.
+        let tun = pump_file(unsafe { BorrowedFd::borrow_raw(tun_fd) })?;
         let profile = serde_json::from_slice::<Profile>(env.get_string(&profile)?.to_bytes())?;
         let ledger: String = env.get_string(&ledger)?.into();
         let transport = ProtectedTransport {

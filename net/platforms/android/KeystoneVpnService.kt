@@ -328,23 +328,22 @@ class KeystoneVpnService : VpnService() {
         // Keep the all-destination route during an unexpected packet-pump stop.
         // Android's optional lockdown protects the separate whole-process loss case.
         guardTun = if (internet) tun else null
-        val input = try { if (internet) tun.dup() else tun } catch (_: Exception) {
-            tun.close()
-            guardTun = null
-            return refused(StartIssue.INTERFACE)
-        }
         running = true
         serviceStatus = if (internet) "Recovering · internet traffic blocked" else "Recovering"
         worker.execute {
-            var ok = false
-            input.use {
-                val seed = runCatching { DeviceKey.load(this) }.getOrNull()
-                if (seed != null) {
-                    try {
-                        ok = Bridge.start(it.detachFd(), seed, profile.wire(),
-                            noBackupFilesDir.resolve("bytes.json").path, this) == 0
-                    } finally { seed.fill(0) }
-                }
+            // JNI borrows the descriptor only for the duration of start(). The
+            // guard remains owned by this service even if preparing arguments,
+            // duplicating the TUN or starting the packet pump fails.
+            val ok = try {
+                val seed = DeviceKey.load(this)
+                try {
+                    Bridge.start(tun.fd, seed, profile.wire(),
+                        noBackupFilesDir.resolve("bytes.json").path, this) == 0
+                } finally { seed.fill(0) }
+            } catch (_: Exception) {
+                false
+            } finally {
+                if (!internet) runCatching { tun.close() }
             }
             handler.post {
                 if (stopping) return@post
@@ -372,8 +371,7 @@ class KeystoneVpnService : VpnService() {
             val guard = guardTun
             guardTun = null
             worker.execute {
-                Bridge.stop()
-                guard?.close()
+                try { Bridge.stop() } finally { guard?.close() }
             }
         }
         serviceStatus = null
