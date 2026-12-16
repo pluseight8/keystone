@@ -268,6 +268,15 @@ class MainActivity : Activity() {
     private fun vpnPeerList(peers: List<VpnProfile>) =
         peers.joinToString("\n\n") { it.target + "\nTLS  " + it.endpoint }
 
+    // Lockdown is a system policy observation. Once our process has
+    // stopped we cannot observe or enforce the platform resolver's path.
+    private fun stoppedDnsNotice() = if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) words(
+        "If Keystone stops, Android 10 may send DNS requests outside the VPN even with blocking on.",
+        "После остановки Keystone Android 10 может отправлять DNS-запросы вне VPN даже при включённой блокировке.")
+    else words(
+        "If Keystone stops, Android controls DNS. Check DNS separately even with blocking on.",
+        "После остановки Keystone за DNS отвечает Android. Проверьте DNS отдельно даже при включённой блокировке.")
+
     private fun showProtection(policy: VpnProtection?, state: Protection?) {
         protection.visibility = if (policy?.internet == true && !expanded) View.VISIBLE else View.GONE
         val label = when (state) {
@@ -284,16 +293,20 @@ class MainActivity : Activity() {
             Protection.ALWAYS_ON -> words("Android Always-on is enabled · blocking outside VPN is off",
                 "Постоянный VPN включён. Соединения вне VPN разрешены.")
             Protection.OFF -> if (policy?.internet == true) words(
-                "Enable Always-on and Block connections without VPN in Android settings for process-loss protection",
-                "Чтобы сохранить защиту при остановке приложения, включите постоянный VPN и блокировку соединений без VPN в настройках Android.") else ""
+                "Enable Always-on and Block connections without VPN in Android settings.",
+                "В настройках Android включите постоянный VPN и блокировку соединений без VPN.") else ""
             Protection.UNKNOWN -> words("VPN blocking status unavailable. Check Android VPN settings.",
                 "Нет данных о блокировке. Проверьте настройки VPN в Android.")
             null -> ""
         }
-        val text = if (policy?.watching == false) listOf(words(
-            "Waiting for Android network updates. Keystone will retry automatically.",
-            "Ожидаем сведения о сети от Android. Keystone повторит попытку автоматически."
-        ), description).filter(String::isNotEmpty).joinToString("\n") else description
+        val text = listOfNotNull(
+            if (policy?.watching == false) words(
+                "Waiting for Android network updates. Keystone will retry automatically.",
+                "Ожидаем сведения о сети от Android. Keystone повторит попытку автоматически."
+            ) else null,
+            description.takeIf(String::isNotEmpty),
+            if (policy?.internet == true) stoppedDnsNotice() else null
+        ).joinToString("\n")
         if (systemPolicy.text != text) systemPolicy.text = text
     }
 
@@ -412,7 +425,7 @@ class MainActivity : Activity() {
         val app = applicationInfo.loadLabel(packageManager).toString()
         AlertDialog.Builder(this)
             .setTitle(words("If the VPN stops", "Если VPN остановится"))
-            .setMessage(words(
+            .setMessage(stoppedDnsNotice() + "\n\n" + words(
                 "Always-on lets Android restart the VPN. Until it reconnects, apps may use another route unless blocking is on.\n\n" +
                     "In Android VPN settings, open the settings for $app. Enable Always-on VPN, then Block connections without VPN. Apps can lose connectivity if the exit is unavailable.\n\n" +
                     "This setting applies to the current Android profile. Device policy can exempt apps.",
@@ -476,7 +489,8 @@ class MainActivity : Activity() {
                 "Profile scope when connected: TCP and UDP to the paired device at 192.0.2.2 and 2001:db8:1::2. DNS uses system routes.",
                 "TCP и UDP к устройству по адресам 192.0.2.2 и 2001:db8:1::2. DNS использует маршруты Android.")
             stopped && internet -> words("Connect to route IPv4, IPv6 and system DNS through the selected exit.",
-                "После подключения IPv4, IPv6 и системный DNS пойдут через выбранный выход.")
+                "После подключения IPv4, IPv6 и системный DNS пойдут через выбранный выход.") +
+                if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) "\n" + stoppedDnsNotice() else ""
             internet && !verifiedExit -> words("Waiting for the selected exit. The VPN keeps the internet and system DNS routes.",
                 "Ожидаем подтверждения выхода. Маршруты для интернета и системного DNS остаются в VPN.")
             internet -> words("Internet and system DNS via the selected exit", "Интернет и системный DNS через выбранный выход")
@@ -509,7 +523,9 @@ class MainActivity : Activity() {
                 "Android не удалось запустить службу VPN. Откройте Keystone и проверьте настройки VPN в Android.")
             null -> ""
         }
-        val text = (if (guidance.isEmpty()) "" else guidance + "\n\n") + summary + reachability + policy
+        val warning = if (!stopped && !expanded && internet && Build.VERSION.SDK_INT == Build.VERSION_CODES.Q)
+            "\n" + stoppedDnsNotice() else ""
+        val text = (if (guidance.isEmpty()) "" else guidance + "\n\n") + summary + reachability + policy + warning
         if (scope.text != text) scope.text = text
     }
 
@@ -1269,8 +1285,9 @@ class MainActivity : Activity() {
                     "\n" + selected.target + relay + "\n\nTLS  " + selected.endpoint +
                     "\nIP  " + selected.assigned.joinToString(", ") { it.hostAddress.orEmpty() } +
                     "\nDNS  " + selected.resolvers.joinToString(", ") { it.hostAddress.orEmpty() } +
-                    "\n\n" + words("All internet traffic and system DNS go through this exit. Its operator can read unencrypted traffic.",
-                        "Интернет и системный DNS пойдут через этот выход. Оператор сможет читать незашифрованный трафик.")
+                    "\n\n" + words("While connected, internet traffic and system DNS use this exit. Its operator can read unencrypted traffic.",
+                        "При подключении интернет и системный DNS пойдут через этот выход. Оператор сможет читать незашифрованный трафик.") +
+                    "\n\n" + stoppedDnsNotice()
                 AlertDialog.Builder(this).setTitle(words("Use the selected exit?", "Использовать выбранный выход?"))
                     .setMessage(review)
                     .setPositiveButton(words("Use internet exit", "Разрешить интернет-выход")) { _, _ -> save() }
