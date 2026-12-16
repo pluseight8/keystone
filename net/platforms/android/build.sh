@@ -89,7 +89,7 @@ for abi in arm64-v8a x86_64; do
     mkdir -p "$work/lib/$abi"
     env "CC_$triple_var=${target}29-clang" "AR_$triple_var=llvm-ar" \
         "CARGO_TARGET_${triple_var^^}_LINKER=${target}29-clang" \
-        cargo build --locked --release --target "$target" --manifest-path "$src/native/Cargo.toml"
+        python3 -IB "$src/native_build.py" "$target" build
     llvm-strip -o "$work/lib/$abi/libkeystone_android.so" "$CARGO_TARGET_DIR/$target/release/libkeystone_android.so"
 done
 java -cp "$KOTLIN_LIB/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
@@ -114,10 +114,17 @@ if [[ "$preview" == true ]]; then
         grep -Fq "\"$value\"" "$work/manifest.txt"
     done
 fi
-(cd "$work" && zip -q -0 -r unsigned.apk classes.dex lib)
-if [[ -d "$work/assets" ]]; then
-    (cd "$work" && zip -q -0 unsigned.apk assets/keystone-peer.txt)
-fi
+# Use a fixed order and the earliest DOS timestamp accepted by ZIP. Exclude
+# host UID, GID and extended timestamps from entries added after aapt2.
+(
+    cd "$work"
+    unset ZIPOPT
+    export TZ=UTC
+    entries=(classes.dex lib/arm64-v8a/libkeystone_android.so lib/x86_64/libkeystone_android.so)
+    if [[ -d assets ]]; then entries+=(assets/keystone-peer.txt); fi
+    touch -t 198001010000.00 -- "${entries[@]}"
+    zip -q -0 -X unsigned.apk "${entries[@]}"
+)
 "$tools/zipalign" -P 16 -f 4 "$work/unsigned.apk" "$work/aligned.apk"
 if [[ -n $personal ]]; then
     python3 -IB "$src/preview_key.py" sign "$personal" "$KEYSTONE_ANDROID_EXPECTED_SIGNER_SHA256" \
@@ -133,6 +140,7 @@ else
     "$tools/apksigner" sign --ks "$work/test-signing.p12" --ks-pass pass:android --out "$work/signed.apk" "$work/aligned.apk"
 fi
 "$tools/zipalign" -c -P 16 4 "$work/signed.apk"
+python3 -IB "$src/native_build.py" --check-apk "$work/signed.apk"
 report=$("$tools/apksigner" verify --verbose --print-certs "$work/signed.apk")
 signer=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' <<< "$report")
 if [[ ! $signer =~ ^[[:xdigit:]]{64}$ ]]; then

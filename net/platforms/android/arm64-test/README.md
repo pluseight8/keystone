@@ -9,8 +9,11 @@ no new privileges.
 
 ## Inputs
 
-Use the same checkout, pinned Rust toolchain, flags, SDK and NDK used to
-[build the APK](../README.md#build). Set `ANDROID_NDK_HOME` to r28c and
+Use the same revision, pinned Rust toolchain, flags, SDK and NDK used to
+[build the APK](../README.md#build). The runner uses the same path mapping
+as the APK builder. For an older APK use its original checkout, build scripts
+and dependency paths. Keep the exact library digest check in place.
+Set `ANDROID_NDK_HOME` to r28c and
 `ANDROID_HOME` to the SDK. Use Python 3.11 or later, e2fsprogs with
 `debugfs` and `qemu-system-aarch64` with seccomp and TCG. The initial
 run used QEMU 10.0.13. Obtain the following SDK components under their

@@ -101,7 +101,8 @@ def build(work, revision, offline):
     # Compile a private snapshot. Never pick up an executable from an existing target directory.
     archive = work / "source.tar"
     subprocess.run(["git", "archive", "-o", archive, revision, "net/Cargo.toml",
-                    "net/Cargo.lock", "net/rust-toolchain.toml", "net/crates"], cwd=REPO, check=True)
+                    "net/Cargo.lock", "net/rust-toolchain.toml", "net/crates",
+                    "net/platforms/android/native"], cwd=REPO, check=True)
     with tarfile.open(archive, "r:") as tree:
         tree.extractall(work / "source", filter="data")
     net = work / "source/net"

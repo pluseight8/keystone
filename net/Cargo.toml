@@ -7,7 +7,10 @@ members = [
     "crates/keystone-transport",
     "crates/keystone-node",
     "crates/keystone-ffi",
+    "platforms/android/native",
 ]
+# A plain desktop build should not emit an Android JNI library.
+default-members = ["crates/*"]
 
 [workspace.package]
 version = "0.1.0"

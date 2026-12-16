@@ -1,6 +1,6 @@
 # Keystone for Android
 
-## One-button connection · 0.1.31-alpha-test (32)
+## One-button connection · 0.1.32-alpha-test (33)
 
 Before the VPN uses Wi-Fi, cellular or Ethernet, Keystone waits for Android to report that access is unblocked. It skips source addresses that are tentative or failed duplicate address detection. Losing the only usable path leaves the internet tunnel in recovery with its default routes in place. A renewal that only changes the lease timestamps keeps the current binding.
 
@@ -216,7 +216,7 @@ The app generates a device seed with the platform CSPRNG. Android Keystore gener
 
 ## Build
 
-On Linux x86-64 install Android platform 35, build-tools 35.0.0, NDK r28c, a JDK, Gradle 8.13 (used for its bundled Kotlin 2.0.21 compiler), Rust and the `zip` utility. The script uses the two Android Rust targets. Set these environment variables to the local tool directories.
+On Linux x86-64 install Python 3.11+, Android platform 35, build-tools 35.0.0, NDK r28c, a JDK, Gradle 8.13 (used for its bundled Kotlin 2.0.21 compiler), Rust and the `zip` utility. The script uses the two Android Rust targets. Set these environment variables to the local tool directories.
 
 ```bash
 export ANDROID_HOME=/path/to/android-sdk
@@ -226,7 +226,20 @@ rustup target add aarch64-linux-android x86_64-linux-android
 ./net/platforms/android/build.sh /tmp/keystone-peer-debug.apk
 ```
 
-The build pins the Rust dependencies, compiles Kotlin against the SDK, adds DEX and two JNI libraries to an aligned APK, generates a temporary development key and checks the APK signature. That key is unique to the build. Signed APK hashes therefore vary. Use a fresh test Android profile when running independently signed builds. Release signing, store distribution, hardware-backed key attestation and mobile energy validation are pending.
+The Android JNI crate and its local Rust dependencies share [one lockfile](../../Cargo.lock). The portable session tests run on desktop hosts. The TUN and JNI bridge builds on Android and Linux. The build pins the Rust dependencies, compiles Kotlin against the SDK, adds DEX and two JNI libraries to an aligned APK, generates a temporary development key and checks the APK signature. That key is unique to the build. Signed APK hashes therefore vary. Use a fresh test Android profile when running independently signed builds. Release signing, store distribution, hardware-backed key attestation and mobile energy validation are pending.
+
+### Recheck a locally signed build
+
+Use the same source revision, locked dependencies, Rust 1.99.1, JDK, Android tools, Kotlin libraries, build flags, package variant and optional peer file on both builds. For an exact signed comparison, use the same persistent RSA test key and alias on the same trusted builder. Never copy a private key to a second machine to reproduce a build.
+
+```bash
+python3 -IB net/platforms/android/test_native_build.py "$FIRST_APK" "$SECOND_APK"
+cmp "$FIRST_APK" "$SECOND_APK"
+```
+
+The first command checks archive dates, Unix metadata and common local paths in both native libraries. Only the second command compares all signed bytes. The build uses a fixed ZIP order and timestamps and maps Rust paths to project-relative paths or public dependency names. Target-specific Cargo flags can override the path mappings. If the local path check fails, keep any required security flags and pass them in `CARGO_ENCODED_RUSTFLAGS` or `RUSTFLAGS` so the build can append its mappings.
+
+Independent signing keys change the signed bytes. On a different machine, verify each APK against its own trusted digest and certificate first. Then compare the extracted `classes.dex` and both `lib/*/libkeystone_android.so` entries. A matching payload does not establish trust in a signing key.
 
 ### Optional packaged personal peer
 

@@ -39,7 +39,7 @@ jobs:
         shell: bash
         run: |
           rustup component add rustfmt clippy
-          for manifest in net/Cargo.toml net/platforms/android/native/Cargo.toml net/fuzz/Cargo.toml; do
+          for manifest in net/Cargo.toml net/fuzz/Cargo.toml; do
             cargo fmt --manifest-path "$manifest" --all -- --check
           done
           cargo clippy --locked --manifest-path net/Cargo.toml --workspace --all-targets
@@ -48,10 +48,7 @@ jobs:
           cargo test --locked --manifest-path net/Cargo.toml -p keystone-policy --features transit-reservations
           cargo test --locked --manifest-path net/Cargo.toml -p keystone-node --features keystone-policy/transit-reservations \
             --test e2e_verification -- e2e_quota_exhaustion_persists_across_restart e2e_wifi_to_cellular_to_wifi_and_metered_transit_firewall --exact
-      - name: Check Android probe timing and handover
-        if: runner.os == 'Linux'
-        run: cargo test --locked --manifest-path net/platforms/android/native/Cargo.toml
-      - name: Run workspace tests
+      - name: Run workspace tests including Android session policy and handover
         run: cargo test --locked --manifest-path net/Cargo.toml --workspace
       - name: Exercise the Windows broker classifier and dynamic BFE session
         if: runner.os == 'Windows'
@@ -122,10 +119,10 @@ jobs:
       - name: Populate the crates.io index for offline yanked-version checks
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-          for manifest in net/Cargo.toml net/platforms/android/native/Cargo.toml net/fuzz/Cargo.toml; do
+          for manifest in net/Cargo.toml net/fuzz/Cargo.toml; do
             cargo fetch --locked --manifest-path "$manifest"
           done
-      - name: Audit the workspace, Android native and fuzz lockfiles
+      - name: Audit the shared Rust workspace including Android, and the fuzz lockfile
         shell: bash
         working-directory: ${{ runner.temp }}
         run: |
@@ -140,7 +137,7 @@ jobs:
           git clone --quiet --depth=1 https://github.com/RustSec/advisory-db.git advisory-db
           printf 'RustSec database revision %s\n' "$(git -C advisory-db rev-parse HEAD)"
           result=0
-          for lockfile in net/Cargo.lock net/platforms/android/native/Cargo.lock net/fuzz/Cargo.lock; do
+          for lockfile in net/Cargo.lock net/fuzz/Cargo.lock; do
             test -s "$GITHUB_WORKSPACE/$lockfile"
             "./$tool" audit --db "$PWD/advisory-db" --no-fetch --file "$GITHUB_WORKSPACE/$lockfile" || result=1
           done
@@ -315,6 +312,7 @@ jobs:
           preview="$RUNNER_TEMP/keystone-preview.apk"
           net/platforms/android/build.sh "$apk"
           net/platforms/android/build.sh --preview "$preview"
+          /usr/bin/python3 -IB net/platforms/android/test_native_build.py "$apk" "$preview"
           bash net/platforms/android/probe/check_dns.sh
           unzip -Z1 "$apk" > "$RUNNER_TEMP/keystone-apk-entries.txt"
           for abi in arm64-v8a x86_64; do

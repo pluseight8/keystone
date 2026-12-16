@@ -100,8 +100,8 @@ def compile_tests(work, packaged):
 
     def cargo(*command):
         build = subprocess.check_output([
-            "cargo", *command, "--locked", "--release", "--target", "aarch64-linux-android",
-            "--manifest-path", ANDROID / "native/Cargo.toml", "--message-format=json-render-diagnostics",
+            sys.executable, "-IB", ANDROID / "native_build.py", "aarch64-linux-android",
+            *command, "--message-format=json-render-diagnostics",
         ], env=env)
         artifact, = [row for row in map(json.loads, build.splitlines())
                      if row["reason"] == "compiler-artifact" and row["target"]["name"] == "keystone_android"]
