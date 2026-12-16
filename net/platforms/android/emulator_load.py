@@ -48,13 +48,17 @@ def switch(guest, fixture, previous, selected):
     guest.ready()
 
 
-def compare(guest, fixture):
+def compare(guest, fixture, *, upload=False):
     for index, mode in enumerate(ORDER):
         if index:
             switch(guest, fixture, ORDER[index - 1], mode)
         verify_mode(guest, mode)
         guest.tunnel(True)
         guest.probe("latency", "PASS load", timeout=180)
+        if upload:
+            guest.tunnel(True)
+            verify_mode(guest, mode)
+            guest.probe("upload", "PASS upload", timeout=180)
         guest.tunnel(True)
         verify_mode(guest, mode)
         guest.probe("socket", "NO CONNECTION", fixture.direct_port)

@@ -39,7 +39,8 @@ public final class PrivateLoad {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 0) throw new IllegalArgumentException("no arguments expected");
+        boolean upload = args.length == 1 && args[0].equals("--upload");
+        if (args.length != 0 && !upload) throw new IllegalArgumentException("unknown workload");
         NetworkInterface expected = NetworkInterface.getByName("ks0");
         if (expected == null || !active(expected)) throw new AssertionError("missing interface");
         for (NetworkInterface link : Collections.list(NetworkInterface.getNetworkInterfaces())) {
@@ -53,8 +54,9 @@ public final class PrivateLoad {
         if (!InetAddress.getByName("v4.knp.test").equals(InetAddress.getByName(V4)) ||
             !InetAddress.getByName("v6.knp.test").equals(InetAddress.getByName(V6)))
             throw new AssertionError("wrong test host");
-        System.out.println("LATENCY v4 " + LoadProbe.measure("v4.knp.test", 4, () -> active(expected)));
-        System.out.println("LATENCY v6 " + LoadProbe.measure("v6.knp.test", 16, () -> active(expected)));
-        System.out.println("PASS load");
+        String tag = upload ? "UPLOAD " : "LATENCY ";
+        System.out.println(tag + "v4 " + LoadProbe.measure("v4.knp.test", 4, () -> active(expected), upload));
+        System.out.println(tag + "v6 " + LoadProbe.measure("v6.knp.test", 16, () -> active(expected), upload));
+        System.out.println(upload ? "PASS upload" : "PASS load");
     }
 }

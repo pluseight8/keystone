@@ -55,7 +55,8 @@ def trial(args, work):
     subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
     probe = ANDROID / "probe/LoadProbe.java"
     driver = HERE / "PrivateLoad.java"
-    inputs = dict(client=args.client, gateway=args.gateway, driver=driver, probe=probe)
+    inputs = dict(client=args.client, gateway=args.gateway, driver=driver, probe=probe,
+                  server=LINUX / "internet_fixture.py")
     hashes = {name: digest(path) for name, path in inputs.items()}
     java = args.jdk / "bin"
     classes = work / "classes"
@@ -81,6 +82,7 @@ def trial(args, work):
             "--dns", SERVICE4, "--dns", SERVICE6, "--assigned", LOCAL4, "--assigned", LOCAL6,
             "--restarts", "0", "--", java / "java", f"-Djavax.net.ssl.trustStore={trust}",
             "-Djavax.net.ssl.trustStorePassword=changeit", "-cp", classes, "org.keystone.net.probe.PrivateLoad",
+            *(["--upload"] if args.upload else []),
         ]
         result = subprocess.run(command, capture_output=True, check=True, timeout=380)
         _, after = counters(fixture, length)
@@ -88,12 +90,14 @@ def trial(args, work):
         require(all(n >= 0 for n in delta.values()), "exit counters moved backwards")
         require(not fixture.direct_connections and not fixture.direct_bytes and fixture.node.poll() is None,
                 "unexpected direct traffic or gateway failure")
-        measurements = load_summary(result.stdout)
-        require(delta["tx_bytes"] >= sum(row["verified_mib"] * 1048576 for row in measurements),
+        measurements = load_summary(result.stdout, upload=args.upload)
+        require(delta["rx_bytes" if args.upload else "tx_bytes"] >= sum(
+                    row["verified_mib"] * 1048576 for row in measurements),
                 "verified payload missing from the exit interface")
     isolated()
     require(hashes == {name: digest(path) for name, path in inputs.items()}, "inputs changed during measurement")
     return dict(platform="Linux JVM", kernel=platform.release(), sha256=hashes, bridge_nodelay=args.bridge_nodelay,
+                direction="upload" if args.upload else "download",
                 original_queue=initial, queue_packets=length, ks0=delta, measurements=measurements)
 
 
@@ -105,6 +109,7 @@ def main():
     parser.add_argument("--queue", type=int, choices=(16, 32, 64, 128, 256, 500),
                         help="only change the private gateway's TUN queue for this run")
     parser.add_argument("--bridge-nodelay", action="store_true", help="set TCP_NODELAY on the lab bridge")
+    parser.add_argument("--upload", action="store_true", help="measure TCP replies during checksummed HTTPS POSTs")
     args = parser.parse_args()
     args.client = args.client.resolve(strict=True)
     args.gateway = (args.gateway or args.client).resolve(strict=True)

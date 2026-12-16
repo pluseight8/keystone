@@ -3,6 +3,9 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from email.message import Message
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -18,6 +21,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emulator_internet import APP, Emulator, check_consent_windows, check_decoy
+from internet_fixture import BULK, Https, NAT4, NAT6
 import emulator_doze
 from emulator_controls import DirectControls, PATHS, STAGES, check_rows
 from emulator_load import compare, live_mode
@@ -28,7 +32,7 @@ from emulator_protection import LABELS, UNKNOWN, agrees_with_android, check_prot
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
 from emulator_regression import (
     comparison_summary, endurance_summary, failure_hint, handover_summary, idle_summary, load_summary, observations, scenario_checks,
-    preview_checks, protection_summary, scenario_api, session_summary,
+    preview_checks, protection_summary, scenario_api, session_summary, upload_summary,
 )
 from emulator_handover import active_generation, paired_timing
 from emulator_peer import serve_echoes
@@ -42,7 +46,7 @@ from preview_check import check_launch, system_ui_wait, verify_recreation, verif
 class PreviewGuestTests(unittest.TestCase):
     def test_preview_uses_the_android_16_image_and_an_independent_package(self):
         self.assertEqual(scenario_checks("preview36", False),
-                         ["--preview", "--check-setup-code", "--check-direct-families", "--check-doze-outage",
+                         ["--preview", "--check-setup-code", "--check-direct-families", "--check-upload", "--check-doze-outage",
                           "--endurance-minutes", "2"])
         self.assertEqual(scenario_api("preview36"), 36)
         for name in ("setup", "document", "idle", "backup", "languages", "radio"):
@@ -240,6 +244,36 @@ class StateBoundaryTests(unittest.TestCase):
         guest.tap.assert_not_called()
 
 
+class UploadTests(unittest.TestCase):
+    def submit(self, data, *lengths, content_type="application/octet-stream", encoding=None):
+        request = Mock(path="/upload", headers=Message(), rfile=io.BytesIO(data), client_address=(NAT4, 443))
+        for length in lengths:
+            request.headers["Content-Length"] = str(length)
+        request.headers["Content-Type"] = content_type
+        if encoding:
+            request.headers["Transfer-Encoding"] = encoding
+        with patch("internet_fixture.observed") as observed:
+            Https.do_POST(request)
+        return request, observed
+
+    def test_only_exact_uploads_have_a_content_bound_receipt(self):
+        for data in (BULK, bytes(len(BULK))):
+            request, observed = self.submit(data, len(data))
+            request.send_error.assert_not_called()
+            request.send_body.assert_called_once_with(hashlib.sha256(data).digest(), "application/octet-stream")
+            observed.assert_called_once_with("https-upload", (NAT4, 443))
+
+    def test_reject_incomplete_and_ambiguous_uploads(self):
+        size = len(BULK)
+        for request, observed in (
+                self.submit(BULK), self.submit(BULK, size, size), self.submit(BULK, "invalid"),
+                self.submit(BULK, size, encoding="chunked"), self.submit(BULK, size, content_type="text/plain"),
+                self.submit(BULK, size + 1), self.submit(BULK, size - 1), self.submit(BULK[:-1], size)):
+            request.send_error.assert_called_once_with(400)
+            request.send_body.assert_not_called()
+            observed.assert_not_called()
+
+
 class LoadEvidenceTests(unittest.TestCase):
     def setUp(self):
         self.idle = [i * 1_000_000 for i in range(24, 0, -1)]
@@ -259,6 +293,53 @@ class LoadEvidenceTests(unittest.TestCase):
                  idle=dict(samples=24, p50_ms=12.0, p95_ms=23.0, max_ms=24.0),
                  loaded=dict(samples=24, p50_ms=2.0, p95_ms=2.0, max_ms=2.0))
             for family in ("v4", "v6")])
+
+    def upload_output(self):
+        row = [self.idle, [[duration, samples, 90_000_000] for duration, samples in self.record[1]]]
+        return b"\n".join(b"UPLOAD " + family + b" " + json.dumps(row).encode()
+                          for family in (b"v4", b"v6")) + b"\nPASS upload\n"
+
+    def test_upload_reply_wait_never_extends_the_write_window(self):
+        both = self.output() + self.upload_output()
+        self.assertEqual(load_summary(both), load_summary(self.output()))
+        for row in load_summary(both, upload=True):
+            self.assertEqual(row["verified_mib"], 4)
+            self.assertEqual(row["outside_window_ms"], [2.0])
+            self.assertEqual(row["transfers"][0], dict(write_ms=25.0, receipt_ms=90.0, echoes=12))
+            self.assertEqual(row["loaded"]["samples"], 24)
+
+    def test_every_post_is_observed_in_the_right_order_at_the_private_service(self):
+        raw = self.upload_output()
+        v4, v6 = [json.dumps(dict(service="https-upload", source=host)).encode() + b"\n" for host in (NAT4, NAT6)]
+        log = v4 * 2 + v6 * 2
+        self.assertEqual(upload_summary(raw, b"SERVICE READY\n" + log), load_summary(raw, upload=True))
+        for invalid in (v4 + v6, log + v6, v6 * 2 + v4 * 2, log.replace(NAT4.encode(), b"127.0.0.1"),
+                        log + b"https-upload", log.replace(b"https-upload", b"https-bulk", 1)):
+            with self.assertRaises(ValueError):
+                upload_summary(raw, invalid)
+
+    def test_upload_requires_both_families_and_a_separate_later_receipt(self):
+        raw = self.upload_output()
+        for invalid in (raw + raw, raw.replace(b"UPLOAD v4", b"LATENCY v4"),
+                        raw.replace(b"PASS upload", b"PASS load"), raw.replace(b"v4", b"v6"),
+                        self.output().replace(b"LATENCY", b"UPLOAD").replace(b"PASS load", b"PASS upload"),
+                        *(raw.replace(b"90000000", v, 1) for v in
+                          (b"true", b"0", b"25000000", b"180000000001", b"[]"))):
+            with self.assertRaises(ValueError):
+                load_summary(invalid, upload=True)
+        with self.assertRaises(ValueError):
+            load_summary(raw)
+
+    def test_direction_specific_profile_comparisons(self):
+        pair = self.output() + self.upload_output()
+        combined = b"".join(pair + b"KNP:measured:" + label + b"\n"
+                            for label in (b"Normal", b"Low Latency", b"Economy", b"Normal"))
+        for upload in (False, True):
+            result = comparison_summary(combined, upload=upload)
+            self.assertEqual(len(result), 8)
+            self.assertTrue(all(("receipt_ms" in row["transfers"][0]) == upload for row in result))
+        with self.assertRaises(ValueError):
+            comparison_summary(combined.replace(self.upload_output(), b"", 1), upload=True)
 
     def test_completed_download_without_an_overlapping_echo_still_counts_as_load(self):
         self.record[1].insert(0, [1_234_567, []])

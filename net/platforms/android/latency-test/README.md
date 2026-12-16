@@ -19,6 +19,7 @@ run_keystone_jvm_load() {
       --jdk "$JAVA_HOME" --client "$worker" "$@"
 }
 run_keystone_jvm_load
+run_keystone_jvm_load --upload
 run_keystone_jvm_load --bridge-nodelay
 ```
 
@@ -43,6 +44,14 @@ checks its digest. A transfer can finish before all the echoes fit. The probe
 then starts another transfer. `transfers` reports each body duration and the
 number of complete echoes inside it. `outside_window_ms` keeps exchanges that
 straddled the final byte, outside the loaded percentiles.
+
+With `--upload`, the client uses fixed-length POSTs and requires the exact
+32-byte SHA-256 receipt for each new 2 MiB body. The exit's RX count must
+cover the uploaded bytes. Both `write_ms` and `receipt_ms` start after the
+first 8 KiB flush. The first ends at the last flush and the second ends with
+verification of the received digest. Only the first interval contributes
+overlapping echoes. These times include local scheduling. TCP and TLS buffers
+can retain data after the last application write.
 
 Alternate the order across independent trials and retain failures. Compare
 both families, body durations, counts and drops. Linux JVM results do not

@@ -3,12 +3,14 @@ package org.keystone.net.probe;
 
 import java.io.DataInputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -18,7 +20,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import javax.net.ssl.HttpsURLConnection;
 
-/** Ordinary sockets and HTTPS downloads. All elapsed times are monotonic nanoseconds. */
+/** Ordinary sockets and HTTPS transfers. All elapsed times are monotonic nanoseconds. */
 final class LoadProbe {
     private static final String BULK_SHA = "91d3beb88a9b2f778a6c44a1c53b63d3c79931845a9aef84b3fb414610bd1938";
 
@@ -26,16 +28,16 @@ final class LoadProbe {
         if (!value) throw new IllegalStateException(reason);
     }
 
-    private static final class Download {
+    private static final class Window {
         final CountDownLatch started = new CountDownLatch(1);
-        volatile long first, last;
+        volatile long first, last, receipt;
     }
 
     static void download(String domain) throws Exception {
-        download(domain, new Download());
+        download(domain, new Window());
     }
 
-    private static void download(String domain, Download window) throws Exception {
+    private static void download(String domain, Window window) throws Exception {
         HttpsURLConnection file = (HttpsURLConnection) new URL("https://" + domain + "/bulk").openConnection();
         file.setConnectTimeout(5000);
         file.setReadTimeout(12000);
@@ -63,6 +65,47 @@ final class LoadProbe {
         } finally { file.disconnect(); }
     }
 
+    private static void upload(String domain, Window window) throws Exception {
+        // Use a fresh block per request. Compute the expected response before
+        // measuring so local hashing cannot inflate the write window.
+        byte[] block = new byte[8192];
+        new SecureRandom().nextBytes(block);
+        int count = 2097152 / block.length;
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        for (int i = 0; i < count; ++i) digest.update(block);
+        byte[] expected = digest.digest();
+        HttpsURLConnection file = (HttpsURLConnection) new URL("https://" + domain + "/upload").openConnection();
+        file.setConnectTimeout(5000);
+        file.setReadTimeout(12000);
+        file.setInstanceFollowRedirects(false);
+        file.setUseCaches(false);
+        file.setRequestMethod("POST");
+        file.setDoOutput(true);
+        file.setRequestProperty("Content-Type", "application/octet-stream");
+        file.setFixedLengthStreamingMode(count * block.length);
+        try {
+            try (OutputStream target = file.getOutputStream()) {
+                target.write(block);
+                target.flush();
+                // Measure client writes only. Exclude setup and the potentially
+                // long wait for buffered data and the server acknowledgement.
+                window.first = System.nanoTime();
+                window.started.countDown();
+                for (int i = 1; i < count; ++i) target.write(block);
+                target.flush();
+                window.last = System.nanoTime();
+            }
+            check(file.getResponseCode() == 200 && "application/octet-stream".equals(file.getContentType())
+                    && file.getContentLength() == expected.length, "wrong upload receipt header");
+            byte[] receipt = new byte[expected.length];
+            try (DataInputStream source = new DataInputStream(file.getInputStream())) {
+                source.readFully(receipt);
+                check(source.read() == -1 && MessageDigest.isEqual(expected, receipt), "wrong upload receipt");
+                window.receipt = System.nanoTime();
+            }
+        } finally { file.disconnect(); }
+    }
+
     // Send a length-prefixed, numbered packet in one write. Use the same
     // ordinary socket for the reference and concurrent HTTPS measurements.
     private static long[] echo(Socket conn, int sequence) throws Exception {
@@ -79,6 +122,11 @@ final class LoadProbe {
     }
 
     static List<Object> measure(String domain, int addressBytes, BooleanSupplier sameNetwork) throws Exception {
+        return measure(domain, addressBytes, sameNetwork, false);
+    }
+
+    static List<Object> measure(String domain, int addressBytes, BooleanSupplier sameNetwork,
+                                boolean uploading) throws Exception {
         check(sameNetwork.getAsBoolean(), "network missing before transfer");
         InetAddress address = InetAddress.getByName(domain);
         check(address.getAddress().length == addressBytes, "wrong load family");
@@ -94,9 +142,12 @@ final class LoadProbe {
                 idle.add(sample[1] - sample[0]);
             }
             for (int run = 0; completed < 24 && run < 8; ++run) {
-                Download window = new Download();
+                Window window = new Window();
                 FutureTask<Void> transfer = new FutureTask<>(() -> {
-                    try { download(domain, window); }
+                    try {
+                        if (uploading) upload(domain, window);
+                        else download(domain, window);
+                    }
                     finally { window.started.countDown(); }
                     return null;
                 });
@@ -116,7 +167,12 @@ final class LoadProbe {
                     for (List<Long> sample : attempts) {
                         if (sample.get(1) <= duration) completed++;
                     }
-                    loads.add(Arrays.asList(duration, attempts));
+                    if (uploading) {
+                        check(window.receipt > window.last, "missing upload receipt timing");
+                        loads.add(Arrays.asList(duration, attempts, window.receipt - window.first));
+                    } else {
+                        loads.add(Arrays.asList(duration, attempts));
+                    }
                     check(sameNetwork.getAsBoolean(), "network changed during transfer");
                 } finally { transfer.cancel(true); }
             }

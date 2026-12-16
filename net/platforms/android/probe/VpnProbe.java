@@ -93,10 +93,21 @@ public final class VpnProbe extends Activity {
                         report("CONTROL UDP " + family + " " + udpControl(address, marker));
                     }
                     report("PASS controls");
-                } else if ("latency".equals(action)) {
-                    latency("v4.knp.test", 4);
-                    latency("v6.knp.test", 16);
-                    report("PASS load");
+                } else if ("latency".equals(action) || "upload".equals(action)) {
+                    boolean upload = "upload".equals(action);
+                    ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+                    Network vpn = activeVpn(cm);
+                    check(vpn != null, "VPN required");
+                    for (String family : new String[]{"v4", "v6"}) {
+                        String domain = family + ".knp.test";
+                        boolean v6 = family.equals("v6");
+                        check(InetAddress.getByName(domain).equals(DnsProbe.expectedAddress(v6)),
+                              "wrong test destination");
+                        JSONArray samples = new JSONArray(LoadProbe.measure(domain, v6 ? 16 : 4,
+                                () -> vpn.equals(activeVpn(cm)), upload));
+                        report((upload ? "UPLOAD " : "LATENCY ") + family + " " + samples);
+                    }
+                    report(upload ? "PASS upload" : "PASS load");
                 } else if ("ready".equals(action)) {
                     ConnectivityManager cm = getSystemService(ConnectivityManager.class);
                     Network vpn = activeVpn(cm);
@@ -363,14 +374,6 @@ public final class VpnProbe extends Activity {
             }
             report("HOLD finished on original socket op=done cause=ok vpn=" + vpnChange(cm, vpn));
         }
-    }
-
-    private void latency(String domain, int addressBytes) throws Exception {
-        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
-        Network vpn = activeVpn(cm);
-        check(vpn != null, "VPN required");
-        JSONArray samples = new JSONArray(LoadProbe.measure(domain, addressBytes, () -> vpn.equals(activeVpn(cm))));
-        report("LATENCY " + domain.substring(0, 2) + " " + samples);
     }
 
     private void suite(JSONArray rows) throws Exception {

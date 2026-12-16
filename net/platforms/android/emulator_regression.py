@@ -27,6 +27,7 @@ import emulator_controls
 import emulator_doze
 import emulator_endurance
 import emulator_load
+from emulator_internet import NAT4, NAT6
 from emulator_existing_vpn import ADB_PORT, SERIAL, guest_device
 from emulator_nearby import AVD, command, require, system_image
 
@@ -42,7 +43,7 @@ SCENARIOS = {
               "--check-direct-families", "--check-vpn-protection", *EXIT],
     "document": ["--check-setup-document", "--compare-load-modes", "--check-direct-families",
                  "--endurance-minutes", str(DOCUMENT_MINUTES)],
-    "preview36": ["--preview", "--check-setup-code", "--check-direct-families", "--check-doze-outage",
+    "preview36": ["--preview", "--check-setup-code", "--check-direct-families", "--check-upload", "--check-doze-outage",
                   "--endurance-minutes", str(PREVIEW_MINUTES)],
     "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
     "languages": ["--check-languages", "--check-session-modes", "--check-battery-saver", "--check-direct-families"],
@@ -361,6 +362,8 @@ def failure_hint(output):
         return "Direct socket blocking was not verified" + location
     if b"RuntimeError: probe missing 'PASS load'" in output:
         return "TCP latency and HTTPS transfer did not complete" + location
+    if b"RuntimeError: probe missing 'PASS upload'" in output:
+        return "TCP latency and HTTPS upload did not complete" + location
     if b"TUN handoff failed" in output:
         return "Check nested user namespaces and TUN access" + location
     if b"probe/build.sh" in output:
@@ -415,7 +418,7 @@ def boot_diagnostics(log, output):
     return result
 
 
-def load_summary(output):
+def load_summary(output, *, upload=False):
     """Read only complete timed echo records, recomputing overlap and nearest-rank percentiles."""
     def check(value):
         if not value:
@@ -430,11 +433,12 @@ def load_summary(output):
         return dict(samples=len(values), p50_ms=round(values[11] / 1e6, 3),
                     p95_ms=round(values[22] / 1e6, 3), max_ms=round(values[-1] / 1e6, 3))
 
-    records = [line for line in output.splitlines() if line.startswith((b"LATENCY ", b"PASS load"))]
-    check(len(records) == 3 and records[-1] == b"PASS load")
+    tag, end_marker = (b"UPLOAD ", b"PASS upload") if upload else (b"LATENCY ", b"PASS load")
+    records = [line for line in output.splitlines() if line.startswith((tag, end_marker))]
+    check(len(records) == 3 and records[-1] == end_marker)
     result = []
     for family, line in zip(("v4", "v6"), records[:2]):
-        prefix = f"LATENCY {family} ".encode()
+        prefix = tag + family.encode() + b" "
         check(line.startswith(prefix) and len(line) <= 4000)
         data = json.loads(line[len(prefix):])
         check(type(data) is list and len(data) == 2)
@@ -443,9 +447,11 @@ def load_summary(output):
         baseline = stats(idle)
         loaded, outside, windows = [], [], []
         for row in rounds:
-            check(type(row) is list and len(row) == 2 and len(loaded) < 24)
-            duration, samples = row
+            check(type(row) is list and len(row) == (3 if upload else 2) and len(loaded) < 24)
+            duration, samples = row[:2]
             check(time_ns(duration) and type(samples) is list and len(samples) <= 24 - len(loaded))
+            if upload:
+                check(time_ns(row[2]) and row[2] > duration)
             before = len(loaded)
             previous = 0
             for sample in samples:
@@ -454,19 +460,34 @@ def load_summary(output):
                 check(type(start) is int and time_ns(end) and previous <= start < end and previous <= duration)
                 (loaded if end <= duration else outside).append(end - start)
                 previous = end
-            windows.append(dict(body_ms=duration / 1_000_000, echoes=len(loaded) - before))
+            if upload:
+                windows.append(dict(write_ms=duration / 1_000_000, receipt_ms=row[2] / 1_000_000,
+                                    echoes=len(loaded) - before))
+            else:
+                windows.append(dict(body_ms=duration / 1_000_000, echoes=len(loaded) - before))
         result.append(dict(family=family, verified_mib=2 * len(rounds), idle=baseline, loaded=stats(loaded),
                            transfers=windows,
                            outside_window_ms=[round(v / 1e6, 3) for v in outside]))
     return result
 
 
-def comparison_summary(output):
+def upload_summary(output, service_log):
+    """Match every acknowledged Android POST to exactly one exit-side observation."""
+    result = load_summary(output, upload=True)
+    expected = [dict(service="https-upload", source=source)
+                for row, source in zip(result, (NAT4, NAT6)) for _ in row["transfers"]]
+    received = [json.loads(line) for line in service_log.splitlines() if b"https-upload" in line]
+    if received != expected:
+        raise ValueError("unexpected upload source or count")
+    return result
+
+
+def comparison_summary(output, *, upload=False):
     """Accept only one ordered set of pairs with a confirmed live mode after each."""
     result, pending = [], []
     measured = 0
     for line in output.splitlines():
-        if line.startswith((b"LATENCY ", b"PASS load")):
+        if line.startswith((b"UPLOAD ", b"PASS upload") if upload else (b"LATENCY ", b"PASS load")):
             pending.append(line)
         elif line.startswith(b"KNP:measured:"):
             if measured >= len(emulator_load.ORDER):
@@ -474,7 +495,7 @@ def comparison_summary(output):
             mode = emulator_load.ORDER[measured]
             if line != f"KNP:measured:{mode}".encode():
                 raise ValueError("unexpected profile order")
-            for row in load_summary(b"\n".join(pending)):
+            for row in load_summary(b"\n".join(pending), upload=upload):
                 result.append(dict(run=measured + 1, mode=mode, **row))
             measured += 1
             pending.clear()
@@ -659,6 +680,12 @@ def main():
             result.setdefault("hint", "Expected four complete application suites")
         if args.scenario == "preview36" and not preview_checks(output, result.get("observed", [])):
             result.setdefault("hint", "Expected Preview approval, installer refusal, recovery and disconnect")
+        if "--check-upload" in result["checks"] and "hint" not in result:
+            try:
+                services = Path(home) / "private-exit/exit-services.jsonl"
+                result["upload"] = upload_summary(output, services.read_bytes())
+            except (OSError, ValueError, RecursionError):
+                result["hint"] = "Missing or inconsistent Android upload timings or exit observations"
         if "--check-doze-outage" in result["checks"] and "hint" not in result:
             try:
                 result["doze_outage"] = emulator_doze.summary(output)

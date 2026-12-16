@@ -160,7 +160,30 @@ class Https(http.server.BaseHTTPRequestHandler):
             self.send_body(HTML, "text/html")
 
     def do_POST(self):
-        length = int(self.headers.get("Content-Length", 0))
+        lengths = self.headers.get_all("Content-Length", [])
+        if (self.headers.get("Transfer-Encoding") is not None or len(lengths) != 1
+                or not 1 <= len(lengths[0]) <= 7 or not lengths[0].isascii() or not lengths[0].isdecimal()):
+            self.send_error(400)
+            return
+        length = int(lengths[0])
+        if self.path == "/upload":
+            if length != len(BULK) or self.headers.get("Content-Type") != "application/octet-stream":
+                self.send_error(400)
+                return
+            # A fresh prefix on every POST makes a cached digest unusable.
+            # Never persist uploaded bytes or echo a caller-controlled body.
+            digest = hashlib.sha256()
+            self.connection.settimeout(15)
+            while length:
+                block = self.rfile.read(min(16384, length))
+                if not block:
+                    self.send_error(400)
+                    return
+                digest.update(block)
+                length -= len(block)
+            observed("https-upload", self.client_address)
+            self.send_body(digest.digest(), "application/octet-stream")
+            return
         if self.path != "/dns-query" or not 1 <= length <= 4096:
             self.send_error(400)
             return

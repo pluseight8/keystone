@@ -962,6 +962,8 @@ def main():
                       help="measure ordinary TCP RTT during verified IPv4 and IPv6 HTTPS downloads")
     load.add_argument("--compare-load-modes", action="store_true",
                       help="repeat the load test in Normal, Low Latency, Economy and again in Normal")
+    parser.add_argument("--check-upload", action="store_true",
+                        help="measure TCP replies while writing verified HTTPS uploads over IPv4 and IPv6")
     parser.add_argument("--endurance-minutes", type=int,
                         help="repeat the application suite after gateway recovery for a fixed duration")
     parser.add_argument("--endurance-interval-seconds", type=int, choices=INTERVALS,
@@ -1183,12 +1185,17 @@ def main():
         if args.compare_load_modes:
             from emulator_load import compare
             print("KNP:phase:load", flush=True)
-            compare(guest, fixture)
+            compare(guest, fixture, upload=args.check_upload)
         elif args.check_load:
             print("KNP:phase:load", flush=True)
             guest.probe("latency", "PASS load", timeout=180)
             guest.tunnel(True)
             check_decoy(fixture, 1, "direct traffic during load measurement")
+        if args.check_upload and not args.compare_load_modes:
+            print("KNP:phase:load", flush=True)
+            guest.probe("upload", "PASS upload", timeout=180)
+            guest.tunnel(True)
+            check_decoy(fixture, 1, "direct traffic during upload")
         if not args.focus_lockdown:
             print("KNP:phase:applications", flush=True)
             guest.probe("suite", "PASS suite", timeout=suite_timeout)
