@@ -737,13 +737,15 @@ class Emulator:
 
         ExitFixture.wait(read_only_echo, 40)
 
-    def verify_lockdown(self, fixture, offline_boot=False):
+    def verify_lockdown(self, fixture, offline_boot=False, controls=None):
         self.lockdown(True)
         self.tunnel(True)
         self.ready()
         self.probe("socket", "NO CONNECTION", fixture.direct_port)
         self.shell("am", "force-stop", self.app)
         self.probe("socket", "NO CONNECTION", fixture.direct_port)
+        if controls:
+            controls.check(self, "forced-stop")
         assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
             "lockdown leaked when the VPN app was forcibly stopped"
         )
@@ -769,6 +771,8 @@ class Emulator:
         self.ready(stable_checks=3)
         self.probe("suite", "PASS suite", timeout=60)
         self.probe("socket", "NO CONNECTION", fixture.direct_port)
+        if controls:
+            controls.check(self, "reboot")
         assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
             "reboot with lockdown leaked to the ordinary network"
         )
@@ -826,6 +830,8 @@ def main():
                         help="schedule one complete suite per interval, default 120 seconds")
     parser.add_argument("--endurance-without-webview", action="store_true",
                         help="measure the ordinary socket and HTTPS app on guests without a working WebView")
+    parser.add_argument("--check-direct-families", action="store_true",
+                        help="require working TCP and UDP controls on both emulator host aliases before and after VPN")
     parser.add_argument(
         "--check-lockdown",
         action="store_true",
@@ -857,6 +863,8 @@ def main():
                         help="import a signed alternative using DocumentsUI and recover from an unreachable primary")
     parser.add_argument("--offline-boot", action="store_true", help="boot under lockdown with both virtual radios off, then restore fixture Wi-Fi")
     args = parser.parse_args()
+    if args.check_direct_families and args.focus_lockdown:
+        parser.error("direct family controls require the gateway restart test")
     report = args.evidence / "android-endurance.json"
     interval = args.endurance_interval_seconds or INTERVAL
     suite_timeout = 60
@@ -904,6 +912,7 @@ def main():
     guest.verify_apk(guest.app, client_hash)
     guest.start_app()
     node = guest.device_id()
+    from emulator_controls import DirectControls
     with (
         tempfile.TemporaryDirectory() as work,
         ExitFixture(
@@ -912,6 +921,7 @@ def main():
             Path(work),
             args.evidence / "exit-services.jsonl",
         ) as fixture,
+        (DirectControls() if args.check_direct_families else contextlib.nullcontext()) as controls,
     ):
         probe = Path(work, "probe.apk")
         run(Path(__file__).parent / "probe/build.sh", fixture.ca, probe)
@@ -922,6 +932,8 @@ def main():
             print("KNP:probe-sha256:" + probe_hash, flush=True)
         guest.await_fixture_wifi()
         guest.probe("socket", "PASS direct socket", fixture.direct_port)
+        if controls:
+            controls.check(guest, "before")
         print("Direct control passed before VPN setup", flush=True)
         guest.start_app()
         using_code = args.check_setup_code or args.check_setup_document
@@ -1011,10 +1023,14 @@ def main():
             assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
                 "full VPN leaked to underlay"
             )
+            if controls:
+                controls.check(guest, "active")
             print("KNP:phase:gateway-loss", flush=True)
             fixture.stop(fixture.node)
             guest.probe("socket", "NO CONNECTION", fixture.direct_port)
             guest.tunnel(True)
+            if controls:
+                controls.check(guest, "gateway-down")
             assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
                 "VPN leaked when the gateway stopped"
             )
@@ -1025,6 +1041,8 @@ def main():
             fixture.start_gateway()
             guest.ready()
             guest.probe("suite", "PASS suite", timeout=suite_timeout)
+            if controls:
+                controls.check(guest, "recovered")
             if args.endurance_minutes is not None:
                 from emulator_endurance import measure, summarize
                 print("KNP:phase:endurance", flush=True)
@@ -1034,7 +1052,7 @@ def main():
                     raise RuntimeError("Direct traffic after the Android endurance interval")
         if args.check_lockdown:
             print("KNP:phase:lockdown", flush=True)
-            guest.verify_lockdown(fixture, args.offline_boot)
+            guest.verify_lockdown(fixture, args.offline_boot, controls)
         print("KNP:phase:disconnect", flush=True)
         guest.start_app()
         # Android can tear down the VPN when the user turns Always-on off.
@@ -1051,6 +1069,8 @@ def main():
         guest.click("Disconnect")
         guest.tunnel(False)
         guest.probe("socket", "PASS direct socket", fixture.direct_port)
+        if controls:
+            controls.check(guest, "after")
         assert len(fixture.direct_bytes) == 2, (
             "manual stop did not restore ordinary routing"
         )

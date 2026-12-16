@@ -78,6 +78,18 @@ public final class VpnProbe extends Activity {
             try {
                 if (holding) {
                     hold("bound".equals(action));
+                } else if ("controls".equals(action)) {
+                    int port = getIntent().getIntExtra("port", 0);
+                    check(port >= 1024 && port != 15000 && port <= 65535, "invalid control port");
+                    check(record.matches("[a-f0-9]{12}"), "invalid control marker");
+                    byte[] marker = record.getBytes(StandardCharsets.US_ASCII);
+                    for (String host : new String[]{"10.0.2.2", "fec0::2"}) {
+                        String family = host.indexOf(':') < 0 ? "v4" : "v6";
+                        InetSocketAddress address = new InetSocketAddress(host, port);
+                        report("CONTROL TCP " + family + " " + tcpControl(address, marker));
+                        report("CONTROL UDP " + family + " " + udpControl(address, marker));
+                    }
+                    report("PASS controls");
                 } else if ("latency".equals(action)) {
                     latency("v4.knp.test", 4);
                     latency("v6.knp.test", 16);
@@ -120,22 +132,62 @@ public final class VpnProbe extends Activity {
             conn.connect(target, timeout);
             return true;
         } catch (IOException failure) {
-            String reason = null;
-            for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-                if (cause instanceof java.net.SocketTimeoutException) reason = "timeout";
-                if (cause instanceof java.net.NoRouteToHostException) reason = "unreachable";
-                if (cause instanceof ErrnoException) {
-                    int errno = ((ErrnoException) cause).errno;
-                    if (errno == OsConstants.ETIMEDOUT) reason = "timeout";
-                    if (errno == OsConstants.EACCES || errno == OsConstants.EPERM) reason = "denied";
-                    if (errno == OsConstants.ECONNREFUSED) reason = "refused";
-                    if (errno == OsConstants.ENETDOWN || errno == OsConstants.ENETUNREACH ||
-                            errno == OsConstants.EHOSTUNREACH) reason = "unreachable";
-                }
-            }
-            if (reason == null) throw failure;
-            report("NO CONNECTION " + reason);
+            report("NO CONNECTION " + controlFailure(failure));
             return false;
+        }
+    }
+
+    private static String controlFailure(IOException failure) throws IOException {
+        String reason = null;
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.net.SocketTimeoutException) reason = "timeout";
+            if (cause instanceof java.net.NoRouteToHostException) reason = "unreachable";
+            if (cause instanceof java.net.PortUnreachableException) reason = "refused";
+            if (cause instanceof ErrnoException) {
+                int errno = ((ErrnoException) cause).errno;
+                if (errno == OsConstants.ETIMEDOUT) reason = "timeout";
+                if (errno == OsConstants.EACCES || errno == OsConstants.EPERM) reason = "denied";
+                if (errno == OsConstants.ECONNREFUSED) reason = "refused";
+                if (errno == OsConstants.ENETDOWN || errno == OsConstants.ENETUNREACH ||
+                        errno == OsConstants.EHOSTUNREACH) reason = "unreachable";
+            }
+        }
+        if (reason == null) throw failure;
+        return reason;
+    }
+
+    private static String tcpControl(InetSocketAddress target, byte[] marker) throws IOException {
+        try (Socket conn = new Socket()) {
+            try {
+                conn.connect(target, 2500);
+            } catch (IOException failure) {
+                return controlFailure(failure);
+            }
+            conn.setSoTimeout(2500);
+            conn.getOutputStream().write(marker);
+            byte[] answer = new byte[marker.length];
+            new DataInputStream(conn.getInputStream()).readFully(answer);
+            check(Arrays.equals(answer, marker), "incorrect direct TCP reply");
+            return "echo";
+        }
+    }
+
+    private static String udpControl(InetSocketAddress target, byte[] marker) throws IOException {
+        try (DatagramSocket conn = new DatagramSocket()) {
+            conn.setSoTimeout(2500);
+            DatagramPacket reply = new DatagramPacket(new byte[marker.length + 1], marker.length + 1);
+            try {
+                conn.connect(target);
+                conn.send(new DatagramPacket(marker, marker.length));
+                conn.receive(reply);
+            } catch (IOException failure) {
+                // Every sent datagram is counted by the independent host.
+                // A timeout alone cannot prove that the request was blocked.
+                return controlFailure(failure);
+            }
+            check(reply.getLength() == marker.length &&
+                  Arrays.equals(Arrays.copyOf(reply.getData(), reply.getLength()), marker), "incorrect direct UDP reply");
+            return "echo";
         }
     }
 

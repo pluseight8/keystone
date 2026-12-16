@@ -85,6 +85,12 @@ The document guest exercises the local file picker and two application suites se
 
 After recovery the hosted document guest runs four more complete suites at 0, 2, 4 and 6 minutes. The job requires all six suites, WebView HTTPS, a positive CPU delta, the original VPN process and matching hashes of the client, probe and exit. Only aggregate counters and timings reach the job annotations. This short check can detect a restart or missed sample. Long-run growth and physical battery use require separate measurements. To reproduce the hosted workload in a private guest, pass `--check-setup-document --compare-load-modes --endurance-minutes 6`.
 
+### Checking direct connections outside the VPN
+
+The setup and document guests use `--check-direct-families` in addition to the IPv4 TCP control. The [host listeners](emulator_controls.py) bind only to loopback in an isolated namespace. Before connecting and after a manual disconnect the ordinary app must receive its own fresh marker over TCP and UDP through both Android emulator aliases (`10.0.2.2` and `fec0::2`). Run the checks on an AOSP image with both aliases available. A missing positive control invalidates the run.
+
+With the VPN active, while the gateway is stopped and after recovery, the app must report a recognized socket failure for all four paths. The listeners must observe no new accept or datagram, including a TCP connection that sent no bytes. The runner verifies both VPN routes before and after each group. The setup guest also tries all four paths during a lockdown force-stop and after reboot. During force-stop the system must block direct connections even if the VPN interface is gone. These controls check specific destinations and times. They cannot rule out every possible leak on a physical network.
+
 ### Resource use during repeated application traffic
 
 Use the same fresh, private AOSP guest and isolated Linux exit fixture as the standalone exit test. The host namespace must have no default route. For a Preview APK include `--preview`. The runner checks the installed client and probe bytes before use.

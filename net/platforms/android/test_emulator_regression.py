@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emulator_internet import APP, Emulator
+from emulator_controls import DirectControls, PATHS, STAGES, check_rows
 from emulator_load import compare, live_mode
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
 from emulator_regression import comparison_summary, endurance_summary, failure_hint, idle_summary, load_summary, observations
@@ -512,6 +513,96 @@ class EnduranceTests(unittest.TestCase):
 
 
 class DirectControlTests(unittest.TestCase):
+    @staticmethod
+    def responses(outcome):
+        return [f"CONTROL {path} {outcome}" for path in PATHS] + ["PASS controls"]
+
+    def test_ordinary_socket_controls_require_an_ordered_complete_set(self):
+        success = self.responses("echo")
+        check_rows(success, True)
+        for category in ("timeout", "unreachable", "denied", "refused"):
+            blocked = self.responses(category)
+            check_rows(blocked, False)
+            for index in range(4):
+                with self.assertRaises(RuntimeError):
+                    check_rows(blocked[:index] + [success[index]] + blocked[index + 1:], False)
+                with self.assertRaises(RuntimeError):
+                    check_rows(success[:index] + [blocked[index]] + success[index + 1:], True)
+        for rows in (self.responses("unknown"), success, blocked[::-1], blocked[1:],
+                     blocked + ["PASS controls"], blocked[:2] * 2 + ["PASS controls"]):
+            with self.assertRaises(RuntimeError):
+                check_rows(rows, False)
+
+    def test_dual_stack_loopback_traffic_and_clean_negative_controls(self):
+        marker = b"0123456789ab"
+        with DirectControls() as controls:
+            def exchange(action, expected, port):
+                self.assertEqual((action, expected, port), ("controls", "PASS controls", controls.port))
+                for address in ("127.0.0.1", "::1"):
+                    with socket.create_connection((address, port), timeout=2) as tcp:
+                        tcp.sendall(marker[:3])
+                        tcp.sendall(marker[3:])
+                        with tcp.makefile("rb") as reply:
+                            self.assertEqual(reply.read(), marker)
+                    with socket.socket(socket.AF_INET6 if ":" in address else socket.AF_INET,
+                                       socket.SOCK_DGRAM) as udp:
+                        udp.settimeout(2)
+                        udp.sendto(marker, (address, port))
+                        self.assertEqual(udp.recv(64), marker)
+                return self.responses("echo")
+
+            guest = Mock()
+            guest.probe.side_effect = exchange
+            guest.tunnel_routes.return_value = (False, False)
+            controls.check(guest, "before")
+            guest.probe.side_effect = None
+            guest.probe.return_value = self.responses("timeout")
+            guest.tunnel_routes.return_value = (True, True)
+            for stage in STAGES[1:-1]:
+                controls.check(guest, stage)
+            guest.probe.side_effect = exchange
+            guest.tunnel_routes.return_value = (False, False)
+            controls.check(guest, "after")
+            self.assertEqual(controls.received, dict.fromkeys(PATHS, 2))
+
+    def test_host_detects_tcp_connect_without_payload_or_unacknowledged_udp(self):
+        for path in PATHS:
+            with (self.subTest(path=path), self.assertRaisesRegex(RuntimeError, "traffic for " + path),
+                  DirectControls() as controls):
+                address = ("::1" if path.endswith("v6") else "127.0.0.1", controls.port)
+                if path.startswith("TCP"):
+                    with socket.create_connection(address, timeout=2) as conn:
+                        conn.shutdown(socket.SHUT_WR)
+                        self.assertEqual(conn.recv(1), b"")
+                else:
+                    with socket.socket(socket.AF_INET6 if path.endswith("v6") else socket.AF_INET,
+                                       socket.SOCK_DGRAM) as conn:
+                        conn.settimeout(2)
+                        conn.sendto(b"x", address)
+                        self.assertEqual(conn.recv(1), b"x")
+                # Even if the app reports a timeout, the host saw a packet.
+                guest = Mock()
+                guest.probe.return_value = self.responses("timeout")
+                guest.tunnel_routes.return_value = (True, True)
+                controls.check(guest, "active")
+
+    def test_no_protection_credit_if_one_route_is_lost_during_a_negative_check(self):
+        guest = Mock()
+        guest.probe.return_value = self.responses("denied")
+        guest.tunnel_routes.side_effect = [(True, True), (True, False)]
+        with DirectControls() as controls, self.assertRaisesRegex(RuntimeError, "routes"):
+            controls.check(guest, "gateway-down")
+
+    def test_only_known_path_labels_and_failures_leave_the_guest(self):
+        result = observations(b"KNP:paths:before\nKNP:paths:private\nKNP:paths:after\n")
+        self.assertEqual(result["direct_paths"], ["before", "invalid", "after"])
+        self.assertNotIn("private", json.dumps(result))
+        prefix = b"KNP:modem\nKNP:boot\nKNP:scenario\nRuntimeError: "
+        for kind in ("traffic", "result"):
+            error = f"Unexpected Android direct path {kind} for TCP v6"
+            self.assertEqual(failure_hint(prefix + error.encode()), error)
+            self.assertNotIn("private", failure_hint(prefix + error.encode() + b" private"))
+
     @patch("builtins.print")
     def test_success_requires_the_exact_terminal_event_and_complete_suite(self, log):
         guest = Emulator([])

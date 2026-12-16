@@ -22,6 +22,7 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import idle_counters
+import emulator_controls
 import emulator_endurance
 import emulator_load
 from emulator_existing_vpn import ADB_PORT, SERIAL, guest_device
@@ -33,8 +34,9 @@ SCENARIOS = {
     "radio": ["--check-nearby", "--check-first-invitation", "--check-metered-wifi",
               "--cost-settle-seconds", "35", "--check-diagnostics", "--check-sleep",
               "--check-emulated-cellular", "--check-reboot"],
-    "setup": ["--check-setup-code", "--check-load", *EXIT],
-    "document": ["--check-setup-document", "--compare-load-modes", "--endurance-minutes", str(DOCUMENT_MINUTES)],
+    "setup": ["--check-setup-code", "--check-load", "--check-direct-families", *EXIT],
+    "document": ["--check-setup-document", "--compare-load-modes", "--check-direct-families",
+                 "--endurance-minutes", str(DOCUMENT_MINUTES)],
     "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
     "idle": ["--compare-idle"],
 }
@@ -142,6 +144,14 @@ def failure_hint(output):
                      rb"binding (?:unknown|same|absent|changed))$", output, re.M)
     if echo:
         return echo[1].decode() + location
+    path = re.search(rb"^RuntimeError: (Unexpected Android direct path (?:traffic|result) for (?:TCP|UDP) v[46])$",
+                     output, re.M)
+    if path:
+        return path[1].decode() + location
+    if b"Unexpected Android routes around direct path controls" in output:
+        return "Android VPN routes changed during direct path controls" + location
+    if b"RuntimeError: probe missing 'PASS controls'" in output or b"Incomplete Android direct path controls" in output:
+        return "Direct TCP and UDP controls did not finish" + location
     for detail in (b"code field did not match test input", b"verified setup code was rejected",
                    b"exit review omitted the identity, TLS contact or DNS", b"code field did not gain focus",
                    b"exit review omitted the assigned tunnel addresses", b"fresh UI dump unavailable",
@@ -337,11 +347,14 @@ def observations(output):
                         rb"sleep-entry|idle-measurement|idle-wake|switch-[123]-(?:hold|bound|sleep|select|fresh|outcome)|"
                         rb"exit-consent|initial-route|handover|load|applications|gateway-loss|endurance|lockdown|disconnect|revoke)$",
                         output, re.M)
+    path_labels = {b"KNP:paths:" + stage.encode(): stage for stage in emulator_controls.STAGES}
+    paths = [path_labels.get(line, "invalid") for line in lines if line.startswith(b"KNP:paths:")]
     return dict(observed=[key for key, pattern in markers.items()
                           if (pattern in lines if key == "webview_https" else any(line.startswith(pattern) for line in lines))],
                 **({"last_phase": phases[-1].decode()} if phases else {}),
                 **({"last_profile": profile[1].decode()} if profile else {}),
                 authenticated_echoes=sum(line.endswith(b": authenticated peer returned test payload") for line in lines),
+                direct_paths=paths,
                 exit_suites=lines.count(b"PASS suite"), **failure,
                 handovers=[dict(index=int(i), radio=radio.decode(), locked=locked == b"True",
                                 verified_seconds=float(knp), fresh_tcp_seconds=float(tcp),
@@ -433,6 +446,11 @@ def main():
                 result["hint"] = "Missing, inconsistent or incomplete Android resource measurement"
         if args.scenario in ("setup", "backup", "document") and "webview_https" not in result.get("observed", []):
             result.setdefault("hint", "Expected a complete Android WebView HTTPS check")
+        if "--check-direct-families" in SCENARIOS[args.scenario]:
+            expected = [stage for stage in emulator_controls.STAGES
+                        if args.scenario == "setup" or stage not in ("forced-stop", "reboot")]
+            if result.get("direct_paths") != expected:
+                result.setdefault("hint", "Expected all IPv4 and IPv6 direct TCP and UDP controls")
         if args.scenario == "radio" and result.get("authenticated_echoes") != 28:
             result.setdefault("hint", "Expected 28 authenticated radio exchanges")
         if args.scenario == "idle" and "hint" not in result:
