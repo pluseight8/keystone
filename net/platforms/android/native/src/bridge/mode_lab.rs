@@ -103,7 +103,18 @@ async fn kernel_transfer() -> Result<()> {
         }
     } else {
         writeln!(channel, "{}", node.tls_tcp_addr())?;
-        ensure!(command(&mut reader)? == "stop");
+        // Bound every wait even in multi-hour tests. The controller must
+        // check in after each exchange and the original client must remain.
+        loop {
+            match command(&mut reader)?.as_str() {
+                "stop" => break,
+                "connected" => {
+                    ensure!(node.has_neighbor(peer).await, "test client disconnected");
+                    writeln!(channel, "connected")?;
+                }
+                _ => anyhow::bail!("unexpected exit control command"),
+            }
+        }
     }
     ensure!(
         !pump.is_finished(),

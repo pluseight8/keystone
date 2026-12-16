@@ -95,7 +95,7 @@ def tcp_pair(stack, app, listener, i):
     return client, service
 
 
-def verify(binary, outer):
+def verify(binary, outer, *, schedule=None):
     # Create new namespaces even when called from another disposable fixture.
     os.unshare(os.CLONE_NEWNET)
     run("ip", "link", "set", "lo", "up")
@@ -132,6 +132,8 @@ def verify(binary, outer):
             ("Normal", {"roaming": True}, "Economy 120"),
             ("Normal", {}, "Normal 20"),
         ]
+        if schedule is not None:
+            transitions = schedule(transitions, dict(zip(channels, workers, strict=True)))
         for mode, limits, expected in transitions:
             # Split an 8 KiB application request across the update. No second
             # connect or data replay can replace either original TCP socket.
@@ -151,8 +153,11 @@ def verify(binary, outer):
                     request.sendall(data)
                     reply.sendall(read_exact(reply, len(data)))
                     require(read_exact(request, len(data)) == data, "Fresh TCP response")
-            print(f"TLS v{outer} · IPv4 and IPv6 TCP held and fresh · {mode} · {next(iter(limits), 'none')} · {expected}",
-                  flush=True)
+            send(channels["exit"], b"connected")
+            require(channels["exit"].readline(64) == b"connected\n", "Exit lost the original client")
+            if schedule is None:
+                print(f"TLS v{outer} · IPv4 and IPv6 TCP held and fresh · {mode} · {next(iter(limits), 'none')} · {expected}",
+                      flush=True)
         for channel in channels.values():
             send(channel, b"stop")
             require(channel.readline(64) == b"stopped\n", "Worker did not confirm shutdown")
