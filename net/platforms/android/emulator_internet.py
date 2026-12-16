@@ -566,38 +566,65 @@ class Emulator:
         raise LookupError(f"input {label} not visible")
 
     def enter_profile_name(self, value):
-        # The name prompt is a separate window. A snapshot can still show
-        # the underlying form, or Android may omit the blank field's hint.
-        # Never scroll, tap or type until this specific dialog is visible.
-        label = "Profile name"
+        self.enter_dialog_field("Profile name", value, "Save", "Profile name")
+
+    def open_contact_picker(self, pin):
+        if not re.fullmatch(r"[0-9a-f]{64}", pin):
+            raise RuntimeError("Invalid fixture contact identity")
+        self.click("Manage backup contacts", scroll=True, package=self.app)
+        self.click("Import signed invitation…", package=self.app)
+        self.enter_dialog_field("Full NodeId from the operator", pin, "Choose file", "Contact identity",
+                                title="Verify the contact identity", submit=True)
+
+    def enter_dialog_field(self, label, value, positive, description, *, title=None, submit=False):
+        # A snapshot can still show the underlying form, or Android may omit
+        # the blank field's hint. Never swipe through a separate dialog.
 
         def prompt():
             tree = [n for n in self.nodes() if n.get("package") == self.app]
             if any(n.get("text") == "Complete the connection fields first." for n in tree):
                 raise RuntimeError("Profile validation failed before the name prompt")
-            for role, title in (("button1", "Save"), ("button2", "Cancel")):
+            if title is not None and sum(n.get("text") == title for n in tree) != 1:
+                return None
+            actions = []
+            for role, text in (("button1", positive), ("button2", "Cancel")):
                 matches = [n for n in tree if n.get("resource-id") == "android:id/" + role
-                           and n.get("text", "").casefold() == title.casefold()
+                           and n.get("text", "").casefold() == text.casefold()
                            and n.get("enabled") == "true" and n.get("clickable") == "true"]
                 if len(matches) != 1:
                     return None
+                actions.append(matches[0])
             fields = [n for n in tree if n.get("class") == "android.widget.EditText"]
             if len(fields) != 1:
                 return None
             field = fields[0]
-            if (field.get("text") not in ("", label) or field.get("hint") not in (None, "", label)
+            if (field.get("hint") not in (None, "", label)
                     or field.get("enabled") != "true" or field.get("focusable") != "true"):
                 return None
-            return fields
+            return field, actions[0]
+
+        def blank():
+            current = prompt()
+            return current if current and current[0].get("text") in ("", label) else None
 
         try:
-            field = ExitFixture.wait(prompt, 15)[0]
+            field = ExitFixture.wait(blank, 15)[0]
         except TimeoutError:
-            raise RuntimeError("Profile name prompt did not become editable") from None
-        self.fill_field(field, label, value)
+            raise RuntimeError(f"{description} prompt did not become editable") from None
+        self.fill_field(field, label, value, dialog=prompt)
+        if submit:
+            # Use the freshly verified window, including the complete PIN,
+            # after the keyboard closes. Never repeat a file-picker tap.
+            current = prompt()
+            if not current or current[0].get("text") != value:
+                raise RuntimeError("Contact identity changed before opening the file picker")
+            self.tap(current[1])
 
-    def fill_field(self, field, label, value):
+    def fill_field(self, field, label, value, *, dialog=None):
         def focused():
+            if dialog is not None:
+                current = dialog()
+                return [current[0]] if current and current[0].get("focused") == "true" else []
             return [n for n in self.nodes() if n.get("class") == "android.widget.EditText"
                     and n.get("package") == self.app and n.get("focused") == "true"]
 
@@ -1060,10 +1087,7 @@ def main():
             assert pin == fixture.pin
             guest.run("push", str(invite), "/sdcard/Download/keystone-approved.json")
             print("KNP:phase:backup-invitation", flush=True)
-            guest.click("Manage backup contacts", scroll=True)
-            guest.click("Import signed invitation…")
-            guest.enter("Full NodeId from the operator", pin)
-            guest.click("Choose file")
+            guest.open_contact_picker(pin)
             print("KNP:phase:file-picker", flush=True)
             guest.pick_download("keystone-approved.json")
             guest.click("Allow contact", package=guest.app)

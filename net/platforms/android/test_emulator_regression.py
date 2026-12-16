@@ -1006,13 +1006,63 @@ class GuestInputTests(unittest.TestCase):
                    [save, cancel, dict(field, hint="Another field")], [save, cancel, dict(field, text="other")],
                    [save, cancel, dict(field, enabled="false")], [save, cancel, dict(field, focusable="false")],
                    [dict(save, clickable="false"), cancel, field], prompt + [field], prompt + [save]]
-        guest.nodes = Mock(side_effect=invalid + [prompt, [dict(field, focused="true")],
-                                                 [dict(field, focused="true", text="Fixture")]])
+        guest.nodes = Mock(side_effect=invalid + [prompt, [save, cancel, dict(field, focused="true")],
+                                                 [save, cancel, dict(field, focused="true", text="Fixture")]])
         guest.shell = Mock(return_value="mInputShown=false")
         with patch("emulator_internet.time.sleep"):
             guest.enter_profile_name("Fixture")
         self.assertEqual([call.args for call in guest.shell.call_args_list], [
             ("input", "tap", "250", "134"), ("input", "text", "Fixture"), ("dumpsys", "input_method")])
+
+    def test_contact_identity_requires_the_same_dialog_through_submission(self):
+        pin = "ab" * 32
+        for preview in (False, True):
+            guest = Emulator([], preview=preview)
+            title = {"package": guest.app, "text": "Verify the contact identity"}
+            choose = {"package": guest.app, "resource-id": "android:id/button1", "text": "CHOOSE FILE",
+                      "enabled": "true", "clickable": "true", "bounds": "[250,300][450,400]"}
+            cancel = dict(choose, text="Cancel", **{"resource-id": "android:id/button2"})
+            field = {"package": guest.app, "class": "android.widget.EditText", "text": "",
+                     "focusable": "true", "enabled": "true", "bounds": "[20,100][480,168]"}
+            controls = [title, choose, cancel]
+            blank = controls + [field]
+            focused = dict(field, focused="true")
+            filled = dict(focused, text=pin)
+            invalid = [[field], [choose, cancel, field], blank + [title], blank + [field],
+                       [dict(title, package="android"), choose, cancel, field],
+                       [title, dict(choose, enabled="false"), cancel, field],
+                       controls + [dict(field, text="old")], controls + [dict(field, hint="Other")]]
+            for final, ok in ((controls + [filled], True),
+                              (controls + [dict(filled, text="ff" * 32)], False),
+                              ([choose, cancel, filled], False)):
+                with self.subTest(preview=preview, confirm=ok):
+                    guest.click = Mock()
+                    guest.swipe = Mock(side_effect=AssertionError("Unexpected dialog swipe"))
+                    guest.nodes = Mock(side_effect=invalid + [blank, [focused], controls + [focused],
+                                                             [filled], controls + [filled], final])
+                    guest.shell = Mock(side_effect=[""] * 5 + ["mInputShown=true", "", "mInputShown=false", ""])
+                    with patch("emulator_internet.time.sleep"):
+                        if ok:
+                            guest.open_contact_picker(pin)
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, "Contact identity changed"):
+                                guest.open_contact_picker(pin)
+                    self.assertEqual([call.args for call in guest.click.call_args_list],
+                                     [("Manage backup contacts",), ("Import signed invitation…",)])
+                    expected = [("input", "tap", "250", "134"), *[("input", "text", pin[:16])] * 4,
+                                ("dumpsys", "input_method"), ("input", "keyevent", "KEYCODE_BACK"),
+                                ("dumpsys", "input_method")]
+                    if ok:
+                        expected.append(("input", "tap", "350", "350"))
+                    self.assertEqual([call.args for call in guest.shell.call_args_list], expected)
+
+    def test_contact_identity_is_validated_before_navigation(self):
+        guest = Emulator([])
+        guest.click = Mock()
+        for value in ("", "ab" * 31, "ab" * 32 + " ", "ab" * 31 + "xy"):
+            with self.assertRaisesRegex(RuntimeError, "Invalid fixture contact identity"):
+                guest.open_contact_picker(value)
+        guest.click.assert_not_called()
 
     def test_invalid_profile_is_never_retried_as_a_name_prompt(self):
         guest = Emulator([])

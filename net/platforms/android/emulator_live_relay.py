@@ -116,10 +116,7 @@ def pair(guest, fixture, primary, backup):
         raise RuntimeError("expected an unused fixture path on a disposable emulator")
     guest.run("push", str(invite), remote)
     try:
-        guest.click("Manage backup contacts", scroll=True)
-        guest.click("Import signed invitation…")
-        guest.enter("Full NodeId from the operator", pin)
-        guest.click("Choose file")
+        guest.open_contact_picker(pin)
         tree = guest.nodes()
         if not any(n.get("text") == invite.name for n in tree):
             guest.tap(next(n for n in tree if n.get("content-desc") in ("Show roots", "Open navigation drawer")))
