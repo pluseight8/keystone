@@ -1706,6 +1706,8 @@ class DnsControlTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work, patch("internet_fixture.observed") as events:
             directory = Path(work)
             client = ssl.create_default_context(cafile=str(certificate(directory)))
+            # Cover strict chain validation on older Python versions too.
+            client.verify_flags |= ssl.VERIFY_X509_STRICT
             tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             tls.load_cert_chain(directory / "server.pem", directory / "server-key.pem")
             for server, host, name, family in ((FixtureHttps, "127.0.0.1", "v4.knp.test", "6"),

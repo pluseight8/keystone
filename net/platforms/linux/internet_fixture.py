@@ -63,6 +63,10 @@ def certificate(directory, workload_seconds=0):
         "basicConstraints=critical,CA:TRUE,pathlen:0",
         "-addext",
         "keyUsage=critical,keyCertSign,cRLSign",
+        # OpenSSL 4 no longer adds key identifiers implicitly. Strict
+        # clients must be able to match the leaf's issuer to this CA.
+        "-addext",
+        "subjectKeyIdentifier=hash",
         "-keyout",
         signing,
         "-out",
@@ -83,6 +87,7 @@ def certificate(directory, workload_seconds=0):
     )
     ext.write_text(
         "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n"
+        "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n"
         f"subjectAltName=DNS:{NAME4},DNS:{NAME6},IP:{SERVICE4},IP:{SERVICE6}\nextendedKeyUsage=serverAuth\n"
     )
     openssl(
