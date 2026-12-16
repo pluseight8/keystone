@@ -28,6 +28,35 @@ DOMAINS = ("root", "file", "database", "sharedpref", "external",
            "device_root", "device_file", "device_database", "device_sharedpref")
 
 
+def check_services(manifest, preview, ids):
+    """Resolve the compiled component names and require both Android binding permissions."""
+    blocks = re.findall(r"(?ms)^ {10}E: service [^\n]*\n(.*?)(?=^ {0,10}E: |\Z)", manifest)
+    if len(blocks) != 2:
+        raise ValueError("Unexpected Android services")
+    prefix = "org.keystone.net." if preview else "."
+    services = {}
+    for block in blocks:
+        names = re.findall(r':name\(0x[0-9a-f]+\)="([^"]+)"', block)
+        permissions = re.findall(r'(?m)^ {12}A: [^\n]*:permission\(0x[0-9a-f]+\)="([^"]+)"', block)
+        if (not names or len(permissions) != 1
+                or not re.search(r"(?m)^ {12}A: [^\n]*:exported\(0x[0-9a-f]+\)=true$", block)):
+            raise ValueError("Missing Android service restrictions")
+        services[names[0]] = (permissions[0], names[1:])
+        if names[0] == prefix + "ModeTileService":
+            icon = re.search(r"(?m):icon\(0x[0-9a-f]+\)=@(0x[0-9a-f]+)$", block)
+            label = re.findall(r':label\(0x[0-9a-f]+\)="([^"]+)"', block)
+            target = "keystone_preview_mark" if preview else "keystone_mark"
+            if (not icon or ids.get(icon[1]) != "drawable/" + target
+                    or label != ["Keystone Preview" if preview else "Keystone"]):
+                raise ValueError("Wrong Android tile identity")
+    if services != {
+            prefix + "ModeTileService": ("android.permission.BIND_QUICK_SETTINGS_TILE",
+                                         ["android.service.quicksettings.action.QS_TILE"]),
+            prefix + "KeystoneVpnService": ("android.permission.BIND_VPN_SERVICE",
+                                            ["android.net.VpnService", "android.net.VpnService.SUPPORTS_ALWAYS_ON"])}:
+        raise ValueError("Unexpected Android service or binding permission")
+
+
 def check_resources(apk):
     """Inspect compiled AAPT2 resources, including the manifest's reference."""
     tool = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0/aapt2"
@@ -47,6 +76,7 @@ def check_resources(apk):
         raise ValueError("Missing Android launcher identity")
     name, color = icons[package[1]]
     ids = dict(re.findall(r"resource (0x[0-9a-f]+) (\w+/\w+)", resources))
+    check_services(manifest, name == "keystone_preview", ids)
     if ids.get(icon[1]) != "mipmap/" + name:
         raise ValueError("Wrong launcher icon for Android package")
     mark = "drawable/" + name + "_mark"
@@ -80,6 +110,19 @@ def check_resources(apk):
     names = re.findall(r':name\(0x[0-9a-f]+\)="([^"]+)"', tree)
     if items != ["locale-config", "locale", "locale"] or tuple(names) != LANGUAGES:
         raise ValueError("Unexpected Android language list in the APK")
+
+
+class ServiceTests(unittest.TestCase):
+    def test_binding_permissions_belong_to_services_only(self):
+        manifest = ElementTree.parse(native_build.ANDROID / "AndroidManifest.xml")
+        prefix = "{http://schemas.android.com/apk/res/android}"
+        actual = {service.get(prefix + "name"): service.get(prefix + "permission")
+                  for service in manifest.findall("application/service")}
+        self.assertEqual(actual, {".ModeTileService": "android.permission.BIND_QUICK_SETTINGS_TILE",
+                                  ".KeystoneVpnService": "android.permission.BIND_VPN_SERVICE"})
+        permissions = {node.get(prefix + "name") for node in manifest.findall("uses-permission")}
+        self.assertTrue(permissions.isdisjoint(actual.values()))
+        self.assertNotIn("android.permission.FOREGROUND_SERVICE_DATA_SYNC", permissions)
 
 
 class StorageTests(unittest.TestCase):

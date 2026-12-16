@@ -89,14 +89,26 @@ class KeystoneVpnService : VpnService() {
     // older screen cannot apply its choice to a later VPN session.
     internal class Session(val profile: VpnProfile) {
         val saved = profile.mode
-        var requested = saved
-            private set
+        private val preferences = SessionModes(saved, VpnProfile.MODES)
+        val choice get() = preferences.choice
+        val requested get() = choice.mode
 
-        fun select(mode: String): Boolean {
-            if (activeSession !== this || mode !in VpnProfile.MODES) return false
-            requested = mode
-            return true
+        fun confirmed(): JSONObject? {
+            if (activeSession !== this) return null
+            val state = currentStatus()
+            val expected = if (profile.internet) "Authenticated internet exit" else "Authenticated peer route"
+            if (state != expected) return null
+            val current = currentDetails(state) ?: return null
+            val metrics = current.optJSONObject("metrics") ?: return null
+            if (metrics.opt("internet_profile") != profile.internet ||
+                (profile.internet && metrics.opt("exit_verified") != true) ||
+                current.opt("requested_mode") != requested || current.optString("active_mode") !in VpnProfile.MODES)
+                return null
+            return current
         }
+
+        fun select(previous: SessionModes.Choice, mode: String) =
+            preferences.change(previous, mode) { confirmed() != null }
     }
 
     // One confirmation belongs to one worker instance. An old dialog, a

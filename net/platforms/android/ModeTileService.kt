@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+package org.keystone.net
+
+import android.app.AlertDialog
+import android.app.KeyguardManager
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.service.quicksettings.Tile
+import android.service.quicksettings.TileService
+import android.view.WindowManager
+import android.widget.Toast
+import org.json.JSONObject
+
+internal fun Context.modeLabel(mode: String): String = when (mode) {
+    "Economy" -> words("Economy", "Экономия")
+    "Normal" -> words("Normal", "Обычный")
+    "Low Latency" -> words("Low Latency", "Низкая задержка")
+    else -> mode
+}
+
+internal fun Context.limitLabel(snapshot: JSONObject): String = when (snapshot.optString("economy_reason")) {
+    "heat" -> words("Device cooling", "Устройство перегрелось")
+    "battery_saver" -> words("Battery Saver", "Энергосбережение Android")
+    "data_saver" -> words("Data Saver", "Экономия трафика Android")
+    "portal" -> words("Network sign-in required", "Нужен вход в сеть")
+    "roaming" -> words("Roaming", "Роуминг")
+    "metered" -> words("Metered connection", "Тарифицируемая сеть")
+    else -> words("Network limits", "Ограничения сети")
+}
+
+internal fun Context.deviceUnlocked(): Boolean = try {
+    val manager = getSystemService(KeyguardManager::class.java)
+    getSystemService(PowerManager::class.java).isInteractive && !manager.isDeviceLocked && !manager.isKeyguardLocked
+} catch (_: RuntimeException) { false }
+
+internal fun Context.modeDialog(live: KeystoneVpnService.Session, titlePrefix: String = "",
+                                unlocked: () -> Boolean, refresh: () -> Unit): AlertDialog.Builder {
+    val previous = live.choice
+    val modes = VpnProfile.MODES
+    val items = modes.map { modeLabel(it) }.toTypedArray()
+    return AlertDialog.Builder(this)
+        .setTitle(titlePrefix + words("Until VPN disconnects", "До отключения VPN"))
+        .setSingleChoiceItems(items, modes.indexOf(previous.mode)) { dialog, index ->
+            dialog.dismiss()
+            if (!unlocked()) return@setSingleChoiceItems
+            if (!live.select(previous, modes[index])) {
+                Toast.makeText(this, words("The session changed. Check the current mode.",
+                    "Сеанс изменился. Проверьте текущий режим."), Toast.LENGTH_SHORT).show()
+            }
+            refresh()
+        }
+        .setNegativeButton(android.R.string.cancel, null)
+}
+
+/** Optional system tile. Never load a profile, enroll an identity or start a VPN from here. */
+class ModeTileService : TileService() {
+    private val handler = Handler(Looper.getMainLooper())
+    private var listening = false
+    private var picker: AlertDialog? = null
+    private val update = object : Runnable {
+        override fun run() {
+            if (!listening) return
+            val tile = qsTile ?: return
+            val mode = if (unlocked()) KeystoneVpnService.activeSession?.confirmed()?.optString("active_mode") else null
+            val label = if (mode != null) modeLabel(mode) else words("Session mode", "Режим сеанса")
+            val state = if (mode != null) Tile.STATE_ACTIVE else Tile.STATE_UNAVAILABLE
+            if (tile.state != state || tile.subtitle != label) {
+                tile.state = state
+                tile.subtitle = label
+                tile.updateTile()
+            }
+            // Request a fresh native screen sample only while the shade is open.
+            handler.postDelayed(this, 1500)
+        }
+    }
+
+    private fun unlocked() = try {
+        deviceUnlocked() && !isLocked
+    } catch (_: RuntimeException) { false }
+
+    override fun onStartListening() {
+        super.onStartListening()
+        listening = true
+        handler.removeCallbacks(update)
+        update.run()
+    }
+
+    override fun onStopListening() {
+        listening = false
+        handler.removeCallbacks(update)
+        super.onStopListening()
+    }
+
+    override fun onClick() {
+        if (!unlocked() || picker?.isShowing == true) return
+        val session = KeystoneVpnService.activeSession ?: return
+        val current = session.confirmed() ?: return
+        val title = if (current.optBoolean("mode_limited"))
+            clientName + " · " + modeLabel("Economy") + "\n" + limitLabel(current) + "\n"
+        else "$clientName · "
+        val dialog = modeDialog(session, title, ::unlocked) {
+            handler.removeCallbacks(update)
+            update.run()
+        }.create()
+        checkNotNull(dialog.window).protectInput()
+        dialog.setOnDismissListener { if (picker === it) picker = null }
+        picker = dialog
+        try {
+            showDialog(dialog)
+        } catch (_: WindowManager.BadTokenException) {
+            // System UI can revoke the tile token while the shade is closing.
+            picker = null
+        } catch (_: SecurityException) {
+            picker = null
+        }
+    }
+
+    override fun onDestroy() {
+        listening = false
+        handler.removeCallbacks(update)
+        picker?.dismiss()
+        picker = null
+        super.onDestroy()
+    }
+}

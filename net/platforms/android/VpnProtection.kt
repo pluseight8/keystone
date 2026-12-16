@@ -57,3 +57,17 @@ internal class VpnRoutes(
         }
     }
 }
+
+// Each visible chooser captures one reference, including when both the
+// Activity and Quick Settings are open. Never persist this session override.
+internal class SessionModes(initial: String, private val options: List<String>) {
+    class Choice(val mode: String)
+    var choice = Choice(initial)
+        private set
+
+    fun change(previous: Choice, mode: String, permitted: () -> Boolean): Boolean {
+        if (previous !== choice || mode !in options || !permitted()) return false
+        choice = Choice(mode)
+        return true
+    }
+}

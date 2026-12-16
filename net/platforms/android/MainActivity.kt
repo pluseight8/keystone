@@ -583,40 +583,10 @@ class MainActivity : Activity() {
         if (code == 36 && !isFinishing && !isDestroyed) updateNotificationButton()
     }
 
-    private fun modeLabel(mode: String): String = when (mode) {
-        "Economy" -> words("Economy", "Экономия")
-        "Normal" -> words("Normal", "Обычный")
-        "Low Latency" -> words("Low Latency", "Низкая задержка")
-        else -> mode
-    }
-
-    private fun limitLabel(snapshot: JSONObject): String = when (snapshot.optString("economy_reason")) {
-        "heat" -> words("Device cooling", "Устройство перегрелось")
-        "battery_saver" -> words("Battery Saver", "Энергосбережение Android")
-        "data_saver" -> words("Data Saver", "Экономия трафика Android")
-        "portal" -> words("Network sign-in required", "Нужен вход в сеть")
-        "roaming" -> words("Roaming", "Роуминг")
-        "metered" -> words("Metered connection", "Тарифицируемая сеть")
-        else -> words("Network limits", "Ограничения сети")
-    }
-
     private fun chooseSessionMode() {
         val live = KeystoneVpnService.activeSession ?: return
-        val previous = live.requested
-        val modes = VpnProfile.MODES
-        val items = modes.map(::modeLabel).toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle(words("Until VPN disconnects", "До отключения VPN"))
-            .setSingleChoiceItems(items, modes.indexOf(previous)) { dialog, index ->
-                dialog.dismiss()
-                if (live.requested != previous || !live.select(modes[index])) {
-                    message(words("The session changed. Check the current mode.",
-                                  "Сеанс изменился. Проверьте текущий режим."))
-                }
-                render()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .showProtected()
+        if (live.confirmed() == null) return render()
+        modeDialog(live, unlocked = { foreground && deviceUnlocked() }, refresh = ::render).showProtected()
     }
 
     private fun describe(snapshot: JSONObject, metrics: JSONObject): String {
@@ -1137,7 +1107,7 @@ class MainActivity : Activity() {
         resourceMode = Spinner(this).apply {
             id = View.generateViewId()
             modePrompt.labelFor = id
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, modes.map(::modeLabel))
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, modes.map { modeLabel(it) })
             setSelection(modes.indexOf(prefs.getString("resource_mode", "Normal")).coerceAtLeast(0))
         }
         form.addView(resourceMode)

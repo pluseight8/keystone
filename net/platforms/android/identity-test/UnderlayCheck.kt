@@ -10,6 +10,7 @@ import org.keystone.net.VpnProtection
 import org.keystone.net.VpnProtection.State
 import org.keystone.net.VpnRoutes
 import org.keystone.net.VpnRoutes.DefaultRoute
+import org.keystone.net.SessionModes
 import java.net.InetAddress
 
 private fun checkContacts() {
@@ -107,7 +108,27 @@ private fun checkSessionRoutes() {
     }
 }
 
+private fun checkSessionModes() {
+    val options = listOf("Normal", "Economy", "Low Latency")
+    val live = SessionModes("Normal", options)
+    val original = live.choice
+    val later = SessionModes("Normal", options)
+    check(!later.change(original, "Low Latency") { error("wrong session") })
+    check(!live.change(original, "Other") { error("invalid mode") })
+    check(!live.change(SessionModes.Choice("Normal"), "Economy") { true })
+    check(!live.change(original, "Economy") { false })
+    check(live.choice === original)
+    check(live.change(original, "Economy") { true })
+    check(!live.change(original, "Low Latency") { true })
+    check(live.choice.mode == "Economy")
+    check(live.change(live.choice, "Normal") { true })
+    check(!live.change(original, "Low Latency") { error("stale choice") })
+    check(live.change(live.choice, "Low Latency") { true })
+    check(live.choice.mode == "Low Latency" && later.choice.mode == "Normal")
+}
+
 internal fun checkUnderlay() {
+    checkSessionModes()
     checkVpnProtection()
     checkSessionRoutes()
     checkContacts()

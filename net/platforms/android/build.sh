@@ -95,7 +95,8 @@ done
 java -cp "$KOTLIN_LIB/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
     -no-jdk -no-stdlib -no-reflect -jvm-target 1.8 -classpath "$android:$stdlib" \
     -d "$work/classes.jar" "$src"/DeviceKey.kt "$src"/VpnProfile.kt "$src"/KeystoneVpnService.kt \
-    "$src"/UnderlayTracker.kt "$src"/LocalParticipant.kt "$src"/UiProtection.kt "$src"/VpnProtection.kt "$src"/MainActivity.kt
+    "$src"/UnderlayTracker.kt "$src"/LocalParticipant.kt "$src"/UiProtection.kt "$src"/VpnProtection.kt \
+    "$src"/ModeTileService.kt "$src"/MainActivity.kt
 "$tools/d8" --min-api 29 --lib "$android" --output "$work" "$work/classes.jar" "$stdlib"
 manifest="$src/AndroidManifest.xml"
 variant=()
@@ -104,6 +105,7 @@ if [[ "$preview" == true ]]; then
     # names before assigning a different package and therefore a separate UID.
     sed -e 's/android:label="Keystone"/android:label="Keystone Preview"/' \
         -e 's|android:icon="@mipmap/keystone"|android:icon="@mipmap/keystone_preview"|' \
+        -e 's|android:icon="@drawable/keystone_mark"|android:icon="@drawable/keystone_preview_mark"|' \
         "$manifest" >"$work/AndroidManifest.xml"
     manifest="$work/AndroidManifest.xml"
     variant=(--rename-manifest-package org.keystone.net.preview)
@@ -113,6 +115,7 @@ fi
 if [[ "$preview" == true ]]; then
     "$tools/aapt2" dump xmltree "$work/unsigned.apk" --file AndroidManifest.xml >"$work/manifest.txt"
     for value in org.keystone.net.preview "Keystone Preview" org.keystone.net.MainActivity \
+                 org.keystone.net.ModeTileService android.permission.BIND_QUICK_SETTINGS_TILE \
                  org.keystone.net.KeystoneVpnService android.permission.BIND_VPN_SERVICE; do
         grep -Fq "\"$value\"" "$work/manifest.txt"
     done
