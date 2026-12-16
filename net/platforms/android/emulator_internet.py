@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "platforms/linux"))
-from emulator_nearby import fresh_nodes, wait
+from emulator_nearby import check_secure_windows, fresh_nodes, wait
 from internet_fixture import NAT4, NAT6, SERVICE4, SERVICE6, certificate
 from ip_gateway import configure_gateway, worker_command
 from netns_lab import inside, make_namespace, run
@@ -33,21 +33,7 @@ LOCAL4, LOCAL6 = "10.77.0.2", "fd42:77::2"
 
 
 def check_consent_windows(report, package):
-    """Check the active app and exit-review dialog without exporting any window text."""
-    found = set()
-    failure = "Expected secure Android activity and consent windows"
-    for window in re.split(r"(?m)^[ \t]*Window #\d+ Window\{", report)[1:]:
-        title = window.partition("\n")[0]
-        if "MainActivity" not in title or not re.search(
-                r"(?m)^[ \t]*mOwnerUid=\d+[^\n]*\bpackage=" + re.escape(package) + r"(?=\s|$)", window):
-            continue
-        kind = re.search(r"\bty=(BASE_APPLICATION|APPLICATION)\b", window)
-        flags = re.search(r"(?m)^[ \t]*fl=([^\n]*)", window)
-        if not kind or not flags or not re.search(r"\bSECURE\b", flags[1]):
-            raise RuntimeError(failure)
-        found.add(kind[1])
-    if found != {"BASE_APPLICATION", "APPLICATION"}:
-        raise RuntimeError(failure)
+    check_secure_windows(report, package, dialog=True)
 
 
 class ExitFixture:

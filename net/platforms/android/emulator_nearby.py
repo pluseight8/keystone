@@ -29,6 +29,34 @@ def require(condition, reason):
         raise RuntimeError(reason)
 
 
+def check_secure_windows(report, package, *, dialog):
+    """Check the active app and exit-review dialog without exporting any window text."""
+    found = set()
+    failure = ("Expected secure Android activity and consent windows" if dialog
+               else "Expected secure Android activity window")
+    for window in re.split(r"(?m)^[ \t]*Window #\d+ Window\{", report)[1:]:
+        title = window.partition("\n")[0]
+        if "MainActivity" not in title or not re.search(
+                r"(?m)^[ \t]*mOwnerUid=\d+[^\n]*\bpackage=" + re.escape(package) + r"(?=\s|$)", window):
+            continue
+        kind = re.search(r"\bty=(BASE_APPLICATION|APPLICATION)\b", window)
+        flags = re.search(r"(?m)^[ \t]*fl=([^\n]*)", window)
+        if not kind or not flags or not re.search(r"\bSECURE\b", flags[1]):
+            raise RuntimeError(failure)
+        found.add(kind[1])
+    if "BASE_APPLICATION" not in found or (dialog and "APPLICATION" not in found):
+        raise RuntimeError(failure)
+
+
+def check_layout_protection(shell, package, version, layout_shot):
+    """Protected builds use layout bounds and window flags instead of screenshots."""
+    if version < 35:
+        return
+    if layout_shot is not None:
+        raise RuntimeError("Android code 35 and newer protects screenshots. Remove --layout-shot.")
+    check_secure_windows(shell("dumpsys", "window", "windows"), package, dialog=False)
+
+
 def fresh_nodes(shell, path, package=APP):
     """Never replay a stale screen or tap while the device key is opening."""
     end = time.monotonic() + 15

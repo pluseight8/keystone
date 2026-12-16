@@ -14,7 +14,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emulator_nearby import fresh_nodes
+from emulator_nearby import check_layout_protection, fresh_nodes
 from emulator_handover import active_generation, read_stage_events
 
 
@@ -113,7 +113,7 @@ def main():
     parser.add_argument("--compare-idle", type=Path, metavar="OUTPUT.json",
                         help="after smoke checks, measure each mode for 135 s asleep in an isolated namespace")
     parser.add_argument("--check-emulated-cellular", action="store_true")
-    parser.add_argument("--layout-shot", type=Path, help="save the pre-connect screen from the disposable emulator")
+    parser.add_argument("--layout-shot", type=Path, help="new PNG file for a disposable guest running code 34 or older")
     args = parser.parse_args()
     if not 0 <= args.cost_settle_seconds <= 120:
         parser.error("--cost-settle-seconds must be between 0 and 120")
@@ -400,8 +400,9 @@ def main():
                   "192.0.2.2 and 2001:db8:1::2. DNS uses system routes.")
     exit_scope = "Profile scope when connected: IPv4, IPv6 and system DNS through the selected exit."
     mode_label = "Internet through a chosen exit"
+    check_layout_protection(shell, app, initial_version, args.layout_shot)
     if args.layout_shot:
-        with args.layout_shot.open("wb") as target:
+        with args.layout_shot.open("xb") as target:
             subprocess.run(adb + ["exec-out", "screencap", "-p"], check=True, stdout=target, timeout=8)
     if compact:
         home(tree)

@@ -293,7 +293,7 @@ python3 net/platforms/android/emulator_packaged_peer.py \
 
 Code 17 matches the status bar icons to the page and increases contrast for the heading and state. [Both themes](../../../docs/network-protocol/evidence/radio-and-locale-stage-eight.json) were checked at 720 × 1280 on separate fresh API 35 x86_64 emulators. The test applies Russian to Keystone only, checks that the button stays below the scroll area and compares IPv4 and IPv6 routes at six points. It checks Disconnect and Home independently. A [separate TAP run](../../../docs/network-protocol/evidence/nearby-android-v17-stage-eight.json) checks two actual Linux connections. At 130% and 150% font scale in light mode, the Russian text remained visible. During search, the gap above the button measured 135 and 86 pixels respectively. The two large-text runs added bounds logging and a screenshot during search to the same test. Physical devices and theme changes during a connection still need testing.
 
-For each theme use a new disposable emulator in the isolated lab. Export `KNP_OUTER_NETNS="$(readlink /proc/self/ns/net)"` before entering the network namespace. Set `NIGHT` to `no` for light or `yes` for dark. Use a fresh screenshot path. The test saves both the initial view and a second file with a .search.png suffix. To repeat the large-text checks, set FONT_SCALE to 1.3 or 1.5 in a fresh light-mode guest.
+For each theme use a new disposable emulator in the isolated lab. Export `KNP_OUTER_NETNS="$(readlink /proc/self/ns/net)"` before entering the network namespace. Set `NIGHT` to `no` for light or `yes` for dark. For code 35 and newer, the test verifies the secure activity window and the visible control bounds. Android blocks app screenshots. For a historical build through code 34, `--layout-shot "$WORK/$NIGHT.png"` also records the initial and search views on a fresh guest. To repeat the large-text checks, set FONT_SCALE to 1.3 or 1.5 in a fresh light-mode guest.
 
 ```sh
 adb -P "$ADB_PORT" -s "$SERIAL" shell cmd uimode night "$NIGHT"
@@ -301,7 +301,7 @@ adb -P "$ADB_PORT" -s "$SERIAL" shell settings put system font_scale "${FONT_SCA
 sleep 7
 adb -P "$ADB_PORT" -s "$SERIAL" shell cmd uimode night
 python3 net/platforms/android/emulator_russian.py \
-  --adb-port "$ADB_PORT" --serial "$SERIAL" --apk "$APK" --layout-shot "$WORK/$NIGHT.png"
+  --adb-port "$ADB_PORT" --serial "$SERIAL" --apk "$APK"
 ```
 
 ### Code 17 network checks
@@ -384,11 +384,10 @@ Start a fresh English AOSP Android 15/API 35 x86_64 emulator on Linux that has `
 cargo build --locked --manifest-path net/Cargo.toml -p keystone-node
 python3 net/platforms/android/emulator_smoke.py \
     --serial emulator-5554 --binary net/target/debug/keystone-node \
-    --apk /tmp/keystone-peer-debug.apk --check-metered-wifi --check-reboot --check-sleep --check-emulated-cellular \
-    --layout-shot /tmp/keystone-before-connect.png
+    --apk /tmp/keystone-peer-debug.apk --check-metered-wifi --check-reboot --check-sleep --check-emulated-cellular
 ```
 
-Use a compact portrait emulator display (for example 720×1280) where the exit profile needs scrolling. The peer smoke test reads both VPN profile scope disclosures, scrolls the exit form and verifies that the connection control stays fixed. It checks empty-profile validation through Connect, button availability before and after authentication, and Disconnect through guest route removal. If a soft keyboard opens during entry, the test also checks that the action moves above it. The optional layout screenshot records the main screen before connecting. The helper creates a TUN and a TCP/UDP fixture in a new Linux network namespace. The unprivileged peer process receives the descriptor via a Unix socket and listens for pinned TLS/TCP on host loopback. The emulator accesses that listener through its built-in host alias `10.0.2.2`. Android's `nc` exercises both IP families. The test removes the guest routes through the Disconnect action, kills and restarts the app, checks the same NodeId and repeats the exchanges. The host's main route table is untouched.
+Use a compact portrait emulator display (for example 720×1280) where the exit profile needs scrolling. The peer smoke test reads both VPN profile scope disclosures, scrolls the exit form and verifies that the connection control stays fixed. It checks empty-profile validation through Connect, button availability before and after authentication, and Disconnect through guest route removal. If a soft keyboard opens during entry, the test also checks that the action moves above it. For code 35 and newer the initial layout check requires the secure window flag. Only earlier builds accept `--layout-shot` with an unused output path. The helper creates a TUN and a TCP/UDP fixture in a new Linux network namespace. The unprivileged peer process receives the descriptor via a Unix socket and listens for pinned TLS/TCP on host loopback. The emulator accesses that listener through its built-in host alias `10.0.2.2`. Android's `nc` exercises both IP families. The test removes the guest routes through the Disconnect action, kills and restarts the app, checks the same NodeId and repeats the exchanges. The host's main route table is untouched.
 
 To use the app interactively with this fixture, install the APK in an emulator, open **Settings**, clear **Nearby participants** and copy the public NodeId to the helper. Enter the resulting Linux NodeId and the host alias with the printed TLS port in the app. A new helper invocation generates a new Linux identity. For a persistent host identity, use the `keystone-node peer` subcommand with a protected state directory and a preconfigured TUN descriptor.
 

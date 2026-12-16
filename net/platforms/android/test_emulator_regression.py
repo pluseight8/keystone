@@ -25,7 +25,7 @@ from emulator_handover import active_generation, paired_timing
 from emulator_peer import serve_echoes
 from emulator_smoke import check_asleep, check_data, reconnect_echo
 from emulator_existing_vpn import start_vpn
-from emulator_nearby import nearby_failure, require
+from emulator_nearby import check_layout_protection, nearby_failure, require
 sys.path.insert(0, str(Path(__file__).resolve().parent / "identity-test"))
 from preview_check import check_launch, system_ui_wait, verify_recreation, verify_upgrade
 
@@ -724,6 +724,22 @@ class GuestInputTests(unittest.TestCase):
         marker = b"KNP:consent:secure-windows"
         self.assertIn("secure_windows", observations(marker)["observed"])
         self.assertNotIn("secure_windows", observations(marker + b" failed")["observed"])
+
+    def test_protected_layout_requires_the_activity_and_refuses_screenshots(self):
+        activity = (f"  Window #0 Window{{abc u0 {APP}/{APP}.MainActivity}}:\n"
+                    f"    mOwnerUid=10005 package={APP} appop=NONE\n"
+                    "    mAttrs={(0,0)(fillxfill) ty=BASE_APPLICATION\n      fl=SECURE}\n")
+        shell = Mock(return_value=activity)
+        check_layout_protection(shell, APP, 34, Path("before.png"))
+        with self.assertRaisesRegex(RuntimeError, "Remove --layout-shot"):
+            check_layout_protection(shell, APP, 35, Path("before.png"))
+        shell.assert_not_called()
+        check_layout_protection(shell, APP, 36, None)
+        shell.assert_called_once_with("dumpsys", "window", "windows")
+        for report in ("", activity.replace("SECURE", "NOT_SECURE"), activity.replace(
+                "BASE_APPLICATION", "APPLICATION"), activity.replace("package=" + APP, "package=" + APP + ".preview")):
+            with self.assertRaisesRegex(RuntimeError, "^Expected secure Android activity window$"):
+                check_layout_protection(Mock(return_value=report), APP, 35, None)
 
     def test_notification_refusal_requires_the_system_prompt_and_denied_state(self):
         controller = "com.android.permissioncontroller"
