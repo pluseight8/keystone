@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.InetAddresses
 import android.net.LinkProperties
@@ -79,6 +80,7 @@ class KeystoneVpnService : VpnService() {
     private var stopping = false
     private var internet = false
     private var statusText = ""
+    private var notificationLanguage = ""
     private var underlayJson = ""
     private var guardTun: ParcelFileDescriptor? = null
 
@@ -258,6 +260,28 @@ class KeystoneVpnService : VpnService() {
         }
     }
 
+    private fun createStatusChannel() {
+        val name = words("$clientName tunnel", "Туннель $clientName")
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(STATUS_CHANNEL, name, NotificationManager.IMPORTANCE_LOW))
+        notificationLanguage = resources.configuration.locales[0].language
+    }
+
+    override fun onConfigurationChanged(config: Configuration) {
+        super.onConfigurationChanged(config)
+        if (!running || stopping || notificationLanguage == config.locales[0].language) return
+        // The service keeps running across a per-app language change. Keep
+        // the channel ID and the user's notification preferences intact.
+        refreshNotification = true
+        try {
+            createStatusChannel()
+        } catch (_: SecurityException) {
+            // A channel rename is optional, including when notifications are off.
+        } catch (_: IllegalStateException) {
+            // The next service start will set up the channel again.
+        }
+    }
+
     private fun showStatus(state: String) {
         if (state == statusText && !refreshNotification) return
         refreshNotification = false
@@ -302,8 +326,7 @@ class KeystoneVpnService : VpnService() {
             return START_NOT_STICKY
         }
         try {
-            getSystemService(NotificationManager::class.java)
-                .createNotificationChannel(NotificationChannel(STATUS_CHANNEL, words("$clientName tunnel", "Туннель $clientName"), NotificationManager.IMPORTANCE_LOW))
+            createStatusChannel()
             startForeground(1, notification("Starting"))
         } catch (_: SecurityException) {
             return refused(StartIssue.FOREGROUND)

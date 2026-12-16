@@ -18,6 +18,8 @@ import native_build
 
 
 RULES = "res/xml/data_extraction_rules.xml"
+LOCALES = "res/xml/locales_config.xml"
+LANGUAGES = ("en", "ru")
 SCOPES = ("cloud-backup", "device-transfer")
 DOMAINS = ("root", "file", "database", "sharedpref", "external",
            "device_root", "device_file", "device_database", "device_sharedpref")
@@ -67,6 +69,14 @@ def check_resources(apk):
             expected.extend(["        E: exclude", f'          A: domain="{domain}"', '          A: path="."'])
     if actual != expected:
         raise ValueError("Unexpected backup or device transfer scope in the APK")
+    reference = re.search(r":localeConfig\(0x[0-9a-f]+\)=@(0x[0-9a-f]+)$", manifest, re.M)
+    if not reference or ids.get(reference[1]) != "xml/locales_config":
+        raise ValueError("Missing Android language selection in the APK")
+    tree = dump("xmltree", "--file", LOCALES)
+    items = re.findall(r"^\s*E: ([\w-]+) ", tree, re.M)
+    names = re.findall(r':name\(0x[0-9a-f]+\)="([^"]+)"', tree)
+    if items != ["locale-config", "locale", "locale"] or tuple(names) != LANGUAGES:
+        raise ValueError("Unexpected Android language list in the APK")
 
 
 class StorageTests(unittest.TestCase):
@@ -77,6 +87,17 @@ class StorageTests(unittest.TestCase):
         for scope in rules:
             self.assertCountEqual([(element.tag, element.attrib) for element in scope],
                                   [("exclude", {"domain": domain, "path": "."}) for domain in DOMAINS])
+
+
+class LocaleTests(unittest.TestCase):
+    def test_language_picker_matches_the_client(self):
+        android = "{http://schemas.android.com/apk/res/android}"
+        manifest = ElementTree.parse(native_build.ANDROID / "AndroidManifest.xml").getroot()
+        self.assertEqual(manifest.find("application").get(android + "localeConfig"), "@xml/locales_config")
+        locales = ElementTree.parse(native_build.ANDROID / LOCALES).getroot()
+        self.assertEqual(locales.tag, "locale-config")
+        self.assertEqual([(item.tag, item.attrib) for item in locales],
+                         [("locale", {android + "name": language}) for language in LANGUAGES])
 
 
 class PathTests(unittest.TestCase):

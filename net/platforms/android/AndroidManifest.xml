@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.keystone.net"
-    android:versionCode="36"
-    android:versionName="0.1.35-alpha-test">
+    android:versionCode="37"
+    android:versionName="0.1.36-alpha-test">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -12,6 +12,7 @@
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS"/>
     <application android:label="Keystone" android:icon="@mipmap/keystone" android:allowBackup="false"
         android:fullBackupContent="false" android:dataExtractionRules="@xml/data_extraction_rules"
+        android:localeConfig="@xml/locales_config"
         android:theme="@android:style/Theme.DeviceDefault.DayNight">
         <activity android:name=".MainActivity" android:windowSoftInputMode="adjustResize" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>

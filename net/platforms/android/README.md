@@ -1,6 +1,8 @@
 # Keystone for Android
 
-## One-button connection · 0.1.35-alpha-test (36)
+## One-button connection · 0.1.36-alpha-test (37)
+
+From code 37, Android 13 and later can select English or Russian for this app. In Android Settings, open **Apps → Keystone → Language**. For a separate Preview installation choose **Keystone Preview**. Menu names depend on the device. Changing the language also updates the active VPN status notification when notifications are enabled. The notification channel and permission choice stay the same. Earlier Android versions use the system language.
 
 Code 36 keeps the manual form, pending contact selection and an unsaved diagnostics export in app memory across rotation. It excludes this screen from Android's saved view state. If Android ends the process, review the last saved profile and start any interrupted permission or document request again. A six-field draft is retained only when every field fits within 512 characters. A longer entry discards the whole draft on recreation to avoid applying a truncated address or contact.
 
