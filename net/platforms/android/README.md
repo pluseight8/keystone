@@ -1,6 +1,8 @@
 # Keystone for Android
 
-## One-button connection · 0.1.45-alpha-test (46)
+## One-button connection · 0.1.46-alpha-test (47)
+
+On codes 45 and 46, the Quick Settings dialog can lose its fresh session sample if you pause before choosing a mode. Check the resulting mode on the tile and use **Session mode** in Keystone if needed. Code 47 keeps the sample fresh while the dialog is visible for that unlocked session. A mode change still requires a fresh, authenticated connection.
 
 From code 46, when the VPN service observes the device become interactive after sleep, it can interrupt a long wait before retrying an unavailable contact. The next attempt still uses the selected Android network and the approved contact list. The two-second limit between connection attempts stays in force. Waking the device leaves a working connection alone. This change does not grant a Doze exemption, wake the phone or guarantee a specific recovery time.
 
@@ -174,7 +176,13 @@ The [languages guest](emulator_language.py) accepts the optional notification pr
 
 The same guest runs [`--check-session-profile`](emulator_profile.py) in both languages and again with Low Latency active after a manual exit restart. It requires the verified primary label, original Normal preference, exact exit, primary address, assigned IPv4 and IPv6 and DNS in a protected dialog. It also checks that the session button disappears and an editable form returns after disconnect.
 
-The same guest runs [`--check-session-modes`](emulator_session.py) on unmetered Wi-Fi. First, the test app opens an ordinary TCP socket. Keystone stays in Normal while the test activity is hidden for at least 12 seconds. The controller records whether the socket still works when the app returns. A fresh connection must succeed. Android can close sockets of cached apps even when the VPN stays up. The report keeps this observation separate from the mode changes.
+[`--check-mode-tile`](emulator_tile.py) opens Quick Settings over a foreground test app with an ordinary TCP socket. The controller leaves the first picker open for at least six seconds and rechecks its protective window flag and selected item. It requires Normal → Low Latency → Normal, cancels the last dialog, removes the tile and confirms the original VPN process and interface. Each row in `mode_tile` includes the time from observing the protected dialog to acting on it in `visible_ms`, and pre-action and post-action exchange counts.
+
+For a configured upgrade, run [the internet fixture](emulator_internet.py) on a fresh disposable emulator with isolated DNS as in the setup scenario. Use the previous trusted Preview as `--apk`. Add `--preview --check-setup-code --check-direct-families --check-dns-paths --upgrade-preview NEW_APK NEW_SHA256 SIGNER_SHA256`. The two APKs must have the same trusted signing certificate. Use a newer build that includes the session profile and route display. This separate test never uses a personal phone.
+
+[The upgrade controller](emulator_preview_upgrade.py) checks for the specific installer refusal during an active VPN and an echo on the original session. It then disconnects through the app, updates the package, verifies the installed bytes, UID and device identity, and requires a one-tap connection using the saved exit. Direct listeners remain active across both sessions. The normal profile, application, gateway restart and disconnect checks follow the update.
+
+The hosted language guest runs [`--check-session-modes`](emulator_session.py) on unmetered Wi-Fi. First, the test app opens an ordinary TCP socket. Keystone stays in Normal while the test activity is hidden for at least 12 seconds. The controller records whether the socket still works when the app returns. A fresh connection must succeed. Android can close sockets of cached apps even when the VPN stays up. The report keeps this observation separate from the mode changes.
 
 For the active transfer the test app starts a non-exported `dataSync` foreground service from its visible activity. Only the lab APK declares that service. It uses an ordinary unbound TCP socket, checks every reply and the default VPN through Normal → Low Latency → Economy, and never reconnects. After each mode confirmation the controller requires two more exchanges on the same socket, a separate fresh connection and the original VPN process, TUN and default routes. Peak echo time and the count of replies taking over 3.5 seconds are cumulative. The test then closes the probe, disconnects deliberately, reconnects and checks the worker's active mode against the saved Normal preference. These results cover active transfers. Apps that become cached can still lose their connections.
 
