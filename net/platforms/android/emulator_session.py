@@ -2,6 +2,7 @@
 """Keep one ordinary application socket across two live Android VPN mode changes."""
 
 import re
+import time
 
 from emulator_language import vpn_session
 from emulator_load import verify_mode
@@ -39,6 +40,45 @@ def progress(rows):
     return len(rows) - 1, peak, late
 
 
+def background_result(rows):
+    """Record an interruption only in the separate, unchanged-mode control."""
+    close = re.fullmatch(r"HOLD (?:closed after (\d{1,3}) \([a-zA-Z]{1,60}\)|"
+                         r"interrupted by read timeout after (\d{1,3})) "
+                         r"op=(read|write) cause=(timeout|reset|network|socket|eof|aborted|pipe|io) vpn=same",
+                         rows[-1] if rows else "")
+    if not close:
+        return progress(rows)[0], "open", "ok"
+    count = progress(rows[:-1])[0]
+    closed, timeout, op, cause = close.groups()
+    require(count > 0 and (closed or timeout) == str(count) and
+            ((timeout is not None) == (cause == "timeout")), "Invalid background socket control")
+    return count, op, cause
+
+
+def check_background(guest):
+    """Hide the Activity without any policy change. No session transfer service is running."""
+    print("KNP:phase:session-background", flush=True)
+    record = guest.probe_start("background")
+    guest.probe_result(record, "HOLD opened before transition", timeout=12)
+    wait(lambda: progress(guest.probe_rows(record))[0] >= 2, "Missing control replies", 12)
+    before = progress(guest.probe_rows(record))[0]
+    verify_mode(guest, "Normal")
+    time.sleep(12)
+    guest.click("Done", package=guest.app)
+    hidden, _, _ = background_result(guest.probe_rows(record))
+    fresh = guest.probe_start("ready", reset=False)
+    guest.probe_result(fresh, "PASS exit ready", timeout=12)
+
+    def observed():
+        count, op, _ = background_result(guest.probe_rows(record))
+        return op != "open" or count >= hidden + 2
+
+    wait(observed, "Missing control result after returning to the probe", 30)
+    after, op, cause = background_result(guest.probe_rows(record))
+    require(before <= hidden <= after < 720, "Invalid background exchange sequence")
+    print(f"KNP:mode-control:{before}:{hidden}:{after}:{op}:{cause}", flush=True)
+
+
 def select(guest, previous, choice):
     guest.click("Session mode · " + previous, scroll=True, package=guest.app)
 
@@ -69,6 +109,11 @@ def check_session_modes(guest, fixture):
     original = vpn_session(guest, size)
     verify_mode(guest, "Normal")
     guest.click("Done", package=guest.app)
+    check_background(guest)
+    require(vpn_session(guest, size) == original, "VPN session restarted during background control")
+    verify_mode(guest, "Normal")
+    guest.click("Done", package=guest.app)
+    print("KNP:phase:session-transfer", flush=True)
     record = guest.probe_start("session")
     guest.probe_result(record, "HOLD opened before transition", timeout=12)
 
@@ -83,8 +128,8 @@ def check_session_modes(guest, fixture):
         select(guest, previous, selected)
         require(vpn_session(guest, size) == original, "VPN session restarted during mode switch")
         at_change = exchanges()
-        # Bring the UID back to the foreground without killing its original
-        # activity. A successful *new* socket alone is insufficient.
+        # Start a new Activity without stopping the original transfer.
+        # A successful *new* socket alone is insufficient.
         fresh = guest.probe_start("ready", reset=False)
         guest.probe_result(fresh, "PASS exit ready", timeout=12)
         wait(lambda: exchanges() >= at_change + 2, "Missing TCP replies after mode switch", 30)

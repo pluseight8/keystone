@@ -25,8 +25,12 @@ cat > "$work/AndroidManifest.xml" <<'XML'
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <application android:label="Keystone lab probe" android:networkSecurityConfig="@xml/network">
         <activity android:name=".VpnProbe" android:exported="true"/>
+        <service android:name=".VpnProbe$ActiveTransfer" android:exported="false"
+            android:foregroundServiceType="dataSync"/>
     </application>
 </manifest>
 XML

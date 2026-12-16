@@ -242,9 +242,19 @@ def session_summary(output):
     error = "Missing or inconsistent live mode measurements"
     require(len(digests) == 1 and re.fullmatch(rb"KNP:probe-sha256:[0-9a-f]{64}", digests[0]), error)
     require(len(markers) == 3 and markers[-1] == b"KNP:live-mode:restored-normal", error)
+    control = [line for line in lines if line.startswith(b"KNP:mode-control:")]
+    require(len(control) == 1, error)
+    baseline = re.fullmatch(rb"KNP:mode-control:([1-9]\d{0,2}):([1-9]\d{0,2}):([1-9]\d{0,2}):"
+                            rb"(open|read|write):(ok|timeout|reset|network|socket|eof|aborted|pipe|io)", control[0])
+    require(baseline, error)
+    initial, hidden, resumed = map(int, baseline.groups()[:3])
+    operation, cause = [x.decode() for x in baseline.groups()[3:]]
+    require(2 <= initial <= hidden <= resumed < 720 and (operation == "open") == (cause == "ok")
+            and (operation != "open" or resumed >= hidden + 2), error)
     timeline = [line for line in lines if line.startswith(
-        (b"KNP:probe-sha256:", b"KNP:phase:session-", b"KNP:live-mode:"))]
-    require(timeline == [digests[0], b"KNP:phase:session-start", b"KNP:phase:session-switch", markers[0],
+        (b"KNP:probe-sha256:", b"KNP:phase:session-", b"KNP:live-mode:", b"KNP:mode-control:"))]
+    require(timeline == [digests[0], b"KNP:phase:session-start", b"KNP:phase:session-background", control[0],
+                         b"KNP:phase:session-transfer", b"KNP:phase:session-switch", markers[0],
                          b"KNP:phase:session-switch", markers[1], b"KNP:phase:session-restore", markers[2]], error)
     results = []
     previous = peak = late = 0
@@ -260,7 +270,8 @@ def session_summary(output):
         results.append(dict(mode=mode, exchanges_at_switch=before, exchanges_after=after,
                             peak_ms=latency, late_exchanges=delayed))
         previous, peak, late = after, latency, delayed
-    return dict(probe_sha256=digests[0].split(b":")[-1].decode(), changes=results, restored="Normal")
+    return dict(probe_sha256=digests[0].split(b":")[-1].decode(), changes=results, restored="Normal",
+                background_normal=dict(before=initial, hidden=hidden, after=resumed, operation=operation, cause=cause))
 
 
 def failure_hint(output):

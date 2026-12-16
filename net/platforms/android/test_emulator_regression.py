@@ -26,7 +26,7 @@ import emulator_doze
 from emulator_controls import DirectControls, PATHS, STAGES, check_rows
 from emulator_load import compare, live_mode
 from emulator_language import check_languages, notification_matches, session
-from emulator_session import progress, select
+from emulator_session import background_result, check_background, progress, select
 from emulator_saver import battery_saver, battery_source, power_state, check_battery_saver
 from emulator_protection import LABELS, UNKNOWN, agrees_with_android, check_protection, state_button
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
@@ -1185,6 +1185,47 @@ class BatterySaverTests(unittest.TestCase):
 
 
 class LiveModeTests(unittest.TestCase):
+    def test_background_control_keeps_close_separate_from_the_transfer(self):
+        rows = ["HOLD opened before transition", "HOLD exchange 1 peak_ms=5 late=0",
+                "HOLD exchange 2 peak_ms=6 late=0"]
+        closed = "HOLD closed after 2 (SocketException) op=write cause=socket vpn=same"
+        self.assertEqual(background_result(rows), (2, "open", "ok"))
+        self.assertEqual(background_result(rows + [closed]), (2, "write", "socket"))
+        timeout = "HOLD interrupted by read timeout after 2 op=read cause=timeout vpn=same"
+        self.assertEqual(background_result(rows + [timeout]), (2, "read", "timeout"))
+        for last in (closed, timeout):
+            with self.assertRaisesRegex(RuntimeError, "continuous TCP"):
+                progress(rows + [last])
+            for invalid in (last + " private", last.replace("same", "absent"), last.replace("same", "changed"),
+                            last.replace("after 2", "after 1"), last.replace("cause=", "cause=unknown"),
+                            last.replace("after 2", "after 02")):
+                with self.assertRaises(RuntimeError):
+                    background_result(rows + [invalid])
+        for bad in (rows[:1] + [closed], rows + [closed, closed], rows + [closed, rows[0]],
+                    rows + ["HOLD echo mismatch"], rows + ["FAIL java.lang.IllegalStateException"]):
+            with self.assertRaises(RuntimeError):
+                background_result(bad)
+
+    def test_hidden_probe_reopens_only_the_independent_socket_on_normal(self):
+        rows = ["HOLD opened before transition", "HOLD exchange 1 peak_ms=5 late=0",
+                "HOLD exchange 2 peak_ms=6 late=0"]
+        for suffix, extra in (
+            ("2:write:socket", ["HOLD closed after 2 (SocketException) op=write cause=socket vpn=same"]),
+            ("4:open:ok", ["HOLD exchange 3 peak_ms=6 late=0", "HOLD exchange 4 peak_ms=6 late=0"]),
+        ):
+            guest = Mock()
+            guest.probe_start.side_effect = ["old", "fresh"]
+            guest.probe_rows.side_effect = [rows, rows, rows, rows + extra, rows + extra]
+            with (patch("emulator_session.time.sleep") as delay,
+                  patch("emulator_session.verify_mode") as mode, patch("builtins.print") as output):
+                check_background(guest)
+            mode.assert_called_once_with(guest, "Normal")
+            delay.assert_called_once_with(12)
+            self.assertEqual([call.args[0] for call in guest.probe_start.call_args_list], ["background", "ready"])
+            guest.probe_start.assert_called_with("ready", reset=False)
+            self.assertTrue(all(call.args == ("old",) for call in guest.probe_rows.call_args_list))
+            output.assert_called_with("KNP:mode-control:2:2:" + suffix, flush=True)
+
     def test_only_uninterrupted_original_socket_exchanges_count(self):
         opening = "HOLD opened before transition"
         first = "HOLD exchange 1 peak_ms=230 late=0"
@@ -1225,8 +1266,16 @@ class LiveModeTests(unittest.TestCase):
         start = b"KNP:phase:session-start"
         switch = b"KNP:phase:session-switch"
         restore = b"KNP:phase:session-restore"
-        good = b"\n".join([digest, b"private", start, switch, first, switch, second, restore, restored])
+        control = b"KNP:mode-control:2:20:20:write:socket"
+        background = b"KNP:phase:session-background"
+        transfer = b"KNP:phase:session-transfer"
+        good = b"\n".join([digest, b"private", start, background, control, transfer, switch, first,
+                           switch, second, restore, restored])
         summary = session_summary(good)
+        self.assertEqual(summary["background_normal"],
+                         dict(before=2, hidden=20, after=20, operation="write", cause="socket"))
+        uninterrupted = good.replace(b"20:20:write:socket", b"45:47:open:ok")
+        self.assertEqual(session_summary(uninterrupted)["background_normal"]["after"], 47)
         self.assertEqual(summary["restored"], "Normal")
         self.assertEqual([r["exchanges_after"] for r in summary["changes"]], [4, 10])
         self.assertEqual(summary["probe_sha256"], "d" * 64)
@@ -1238,7 +1287,11 @@ class LiveModeTests(unittest.TestCase):
                     good.replace(switch, b"", 1), good.replace(restore, switch), good.replace(start, restore),
                     good.replace(restore, b""), good.replace(b"7:10:", b"07:10:"),
                     good.replace(b"11:0", b"3800:1"), good.replace(digest + b"\n", b"") + b"\n" + digest,
-                    good.replace(second, second + b" private")):
+                    good.replace(second, second + b" private"), good.replace(control, b""),
+                    good.replace(transfer, b""), good.replace(background, transfer), good + b"\n" + control,
+                    good.replace(b"20:20:", b"21:20:"), good.replace(b":write:", b":open:"),
+                    good.replace(b":socket", b":ok"), good.replace(b":socket", b":private"),
+                    uninterrupted.replace(b":47:", b":46:"), uninterrupted.replace(b":47:", b":720:")):
             with self.assertRaisesRegex(RuntimeError, "inconsistent live mode"):
                 session_summary(bad)
 

@@ -1,11 +1,18 @@
 package org.keystone.net.probe;
 
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Bundle;
+import android.os.IBinder;
 import android.os.SystemClock;
 import android.system.ErrnoException;
 import android.system.OsConstants;
@@ -24,6 +31,7 @@ import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.function.Consumer;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONArray;
 
@@ -35,6 +43,41 @@ public final class VpnProbe extends Activity {
         if (!value) throw new IllegalStateException(reason);
     }
     private void report(String value) { Log.i(TAG, record + " " + value); }
+
+    // Android can close sockets when an Activity becomes cached. For the live
+    // transfer, keep sending from a user-visible dataSync service in the same
+    // ordinary probe UID. No binding, reconnect, wake lock or power exemption.
+    public static final class ActiveTransfer extends Service {
+        private boolean started;
+
+        @Override public IBinder onBind(Intent intent) { return null; }
+
+        @Override public int onStartCommand(Intent intent, int flags, int startId) {
+            if (started) return START_NOT_STICKY;
+            String id = intent.getStringExtra("record");
+            check(id != null && id.matches("[0-9a-f]{12}"), "invalid transfer marker");
+            NotificationChannel channel = new NotificationChannel(
+                    "transfer", "Test transfer", NotificationManager.IMPORTANCE_LOW);
+            getSystemService(NotificationManager.class).createNotificationChannel(channel);
+            startForeground(1, new Notification.Builder(this, channel.getId())
+                    .setSmallIcon(android.R.drawable.stat_notify_sync)
+                    .setContentTitle("Keystone lab probe")
+                    .setContentText("Verifying a TCP transfer")
+                    .setOngoing(true).build());
+            started = true;
+            Consumer<String> report = row -> Log.i(TAG, id + " " + row);
+            new Thread(() -> {
+                try {
+                    hold(this, false, true, report);
+                } catch (Exception ex) {
+                    report.accept("FAIL " + ex.getClass().getName());
+                } finally {
+                    stopSelf();
+                }
+            }, "ActiveTransfer").start();
+            return START_NOT_STICKY;
+        }
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -75,12 +118,17 @@ public final class VpnProbe extends Activity {
             web.loadUrl(page);
             return;
         }
-        boolean session = "session".equals(action);
-        boolean holding = "hold".equals(action) || "bound".equals(action) || session;
+        if ("session".equals(action)) {
+            check(record != null && record.matches("[0-9a-f]{12}"), "invalid transfer marker");
+            startForegroundService(new Intent(this, ActiveTransfer.class).putExtra("record", record));
+            return;
+        }
+        boolean background = "background".equals(action);
+        boolean holding = "hold".equals(action) || "bound".equals(action) || background;
         new Thread(() -> {
             try {
                 if (holding) {
-                    hold("bound".equals(action), session);
+                    hold(this, "bound".equals(action), background, this::report);
                 } else if ("controls".equals(action)) {
                     int port = getIntent().getIntExtra("port", 0);
                     check(port >= 1024 && port != 15000 && port <= 65535, "invalid control port");
@@ -306,12 +354,12 @@ public final class VpnProbe extends Activity {
     }
 
     /** One connection opened before a radio or resource-mode transition. */
-    private void hold(boolean bind, boolean session) throws Exception {
+    private static void hold(Context client, boolean bind, boolean session, Consumer<String> report) throws Exception {
         byte[] sent = new byte[8192];
         byte[] received = new byte[sent.length];
         Arrays.fill(sent, (byte) 42);
         try (Socket conn = new Socket()) {
-            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+            ConnectivityManager cm = client.getSystemService(ConnectivityManager.class);
             Network vpn = activeVpn(cm);
             check(vpn != null, "VPN required");
             if (bind) vpn.bindSocket(conn);
@@ -339,40 +387,40 @@ public final class VpnProbe extends Activity {
                     in.readFully(received);
                     boolean echoed = Arrays.equals(sent, received);
                     if (session && !echoed) {
-                        report("HOLD echo mismatch");
+                        report.accept("HOLD echo mismatch");
                         return;
                     }
                     check(echoed, "held echo changed");
                     if (session) {
                         String current = vpnChange(cm, vpn);
                         if (!"same".equals(current)) {
-                            report("HOLD default VPN " + current);
+                            report.accept("HOLD default VPN " + current);
                             return;
                         }
                     } else if (!opened) {
                         check("same".equals(vpnChange(cm, vpn)), "default VPN changed");
                     }
                     if (!opened) {
-                        report("HOLD opened before transition");
+                        report.accept("HOLD opened before transition");
                         opened = true;
                     }
                     long elapsedMs = (System.nanoTime() - started) / 1_000_000;
                     peakMs = Math.max(peakMs, elapsedMs);
                     if (elapsedMs > 3500) lateEchoes++;
-                    report("HOLD exchange " + (attempt + 1) + " peak_ms=" + peakMs + " late=" + lateEchoes);
+                    report.accept("HOLD exchange " + (attempt + 1) + " peak_ms=" + peakMs + " late=" + lateEchoes);
                     Thread.sleep(250);
                 } catch (java.net.SocketTimeoutException failure) {
-                    report("HOLD interrupted by read timeout after " + attempt +
+                    report.accept("HOLD interrupted by read timeout after " + attempt +
                             " op=" + op + " cause=timeout vpn=" + vpnChange(cm, vpn));
                     // Never replay the transaction on a second socket.
                     return;
                 } catch (java.io.IOException failure) {
-                    report("HOLD closed after " + attempt + " (" + failure.getClass().getSimpleName() + ")" +
+                    report.accept("HOLD closed after " + attempt + " (" + failure.getClass().getSimpleName() + ")" +
                             " op=" + op + " cause=" + ioCause(failure) + " vpn=" + vpnChange(cm, vpn));
                     return;
                 }
             }
-            report("HOLD finished on original socket op=done cause=ok vpn=" + vpnChange(cm, vpn));
+            report.accept("HOLD finished on original socket op=done cause=ok vpn=" + vpnChange(cm, vpn));
         }
     }
 
