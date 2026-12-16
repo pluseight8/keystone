@@ -12,6 +12,7 @@ import org.keystone.net.VpnProtection.State
 import org.keystone.net.VpnRoutes
 import org.keystone.net.VpnRoutes.DefaultRoute
 import org.keystone.net.SessionModes
+import org.keystone.net.TileSelection
 import java.net.InetAddress
 
 private fun checkContacts() {
@@ -114,6 +115,15 @@ private fun checkSessionModes() {
     val live = SessionModes("Normal", options)
     val original = live.choice
     val later = SessionModes("Normal", options)
+    val picker = TileSelection(original, 10_000L)
+    check(picker.current(live.choice, 10_000L, true))
+    check(picker.current(live.choice, 60_592L, true))
+    check(picker.current(live.choice, 129_999L, true))
+    check(!picker.current(live.choice, 130_000L, true))
+    check(!picker.current(live.choice, 9_999L, true))
+    check(!picker.current(live.choice, 20_000L, false))
+    check(!picker.current(null, 20_000L, true))
+    check(!picker.current(later.choice, 20_000L, true))
     check(!later.change(original, "Low Latency") { error("wrong session") })
     check(!live.change(original, "Other") { error("invalid mode") })
     check(!live.change(SessionModes.Choice("Normal"), "Economy") { true })
@@ -126,6 +136,8 @@ private fun checkSessionModes() {
     check(!live.change(original, "Low Latency") { error("stale choice") })
     check(live.change(live.choice, "Low Latency") { true })
     check(live.choice.mode == "Low Latency" && later.choice.mode == "Normal")
+    check(live.change(live.choice, "Normal") { true })
+    check(!picker.current(live.choice, 20_000L, true))
 }
 
 private fun checkNetworkCostEvents() {

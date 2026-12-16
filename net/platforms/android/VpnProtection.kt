@@ -71,3 +71,10 @@ internal class SessionModes(initial: String, private val options: List<String>) 
         return true
     }
 }
+
+// A Quick Settings dialog can outlive the tile's binding. Limit it to one
+// choice of one live session, even if the same mode is selected again.
+internal class TileSelection(private val shown: SessionModes.Choice, private val openedMs: Long) {
+    fun current(choice: SessionModes.Choice?, nowMs: Long, unlocked: Boolean): Boolean =
+        unlocked && choice === shown && nowMs - openedMs in 0L until 120_000L
+}

@@ -486,6 +486,7 @@ class KeystoneVpnService : VpnService() {
         protection = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+        ModeTileService.dismissPicker()
     }
 
     override fun onRevoke() { handler.post {
