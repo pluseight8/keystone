@@ -321,6 +321,7 @@ def observations(output):
         "reboot": b"Emulator reboot: retained identity and pin",
         "initial_direct": b"Direct control passed before VPN setup",
         "notifications_denied": b"KNP:notifications:declined",
+        "secure_windows": b"KNP:consent:secure-windows",
         "setup": b"Wrong-device and malformed setup codes rejected",
         "webview_https": b"PASS WebView HTTPS",
         "gateway_loss": b"Gateway loss kept both VPN default routes",
@@ -361,7 +362,7 @@ def observations(output):
     path_labels = {b"KNP:paths:" + stage.encode(): stage for stage in emulator_controls.STAGES}
     paths = [path_labels.get(line, "invalid") for line in lines if line.startswith(b"KNP:paths:")]
     return dict(observed=[key for key, pattern in markers.items()
-                          if (pattern in lines if key in ("webview_https", "notifications_denied")
+                          if (pattern in lines if key in ("webview_https", "notifications_denied", "secure_windows")
                               else any(line.startswith(pattern) for line in lines))],
                 **({"last_phase": phases[-1].decode()} if phases else {}),
                 **({"last_profile": profile[1].decode()} if profile else {}),
@@ -448,6 +449,8 @@ def main():
                 result.setdefault("hint", "Missing paired handover results")
         if args.scenario == "setup" and "notifications_denied" not in result.get("observed", []):
             result.setdefault("hint", "Expected the optional Android notification request to be declined")
+        if args.scenario in ("setup", "document") and "secure_windows" not in result.get("observed", []):
+            result.setdefault("hint", "Expected secure Android activity and consent windows")
         if args.scenario in ("setup", "backup") and result.get("exit_suites") != 4:
             result.setdefault("hint", "Expected four complete application suites")
         if args.scenario == "document" and "hint" not in result:

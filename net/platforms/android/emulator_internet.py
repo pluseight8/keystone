@@ -32,6 +32,24 @@ PROBE = APP + ".probe"
 LOCAL4, LOCAL6 = "10.77.0.2", "fd42:77::2"
 
 
+def check_consent_windows(report, package):
+    """Check the active app and exit-review dialog without exporting any window text."""
+    found = set()
+    failure = "Expected secure Android activity and consent windows"
+    for window in re.split(r"(?m)^[ \t]*Window #\d+ Window\{", report)[1:]:
+        title = window.partition("\n")[0]
+        if "MainActivity" not in title or not re.search(
+                r"(?m)^[ \t]*mOwnerUid=\d+[^\n]*\bpackage=" + re.escape(package) + r"(?=\s|$)", window):
+            continue
+        kind = re.search(r"\bty=(BASE_APPLICATION|APPLICATION)\b", window)
+        flags = re.search(r"(?m)^[ \t]*fl=([^\n]*)", window)
+        if not kind or not flags or not re.search(r"\bSECURE\b", flags[1]):
+            raise RuntimeError(failure)
+        found.add(kind[1])
+    if found != {"BASE_APPLICATION", "APPLICATION"}:
+        raise RuntimeError(failure)
+
+
 class ExitFixture:
     def __init__(self, binary, node_id, work, evidence, *, gateway_binary=None):
         self.binary, self.node_id, self.work, self.evidence = (
@@ -469,6 +487,9 @@ class Emulator:
                 ]:
                     raise RuntimeError("exit review omitted the assigned tunnel addresses")
             if cancel:
+                if version >= 35:
+                    check_consent_windows(self.shell("dumpsys", "window", "windows"), self.app)
+                    print("KNP:consent:secure-windows", flush=True)
                 self.click("Cancel")
                 still_stopped()
         print("Wrong-device and malformed setup codes rejected. Exit identity, DNS and cancellation verified.", flush=True)

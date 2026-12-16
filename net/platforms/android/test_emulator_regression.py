@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emulator_internet import APP, Emulator, check_decoy
+from emulator_internet import APP, Emulator, check_consent_windows, check_decoy
 from emulator_controls import DirectControls, PATHS, STAGES, check_rows
 from emulator_load import compare, live_mode
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
@@ -698,6 +698,24 @@ class GuestInputTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "unmodified"):
             verify_recreation("same")
         shell.assert_called_with("wm", "density")
+
+    def test_activity_and_review_have_distinct_secure_windows(self):
+        def screen(kind, flags, package=APP):
+            return (f"  Window #1 Window{{123 u0 {package}/{APP}.MainActivity}}:\n"
+                    f"    mOwnerUid=10005 package={package} appop=NONE\n"
+                    f"    mAttrs={{(0,0)(fillxfill) ty={kind}\n      fl={flags}}}\n")
+
+        app = screen("BASE_APPLICATION", "SECURE HARDWARE_ACCELERATED")
+        dialog = screen("APPLICATION", "DIM_BEHIND SECURE")
+        check_consent_windows(dialog + app, APP)
+        for report in (app, dialog, app + app, dialog + screen("BASE_APPLICATION", "NOT_SECURE"),
+                       app + screen("APPLICATION", "DIM_BEHIND"), app + dialog + screen("APPLICATION", ""),
+                       app + screen("APPLICATION", "SECURE", APP + ".preview")):
+            with self.assertRaisesRegex(RuntimeError, "^Expected secure Android activity and consent windows$"):
+                check_consent_windows(report, APP)
+        marker = b"KNP:consent:secure-windows"
+        self.assertIn("secure_windows", observations(marker)["observed"])
+        self.assertNotIn("secure_windows", observations(marker + b" failed")["observed"])
 
     def test_notification_refusal_requires_the_system_prompt_and_denied_state(self):
         controller = "com.android.permissioncontroller"

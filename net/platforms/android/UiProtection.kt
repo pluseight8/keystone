@@ -24,6 +24,7 @@ internal class TouchGuard {
 }
 
 internal fun Window.protectInput() {
+    addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         try {
             setHideOverlayWindows(true)
@@ -53,9 +54,6 @@ internal fun Window.protectInput() {
 
 // Android dialogs have their own window, separate from the Activity.
 internal fun AlertDialog.Builder.showProtected(): AlertDialog = create().also { dialog ->
-    checkNotNull(dialog.window).apply {
-        addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        protectInput()
-    }
+    checkNotNull(dialog.window).protectInput()
     dialog.show()
 }
