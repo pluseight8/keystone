@@ -1,0 +1,54 @@
+{
+  "source": "71785a777c69c2ef38f85b7b78b88f157b7a469b",
+  "personal_signer_tool_revision": "92456868289ef785afb159435cd595df6d81158f",
+  "personal_signing": {
+    "source_signer": "3253634da43eea81667a6b5c09f4f61d496de96333dc63c3517c3f19cd56d4b4",
+    "owner_signer": "cabfdbeb3abc304222c993021782c5b63a782bd10b0b640df02a27f680282538",
+    "apps": {
+      "37": {
+        "source": "c9f11f02cf8c4b8b05807bee548a188a19bef1378ef8641ad6311e8bf912680d",
+        "owner_signed": "3383829682d9a91d5f8fd42531faee01e6e68e038987f6b5b41639b7f5036a92"
+      },
+      "38": {
+        "source": "8afea748311955d738c06e0b355448249749b08895996e7793476974271b57c8",
+        "owner_signed": "ff8dea395e33487e8bade97cc4ae27d852b1dee845169f2914aded5f7c17f505"
+      }
+    }
+  },
+  "matched_personal_payload_entries_per_preview": 13,
+  "scope": "Disposable Android 10 x86_64 API 29 software emulator on private loopback. The main app and Preview used separate disposable signing certificates. No key material is included. Host-side waits and timing diagnostics adapted for TCG. No identity or network endpoint in this receipt.",
+  "build": "QSR1.210820.001",
+  "version_code": 38,
+  "previous_preview_code": 37,
+  "main_apk_sha256": "5a39fd5572ee7c966af10bebc21db95e51635362219a898628f6fd0b20405814",
+  "preview_apk_sha256": "ff8dea395e33487e8bade97cc4ae27d852b1dee845169f2914aded5f7c17f505",
+  "previous_preview_apk_sha256": "3383829682d9a91d5f8fd42531faee01e6e68e038987f6b5b41639b7f5036a92",
+  "identity_test_apk_sha256": "250f9f3bf64e7b681f2f695c77f13820d9ba581a71a224d3198c70feed666daa",
+  "instrumentation_sources_sha256": {
+    "IdentityCheck.kt": "348eab3a041df3605d26f164b3ec80cc40941c5afd36d9f024f459af65eaf258",
+    "UnderlayCheck.kt": "4dc4cbbecb9fd8ab29d1b6fcb468c10c9e191157e41186ef54b9b765c10f3113",
+    "AndroidManifest.xml": "2799f192ff0896379d4bc01bf8510c8d79b7483ee63aa7e8e3d818509dbebdef"
+  },
+  "adapted_controller_sha256": {
+    "run.sh": "2f1240df060f434ce8b6a20f45e649c0834087af8b3a41e6e058209211001bc9",
+    "preview_check.py": "dada5935ca26608f9012425c34a781c576da5a60eeb77cf531edf83e5330c1fa"
+  },
+  "local_log_sha256": "91f62cc47fb8fa21eb02186e49f99821f0843832309045947b9313e8b68b2374",
+  "matching_zip_entries_with_disposable_ci_signers": {
+    "primary": 13,
+    "preview": 13
+  },
+  "verified_events": [
+    "INSTRUMENTATION_RESULT: identity=passed",
+    "INSTRUMENTATION_CODE: -1",
+    "Installation verified.",
+    "Verified org.keystone.net version code 38.",
+    "Unexpected signing certificate. Keep the installed app and its data.",
+    "Already installed. APK bytes match.",
+    "Verified the original device identity",
+    "Recreated the main screen twice with the same open Settings and identity.",
+    "In-place Preview upgrade preserved its UID and identity. Downgrade refused.",
+    "Independent Android UIDs and distinct device identities survived both restarts.",
+    "Already installed. APK bytes match."
+  ]
+}
