@@ -34,7 +34,7 @@ from emulator_controls import DirectControls, PATHS, STAGES, check_rows
 from emulator_dns import (BACKUP_STAGES, DnsControls, LOCKDOWN_STAGES, STAGES as DNS_STAGES, WAKE_STAGES,
                           answer, stopped_and_blocked)
 from internet_fixture import FixtureHttps, SERVICE4, SERVICE6, V6Https, certificate, dns_answer
-from emulator_load import compare, live_mode
+from emulator_load import compare, diagnostics_match, live_mode
 from emulator_language import check_languages, notification_matches, session
 from emulator_session import background_result, check_background, progress, select
 import emulator_tile
@@ -559,14 +559,40 @@ class LoadEvidenceTests(unittest.TestCase):
             self.assertIsNone(live_mode([row], APP))
         self.assertIsNone(live_mode([metrics, metrics], APP))
 
+    def test_load_preview_requires_current_mode_and_excludes_private_fields(self):
+        rtt = dict(count=20, p50_ms=4, p95_ms=9, p99_ms=13, jitter_ms=3)
+        data = dict(client="0.1.56-alpha-test", schema=1, profile="Low Latency", underlay="Wifi",
+                    metered=False, clock_status="ok", internet_profile=True, neighbor_reachable=True,
+                    exit_verified=True, external_reply=True, rtt=rtt, own_bytes=2**33, transit_bytes=0,
+                    overhead_bytes=100, route_check_bytes=44)
+        message = {"package": APP, "resource-id": "android:id/message", "text": json.dumps(data)}
+        for mode in ("Normal", "Low Latency", "Economy"):
+            for samples in (None, rtt):
+                row = dict(message, text=json.dumps(dict(data, profile=mode, rtt=samples)))
+                self.assertTrue(diagnostics_match([row], APP, mode))
+        for changes in (dict(profile="Normal"), dict(metered=True), dict(schema=True), dict(underlay="Cellular"),
+                        dict(internet_profile=False), dict(tls_contact=1), dict(rtt=dict(rtt, address="private")),
+                        dict(client="192.0.2.1"), dict(metered="false"), dict(own_bytes="1"), dict(own_bytes=-1),
+                        dict(transit_bytes=1), dict(overhead_bytes=True), dict(clock_status="private"),
+                        dict(rtt={}), dict(rtt=dict(rtt, count=False)), dict(rtt=dict(rtt, p50_ms=float("nan"))),
+                        dict(rtt=dict(rtt, p95_ms="private")), dict(rtt=dict(rtt, jitter_ms=-1))):
+            row = dict(message, text=json.dumps(dict(data, **changes)))
+            self.assertFalse(diagnostics_match([row], APP, "Low Latency"))
+        for rows in ([], [message, message], [dict(message, package=APP + ".preview")],
+                     [dict(message, text="[]")], [dict(message, text="{")],
+                     [dict(message, text='{"profile":"Normal",' + message["text"][1:])]):
+            self.assertFalse(diagnostics_match(rows, APP, "Low Latency"))
+
+    @patch("emulator_load.check_preview")
     @patch("emulator_load.verify_mode")
     @patch("emulator_load.switch")
     @patch("builtins.print")
-    def test_guard_leak_or_late_mode_change_invalidates_round(self, log, switch, verify):
+    def test_guard_leak_or_late_mode_change_invalidates_round(self, log, switch, verify, preview):
         guest, fixture = Mock(), Mock()
         fixture.direct_bytes, fixture.direct_connections = [1], [1, 2]
         with self.assertRaisesRegex(RuntimeError, "direct traffic"):
             compare(guest, fixture)
+        preview.assert_called_once_with(guest, "Normal")
         fixture.direct_connections = [1]
         verify.side_effect = [None, RuntimeError("policy changed")]
         with self.assertRaisesRegex(RuntimeError, "policy changed"):

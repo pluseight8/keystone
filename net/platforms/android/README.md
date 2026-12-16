@@ -1,6 +1,10 @@
 # Keystone for Android
 
-## One-button connection · 0.1.55-alpha-test (56)
+## One-button connection · 0.1.56-alpha-test (57)
+
+In code 57 **Settings → Export diagnostics** shows the effective mode under `profile`, including **Low Latency**. Earlier reports used the underlying resource budget, which could show **Normal** during Low Latency. Under a power or cost restriction, expect **Economy** when that is the active mode. A file contains the sample you reviewed, even if the mode changes while the document picker is open.
+
+The exporter copies only the documented fields and the five public RTT measurements. A missing or malformed required value prevents export. An unknown field is omitted. Review the byte counts and timing before sharing. The Android load comparison now checks the secure preview for each mode outside the traffic measurement and cancels it without creating files.
 
 **DNS after a forced stop.** On [Android 10](../../../docs/network-protocol/evidence/android-v46-api29-lockdown-failure.json) and [Android 15](../../../docs/network-protocol/evidence/android-v51-job-153562907511.json), a separate app received direct A and AAAA answers from the private test network with Android blocking enabled. On Android 15 the app reported no active default network. The controller rechecked blocking, the absent VPN process and both missing tunnel routes. These tests used Android's DnsResolver. Do not rely on system blocking for DNS confidentiality after process loss. Test your own OS and device separately.
 

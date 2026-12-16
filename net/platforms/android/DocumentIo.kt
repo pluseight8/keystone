@@ -6,8 +6,58 @@ import android.os.CancellationSignal
 import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
+import org.json.JSONObject
 import java.io.IOException
 import java.io.InputStream
+
+// The native snapshot also holds private display state. Rebuild the public
+// schema here so a new metric, including a nested one, cannot silently become
+// part of a document. Never coerce strings or objects into public counters.
+internal fun diagnosticDocument(snapshot: JSONObject, client: String): String {
+    fun counter(source: JSONObject, key: String): Long {
+        val number = when (val raw = source.get(key)) {
+            is Int -> raw.toLong()
+            is Long -> raw
+            else -> error("Expected a counter")
+        }
+        require(number >= 0)
+        return number
+    }
+    val metrics = snapshot.getJSONObject("metrics")
+    require(counter(metrics, "schema") == 1L)
+    require(client.matches(Regex("[0-9]{1,4}[.][0-9]{1,4}[.][0-9]{1,9}(-alpha-test)?")))
+    val mode = snapshot.get("active_mode") as String
+    require(mode in VpnProfile.MODES)
+    // Low Latency uses the Normal resource budget. Export the same effective
+    // mode that is displayed, including a temporary fallback to Economy.
+    require(metrics.get("profile") == if (mode == "Low Latency") "Normal" else mode)
+    val underlay = metrics.get("underlay") as String
+    val clock = metrics.get("clock_status") as String
+    require(underlay in setOf("Unknown", "Ethernet", "Wifi", "Cellular", "TetheredHotspot"))
+    require(clock in setOf("ok", "local_time_rollback", "peer_time_mismatch", "announcement_expired"))
+    val report = JSONObject().put("client", client).put("schema", 1)
+        .put("profile", mode).put("underlay", underlay).put("clock_status", clock)
+    for (key in listOf("metered", "internet_profile", "neighbor_reachable", "exit_verified", "external_reply"))
+        report.put(key, metrics.get(key) as Boolean)
+    for (key in listOf("own_bytes", "transit_bytes", "overhead_bytes", "route_check_bytes"))
+        report.put(key, counter(metrics, key))
+    val rtt = metrics.get("rtt")
+    if (rtt === JSONObject.NULL) {
+        report.put("rtt", JSONObject.NULL)
+    } else {
+        require(rtt is JSONObject)
+        val count = counter(rtt, "count")
+        require(count > 0)
+        val path = JSONObject().put("count", count)
+        for (key in listOf("p50_ms", "p95_ms", "p99_ms", "jitter_ms")) {
+            val value = (rtt.get(key) as Number).toDouble()
+            require(value.isFinite() && value >= 0)
+            path.put(key, value)
+        }
+        report.put("rtt", path)
+    }
+    return report.toString(2)
+}
 
 // For an unknown size, read one byte beyond the limit so a valid prefix
 // never hides a second record. A declared slice must arrive in full.

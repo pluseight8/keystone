@@ -15,6 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.keystone.net.DeviceKey
 import org.keystone.net.DocumentIo
+import org.keystone.net.diagnosticDocument
 import org.keystone.net.ScreenDraft
 import org.keystone.net.TouchGuard
 import org.keystone.net.VpnPeerChoice
@@ -32,6 +33,48 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import javax.crypto.AEADBadTagException
+
+internal fun checkDiagnosticDocument() {
+    val path = JSONObject().put("count", 2).put("jitter_ms", 1.5).put("p50_ms", 1)
+        .put("p95_ms", 2).put("p99_ms", 2).put("address", "private")
+    val metrics = JSONObject().put("schema", 1).put("profile", "Normal").put("underlay", "Wifi")
+        .put("clock_status", "ok").put("metered", false).put("internet_profile", true)
+        .put("neighbor_reachable", true).put("exit_verified", true).put("external_reply", true)
+        .put("own_bytes", 1L shl 33).put("transit_bytes", 0).put("overhead_bytes", 100)
+        .put("route_check_bytes", 80).put("rtt", path).put("contact", "private")
+    val sample = JSONObject().put("metrics", metrics).put("requested_mode", "Low Latency")
+        .put("tls_contact", 1).put("session_state", "private")
+    fun render() = diagnosticDocument(sample, "0.1.56-alpha-test")
+    for (mode in VpnProfile.MODES) {
+        sample.put("active_mode", mode)
+        metrics.put("profile", if (mode == "Low Latency") "Normal" else mode)
+        val text = render()
+        val report = JSONObject(text)
+        check(!text.contains("private") && report.length() == 15 && report.getJSONObject("rtt").length() == 5)
+        check(report.getString("profile") == mode && report.getLong("own_bytes") == (1L shl 33))
+        check(!report.has("tls_contact") && !report.has("requested_mode"))
+    }
+    fun rejected(source: JSONObject, key: String, bad: Any) {
+        val previous = source.get(key)
+        source.put(key, bad)
+        check(runCatching { render() }.isFailure)
+        source.put(key, previous)
+    }
+    sample.put("active_mode", "Low Latency")
+    metrics.put("profile", "Normal")
+    rejected(sample, "active_mode", "private")
+    rejected(metrics, "profile", "Economy")
+    rejected(metrics, "underlay", "private")
+    rejected(metrics, "clock_status", "private")
+    rejected(metrics, "own_bytes", "9")
+    rejected(metrics, "metered", "true")
+    rejected(metrics, "schema", 2)
+    rejected(metrics, "rtt", "private")
+    rejected(path, "jitter_ms", "private")
+    rejected(path, "count", 0)
+    metrics.put("rtt", JSONObject.NULL)
+    check(JSONObject(render()).get("rtt") === JSONObject.NULL)
+}
 
 class IdentityCheck : Instrumentation() {
     private var stage = "sandbox"
@@ -481,6 +524,8 @@ class IdentityCheck : Instrumentation() {
         }
 
         checkApproval(ctx)
+        stage = "diagnostic-export"
+        checkDiagnosticDocument()
         checkDocumentFiles(ctx)
         checkShutdownDescriptor()
         fresh()

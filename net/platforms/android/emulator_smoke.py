@@ -15,6 +15,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emulator_nearby import check_layout_protection, fresh_nodes
+from emulator_load import read_diagnostics
 from emulator_handover import active_generation, peer_route_progress, read_stage_events
 from install import ActiveVpn, Refused, check_vpn_stopped
 
@@ -677,16 +678,10 @@ def main():
                              n.get("enabled") == "true", True, "export button"))
             tree = nodes()
             raw = next(n.get("text") for n in tree if n.get("resource-id") == "android:id/message")
-            data = json.loads(raw)
-            keys = {"client", "schema", "profile", "underlay", "metered", "clock_status", "rtt",
-                    "internet_profile", "neighbor_reachable", "exit_verified", "external_reply",
-                    "own_bytes", "transit_bytes", "overhead_bytes", "route_check_bytes"}
-            if (set(data) != keys or data["transit_bytes"] != 0 or data["schema"] != 1
-                    or data["internet_profile"] or data["clock_status"] != "ok"
+            data = read_diagnostics(raw)
+            if (data["internet_profile"] or data["clock_status"] != "ok"
                     or re.search(r"[0-9a-f]{32}|(?:[0-9]+[.]){3}[0-9]+", raw)):
                 raise RuntimeError("unexpected diagnostics fields or identifiers")
-            if data["rtt"] and set(data["rtt"]) != {"count", "p50_ms", "p95_ms", "p99_ms", "jitter_ms"}:
-                raise RuntimeError("unexpected path statistics")
             # Use the Android system document picker on a fresh disposable image.
             tap(next(n for n in tree if n.get("text", "").lower() == "save"))
             picker = nodes()
@@ -696,7 +691,7 @@ def main():
             wait_text("Diagnostics saved")
             tap(text_node(nodes(), "OK"))
             saved = shell("cat", location)
-            if json.loads(saved) != data:
+            if read_diagnostics(saved) != data or saved.rstrip("\r\n") != raw:
                 raise RuntimeError("saved file differs from preview")
             shell("rm", location)
             print("Diagnostics preview, field allowlist and saved JSON verified", flush=True)

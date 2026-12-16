@@ -756,10 +756,14 @@ class MainActivity : Activity() {
         return rows.joinToString("\n")
     }
 
-    private fun saveDiagnostics(metrics: JSONObject) {
-        val report = JSONObject(metrics.toString())
-        report.put("client", packageManager.getPackageInfo(packageName, 0).versionName)
-        val contents = report.toString(2)
+    private fun saveDiagnostics(snapshot: JSONObject) {
+        val contents = try {
+            diagnosticDocument(snapshot, checkNotNull(packageManager.getPackageInfo(packageName, 0).versionName))
+        } catch (_: Exception) {
+            message(words("Could not verify the diagnostics. Nothing was saved.",
+                "Не удалось проверить данные диагностики. Файл не сохранён."))
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle(words("Review diagnostics", "Проверка диагностики"))
             .setMessage(contents)
@@ -1613,11 +1617,11 @@ class MainActivity : Activity() {
             text = words("Export diagnostics", "Экспорт диагностики")
             isEnabled = false
             setOnClickListener {
-                val metrics = KeystoneVpnService.currentDetails(currentStatus())?.optJSONObject("metrics")
-                if (metrics == null) {
+                val snapshot = KeystoneVpnService.currentDetails(currentStatus())
+                if (snapshot?.optJSONObject("metrics") == null) {
                     render()
                     message(words("Waiting for fresh diagnostics", "Ожидаем обновления диагностики"))
-                } else saveDiagnostics(metrics)
+                } else saveDiagnostics(snapshot)
             }
         }
         column.addView(export)
