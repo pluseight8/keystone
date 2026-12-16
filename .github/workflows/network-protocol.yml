@@ -280,7 +280,7 @@ jobs:
   android:
     name: Android debug package (arm64-v8a and x86_64)
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.android_endurance && 349 || 115 }}
+    timeout-minutes: ${{ inputs.android_endurance && 357 || 130 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -343,7 +343,7 @@ jobs:
             sudo apt-get install -y --no-install-recommends acl
           fi
       - name: Verify Android VPN contacts and run fresh guest regressions for client changes
-        timeout-minutes: ${{ inputs.android_endurance && 327 || 93 }}
+        timeout-minutes: ${{ inputs.android_endurance && 335 || 108 }}
         env:
           PREVIOUS: ${{ github.event.before }}
           EXTENDED_DOCUMENT: ${{ inputs.android_endurance && 'yes' || 'no' }}
@@ -420,8 +420,9 @@ jobs:
               failed=1
             fi
             echo "::endgroup::"
-            for scenario in radio setup backup languages idle document; do
-              echo "::group::API 35 · $scenario"
+            for scenario in radio setup backup languages idle document preview36; do
+              api=35
+              apk="$RUNNER_TEMP/keystone-debug.apk"
               binary="$PWD/net/target/debug/keystone-node"
               guest_limit=1150s
               options=()
@@ -435,12 +436,22 @@ jobs:
                   options+=(--extended-document)
                   guest_limit=15550s
                 fi
+              elif [[ "$scenario" == preview36 ]]; then
+                # All API 35 guests are shut down before installing the second
+                # image. Keep the signed Preview and optimized exit unchanged.
+                bash .github/scripts/android-tools.sh 36
+                check_android_identity 36
+                api=36
+                apk="$RUNNER_TEMP/keystone-preview.apk"
+                binary="$PWD/net/target/release/keystone-node"
+                guest_limit=1250s
               fi
+              echo "::group::API $api · $scenario"
               check_guest_acceleration
               evidence="$RUNNER_TEMP/knp-$scenario"
               if ! timeout --foreground --kill-after=20s "$guest_limit" /usr/bin/python3 -IB net/platforms/android/emulator_regression.py \
                 --scenario "$scenario" --sdk "$ANDROID_HOME" --binary "$binary" \
-                --apk "$RUNNER_TEMP/keystone-debug.apk" --evidence "$evidence" "${options[@]}"; then
+                --apk "$apk" --evidence "$evidence" "${options[@]}"; then
                 echo "::error::Failed isolated Android $scenario check"
                 if [[ -s "$evidence/summary.json" ]]; then
                   jq -r '"::notice title=Android \(.scenario)::\(.hint) · phase=\(.last_phase // "unknown") · suites=\(.exit_suites // 0) · step=\(.suite_step // "unknown") · error=\(.suite_error // "unknown") · handovers=\(.handovers | length) · echoes=\(.authenticated_echoes // 0)"' "$evidence/summary.json"
@@ -460,15 +471,15 @@ jobs:
                 jq -er '"::notice title=Android handovers::\({scenario,apk_sha256,binary_sha256,probe_sha256,exit_suites,handovers} | tojson)"' "$evidence/summary.json"
               elif [[ "$scenario" == languages ]]; then
                 jq -er '"::notice title=Android session::\({scenario,apk_sha256,binary_sha256,direct_paths,exit_suites,session_modes} | tojson)"' "$evidence/summary.json"
+              elif [[ "$scenario" == preview36 ]]; then
+                test "$(jq -er .apk_sha256 "$evidence/summary.json")" = "$PREVIEW_SHA"
+                test "$(jq -er .binary_sha256 "$evidence/summary.json")" = "$(sha256sum "$binary" | cut -d' ' -f1)"
+                jq -er '"::notice title=Android Preview::\({scenario,android_api,apk_sha256,binary_sha256,exit_suites,direct_paths,endurance} | tojson)"' "$evidence/summary.json"
               elif [[ "$scenario" == idle ]]; then
                 jq -er '"::notice title=Android idle::\({apk_sha256,binary_sha256,modes} | tojson)"' "$evidence/summary.json"
               fi
               echo "::endgroup::"
             done
-            # Install the second image only after all API 35 guests have
-            # shut down. Reuse the exact signed pair on a fresh Android 16.
-            bash .github/scripts/android-tools.sh 36
-            check_android_identity 36
             if [[ "$failed" == 0 && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
               # The exporter requires the exact tested digest and a new directory.
               # Include only compiled UI files from an unconfigured build.

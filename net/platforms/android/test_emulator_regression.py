@@ -4,6 +4,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import selectors
 import shlex
@@ -25,15 +26,61 @@ from emulator_saver import battery_saver, battery_source, power_state, check_bat
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
 from emulator_regression import (
     comparison_summary, endurance_summary, failure_hint, handover_summary, idle_summary, load_summary, observations, scenario_checks,
-    session_summary,
+    preview_checks, scenario_api, session_summary,
 )
 from emulator_handover import active_generation, paired_timing
 from emulator_peer import serve_echoes
 from emulator_smoke import check_asleep, check_data, reconnect_echo
-from emulator_existing_vpn import start_vpn
-from emulator_nearby import check_layout_protection, nearby_failure, require
+from emulator_existing_vpn import start_vpn, wait_for_android_services
+from emulator_nearby import check_layout_protection, make_avd, nearby_failure, require, system_image
 sys.path.insert(0, str(Path(__file__).resolve().parent / "identity-test"))
 from preview_check import check_launch, system_ui_wait, verify_recreation, verify_upgrade
+
+
+class PreviewGuestTests(unittest.TestCase):
+    def test_preview_uses_the_android_16_image_and_an_independent_package(self):
+        self.assertEqual(scenario_checks("preview36", False),
+                         ["--preview", "--check-setup-code", "--check-direct-families", "--endurance-minutes", "2"])
+        self.assertEqual(scenario_api("preview36"), 36)
+        for name in ("setup", "document", "idle", "backup", "languages", "radio"):
+            self.assertEqual(scenario_api(name), 35)
+            self.assertNotIn("--preview", scenario_checks(name, False))
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, ANDROID_AVD_HOME=directory):
+            for api, memory in ((35, 1536), (36, 2560)):
+                name = f"PreviewTest{api}"
+                make_avd(name, api=api)
+                self.assertIn(f"target=android-{api}", Path(directory, name + ".ini").read_text().splitlines())
+                cfg = Path(directory, name + ".avd/config.ini").read_text().splitlines()
+                self.assertIn(f"image.sysdir.1=system-images/android-{api}/default/x86_64/", cfg)
+                self.assertIn(f"hw.ramSize={memory}", cfg)
+            for invalid in (True, 36.0, "36", 34, None):
+                with self.assertRaises(RuntimeError):
+                    system_image(invalid)
+
+    def test_service_restart_and_unmounted_storage_break_the_stability_window(self):
+        def checks(predicate, reason, seconds):
+            outcomes = [predicate() for _ in range(8)]
+            self.assertEqual(outcomes, [False] * 7 + [True])
+
+        def read(pid):
+            return [pid, "1", "package:/system/framework/framework-res.apk", "private mounted null",
+                    "Physical size: 720x1280", pid]
+
+        shell = Mock(side_effect=[*read("1"), *read("2"), *read("2")[:3], "private unmounted null",
+                                  *read("2"), *read("2")[:-1], "3", subprocess.TimeoutExpired("pm", 4),
+                                  *read("3"), *read("3")])
+        with patch("emulator_existing_vpn.wait", checks):
+            wait_for_android_services(shell)
+        self.assertFalse(any("install" in call.args for call in shell.call_args_list))
+
+    def test_preview_requires_approval_recovery_and_exact_installer_refusal(self):
+        seen = {"initial_direct", "secure_windows", "setup", "webview_https", "gateway_loss", "manual_disconnect"}
+        marker = b"KNP:installer:active-vpn-refused\n"
+        self.assertTrue(preview_checks(marker, seen))
+        for step in seen:
+            self.assertFalse(preview_checks(marker, seen - {step}))
+        for output in (b"", b"Error: " + marker, 2 * marker, marker + b"KNP:installer:other"):
+            self.assertFalse(preview_checks(output, seen))
 
 
 class PeerFixtureTests(unittest.TestCase):
@@ -557,12 +604,34 @@ class EnduranceTests(unittest.TestCase):
                 read()
 
 
+    def test_preview_requires_android_16_browser_and_matching_binaries(self):
+        report = self.run_interval(self.stat(user=20))
+        report.update(webview="passed", package=APP + ".preview", android_api=36, apk_sha256="a" * 64,
+                      probe_sha256="b" * 64, worker_sha256="c" * 64)
+        marker = b"KNP:probe-sha256:" + b"b" * 64 + b"\n"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+
+            def read(**options):
+                return endurance_summary(path, marker, "a" * 64, "c" * 64, preview=True, **options)
+
+            path.write_text(json.dumps(report))
+            self.assertEqual(read()["suites"], 2)
+            for options in (dict(extended=True), dict(counters=path.parent / "export.json")):
+                with self.assertRaises(RuntimeError):
+                    read(**options)
+            for change in (dict(webview="excluded"), dict(package=APP), dict(android_api=35),
+                           dict(apk_sha256="d" * 64), dict(worker_sha256="d" * 64), dict(probe_sha256="d" * 64)):
+                path.write_text(json.dumps(dict(report, **change)))
+                with self.subTest(change=change), self.assertRaises(RuntimeError):
+                    read()
+
     def test_manual_document_does_not_change_the_standard_guest(self):
         expected = ["--check-setup-document", "--compare-load-modes", "--check-direct-families",
                     "--endurance-minutes"]
         self.assertEqual(scenario_checks("document", True), expected + ["240"])
         self.assertEqual(scenario_checks("document", False), expected + ["6"])
-        for other in ("setup", "backup", "idle", "radio", "languages"):
+        for other in ("setup", "backup", "idle", "radio", "languages", "preview36"):
             with self.assertRaisesRegex(ValueError, "document scenario"):
                 scenario_checks(other, True)
 

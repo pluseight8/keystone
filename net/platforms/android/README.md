@@ -125,6 +125,15 @@ Code 21 introduced a distinct state for a running host with zero neighbors.
 
 For Android client or shared core changes, the hosted workflow runs [radio, setup, backup, languages, idle and document scenarios](emulator_regression.py) serially after the VPN contact, identity, installation and nearby checks. Each uses a fresh guest without a host internet route. The radio guest exercises Wi-Fi cost, sleep, emulated cellular, diagnostics and reboot. Setup and backup exercise ordinary applications, gateway loss, lockdown and revocation. The backup guest also [measures reconnection](../../../docs/network-protocol/android-handover-stage-eight.md) with an ordinary TCP socket and a second one explicitly bound to the active VPN. An interrupted original socket can coexist with a successful fresh connection.
 
+After the API 35 checks, the same signed Preview used by the installer test runs on a fresh Android 16 (API 36) guest. The `preview36` scenario checks the separate package, the protected setup and consent screens, installer refusal with an active VPN, IPv4 and IPv6 TCP and UDP controls, DNS, WebView HTTPS, gateway failure, reconnection and disconnect. It uses the same optimized Linux worker as the document scenario. The two scheduled application suites start 120 seconds apart and each verifies a 4 MiB HTTPS transfer. Two additional suites cover both sides of the gateway outage. The **Android Preview** annotation contains only aggregate results and digests. This is a short compatibility check. The four-hour measurement still uses the main app on API 35.
+
+To repeat the check on a Linux KVM host with the default AOSP API 36 x86_64 image, private namespaces, TUN and the [full exit prerequisites](#full-internet-acceptance), use an unconfigured signed Preview, an optimized Linux worker and a new output directory. Set `JAVA_HOME` to JDK 17.
+
+```sh
+python3 -IB net/platforms/android/emulator_regression.py --scenario preview36 \
+    --sdk "$ANDROID_HOME" --binary "$WORKER" --apk "$PREVIEW_APK" --evidence "$EVIDENCE"
+```
+
 The **Android handovers** report ties the backup guest's client, worker and probe digests to three ordered changes. The first two move to mobile data and back to Wi-Fi. The final switch to mobile data starts with the screen asleep. Both held sockets must start on an active VPN. The ordinary socket uses the system default and the comparison socket explicitly binds to that VPN. A fresh echo also requires the same default VPN at the beginning and end of that exchange. A failed held socket remains a separate outcome. A finished socket requires all 96 verified replies and a final reply at or after authentication on the new path.
 
 In `guest_timing`, offsets in milliseconds use one device clock from the switch marker. A negative `last_reply_ms` puts the last verified reply before the trigger. `before_marker` counts completed replies before that marker. `vpn_snapshot` compares the network at the start and end only. The controller's seconds include host polling and wake-up time on the locked round. Keep the two clocks separate. The report excludes logcat text, addresses and device identifiers.

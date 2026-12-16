@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0 OR MIT
-"""Run one Android regression on a fresh, disconnected AOSP API 35 x86_64 AVD.
+"""Run one Android regression on a fresh, disconnected AOSP x86_64 AVD.
 
 Use a Linux KVM runner with TUN, IPv6, user namespaces and Python 3.12+.
-Supply a regular client APK without a packaged contact and a Linux worker.
+Use the separate Preview on API 36 for preview36, the regular client on
+API 35 otherwise. Supply an APK without a packaged contact and a Linux worker.
 Only the aggregate summary.json belongs in CI artifacts.
 """
 
@@ -26,11 +27,12 @@ import emulator_controls
 import emulator_endurance
 import emulator_load
 from emulator_existing_vpn import ADB_PORT, SERIAL, guest_device
-from emulator_nearby import AVD, IMAGE, command, require
+from emulator_nearby import AVD, command, require, system_image
 
 EXIT = ["--check-lockdown", "--check-revoke", "--offline-boot"]
 DOCUMENT_MINUTES = 6
 EXTENDED_DOCUMENT_MINUTES = 240
+PREVIEW_MINUTES = 2
 SCENARIOS = {
     "radio": ["--check-nearby", "--check-first-invitation", "--check-metered-wifi",
               "--cost-settle-seconds", "35", "--check-diagnostics", "--check-sleep",
@@ -38,10 +40,16 @@ SCENARIOS = {
     "setup": ["--check-notification-denial", "--check-setup-code", "--check-load", "--check-direct-families", *EXIT],
     "document": ["--check-setup-document", "--compare-load-modes", "--check-direct-families",
                  "--endurance-minutes", str(DOCUMENT_MINUTES)],
+    "preview36": ["--preview", "--check-setup-code", "--check-direct-families",
+                  "--endurance-minutes", str(PREVIEW_MINUTES)],
     "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
     "languages": ["--check-languages", "--check-session-modes", "--check-battery-saver", "--check-direct-families"],
     "idle": ["--compare-idle"],
 }
+
+
+def scenario_api(scenario):
+    return 36 if scenario == "preview36" else 35
 
 
 def scenario_checks(scenario, extended):
@@ -83,7 +91,8 @@ def run_guest(args):
     command("ip", "link", "set", "lo", "up")
     isolated = {"lo", "modem-fixture"}
     avd = AVD + args.scenario.capitalize()
-    with guest_device(args, install_fixture=False, before_boot=prepare_modem, avd=avd) as guest:
+    with guest_device(args, install_fixture=False, before_boot=prepare_modem, avd=avd,
+                      api=scenario_api(args.scenario), preview=args.scenario == "preview36") as guest:
         # Allow Android's virtual Wi-Fi and cellular services to settle after first boot.
         time.sleep(3)
         check_network(isolated)
@@ -125,15 +134,17 @@ def idle_summary(path, apk, worker):
     return modes
 
 
-def endurance_summary(path, output, apk, worker, *, extended=False, counters=None):
+def endurance_summary(path, output, apk, worker, *, extended=False, counters=None, preview=False):
     """Accept only the full browser-enabled measurement from this fresh guest."""
     report = emulator_endurance.read_report(path)
     counts = emulator_endurance.summarize(report)
     probes = [line for line in output.splitlines() if line.startswith(b"KNP:probe-sha256:")]
-    minutes = EXTENDED_DOCUMENT_MINUTES if extended else DOCUMENT_MINUTES
+    require(not preview or (not extended and counters is None), "Extended counters require the document scenario")
+    minutes = PREVIEW_MINUTES if preview else EXTENDED_DOCUMENT_MINUTES if extended else DOCUMENT_MINUTES
+    package = "org.keystone.net.preview" if preview else "org.keystone.net"
     require(report["apk_sha256"] == apk and report["worker_sha256"] == worker
             and probes == [b"KNP:probe-sha256:" + report["probe_sha256"].encode()]
-            and report["package"] == "org.keystone.net" and report["android_api"] == 35
+            and report["package"] == package and report["android_api"] == (36 if preview else 35)
             and report["duration_seconds"] == minutes * 60 and report["interval_seconds"] == 120
             and counts["webview"] == "passed" and counts["cpu_seconds"] > 0,
             "Android resource measurement differs from requested workload")
@@ -144,6 +155,14 @@ def endurance_summary(path, output, apk, worker, *, extended=False, counters=Non
             json.dump(report, stream, allow_nan=False, indent=2)
             stream.write("\n")
     return dict(duration_seconds=report["duration_seconds"], probe_sha256=report["probe_sha256"], **counts)
+
+
+def preview_checks(output, observed):
+    """Require user-visible approval, independent app traffic and a clean stop."""
+    required = {"initial_direct", "secure_windows", "setup", "webview_https", "gateway_loss", "manual_disconnect"}
+    return (required.issubset(observed)
+            and [line for line in output.splitlines() if line.startswith(b"KNP:installer:")]
+            == [b"KNP:installer:active-vpn-refused"])
 
 
 def handover_summary(output, path):
@@ -229,7 +248,7 @@ def failure_hint(output):
     if b"KNP:boot" not in output:
         return "Check ADB setup, dummy link support, IPv6 and getent in the isolated namespace"
     if b"KNP:scenario" not in output:
-        return "Check KVM access, ADB, AOSP API 35 default x86_64 and emulator boot"
+        return "Check KVM access, ADB, the requested AOSP x86_64 image and emulator boot"
     if b"KNP:verify" in output:
         return "Check the installed APK digest and final network isolation"
     frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language|session|saver)\.py)", line (\d{1,5})', output)
@@ -511,17 +530,19 @@ def main():
     os.umask(0o077)
     if args.inside:
         return run_guest(args)
-    if not (args.sdk / IMAGE / "system.img").is_file() or not (args.sdk / "platform-tools/adb").is_file():
-        parser.error("expected AOSP API 35 default x86_64 and platform-tools in --sdk")
+    api = scenario_api(args.scenario)
+    if not (args.sdk / system_image(api) / "system.img").is_file() or not (args.sdk / "platform-tools/adb").is_file():
+        parser.error(f"expected AOSP API {api} default x86_64 and platform-tools in --sdk")
     if not args.apk.is_file() or not args.binary.is_file() or not os.access(args.binary, os.X_OK):
         parser.error("supply a regular APK and executable Linux worker")
     if not os.environ.get("JAVA_HOME"):
         parser.error("set JAVA_HOME for JDK 17")
     args.evidence.mkdir(mode=0o700, parents=True, exist_ok=False)
     sdk, java = str(args.sdk.resolve()), os.environ["JAVA_HOME"]
-    result = dict(scenario=args.scenario, android_api=35, apk_sha256=digest(args.apk),
+    result = dict(scenario=args.scenario, android_api=api, apk_sha256=digest(args.apk),
                   binary_sha256=digest(args.binary), checks=scenario_checks(args.scenario, args.extended_document))
-    duration = EXTENDED_DOCUMENT_MINUTES if args.extended_document else DOCUMENT_MINUTES
+    duration = {"document": EXTENDED_DOCUMENT_MINUTES if args.extended_document else DOCUMENT_MINUTES,
+                "preview36": PREVIEW_MINUTES}.get(args.scenario, 0)
     start = time.monotonic()
     # Scratch space is separate from the artifact directory, even on timeout.
     with tempfile.TemporaryDirectory(prefix="avd-", dir=args.evidence.resolve().parent) as home:
@@ -540,10 +561,10 @@ def main():
                 *(["--extended-document"] if args.extended_document else []),
                 "--apk", args.apk.resolve(), "--binary", args.binary.resolve(), "--evidence", args.evidence.resolve(),
             ], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                timeout=(17 + (duration if args.scenario == "document" else 0)) * 60)
+                timeout=(17 + duration) * 60)
             output = child.stdout
             result.update(observations(output))
-            if child.returncode or b"KNP:passed" not in child.stdout:
+            if child.returncode or child.stdout.splitlines().count(b"KNP:passed") != 1:
                 result["hint"] = failure_hint(child.stdout)
                 if b"KNP:scenario" not in child.stdout:
                     boot = Path(home) / "boot.log"
@@ -589,11 +610,14 @@ def main():
             result.setdefault("hint", "Expected secure Android activity and consent windows")
         if args.scenario in ("setup", "backup") and result.get("exit_suites") != 4:
             result.setdefault("hint", "Expected four complete application suites")
-        if args.scenario == "document" and "hint" not in result:
+        if args.scenario == "preview36" and not preview_checks(output, result.get("observed", [])):
+            result.setdefault("hint", "Expected Preview approval, installer refusal, recovery and disconnect")
+        if args.scenario in ("document", "preview36") and "hint" not in result:
             try:
                 result["endurance"] = endurance_summary(
                     Path(home) / "private-exit/android-endurance.json", child.stdout,
                     result["apk_sha256"], result["binary_sha256"], extended=args.extended_document,
+                    preview=args.scenario == "preview36",
                     counters=args.evidence / "android-endurance.json" if args.extended_document else None)
                 if result.get("exit_suites") != 2 + result["endurance"]["suites"]:
                     result["hint"] = "Expected both gateway checks and all scheduled application suites"

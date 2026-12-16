@@ -64,11 +64,37 @@ def isolated():
         require(not command("ip", family, "route", "show", "default"), "unexpected default route")
 
 
+def wait_for_android_services(shell):
+    # API 36 can restart system_server after reporting sys.boot_completed.
+    # Retry only read-only probes. Never repeat a potentially successful install.
+    previous = None
+
+    def ready():
+        nonlocal previous
+        before, previous = previous, None
+        try:
+            server = shell("pidof", "system_server").strip()
+            if (re.fullmatch(r"[1-9][0-9]*", server)
+                    and shell("getprop", "sys.boot_completed").strip() == "1"
+                    and shell("pm", "path", "android").startswith("package:/")
+                    and shell("sm", "list-volumes", "private").startswith("private mounted ")
+                    and shell("wm", "size").startswith("Physical size:")
+                    and shell("pidof", "system_server").strip() == server):
+                previous = server
+                return server == before
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            pass
+        return False
+
+    wait(ready, "boot incomplete", 160)
+
+
 @contextlib.contextmanager
-def guest_device(args, *, install_fixture=True, before_boot=None, avd=AVD):
-    make_avd(avd)
+def guest_device(args, *, install_fixture=True, before_boot=None, avd=AVD, api=35, preview=False):
+    require(not install_fixture or (api == 35 and not preview), "Expected the regular API 35 VPN fixture")
+    make_avd(avd, api=api)
     adb = [str(args.sdk / "platform-tools/adb"), "-P", ADB_PORT]
-    guest = Emulator(adb + ["-s", SERIAL])
+    guest = Emulator(adb + ["-s", SERIAL], preview=preview)
     command(*adb, "--one-device", SERIAL, "start-server")
     if before_boot:
         before_boot()
@@ -76,14 +102,18 @@ def guest_device(args, *, install_fixture=True, before_boot=None, avd=AVD):
         proc = subprocess.Popen(["nice", "-n", "10", args.sdk / "emulator/emulator", "-avd", avd,
                                  "-port", SERIAL.split("-")[1], "-no-window", "-no-audio",
                                  "-no-snapshot", "-no-boot-anim", "-no-metrics", "-gpu", "off",
-                                 "-feature", "-Vulkan", "-no-skin", "-cores", "2", "-memory", "1536",
+                                 "-feature", "-Vulkan", "-no-skin", "-cores", "2",
+                                 "-memory", "2560" if api == 36 else "1536",
                                  "-accel", "on"], stdout=log, stderr=subprocess.STDOUT)
         try:
             wait_for_device(guest.run, proc)
-            wait(lambda: guest.shell("getprop", "sys.boot_completed").strip() == "1", "boot incomplete", 140)
-            for prop, expected in (("ro.kernel.qemu", "1"), ("ro.build.version.sdk", "35"),
+            if api == 36:
+                wait_for_android_services(guest.shell)
+            else:
+                wait(lambda: guest.shell("getprop", "sys.boot_completed").strip() == "1", "boot incomplete", 140)
+            for prop, expected in (("ro.kernel.qemu", "1"), ("ro.build.version.sdk", str(api)),
                                    ("ro.product.cpu.abi", "x86_64"), ("ro.hardware", "ranchu")):
-                require(guest.shell("getprop", prop).strip() == expected, "expected API 35 x86_64 AVD")
+                require(guest.shell("getprop", prop).strip() == expected, f"expected API {api} x86_64 AVD")
             guest.shell("wm", "dismiss-keyguard")
             # The radio and exit tests require a clean AVD and install their
             # own APKs after checking that no client or probe is present.

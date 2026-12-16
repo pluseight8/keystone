@@ -175,17 +175,23 @@ def check_isolation():
         require(not command("ip", family, "route", "show", "default"), "unexpected default route")
 
 
-def make_avd(name=AVD):
+def system_image(api):
+    require(type(api) is int and api in (35, 36), "Expected an API 35 or 36 guest")
+    return f"system-images/android-{api}/default/x86_64/"
+
+
+def make_avd(name=AVD, *, api=35):
+    image = system_image(api)
     avds = Path(os.environ["ANDROID_AVD_HOME"])
     folder = avds / (name + ".avd")
     folder.mkdir(parents=True)
-    (avds / (name + ".ini")).write_text(f"avd.ini.encoding=UTF-8\npath={folder}\ntarget=android-35\n")
+    (avds / (name + ".ini")).write_text(f"avd.ini.encoding=UTF-8\npath={folder}\ntarget=android-{api}\n")
     (folder / "config.ini").write_text(f"""AvdId={name}
 avd.ini.displayname={name}
 abi.type=x86_64
 hw.cpu.arch=x86_64
 hw.cpu.ncore=2
-hw.ramSize=1536
+hw.ramSize={2560 if api == 36 else 1536}
 hw.lcd.width=720
 hw.lcd.height=1280
 hw.lcd.density=320
@@ -195,7 +201,7 @@ hw.wifi=yes
 hw.camera.back=none
 hw.camera.front=none
 disk.dataPartition.size=2048M
-image.sysdir.1={IMAGE}
+image.sysdir.1={image}
 tag.id=default
 tag.display=Default
 """)
