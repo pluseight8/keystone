@@ -1,0 +1,88 @@
+{
+  "preinstall_notes": [
+    "Temporarily pinned the software emulator CPU thread, then restored its original affinity before installation.",
+    "Put the fresh emulator screen to sleep before waiting for stable low load. No wake state or power consumption is inferred."
+  ],
+  "application_revision": "3cb0accb9f78c127968ee6a17435aed98b68c0d2",
+  "kit_revision": "e0e9298df77ed3a4a0cbc0953aaedb44bd30f901",
+  "kit_sha256": "bf63f86db5058890aacfaa432bcecb8b083092605885fada4dae9f7264373fc8",
+  "guest": "AOSP 29 QSR1.210820.001 x86_64, software CPU, loopback only",
+  "controller_sha256": "d80fde38a9c62fba89ee287ae50ceb457e0e0ba2eb7b13155da5f4d140a72116",
+  "run_sh_sha256": "0b8b2e9c4cc5b51907396982e0d6db70487f72d1cbd00df100f41ebae9124950",
+  "log_sha256": "2976afb4fca98fe5ba4fff748a46107f94be82103f3512605637ae805a1fdab5",
+  "identity_test_sha256": "c0230d929bc30afa0d399e9d31d0187fcad9e778e09e75ea217865dd57f67a02",
+  "document_checks": [
+    "short-output",
+    "offset-slice",
+    "premature-end",
+    "cancel-pipe-input",
+    "cancel-pipe-output",
+    "fresh-reliable-pipe"
+  ],
+  "observation": {
+    "personal_signer": "70981b78c80511595fe904c82caabbda28db12d859c609e441a952e544c8eef6",
+    "source_signer": "3253634da43eea81667a6b5c09f4f61d496de96333dc63c3517c3f19cd56d4b4",
+    "source_apks": {
+      "37": "c9f11f02cf8c4b8b05807bee548a188a19bef1378ef8641ad6311e8bf912680d",
+      "50": "7c56f1493a48671ae1c3986c8a2902447a7bf26f94d67b25883fda393fce9167"
+    },
+    "installed": {
+      "37": "5e886d7c6e4f6cad1fab8a8d8784ddf425a5f5a748bab942f0555f2261ba1b66",
+      "50": "6afe46c419ba83c446874ad55c78b620862efcc175d825b5697bf992f9b306e5"
+    },
+    "events": [
+      [
+        37,
+        "check-device",
+        "verified"
+      ],
+      [
+        37,
+        "install",
+        "verified"
+      ],
+      [
+        37,
+        "check-installed",
+        "verified"
+      ],
+      [
+        50,
+        "check-installed",
+        "refused"
+      ],
+      [
+        50,
+        "check-device",
+        "verified"
+      ],
+      [
+        50,
+        "install",
+        "verified"
+      ],
+      [
+        50,
+        "check-installed",
+        "verified"
+      ],
+      [
+        50,
+        "check-device",
+        "verified"
+      ],
+      [
+        37,
+        "check-device",
+        "refused"
+      ]
+    ],
+    "uid_preserved": true
+  },
+  "limits": [
+    "Separate instrumentation APK tests document operations.",
+    "CLI re-signs on every invocation with one disposable key.",
+    "The phone UID was compared locally. Its value is omitted.",
+    "No VPN session, physical phone or launcher identity comparison."
+  ]
+}
