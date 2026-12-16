@@ -378,6 +378,19 @@ def failure_hint(output):
                      rb"binding (?:unknown|same|absent|changed))$", output, re.M)
     if echo:
         return echo[1].decode() + location
+    profile = re.search(rb"^TimeoutError: (Android session profile did not match the active exit "
+                        rb"\((?:dialog|contact|vpn|ipv4-route|ipv6-route|dns-servers|private-dns|addresses|details)\))$",
+                        output, re.M)
+    if profile:
+        return profile[1].decode() + location
+    idle = re.search(rb"^RuntimeError: ((?:Economy|Normal|Low Latency): unexpected path event during sampling "
+                     rb"\((?:metering|other)\))$", output, re.M)
+    if idle:
+        return idle[1].decode() + location
+    tile = re.search(rb"^RuntimeError: (Android tile dialog after reading "
+                     rb"\((?:missing|multiple|unprotected|content)\))$", output, re.M)
+    if tile:
+        return tile[1].decode() + location
     session = re.search(rb"^RuntimeError: (Missing continuous TCP session across the mode switch "
                         rb"\(replies=[0-9]{1,3}, (?:(?:read|write) (?:timeout|reset|network|socket|eof|aborted|pipe|io) "
                         rb"(?:same|absent|changed)|vpn (?:absent|changed)|mismatch|finished|state|unclassified)\))$",

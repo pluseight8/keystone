@@ -7,8 +7,8 @@ from emulator_language import vpn_session
 from emulator_nearby import check_secure_windows, require, wait
 
 
-def matches_profile(message, pin, port, russian, *, backup=False, offline=False):
-    """Compare the complete protected dialog. Never log a profile or Android UI dump."""
+def profile_mismatch(message, pin, port, russian, *, backup=False, offline=False):
+    """Return only a fixed category. Never log profile values or Android UI text."""
     lines = message.splitlines()
     if offline:
         contact = "Контакт TLS не подтверждён" if russian else "TLS contact unconfirmed"
@@ -30,14 +30,26 @@ def matches_profile(message, pin, port, russian, *, backup=False, offline=False)
                          f"TLS  10.0.2.2:{port}", ""])
     index = len(expected)
     tail = ["DNS  11.77.0.10", "", "Сохранённый режим · Обычный" if russian else "Saved mode · Normal"]
+    for i, field in enumerate(("contact", "vpn", "ipv4-route", "ipv6-route", "dns-servers")):
+        if len(lines) <= i or lines[i] != expected[i]:
+            return field
+    if len(lines) > 5 and lines[5] in ("Android reports Private DNS. The resolver may differ.",
+                                      "В Android включён частный DNS. Запросы могут идти к другому серверу."):
+        return "private-dns"
     if lines[:index] != expected or lines[index + 1:] != tail:
-        return False
+        return "details"
     prefix = "IP  10.77.0.2, "
     try:
-        return lines[index].startswith(prefix) and (
-            ipaddress.ip_address(lines[index][len(prefix):]) == ipaddress.ip_address("fd42:77::2"))
+        if lines[index].startswith(prefix) and (
+                ipaddress.ip_address(lines[index][len(prefix):]) == ipaddress.ip_address("fd42:77::2")):
+            return None
     except ValueError:
-        return False
+        pass
+    return "addresses"
+
+
+def matches_profile(message, pin, port, russian, *, backup=False, offline=False):
+    return profile_mismatch(message, pin, port, russian, backup=backup, offline=offline) is None
 
 
 def profile_check(guest, fixture, stage):
@@ -69,15 +81,25 @@ def profile_check(guest, fixture, stage):
     wait(visible, "Missing Android session profile", 25)
     guest.click(label, package=guest.app)
 
+    mismatch = "dialog"
+
     def approved(offline=False):
+        nonlocal mismatch
         nodes = [n for n in guest.nodes() if n.get("package") == guest.app]
         messages = [n.get("text", "") for n in nodes if n.get("resource-id") == "android:id/message"]
-        return (len(messages) == 1
-                and matches_profile(messages[0], fixture.pin, fixture.protected_port, russian,
-                                    backup=backup, offline=offline)
-                and any(n.get("resource-id") == "android:id/button1" for n in nodes))
+        mismatch = "dialog"
+        if len(messages) == 1 and any(n.get("resource-id") == "android:id/button1" for n in nodes):
+            mismatch = profile_mismatch(messages[0], fixture.pin, fixture.protected_port, russian,
+                                        backup=backup, offline=offline)
+        return mismatch is None
 
-    wait(approved, "Android session profile did not match the active exit", 20)
+    error = "Android session profile did not match the active exit"
+    try:
+        wait(approved, error, 20)
+    except TimeoutError as exc:
+        if str(exc) != error:
+            raise
+        raise TimeoutError(f"{error} ({mismatch})") from None
     check_secure_windows(guest.shell("dumpsys", "window", "windows"), guest.app, dialog=True)
     if stage == "backup-outage":
         print("KNP:session-profile:backup-connected", flush=True)

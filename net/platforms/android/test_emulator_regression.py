@@ -35,7 +35,7 @@ from emulator_language import check_languages, notification_matches, session
 from emulator_session import background_result, check_background, progress, select
 import emulator_tile
 from emulator_retry import guard_progress, worker_restarted
-from emulator_profile import matches_profile, profile_check, stopped_check
+from emulator_profile import matches_profile, profile_check, profile_mismatch, stopped_check
 from emulator_saver import battery_saver, battery_source, power_state, check_battery_saver
 from emulator_protection import (LABELS, UNKNOWN, agrees_with_android, check_dns_help, check_protection,
                                  dns_notice, notice_visible, state_button)
@@ -1481,6 +1481,41 @@ class SessionProfileTests(unittest.TestCase):
                 + "\n10.0.2.2:4444\n\nIP  10.77.0.2, fd42:77::2\nDNS  11.77.0.10\n\n"
                 + ("Сохранённый режим · Обычный" if ru else "Saved mode · Normal"))
 
+    def test_profile_diagnostics_publish_only_field_names(self):
+        for ru in (False, True):
+            text = self.message(ru)
+            lines = text.splitlines()
+            self.assertIsNone(profile_mismatch(text, self.pin, 4444, ru))
+            for i, field in enumerate(("contact", "vpn", "ipv4-route", "ipv6-route", "dns-servers")):
+                broken = lines.copy()
+                broken[i] = "private"
+                self.assertEqual(profile_mismatch("\n".join(broken), self.pin, 4444, ru), field)
+            extra = ("В Android включён частный DNS. Запросы могут идти к другому серверу." if ru else
+                     "Android reports Private DNS. The resolver may differ.")
+            self.assertEqual(profile_mismatch("\n".join(lines[:5] + [extra] + lines[5:]), self.pin, 4444, ru),
+                             "private-dns")
+            self.assertEqual(profile_mismatch(text.replace("fd42:77::2", "private"), self.pin, 4444, ru),
+                             "addresses")
+            self.assertEqual(profile_mismatch(text.replace(self.pin, "private"), self.pin, 4444, ru),
+                             "details")
+        prefix = b"KNP:modem\nKNP:boot\nKNP:scenario\nTimeoutError: "
+        reason = b"Android session profile did not match the active exit"
+        for field in (b"contact", b"vpn", b"ipv4-route", b"ipv6-route", b"dns-servers", b"dialog", b"private-dns",
+                      b"details", b"addresses"):
+            detail = reason + b" (" + field + b")"
+            self.assertEqual(failure_hint(prefix + detail), detail.decode())
+        self.assertNotIn("sensitive", failure_hint(prefix + reason + b" (sensitive)"))
+        self.assertNotIn("contact", failure_hint(prefix + reason + b" (contact) sensitive"))
+
+    def test_idle_failure_category_is_allowlisted(self):
+        prefix = b"KNP:modem\nKNP:boot\nKNP:scenario\nRuntimeError: "
+        for mode in (b"Economy", b"Normal", b"Low Latency"):
+            reason = mode + b": unexpected path event during sampling"
+            for category in (b"metering", b"other"):
+                detail = reason + b" (" + category + b")"
+                self.assertEqual(failure_hint(prefix + detail), detail.decode())
+            self.assertNotIn("sensitive", failure_hint(prefix + reason + b" (sensitive)"))
+
     def test_full_session_profile_in_both_languages(self):
         for ru in (False, True):
             message = self.message(ru)
@@ -1976,6 +2011,31 @@ class TileTests(unittest.TestCase):
         self.assertIsNone(emulator_tile.picker(tree[:-1], guest, "Normal"))
         tree[-1].set("checked", "true")
         self.assertIsNone(emulator_tile.picker(tree, guest, "Normal"))
+
+    def test_tile_still_requires_a_protected_window_and_identity_after_reading(self):
+        window = ("  Window #2 Window{ab u0 org.keystone.net}:\n"
+                  "    mOwnerUid=10011 package=org.keystone.net appop=NONE\n"
+                  "    mAttrs={(0,0)(fillxwrap) ty=2035\n"
+                  "      fl=DIM_BEHIND SECURE SPLIT_TOUCH\n")
+        guest = Mock(app=APP)
+        prefix = b"KNP:modem\nKNP:boot\nKNP:scenario\nRuntimeError: "
+        options = {"Normal": object()}
+        with patch("emulator_tile.picker", return_value=options) as pick:
+            guest.shell.return_value = window
+            self.assertIs(emulator_tile.after_reading(guest, "Normal"), options)
+            pick.assert_called_once_with(guest.nodes.return_value, guest, "Normal")
+            guest.shell.assert_called_once_with("dumpsys", "window", "windows")
+            for state, report in (("missing", "private"), ("multiple", window + window),
+                                  ("unprotected", window.replace("SECURE", "INSECURE")), ("content", window)):
+                if state == "content":
+                    pick.return_value = None
+                guest.shell.return_value = report
+                with self.assertRaisesRegex(RuntimeError, state) as exc:
+                    emulator_tile.after_reading(guest, "Normal")
+                message = str(exc.exception)
+                self.assertEqual(failure_hint(prefix + message.encode()), message)
+                self.assertNotIn("private", failure_hint(prefix + message.encode() + b" private"))
+        self.assertNotIn("private", failure_hint(prefix + b"Android tile dialog after reading (private)"))
 
     def test_receipt_demands_one_continuous_socket_and_a_restored_tile_list(self):
         rows = ["tile-add", "tile-dialog", "Normal:2:4:14:0:6000", "tile-dialog",

@@ -381,8 +381,11 @@ def main():
             if baseline[-1] not in latest:
                 raise RuntimeError(f"{mode}: path log truncated")
             delta = [stage for _, stage in latest[latest.index(baseline[-1]) + 1:]]
-            if set(delta) - set(idle_counters.PATH_EVENTS):
-                raise RuntimeError(f"{mode}: unexpected path event during sampling")
+            unexpected = set(delta) - set(idle_counters.PATH_EVENTS)
+            if unexpected:
+                cost = {"cost-metered", "cost-unmetered"}
+                reason = "metering" if unexpected <= cost else "other"
+                raise RuntimeError(f"{mode}: unexpected path event during sampling ({reason})")
             row.update(position=position, mode=mode, android_underlay="Wi-Fi unmetered",
                        screen_start=screen_start, screen_end=screen_end,
                        ui_observation_window_s=round(elapsed, 2),

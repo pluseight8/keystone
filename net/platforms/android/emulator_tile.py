@@ -33,14 +33,22 @@ def resumed(report):
                                for value in lines)
 
 
-def secure_picker(report, package):
+def picker_window(report, package):
     matches = []
     for block in re.split(r"(?m)^[ \t]*Window #\d+ Window\{", report)[1:]:
         if not re.search(r"(?m)^[ \t]*mOwnerUid=\d+[^\n]*\bpackage=" + re.escape(package) + r"(?=\s|$)", block):
             continue
         if re.search(r"\bty=(QS_DIALOG|2035)\b", block):
             matches.append(re.search(r"(?m)^[ \t]*fl=[^\n]*\bSECURE\b", block))
-    return len(matches) == 1 and bool(matches[0])
+    if not matches:
+        return "missing"
+    if len(matches) != 1:
+        return "multiple"
+    return "secure" if matches[0] else "unprotected"
+
+
+def secure_picker(report, package):
+    return picker_window(report, package) == "secure"
 
 
 def picker(nodes, guest, expected):
@@ -53,6 +61,14 @@ def picker(nodes, guest, expected):
             or [n.get("text") for n in options if n.get("checked") == "true"] != [expected]):
         return None
     return {n.get("text"): n for n in options}
+
+
+def after_reading(guest, expected):
+    options = picker(guest.nodes(), guest, expected)
+    state = picker_window(guest.shell("dumpsys", "window", "windows"), guest.app)
+    require(state == "secure", f"Android tile dialog after reading ({state})")
+    require(options, "Android tile dialog after reading (content)")
+    return options
 
 
 def show_tile(guest, component, expected):
@@ -121,9 +137,7 @@ def check_tile(guest):
                 # The shade has closed. Read the chooser for longer than
                 # the native four-second window before selecting a mode.
                 time.sleep(6)
-                options = picker(guest.nodes(), guest, previous)
-                require(options and secure_picker(guest.shell("dumpsys", "window", "windows"), guest.app),
-                        "Expected the same secure Android Quick Settings dialog after the reading interval")
+                options = after_reading(guest, previous)
             unchanged()
             before = exchanges()
             visible_ms = int((time.monotonic() - opened) * 1000)
