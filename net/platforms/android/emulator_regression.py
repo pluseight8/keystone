@@ -137,7 +137,7 @@ def failure_hint(output):
         return "Check KVM access, ADB, AOSP API 35 default x86_64 and emulator boot"
     if b"KNP:verify" in output:
         return "Check the installed APK digest and final network isolation"
-    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer)\.py)", line (\d{1,5})', output)
+    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby)\.py)", line (\d{1,5})', output)
     location = " at " + " → ".join(f"{name.decode()} line {number.decode()}"
                                     for name, number in frames[-3:]) if frames else ""
     echo = re.search(rb"^RuntimeError: (peer echo (?:TCP|UDP) v[46] (?:empty|payload|timeout|command) "
@@ -152,6 +152,8 @@ def failure_hint(output):
         return "Android VPN routes changed during direct path controls" + location
     if b"RuntimeError: probe missing 'PASS controls'" in output or b"Incomplete Android direct path controls" in output:
         return "Direct TCP and UDP controls did not finish" + location
+    if b"KNP:ui-reader-killed" in output and b"RuntimeError: fresh UI dump unavailable" in output:
+        return "Android stopped the UI reader and no fresh screen was available" + location
     for detail in (b"code field did not match test input", b"verified setup code was rejected",
                    b"exit review omitted the identity, TLS contact or DNS", b"code field did not gain focus",
                    b"exit review omitted the assigned tunnel addresses", b"fresh UI dump unavailable",
@@ -169,7 +171,12 @@ def failure_hint(output):
         return "Guest did not select Wi-Fi before the direct control"
     if b"RuntimeError: probe missing 'PASS direct socket'" in output:
         if b"Direct control passed before VPN setup" not in output:
-            return "Direct TCP control failed before VPN setup"
+            for reason in (b"initial Wi-Fi unavailable to application", b"initial Wi-Fi changed during direct control"):
+                if b"FAIL java.lang.IllegalStateException: " + reason in output:
+                    return reason.decode()
+            connection = re.search(rb"^NO CONNECTION (timeout|unreachable|denied|refused)$", output, re.M)
+            kind = " (" + connection[1].decode() + ")" if connection else ""
+            return "Direct TCP control failed before VPN setup" + kind
         return "Direct TCP control failed after VPN teardown"
     if b"RuntimeError: probe missing 'PASS suite'" in output or b"Incomplete Android application suite" in output:
         return "Application suite did not complete" + location

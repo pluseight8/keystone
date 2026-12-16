@@ -746,9 +746,7 @@ class Emulator:
         self.probe("socket", "NO CONNECTION", fixture.direct_port)
         if controls:
             controls.check(self, "forced-stop")
-        assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
-            "lockdown leaked when the VPN app was forcibly stopped"
-        )
+        check_decoy(fixture, 1, "lockdown leaked when the VPN app was forcibly stopped")
         self.start_app()
         try:
             self.tunnel(True, seconds=4)
@@ -763,7 +761,7 @@ class Emulator:
         self.tunnel(True)
         if offline_boot:
             self.probe("socket", "NO CONNECTION", fixture.direct_port)
-            assert len(fixture.direct_connections) == 1
+            check_decoy(fixture, 1, "direct connection after offline boot")
             select_radio(self, "Wifi")
             print("Always-on VPN armed after offline boot; restored the fixture Wi-Fi underlay", flush=True)
         # Android can move the VPN to another physical network while its boot
@@ -773,9 +771,7 @@ class Emulator:
         self.probe("socket", "NO CONNECTION", fixture.direct_port)
         if controls:
             controls.check(self, "reboot")
-        assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
-            "reboot with lockdown leaked to the ordinary network"
-        )
+        check_decoy(fixture, 1, "reboot with lockdown leaked to the ordinary network")
         print(
             "Android Always-on restored the same gateway after reboot; lockdown blocked the underlay decoy through force-stop and reboot",
             flush=True,
@@ -808,6 +804,12 @@ class Emulator:
             "Android Forget VPN removed both default routes, restored ordinary routing and required fresh Android consent",
             flush=True,
         )
+
+
+def check_decoy(fixture, expected, reason):
+    # Even an extra handshake without a payload is evidence of a direct path.
+    if len(fixture.direct_connections) != expected or fixture.direct_bytes != [b"\x0b"] * expected:
+        raise RuntimeError(reason)
 
 
 def main():
@@ -931,9 +933,10 @@ def main():
         if args.endurance_minutes is not None:
             print("KNP:probe-sha256:" + probe_hash, flush=True)
         guest.await_fixture_wifi()
-        guest.probe("socket", "PASS direct socket", fixture.direct_port)
+        guest.probe("initial", "PASS direct socket", fixture.direct_port)
         if controls:
             controls.check(guest, "before")
+        check_decoy(fixture, 1, "initial control did not reach only the expected listener")
         print("Direct control passed before VPN setup", flush=True)
         guest.start_app()
         using_code = args.check_setup_code or args.check_setup_document
@@ -984,9 +987,7 @@ def main():
         print("KNP:phase:initial-route", flush=True)
         if args.check_handover:
             guest.probe("socket", "NO CONNECTION", fixture.direct_port)
-            assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
-                "direct connection during VPN initial setup before authentication"
-            )
+            check_decoy(fixture, 1, "direct connection during VPN initial setup before authentication")
             print(
                 "Both default routes installed before exit authentication; independent direct decoy blocked",
                 flush=True,
@@ -1009,9 +1010,7 @@ def main():
             print("KNP:phase:load", flush=True)
             guest.probe("latency", "PASS load", timeout=180)
             guest.tunnel(True)
-            assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
-                "direct traffic during load measurement"
-            )
+            check_decoy(fixture, 1, "direct traffic during load measurement")
         if not args.focus_lockdown:
             print("KNP:phase:applications", flush=True)
             guest.probe("suite", "PASS suite", timeout=suite_timeout)
@@ -1020,9 +1019,7 @@ def main():
             else:
                 guest.probe("browser", "PASS WebView HTTPS")
             guest.probe("socket", "NO CONNECTION", fixture.direct_port)
-            assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
-                "full VPN leaked to underlay"
-            )
+            check_decoy(fixture, 1, "full VPN leaked to underlay")
             if controls:
                 controls.check(guest, "active")
             print("KNP:phase:gateway-loss", flush=True)
@@ -1031,9 +1028,7 @@ def main():
             guest.tunnel(True)
             if controls:
                 controls.check(guest, "gateway-down")
-            assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 1, (
-                "VPN leaked when the gateway stopped"
-            )
+            check_decoy(fixture, 1, "VPN leaked when the gateway stopped")
             print(
                 "Gateway loss kept both VPN default routes and blocked the directly reachable TCP decoy",
                 flush=True,
@@ -1048,8 +1043,7 @@ def main():
                 print("KNP:phase:endurance", flush=True)
                 endurance = measure(guest, fixture, args.endurance_minutes, interval)
                 guest.probe("socket", "NO CONNECTION", fixture.direct_port)
-                if len(fixture.direct_connections) != 1 or len(fixture.direct_bytes) != 1:
-                    raise RuntimeError("Direct traffic after the Android endurance interval")
+                check_decoy(fixture, 1, "Direct traffic after the Android endurance interval")
         if args.check_lockdown:
             print("KNP:phase:lockdown", flush=True)
             guest.verify_lockdown(fixture, args.offline_boot, controls)
@@ -1071,9 +1065,7 @@ def main():
         guest.probe("socket", "PASS direct socket", fixture.direct_port)
         if controls:
             controls.check(guest, "after")
-        assert len(fixture.direct_bytes) == 2, (
-            "manual stop did not restore ordinary routing"
-        )
+        check_decoy(fixture, 2, "manual stop did not restore ordinary routing cleanly")
         print(
             "Manual disconnect removed both VPN routes and the underlay decoy became reachable again",
             flush=True,
@@ -1081,7 +1073,7 @@ def main():
         if args.check_revoke:
             print("KNP:phase:revoke", flush=True)
             guest.verify_revoke(fixture.direct_port, fixture.pin)
-            assert len(fixture.direct_bytes) == len(fixture.direct_connections) == 3
+            check_decoy(fixture, 3, "unexpected direct traffic during VPN revocation")
     if args.endurance_minutes is not None:
         guest.verify_apk(guest.app, client_hash)
         guest.verify_apk(PROBE, probe_hash)

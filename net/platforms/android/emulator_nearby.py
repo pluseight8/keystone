@@ -35,7 +35,16 @@ def fresh_nodes(shell, path, package=APP):
     while True:
         for _ in range(2):
             shell("rm", "-f", path)
-            if "dumped to: " + path in shell("uiautomator", "dump", path):
+            try:
+                status = shell("uiautomator", "dump", path)
+            except subprocess.CalledProcessError as error:
+                # Android killed the disposable reader. Discard its partial
+                # file and try only the observation again. Never retry a tap.
+                if error.returncode != 137:
+                    raise
+                print("KNP:ui-reader-killed", flush=True)
+                continue
+            if "dumped to: " + path in status:
                 nodes = list(ET.fromstring(shell("cat", path)).iter("node"))
                 break
         else:
@@ -45,6 +54,25 @@ def fresh_nodes(shell, path, package=APP):
             return nodes
         require(time.monotonic() < end, "Android device key did not open")
         time.sleep(.2)
+
+
+def nearby_failure(error):
+    """Limit public diagnostics to the source lines and fixed failure types."""
+    kind = "assertion"
+    if isinstance(error, (TimeoutError, subprocess.TimeoutExpired)):
+        kind = "timeout"
+    elif isinstance(error, subprocess.CalledProcessError):
+        kind = "command"
+    elif isinstance(error, KeyError):
+        kind = "missing-control"
+    lines = []
+    frame = error.__traceback__
+    while frame:
+        name = Path(frame.tb_frame.f_code.co_filename).name
+        if name in ("emulator_nearby.py", "emulator_russian.py"):
+            lines.append(f"{name} line {frame.tb_lineno}")
+        frame = frame.tb_next
+    return "Android nearby " + kind + " at " + " / ".join(lines[-4:])
 
 
 def command(*args, timeout=15):
@@ -407,6 +435,10 @@ if __name__ == "__main__":
     if not args.apk.is_file() or not args.binary.is_file():
         parser.error("supply a local APK and Linux worker")
     if args.inside:
-        run(args)
+        try:
+            run(args)
+        except Exception as error:
+            print(nearby_failure(error), flush=True)
+            raise
     else:
         launch(args)

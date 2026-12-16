@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emulator_internet import APP, Emulator
+from emulator_internet import APP, Emulator, check_decoy
 from emulator_controls import DirectControls, PATHS, STAGES, check_rows
 from emulator_load import compare, live_mode
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
@@ -25,6 +25,7 @@ from emulator_handover import active_generation, paired_timing
 from emulator_peer import serve_echoes
 from emulator_smoke import check_asleep, check_data, reconnect_echo
 from emulator_existing_vpn import start_vpn
+from emulator_nearby import nearby_failure, require
 sys.path.insert(0, str(Path(__file__).resolve().parent / "identity-test"))
 from preview_check import check_launch, system_ui_wait, verify_recreation, verify_upgrade
 
@@ -797,6 +798,38 @@ class GuestInputTests(unittest.TestCase):
             guest.nodes()
         self.assertFalse(any(call.args[0] == "cat" for call in guest.shell.call_args_list))
 
+    def test_killed_reader_discards_partial_screen_before_one_new_dump(self):
+        guest = Emulator([])
+        killed = subprocess.CalledProcessError(137, ["private"])
+        status = "UI hierchary dumped to: /data/local/tmp/keystone-internet-ui.xml"
+        guest.shell = Mock(side_effect=["", killed, "", status, '<node text="fresh"/>'])
+        with patch("builtins.print"):
+            self.assertEqual(guest.nodes()[0].get("text"), "fresh")
+        self.assertEqual([c.args[0] for c in guest.shell.call_args_list],
+                         ["rm", "uiautomator", "rm", "uiautomator", "cat"])
+        guest.shell = Mock(side_effect=["", killed, "", killed])
+        with patch("builtins.print"), self.assertRaisesRegex(RuntimeError, "fresh UI dump"):
+            guest.nodes()
+        self.assertEqual(guest.shell.call_count, 4)
+        error = b"KNP:modem KNP:boot KNP:scenario KNP:ui-reader-killed\nRuntimeError: fresh UI dump unavailable"
+        self.assertIn("stopped the UI reader", failure_hint(error))
+
+    def test_no_retry_on_unrelated_shell_failure(self):
+        guest = Emulator([])
+        for effects in (["", subprocess.CalledProcessError(1, ["private"])],
+                        [subprocess.CalledProcessError(137, ["private"])]):
+            guest.shell = Mock(side_effect=effects)
+            with self.assertRaises(subprocess.CalledProcessError):
+                guest.nodes()
+            self.assertEqual(guest.shell.call_count, len(effects))
+
+    def test_nearby_failure_only_includes_public_source_lines(self):
+        try:
+            require(False, "private")
+        except RuntimeError as error:
+            self.assertRegex(nearby_failure(error), r"^Android nearby assertion at emulator_nearby\.py line \d+$")
+        self.assertNotIn("private", nearby_failure(subprocess.CalledProcessError(1, ["private"])))
+
     @patch("emulator_nearby.time.sleep")
     def test_opening_key_is_not_a_home_screen(self, pause):
         for preview, text in ((False, "Opening device key…"), (True, "Чтение ключа устройства…")):
@@ -866,6 +899,16 @@ class GuestInputTests(unittest.TestCase):
 
 
 class DefaultNetworkTests(unittest.TestCase):
+    def test_every_decoy_handshake_and_payload_must_match(self):
+        for count in (1, 2, 3):
+            sockets = [object()] * count
+            replies = [b"\x0b"] * count
+            check_decoy(Mock(direct_connections=sockets, direct_bytes=replies), count, "unexpected")
+            for hosts, data in ((sockets[1:], replies), (sockets + [object()], replies),
+                                (sockets, replies[:-1]), (sockets, replies[:-1] + [b"other"])):
+                with self.assertRaisesRegex(RuntimeError, "unexpected"):
+                    check_decoy(Mock(direct_connections=hosts, direct_bytes=data), count, "unexpected")
+
     def test_require_the_fixture_wifi_as_default(self):
         wifi = 'Wifi is connected to "AndroidWifi"'
         networks = "\nnetwork{8} ni{WIFI CONNECTED}\nnetwork{18} ni{MOBILE CONNECTED}"
@@ -903,6 +946,17 @@ class DefaultNetworkTests(unittest.TestCase):
         done = b"Direct control passed before VPN setup\n"
         self.assertIn("after VPN teardown", failure_hint(steps + done + error))
         self.assertIn("initial_direct", observations(steps + done)["observed"])
+
+    def test_initial_control_only_discloses_known_failure_causes(self):
+        steps = b"KNP:modem KNP:boot KNP:scenario\n"
+        error = b"\nRuntimeError: probe missing 'PASS direct socket'\n"
+        for reason in (b"initial Wi-Fi unavailable to application", b"initial Wi-Fi changed during direct control"):
+            rows = b"FAIL java.lang.IllegalStateException: " + reason
+            self.assertEqual(failure_hint(steps + rows + error), reason.decode())
+        for reason in (b"timeout", b"unreachable", b"denied", b"refused", b"timeout private"):
+            text = failure_hint(steps + b"NO CONNECTION " + reason + error)
+            self.assertNotIn("private", text)
+            self.assertEqual(text.endswith(")"), b"private" not in reason)
 
 
 class PairedTimingTests(unittest.TestCase):

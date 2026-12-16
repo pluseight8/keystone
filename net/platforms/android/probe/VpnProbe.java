@@ -2,9 +2,11 @@ package org.keystone.net.probe;
 
 import android.app.Activity;
 import android.net.ConnectivityManager;
+import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.system.ErrnoException;
 import android.system.OsConstants;
 import android.util.Log;
@@ -104,15 +106,21 @@ public final class VpnProbe extends Activity {
                         check(conn.getInputStream().read() == 12, "missing exit echo");
                         report("PASS exit ready");
                     }
-                } else if ("socket".equals(action)) {
+                } else if ("socket".equals(action) || "initial".equals(action)) {
                     String destination = getIntent().getStringExtra("destination");
                     int port = getIntent().getIntExtra("port", 0);
+                    InetSocketAddress address = new InetSocketAddress(destination, port);
+                    Network initial = "initial".equals(action) ? awaitInitialWifi(address.getAddress()) : null;
                     try (Socket conn = new Socket()) {
-                        if (!connectControl(conn, new InetSocketAddress(destination, port), 2500)) return;
+                        if (!connectControl(conn, address, 2500)) return;
                         conn.setSoTimeout(2500);
                         DataOutputStream output = new DataOutputStream(conn.getOutputStream());
                         output.write(11);
                         check(conn.getInputStream().read() == 11, "missing decoy reply");
+                        if (initial != null) {
+                            check(initial.equals(getSystemService(ConnectivityManager.class).getActiveNetwork()),
+                                  "initial Wi-Fi changed during direct control");
+                        }
                         report("PASS direct socket");
                     }
                 } else {
@@ -123,6 +131,30 @@ public final class VpnProbe extends Activity {
                 report("FAIL " + ex.getClass().getName() + (holding ? "" : ": " + ex.getMessage()));
             }
         }).start();
+    }
+
+    // The shell's default network may precede delivery to the application's
+    // UID. Observe the default twice before the single positive connection.
+    // Never bind the socket or wait for Wi-Fi in a protected/negative test.
+    private Network awaitInitialWifi(InetAddress destination) throws InterruptedException {
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        long deadline = SystemClock.elapsedRealtime() + 10000;
+        Network previous = null;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            Network network = cm.getActiveNetwork();
+            NetworkCapabilities caps = network == null ? null : cm.getNetworkCapabilities(network);
+            LinkProperties link = network == null ? null : cm.getLinkProperties(network);
+            if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                    && link != null && link.getRoutes().stream().anyMatch(route -> route.matches(destination))) {
+                if (network.equals(previous)) return network;
+                previous = network;
+            } else {
+                previous = null;
+            }
+            Thread.sleep(500);
+        }
+        throw new IllegalStateException("initial Wi-Fi unavailable to application");
     }
 
     // A read timeout or bad echo after the TCP handshake is never evidence

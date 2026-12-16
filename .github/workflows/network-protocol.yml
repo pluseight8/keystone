@@ -420,10 +420,13 @@ jobs:
             check_guest_acceleration
             if /usr/bin/python3 -IB net/platforms/android/emulator_nearby.py \
               --sdk "$ANDROID_HOME" --binary "$PWD/net/target/debug/keystone-node" \
-              --apk "$RUNNER_TEMP/keystone-debug.apk" --evidence "$RUNNER_TEMP/knp-nearby"; then
+              --apk "$RUNNER_TEMP/keystone-debug.apk" --evidence "$RUNNER_TEMP/knp-nearby" \
+              2>&1 | tee "$RUNNER_TEMP/nearby-run.log"; then
               cat "$RUNNER_TEMP/knp-nearby/summary.json"
             else
               echo "::error::Failed isolated Android nearby check"
+              grep -E '^Android nearby (assertion|timeout|command|missing-control) at (emulator_(nearby|russian)\.py line [0-9]{1,5}( / )?){1,4}$' \
+                "$RUNNER_TEMP/nearby-run.log" | sed 's/^/::notice title=Android nearby::/' || true
               failed=1
             fi
             echo "::endgroup::"
