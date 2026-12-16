@@ -425,7 +425,7 @@ jobs:
               failed=1
             fi
             echo "::endgroup::"
-            for scenario in radio setup backup idle document; do
+            for scenario in radio setup backup languages idle document; do
               echo "::group::API 35 · $scenario"
               binary="$PWD/net/target/debug/keystone-node"
               guest_limit=1150s

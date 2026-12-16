@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emulator_internet import APP, Emulator, check_consent_windows, check_decoy
 from emulator_controls import DirectControls, PATHS, STAGES, check_rows
 from emulator_load import compare, live_mode
+from emulator_language import check_languages, notification_matches, session
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
 from emulator_regression import (
     comparison_summary, endurance_summary, failure_hint, idle_summary, load_summary, observations, scenario_checks,
@@ -558,7 +559,7 @@ class EnduranceTests(unittest.TestCase):
                     "--endurance-minutes"]
         self.assertEqual(scenario_checks("document", True), expected + ["240"])
         self.assertEqual(scenario_checks("document", False), expected + ["6"])
-        for other in ("setup", "backup", "idle", "radio"):
+        for other in ("setup", "backup", "idle", "radio", "languages"):
             with self.assertRaisesRegex(ValueError, "document scenario"):
                 scenario_checks(other, True)
 
@@ -727,6 +728,103 @@ class DirectControlTests(unittest.TestCase):
                 guest.probe_result("rec", "NO CONNECTION", timeout=1)
 
 
+class LanguageTests(unittest.TestCase):
+    @staticmethod
+    def report(app=APP, state="Authenticated internet exit", title="Keystone · internet via exit",
+               channel="Keystone tunnel"):
+        return ("  Notification List:\n"
+                f"    NotificationRecord(0x123: pkg={app} user=UserHandle{{0}} id=1 tag=null importance=2 "
+                "key=0|example: Notification(channel=keystone vis=PRIVATE))\n"
+                f"      opPkg={app}\n"
+                f"                android.title=String ({title})\n"
+                f"                android.text=String ({state})\n"
+                f"      effectiveNotificationChannel=NotificationChannel{{mId='keystone', mName={channel}, "
+                "mImportance=2}\n  \n")
+
+    def test_only_the_current_private_service_record_in_the_correct_language_matches(self):
+        def matches(text):
+            return notification_matches(text, APP, "Keystone · internet via exit", "Authenticated internet exit",
+                                        "Keystone tunnel")
+        source = self.report()
+        self.assertTrue(matches(source))
+        old = self.report(state="Starting")
+        self.assertFalse(matches(old + source.replace("Notification List:", "Enqueued Notification List:")))
+        self.assertFalse(matches(source.replace("\n  \n", "\n") + source.partition("\n")[2]))
+        for before, after in (("Notification List:", "Enqueued Notification List:"), ("vis=PRIVATE", "vis=PUBLIC"),
+                              ("UserHandle{0}", "UserHandle{10}"), ("id=1 ", "id=12 "), ("id=1 ", "id=0 "),
+                              ("mId='keystone'", "mId='other'"), ("mName=Keystone tunnel,", "mName=Keystone,"),
+                              (APP, APP + ".preview"), ("internet via exit", "peer routes"),
+                              ("Authenticated internet exit", "Recovering"), ("android.text=", "other=")):
+            with self.subTest(field=before):
+                self.assertFalse(matches(source.replace(before, after)))
+
+    def test_session_requires_permission_one_interface_and_both_families(self):
+        guest = Emulator([])
+        guest.notification_permission = Mock(return_value=True)
+        guest.tunnel_routes = Mock(return_value=(True, True))
+        guest.shell = Mock(return_value="1: lo: <LOOPBACK>\n6: tun0: <UP>")
+        with patch("emulator_language.process_sample", return_value=(("55", 100), {})):
+            self.assertEqual(session(guest, 4096), ("6", ("55", 100)))
+            guest.shell.return_value += "\n7: tun1: <UP>"
+            with self.assertRaisesRegex(RuntimeError, "interface"):
+                session(guest, 4096)
+            guest.tunnel_routes.return_value = (True, False)
+            with self.assertRaisesRegex(RuntimeError, "routes"):
+                session(guest, 4096)
+            guest.notification_permission.return_value = None
+            with self.assertRaisesRegex(RuntimeError, "grant"):
+                session(guest, 4096)
+
+    def test_switch_requires_a_real_localized_ui_channel_and_session_continuity(self):
+        def exercise(changed):
+            guest = Emulator([])
+            guest.start_app, guest.click, guest.ready = Mock(), Mock(), Mock()
+            guest.device_id = Mock(return_value="a" * 64)
+            language = "en-US"
+
+            def shell(*args):
+                nonlocal language
+                if args == ("getconf", "PAGESIZE"):
+                    return "4096"
+                if args[:3] == ("cmd", "locale", "set-app-locales"):
+                    self.assertEqual(args[3:-1], (APP, "--user", "0", "--locales"))
+                    language = args[-1]
+                    return ""
+                if args[:3] == ("cmd", "locale", "get-app-locales"):
+                    return f"Locales for {APP} for user 0 are [{language}]"
+                if args == ("dumpsys", "window", "windows"):
+                    return "test-window"
+                self.assertEqual(args, ("dumpsys", "notification", "--noredact", "--package", APP))
+                if language == "en-US":
+                    return self.report()
+                self.assertEqual(language, "ru-RU")
+                return self.report(state="Выход подтверждён", title="Keystone · интернет через выход",
+                                   channel="Туннель Keystone")
+
+            def nodes():
+                button, state = (("Disconnect", "Authenticated internet exit") if language == "en-US"
+                                 else ("Отключиться", "Выход подтверждён"))
+                return [{"package": APP, "text": state},
+                        {"package": APP, "text": button, "enabled": "true", "clickable": "true"}]
+
+            guest.shell, guest.nodes = shell, nodes
+            snapshot = ("6", ("55", 100))
+            with patch("emulator_language.session", side_effect=[snapshot, snapshot, changed, snapshot, snapshot]), \
+                    patch("emulator_language.check_secure_windows") as windows, \
+                    patch("emulator_language.wait", side_effect=lambda test, *args: self.assertTrue(test())), \
+                    patch("builtins.print") as output:
+                check_languages(guest, "a" * 64)
+                self.assertEqual(windows.call_count, 3)
+                self.assertEqual(language, "en-US")
+                guest.ready.assert_called_once()
+                output.assert_called_with("KNP:languages:en-ru-en", flush=True)
+
+        exercise(("6", ("55", 100)))
+        for changed in (("7", ("55", 100)), ("6", ("55", 120))):
+            with self.assertRaisesRegex(RuntimeError, "session restarted"):
+                exercise(changed)
+
+
 class GuestInputTests(unittest.TestCase):
     def test_launch_diagnostics_ignore_private_output_and_require_one_ok(self):
         check_launch("Starting\nStatus: ok\nLaunchState: COLD")
@@ -833,6 +931,46 @@ class GuestInputTests(unittest.TestCase):
             guest.decline_notifications()
         guest.tap.assert_called_once_with(decline)
         guest.click.assert_called_with("Done", package=guest.app)
+
+    def test_notification_acceptance_requires_a_fresh_emulator_and_the_complete_os_prompt(self):
+        package = "com.android.permissioncontroller"
+        prompt = {"package": package, "text": "Allow Keystone to send you notifications?"}
+        allow = {"package": package, "resource-id": package + ":id/permission_allow_button",
+                 "text": "Allow", "enabled": "true", "clickable": "true"}
+        on = {"package": APP, "text": "VPN notifications · on"}
+        off = " android.permission.POST_NOTIFICATIONS: granted=false, flags=[]"
+        enabled = off.replace("false", "true")
+        guest = Emulator([])
+        guest.click, guest.tap = Mock(), Mock()
+        for calls in (["35", "0"], ["35", "1", "10"], ["35", "1", "0", enabled],
+                      ["35", "1", "0", ""], ["35", "1", "0", off + "\n" + enabled]):
+            guest.shell = Mock(side_effect=calls)
+            with self.assertRaisesRegex(RuntimeError, "fresh emulator"):
+                guest.answer_notification_prompt(allow=True)
+            guest.click.assert_not_called()
+        for nodes in ([prompt, dict(allow, text="Deny")], [prompt, dict(allow, package=APP)],
+                      [prompt, allow, allow], [dict(prompt, text="Allow Keystone to see photos?"), allow],
+                      [prompt, dict(allow, enabled="false")]):
+            guest.shell = Mock(side_effect=["35", "1", "0", off])
+            guest.nodes = Mock(return_value=nodes)
+            with self.assertRaisesRegex(RuntimeError, "Unexpected Android notification prompt"):
+                guest.answer_notification_prompt(allow=True)
+            guest.tap.assert_not_called()
+        guest.shell = Mock(side_effect=["35", "1", "0", off, enabled])
+        guest.nodes = Mock(side_effect=[[prompt, allow], [on]])
+        with patch("builtins.print") as output:
+            guest.answer_notification_prompt(allow=True)
+            output.assert_called_once_with("KNP:notifications:granted", flush=True)
+        guest.tap.assert_called_once_with(allow)
+
+    def test_only_complete_language_receipts_are_counted(self):
+        for key, marker in (("languages", b"KNP:languages:en-ru-en"),
+                            ("notifications_granted", b"KNP:notifications:granted")):
+            output = observations(b"KNP:phase:language-session\n" + marker)
+            self.assertEqual(output["last_phase"], "language-session")
+            self.assertIn(key, output["observed"])
+            for extra in (b"error: " + marker, marker + b" no"):
+                self.assertNotIn(key, observations(extra)["observed"])
 
     def test_only_complete_notification_receipts_are_counted(self):
         marker = b"KNP:notifications:declined"

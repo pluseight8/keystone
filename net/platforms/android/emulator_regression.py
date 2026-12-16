@@ -39,6 +39,7 @@ SCENARIOS = {
     "document": ["--check-setup-document", "--compare-load-modes", "--check-direct-families",
                  "--endurance-minutes", str(DOCUMENT_MINUTES)],
     "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
+    "languages": ["--check-languages", "--check-direct-families"],
     "idle": ["--compare-idle"],
 }
 
@@ -155,7 +156,7 @@ def failure_hint(output):
         return "Check KVM access, ADB, AOSP API 35 default x86_64 and emulator boot"
     if b"KNP:verify" in output:
         return "Check the installed APK digest and final network isolation"
-    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby)\.py)", line (\d{1,5})', output)
+    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language)\.py)", line (\d{1,5})', output)
     location = " at " + " → ".join(f"{name.decode()} line {number.decode()}"
                                     for name, number in frames[-3:]) if frames else ""
     echo = re.search(rb"^RuntimeError: (peer echo (?:TCP|UDP) v[46] (?:empty|payload|timeout|command) "
@@ -179,6 +180,12 @@ def failure_hint(output):
                    b"Profile validation failed before the name prompt", b"Profile name prompt did not become editable",
                    b"Contact identity prompt did not become editable", b"Invalid fixture contact identity",
                    b"Contact identity changed before opening the file picker",
+                   b"Expected a fresh emulator with notifications off", b"Unexpected Android notification prompt",
+                   b"Android notification permission was not granted", b"Android app locale did not change",
+                   b"Expected one active Android VPN interface", b"Notification grant changed during language check",
+                   b"VPN routes changed during language check", b"VPN session restarted during language check",
+                   b"Android identity changed during language check", b"Localized VPN status did not become visible",
+                   b"Localized service notification did not match",
                    b"profile keyboard did not close", b"guest did not reach Asleep before the sample",
                    b"guest was not asleep at the end of the sample",
                    b"no stable authenticated echo after underlay change",
@@ -344,6 +351,8 @@ def observations(output):
         "reboot": b"Emulator reboot: retained identity and pin",
         "initial_direct": b"Direct control passed before VPN setup",
         "notifications_denied": b"KNP:notifications:declined",
+        "notifications_granted": b"KNP:notifications:granted",
+        "languages": b"KNP:languages:en-ru-en",
         "secure_windows": b"KNP:consent:secure-windows",
         "setup": b"Wrong-device and malformed setup codes rejected",
         "webview_https": b"PASS WebView HTTPS",
@@ -378,6 +387,7 @@ def observations(output):
             failure = {"suite_step": active, "suite_error": category[1].decode() if category else "other"}
             active = None
     phases = re.findall(rb"^KNP:phase:(notifications|setup-code|manual-profile|profile-restore|backup-invitation|file-picker|"
+                        rb"language-(?:switch|ui|notification|session)|"
                         rb"(?:initial|metered|wake|cellular|wifi|restart|reboot)-echo|"
                         rb"sleep-entry|idle-measurement|idle-wake|switch-[123]-(?:hold|bound|sleep|select|fresh|outcome)|"
                         rb"exit-consent|initial-route|handover|load|applications|gateway-loss|endurance|lockdown|disconnect|revoke)$",
@@ -385,7 +395,8 @@ def observations(output):
     path_labels = {b"KNP:paths:" + stage.encode(): stage for stage in emulator_controls.STAGES}
     paths = [path_labels.get(line, "invalid") for line in lines if line.startswith(b"KNP:paths:")]
     return dict(observed=[key for key, pattern in markers.items()
-                          if (pattern in lines if key in ("webview_https", "notifications_denied", "secure_windows")
+                          if (pattern in lines if key in ("webview_https", "notifications_denied", "secure_windows",
+                                                         "notifications_granted", "languages")
                               else any(line.startswith(pattern) for line in lines))],
                 **({"last_phase": phases[-1].decode()} if phases else {}),
                 **({"last_profile": profile[1].decode()} if profile else {}),
@@ -478,6 +489,10 @@ def main():
                 result.setdefault("hint", "Missing paired handover results")
         if args.scenario == "setup" and "notifications_denied" not in result.get("observed", []):
             result.setdefault("hint", "Expected the optional Android notification request to be declined")
+        if args.scenario == "languages":
+            expected = {"notifications_granted", "languages", "webview_https", "gateway_loss", "manual_disconnect"}
+            if result.get("exit_suites") != 2 or not expected.issubset(result.get("observed", [])):
+                result.setdefault("hint", "Expected the complete language switch and both application suites")
         if args.scenario in ("setup", "document") and "secure_windows" not in result.get("observed", []):
             result.setdefault("hint", "Expected secure Android activity and consent windows")
         if args.scenario in ("setup", "backup") and result.get("exit_suites") != 4:
