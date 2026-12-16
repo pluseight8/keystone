@@ -106,6 +106,30 @@ Preview uses `org.keystone.net.preview`. Android assigns a separate UID, data di
 
 Choose a signer **before first installing Preview**. An existing Preview needs its original signer. Generating another key cannot recover access to that installation. Keep both the original application and its data.
 
+**One ZIP with Preview included.** On Linux, including Bazzite, first compare the SHA-256 of the complete ZIP against an independently trusted value. Python executes code from this archive. A checksum inside the ZIP cannot authenticate it. Read the [Russian walkthrough](preview-bundle.ru.txt) before installing on a test device. The bundle requires Python 3.11+, JDK 17 or 21 and Android SDK Build-Tools 35.0.0 in `ANDROID_HOME`. Device checks and installation also require Platform-Tools.
+
+```sh
+python3 -IB "$BUNDLE" --help
+key="$HOME/.local/share/keystone-preview/preview.p12"
+# First installation only. Save this key, its password and the printed fingerprint.
+python3 -IB "$BUNDLE" init "$key"
+# On each update use your existing key and its original fingerprint.
+python3 -IB "$BUNDLE" prepare "$key" "$PREVIEW_SIGNER" --check-device "$SERIAL"
+```
+
+Only replace `--check-device` with `--install` on a successful preflight when installation is needed and the Preview VPN is safely stopped. Use `--check-installed` to compare the installed copy or `--output "$NEW_APK"` to save a new personal APK offline. Temporary files are private. The bundle pins the input APK digest and signer, checks both again before signing and uses the same device guards as the standalone tools. The ZIP contains no SDK, contacts, exit settings or private key.
+
+To build and verify this bundle, supply the same independently authenticated APK, its SHA-256, its signing certificate fingerprint and the full trusted commit of the installer tools on both commands. `SOURCE_COMMIT` identifies those tools. APK provenance depends on the separately supplied pins.
+
+```sh
+python3 -IB net/platforms/android/preview_kit.py --commit "$TRUSTED_COMMIT" --apk "$PREVIEW_APK" \
+    --sha256 "$APK_SHA256" --signer-sha256 "$APK_SIGNER" --output-dir "$DIRECTORY"
+python3 -IB net/platforms/android/preview_kit.py --commit "$TRUSTED_COMMIT" --apk "$PREVIEW_APK" \
+    --sha256 "$APK_SHA256" --signer-sha256 "$APK_SIGNER" --verify "$BUNDLE"
+```
+
+**Separate APK and tools.**
+
 The [Linux installation kit](preview-kit.ru.txt) contains the three Python tools, a Russian guide, license files, the source commit and a list of file digests. Obtain an independent SHA-256 for the entire ZIP before extracting it to a fresh directory. Run `sha256sum --check SHA256SUMS` inside the extracted folder. The kit supports `init`, `prepare` and `install.py` for a separately downloaded Preview APK. It includes no SDK, APK, configuration or signing key.
 
 To reproduce the ZIP in a trusted checkout, use an existing output directory and the full Git commit ID. Without `--commit` the tool reads HEAD. It packages committed files only. Verify an existing archive against a trusted revision with the second command, even if the download has a different name.

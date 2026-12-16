@@ -331,6 +331,12 @@ jobs:
           /usr/bin/python3 -IB net/platforms/android/install.py "$preview" --preview \
             --sha256 "$preview_sha" --signer-sha256 "$preview_cert"
           /usr/bin/python3 -IB net/platforms/android/test_preview_key.py "$apk" "$preview"
+          bundle_dir=$(mktemp -d)
+          bundle=(/usr/bin/python3 -IB net/platforms/android/preview_kit.py --apk "$preview"
+                  --sha256 "$preview_sha" --signer-sha256 "$preview_cert")
+          "${bundle[@]}" --output-dir "$bundle_dir"
+          "${bundle[@]}" --verify "$bundle_dir"/Keystone-Preview-*-Linux-*.zip
+          /usr/bin/python3 -IB "$bundle_dir"/Keystone-Preview-*-Linux-*.zip --help
           printf 'PREVIEW_CERT=%s\nPREVIEW_SHA=%s\n' "$preview_cert" "$preview_sha" >> "$GITHUB_ENV"
       - name: Prepare an isolated AOSP guest and a Linux test peer
         timeout-minutes: 15
