@@ -981,6 +981,8 @@ def main():
     )
     parser.add_argument("--check-vpn-protection", action="store_true",
                         help="compare the displayed VPN blocking state with Android through reboot")
+    parser.add_argument("--check-exit-retry", action="store_true",
+                        help="restart only the worker during an extra gateway outage on unmetered Wi-Fi")
     parser.add_argument(
         "--focus-lockdown",
         action="store_true",
@@ -1044,6 +1046,8 @@ def main():
         parser.error("--offline-boot requires --check-lockdown")
     if args.check_vpn_protection and not args.check_lockdown:
         parser.error("--check-vpn-protection requires --check-lockdown")
+    if args.check_exit_retry and not args.check_direct_families:
+        parser.error("--check-exit-retry requires --check-direct-families")
     if args.focus_lockdown and not args.check_lockdown:
         parser.error("--focus-lockdown requires --check-lockdown")
     default4 = subprocess.check_output(["ip", "route", "show", "default"])
@@ -1094,7 +1098,7 @@ def main():
         guest.run("install", "-r", str(probe))
         guest.verify_apk(PROBE, probe_hash)
         if (args.endurance_minutes is not None or args.check_session_modes or args.compare_bound
-                or args.check_vpn_protection):
+                or args.check_vpn_protection or args.check_exit_retry):
             print("KNP:probe-sha256:" + probe_hash, flush=True)
         guest.await_fixture_wifi()
         guest.probe("initial", "PASS direct socket", fixture.direct_port)
@@ -1177,6 +1181,9 @@ def main():
         if args.check_battery_saver:
             from emulator_saver import check_battery_saver
             check_battery_saver(guest, fixture)
+        if args.check_exit_retry:
+            from emulator_retry import check_retry
+            check_retry(guest, fixture, controls)
         if args.check_handover:
             from emulator_handover import verify_handover
 

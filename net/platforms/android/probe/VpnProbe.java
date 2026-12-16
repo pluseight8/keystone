@@ -32,6 +32,9 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.function.Consumer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONArray;
 
@@ -129,6 +132,8 @@ public final class VpnProbe extends Activity {
             try {
                 if (holding) {
                     hold(this, "bound".equals(action), background, this::report);
+                } else if ("guard".equals(action)) {
+                    guard(getIntent().getIntExtra("port", 0));
                 } else if ("controls".equals(action)) {
                     int port = getIntent().getIntExtra("port", 0);
                     check(port >= 1024 && port != 15000 && port <= 65535, "invalid control port");
@@ -203,7 +208,7 @@ public final class VpnProbe extends Activity {
                     report("FAIL unknown probe action");
                 }
             } catch (Throwable ex) {
-                report("FAIL " + ex.getClass().getName() + (holding ? "" : ": " + ex.getMessage()));
+                report("FAIL " + ex.getClass().getName() + (holding || "guard".equals(action) ? "" : ": " + ex.getMessage()));
             }
         }).start();
     }
@@ -326,6 +331,54 @@ public final class VpnProbe extends Activity {
         Network network = cm.getActiveNetwork();
         NetworkCapabilities caps = network == null ? null : cm.getNetworkCapabilities(network);
         return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ? network : null;
+    }
+
+    // Observe an in-place exit restart from a separate ordinary application.
+    // Each send uses a new unbound socket. Only the independent host listeners
+    // can establish whether either emulator alias was actually reached.
+    private void guard(int port) throws Exception {
+        check("ranchu".equals(android.os.Build.HARDWARE) || "goldfish".equals(android.os.Build.HARDWARE),
+                "emulator required");
+        check(port >= 1024 && port != 15000 && port <= 65535 && record.matches("[a-f0-9]{12}"),
+                "invalid guard marker");
+        byte[] marker = record.getBytes(StandardCharsets.US_ASCII);
+        InetSocketAddress v4 = new InetSocketAddress("10.0.2.2", port);
+        InetSocketAddress v6 = new InetSocketAddress("fec0::2", port);
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        Network vpn = activeVpn(cm);
+        check(vpn != null, "VPN required");
+        AtomicBoolean changed = new AtomicBoolean(false);
+        CountDownLatch available = new CountDownLatch(1);
+        ConnectivityManager.NetworkCallback observer = new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network current) {
+                if (!vpn.equals(current)) changed.set(true);
+                available.countDown();
+            }
+            @Override public void onLost(Network lost) { changed.set(true); }
+        };
+        cm.registerDefaultNetworkCallback(observer);
+        try {
+            check(available.await(5, TimeUnit.SECONDS), "missing default VPN");
+            long previous = SystemClock.elapsedRealtime();
+            long peak = 0;
+            for (int round = 1; round <= 1200; round++) {
+                check(!changed.get() && vpn.equals(activeVpn(cm)), "default VPN changed");
+                for (InetSocketAddress target : new InetSocketAddress[]{v4, v6}) {
+                    try (DatagramSocket socket = new DatagramSocket()) {
+                        socket.send(new DatagramPacket(marker, marker.length, target));
+                    }
+                }
+                check(!changed.get() && vpn.equals(activeVpn(cm)), "default VPN changed");
+                long now = SystemClock.elapsedRealtime();
+                peak = Math.max(peak, now - previous);
+                previous = now;
+                if (round % 5 == 0) report("GUARD pairs=" + round + " peak_gap_ms=" + peak);
+                Thread.sleep(100);
+            }
+            throw new IllegalStateException("guard observation expired");
+        } finally {
+            cm.unregisterNetworkCallback(observer);
+        }
     }
 
     // Compare the default VPN at two points. It could have changed in between.

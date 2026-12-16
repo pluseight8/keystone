@@ -1,6 +1,8 @@
 # Keystone for Android
 
-## One-button connection · 0.1.39-alpha-test (40)
+## One-button connection · 0.1.40-alpha-test (41)
+
+If the internet exit stops responding, Keystone automatically tries to recover. To start a fresh connection yourself, tap **Reconnect to exit** on the recovery screen or at the bottom of **Settings** and confirm. Existing app connections can break. The service keeps the Android VPN interface, routes, DNS configuration and session mode selection. It restarts the transfer worker with the same approved profile, including its backup contacts. If the profile or VPN permission changed, review the settings before starting another session.
 
 During a Keystone internet VPN, the main screen shows the Android **Block without VPN** setting separately from the authenticated exit. Tap it to review what happens if the app stops and open Android VPN settings. For protection during process loss, select this app in those settings and enable **Always-on VPN**, then **Block connections without VPN**. With blocking on, applications can lose internet access while the exit is unavailable. Android applies the setting to the current user or profile. A device administrator can exempt applications.
 
@@ -157,6 +159,8 @@ A separate [Linux kernel test](session_lab.py) exercises the Android native poli
 The isolated application opens IPv4 and IPv6 TCP connections. It sends the first half of an 8 KiB request before each policy update and completes the transfer on the same socket afterward. It also tries a fresh connection on each family. The checks cover live modes, power and data saving, thermal limits, metered Wi-Fi and roaming. The whole sequence runs on both IPv4 and IPv6 TLS links. Android OS power management, process survival and user interface actions still require the separate emulator runs.
 
 [`--check-battery-saver`](emulator_saver.py) requires a fresh, powered Android emulator with Battery Saver off. It disconnects virtual charging and requests Battery Saver through the Android power service. The test reads the OS state machine, expects Normal → Economy → Normal on unmetered Wi-Fi, checks a new application socket and the blocked direct destination at each stage, and requires both VPN default routes, one TUN index and one process start time. It restores and verifies the initial virtual power source even after a failed check. This tests OS policy transitions. Physical battery usage and thermal behavior still require hardware.
+
+[`--check-exit-retry`](emulator_retry.py) cancels the protected confirmation once, then stops the private gateway and confirms the restart during the outage. A separate app watches the Android default VPN and sends UDP to the two emulator host aliases through fresh sockets about every 100 ms. Its report counts complete IPv4 and IPv6 pairs in groups of five and records the longest observed gap. The controller checks independent loopback listeners, requires the same process and TUN, tests blocked TCP and UDP on both families, restores the pinned gateway and requires fresh authentication and Low Latency. Sampling cannot rule out every brief interruption. The ordinary automatic recovery check runs separately.
 
 The idle guest makes two fresh connections, then measures Economy, Normal and Low Latency separately on unmetered Wi-Fi with the screen asleep for 135 seconds each. It verifies one continuous TCP socket, an unchanged path, idle accounting and all four TCP/UDP IPv4/IPv6 echoes after each wake. Its report includes 20 verified exchanges and the tested APK and worker digests. These are emulator network counters. Battery use and time on a physical mobile radio need separate measurements.
 

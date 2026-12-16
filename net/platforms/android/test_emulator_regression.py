@@ -27,12 +27,13 @@ from emulator_controls import DirectControls, PATHS, STAGES, check_rows
 from emulator_load import compare, live_mode
 from emulator_language import check_languages, notification_matches, session
 from emulator_session import background_result, check_background, progress, select
+from emulator_retry import guard_progress, worker_restarted
 from emulator_saver import battery_saver, battery_source, power_state, check_battery_saver
 from emulator_protection import LABELS, UNKNOWN, agrees_with_android, check_protection, state_button
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
 from emulator_regression import (
     comparison_summary, endurance_summary, failure_hint, handover_summary, idle_summary, load_summary, observations, scenario_checks,
-    preview_checks, protection_summary, scenario_api, session_summary, upload_summary,
+    preview_checks, protection_summary, retry_summary, scenario_api, session_summary, upload_summary,
 )
 from emulator_handover import active_generation, paired_timing
 from emulator_peer import serve_echoes
@@ -1086,6 +1087,62 @@ class VpnProtectionTests(unittest.TestCase):
                     protection_summary(b"\n".join(invalid))
         with self.assertRaises(RuntimeError):
             protection_summary(b"\n".join(lines[:12] + lines[14:16] + lines[12:14] + lines[16:]))
+
+
+class ExitRetryTests(unittest.TestCase):
+    def test_guard_requires_continuous_bounded_dual_stack_sends(self):
+        first = "GUARD pairs=5 peak_gap_ms=103"
+        second = "GUARD pairs=10 peak_gap_ms=119"
+        self.assertEqual(guard_progress([]), (0, 0))
+        self.assertEqual(guard_progress([first, second]), (10, 119))
+        for rows in ([second], [first, first], [first, "FAIL network"], [first + " private"],
+                     [first, second.replace("119", "102")], [first.replace("103", "0")],
+                     [first.replace("103", "5001")], [first.replace("5 ", "05 ")],
+                     [f"GUARD pairs={i * 5} peak_gap_ms=102" for i in range(1, 241)]):
+            with self.assertRaises(RuntimeError):
+                guard_progress(rows)
+
+    def test_requires_one_new_worker_and_subsequent_live_authentication(self):
+        auth = (4, "authenticated", "")
+        lost = (4, "authenticated-path-lost", "")
+        request = (4, "exit-restart-requested", "")
+        started = (4, "exit-worker-started", "")
+        trace = [auth, lost, request, started]
+        for index in range(len(trace)):
+            self.assertFalse(worker_restarted(trace[:index], 4))
+        self.assertTrue(worker_restarted(trace, 4))
+        self.assertFalse(worker_restarted(trace, 4, recovered=True))
+        self.assertFalse(worker_restarted(trace + [auth, lost], 4, recovered=True))
+        self.assertTrue(worker_restarted(trace + [(4, "dial", ""), auth], 4, recovered=True))
+        with self.assertRaises(RuntimeError):
+            worker_restarted(trace + [auth], 4)
+        for rows in ([request, request], [started], [request, (4, "exit-worker-failed", "")],
+                     [(3, request[1], ""), started], trace + [request], trace + [(5, "authenticated", "")],
+                     trace + [(4, "underlay-Unknown", ""), auth]):
+            with self.assertRaises(RuntimeError):
+                worker_restarted(rows, 4, recovered=True)
+
+    def test_ordered_receipt_separates_manual_retry_and_automatic_recovery(self):
+        options = scenario_checks("languages", False)
+        self.assertTrue({"--check-exit-retry", "--check-battery-saver", "--check-session-modes",
+                         "--check-direct-families"}.issubset(options))
+        lines = [b"KNP:battery:normal-economy-normal", b"KNP:phase:retry-cancel", b"KNP:phase:retry-outage",
+                 b"KNP:phase:retry-guard", b"KNP:retry:guard:25:30:40:130", b"KNP:phase:retry-restore",
+                 b"KNP:retry:restored", b"KNP:phase:applications", b"KNP:phase:gateway-loss"]
+        good = b"\n".join(lines)
+        self.assertEqual(observations(b"\n".join(lines[:5]))["last_phase"], "retry-guard")
+        self.assertEqual(retry_summary(good + b"\nprivate row"), dict(
+            pairs_before=25, pairs_at_restart=30, pairs_after=40, peak_gap_ms=130, restored_mode="Low Latency"))
+        for i in range(len(lines)):
+            for invalid in (lines[:i] + lines[i+1:], lines[:i] + lines[i:] + [lines[i]],
+                            lines[i+1:] + lines[i:i+1] + lines[:i]):
+                with self.assertRaises(RuntimeError):
+                    retry_summary(b"\n".join(invalid))
+        for bad in (b"0:30:40:100", b"35:30:40:100", b"25:30:35:101", b"25:30:41:100",
+                    b"25:30:1200:98", b"25:30:45:5001", b"25:30:45:1", b"05:10:25:130",
+                    b"25:30:40:130:1", b"25:30:40:130 private"):
+            with self.assertRaises(RuntimeError):
+                retry_summary(good.replace(b"25:30:40:130", bad))
 
 
 class BatterySaverTests(unittest.TestCase):

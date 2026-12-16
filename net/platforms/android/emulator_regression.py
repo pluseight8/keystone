@@ -46,7 +46,8 @@ SCENARIOS = {
     "preview36": ["--preview", "--check-setup-code", "--check-direct-families", "--check-upload", "--check-doze-outage",
                   "--endurance-minutes", str(PREVIEW_MINUTES)],
     "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
-    "languages": ["--check-languages", "--check-session-modes", "--check-battery-saver", "--check-direct-families"],
+    "languages": ["--check-languages", "--check-session-modes", "--check-battery-saver",
+                  "--check-exit-retry", "--check-direct-families"],
     "idle": ["--compare-idle"],
 }
 
@@ -274,6 +275,25 @@ def session_summary(output):
                 background_normal=dict(before=initial, hidden=hidden, after=resumed, operation=operation, cause=cause))
 
 
+def retry_summary(output):
+    """Keep the second, automatic gateway recovery separate from the manual retry."""
+    error = "Incomplete Android exit restart measurements"
+    timeline = [line for line in output.splitlines() if line.startswith((
+        b"KNP:battery:", b"KNP:phase:retry-", b"KNP:retry:", b"KNP:phase:applications",
+        b"KNP:phase:gateway-loss"))]
+    require(len(timeline) == 9 and timeline == [
+        b"KNP:battery:normal-economy-normal", b"KNP:phase:retry-cancel", b"KNP:phase:retry-outage",
+        b"KNP:phase:retry-guard", timeline[4], b"KNP:phase:retry-restore", b"KNP:retry:restored",
+        b"KNP:phase:applications", b"KNP:phase:gateway-loss"], error)
+    match = re.fullmatch(rb"KNP:retry:guard:" + rb"([1-9]\d{0,3}):" * 3 + rb"([1-9]\d{0,3})", timeline[4])
+    require(match, error)
+    before, started, after, peak = map(int, match.groups())
+    require(5 <= before <= started <= after - 10 and after < 1200 and 90 <= peak <= 5000
+            and all(count % 5 == 0 for count in (before, started, after)), error)
+    return dict(pairs_before=before, pairs_at_restart=started, pairs_after=after, peak_gap_ms=peak,
+                restored_mode="Low Latency")
+
+
 def failure_hint(output):
     # Never forward a command, exception, Android log or identity from the child.
     if b"KNP:modem" not in output:
@@ -284,7 +304,7 @@ def failure_hint(output):
         return "Check KVM access, ADB, the requested AOSP x86_64 image and emulator boot"
     if b"KNP:verify" in output:
         return "Check the installed APK digest and final network isolation"
-    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language|session|saver|protection)\.py)", line (\d{1,5})', output)
+    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language|session|saver|protection|retry)\.py)", line (\d{1,5})', output)
     location = " at " + " → ".join(f"{name.decode()} line {number.decode()}"
                                     for name, number in frames[-3:]) if frames else ""
     echo = re.search(rb"^RuntimeError: (peer echo (?:TCP|UDP) v[46] (?:empty|payload|timeout|command) "
@@ -339,6 +359,15 @@ def failure_hint(output):
                    b"Battery Saver ended before verification", b"Emulator battery state was not restored",
                    b"Android did not show the expected Battery Saver mode",
                    b"Unexpected direct traffic during Battery Saver", b"VPN session restarted during Battery Saver",
+                   b"Incomplete Android VPN guard observation", b"Unexpected Android exit restart",
+                   b"Network changed during exit restart", b"Unexpected authentication after exit restart",
+                   b"Missing Android exit restart control", b"Missing Android exit restart review",
+                   b"Expected authenticated Wi-Fi before exit restart", b"Android replaced the VPN during exit restart",
+                   b"Direct TCP during exit restart", b"Canceled Android restart changed the worker",
+                   b"Gateway outage did not reach Android", b"Missing Android VPN guard traffic",
+                   b"Exit worker did not restart", b"Android VPN guard traffic stopped",
+                   b"Incomplete Android VPN guard traffic", b"Unexpected gateway after exit restart",
+                   b"No new authentication after exit restart",
                    b"Android identity changed during language check", b"Localized VPN status did not become visible",
                    b"Localized service notification did not match",
                    b"profile keyboard did not close", b"guest did not reach Asleep before the sample",
@@ -567,6 +596,7 @@ def observations(output):
                         rb"session-(?:start|switch|restore)|"
                         rb"battery-(?:start|enable|restore)|"
                         rb"doze-(?:start|idle|wake)|"
+                        rb"retry-(?:cancel|outage|guard|restore)|"
                         rb"protection-(?:off|always|blocked|reboot)|"
                         rb"peer-(?:consent|authentication)|(?:initial|metered|wake|cellular|wifi|restart|reboot)-echo|"
                         rb"sleep-entry|idle-measurement|idle-wake|switch-[123]-(?:hold|bound|sleep|select|fresh|outcome)|"
@@ -685,6 +715,11 @@ def main():
                     result["session_modes"] = session_summary(child.stdout)
                 except RuntimeError:
                     result["hint"] = "Missing or inconsistent live mode measurements"
+            if "hint" not in result:
+                try:
+                    result["exit_retry"] = retry_summary(child.stdout)
+                except RuntimeError:
+                    result["hint"] = "Incomplete Android exit restart measurements"
         if args.scenario in ("setup", "document") and "secure_windows" not in result.get("observed", []):
             result.setdefault("hint", "Expected secure Android activity and consent windows")
         if args.scenario in ("setup", "backup") and result.get("exit_suites") != 4:
