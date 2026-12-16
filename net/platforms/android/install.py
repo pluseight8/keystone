@@ -180,8 +180,9 @@ def check_vpn_stopped(shell, package):
             "Could not verify that the Keystone VPN service is stopped. Keep the existing installation.")
 
 
-def install(apk, version, sha256, signer, sdk, serial, port, package=PACKAGE, *, check_only=False):
+def install(apk, version, sha256, signer, sdk, serial, port, package=PACKAGE, *, action="install"):
     require(package in (PACKAGE, PREVIEW), "Unexpected Android package selection.")
+    require(action in ("check-installed", "check-device", "install"), "Unexpected device action.")
     check_device(serial, port)
 
     def adb(*args):
@@ -215,14 +216,16 @@ def install(apk, version, sha256, signer, sdk, serial, port, package=PACKAGE, *,
 
     # The local reference has already passed the package, signature and
     # digest checks. Read only this package, even if absent or different.
-    if check_only:
+    if action == "check-installed":
         require(digest(read_back("before.apk")) == sha256,
                 "Installed APK differs from the verified file. No installation attempted.")
         return "Installed APK matches the verified file. No installation attempted."
 
     def has_app(account):
         packages = shell("pm", "list", "packages", "--user", account).splitlines()
-        require("package:android" in packages, "Could not verify the Android package list.")
+        require("package:android" in packages and
+                all(re.fullmatch(r"package:[A-Za-z0-9_.]+", row) for row in packages),
+                "Could not verify the Android package list.")
         return "package:" + package in packages
 
     def check_other_users():
@@ -257,6 +260,9 @@ def install(apk, version, sha256, signer, sdk, serial, port, package=PACKAGE, *,
                 and "package:" + package not in matches,
                 "Found a retained package or another profile. Keep its existing data.")
     require(shell("am", "get-current-user") == user, "Android user changed during verification.")
+    if action == "check-device":
+        plan = f"Update from version code {previous}" if present else "New installation"
+        return f"{plan} passed device checks. No installation attempted."
     result = adb("install", "--no-incremental", "-r" if present else "-R", "--user", user, apk)
     require("Success" in result.splitlines(), "Android did not confirm installation.")
     require(digest(read_back("after.apk")) == sha256, "Installed bytes could not be verified.")
@@ -275,11 +281,18 @@ def main():
     action.add_argument("--install", metavar="SERIAL", help="install on this authorized USB device or emulator only")
     action.add_argument("--check-installed", metavar="SERIAL",
                         help="compare the active user's installed APK without installing or updating it")
+    action.add_argument("--check-device", metavar="SERIAL",
+                        help="check whether a new installation or update would pass preflight without installing it")
     parser.add_argument("--adb-port", type=int, default=5037)
     args = parser.parse_args()
     if not args.sdk or not args.sdk.is_dir():
         parser.error("set ANDROID_HOME or pass --sdk")
-    serial = args.check_installed if args.check_installed is not None else args.install
+    if args.check_installed is not None:
+        operation, serial = "check-installed", args.check_installed
+    elif args.check_device is not None:
+        operation, serial = "check-device", args.check_device
+    else:
+        operation, serial = "install", args.install
     if serial is not None:
         try:
             check_device(serial, args.adb_port)
@@ -298,7 +311,7 @@ def main():
             print(f"Verified {package} version code {version}.")
             if serial is not None:
                 print(install(apk, version, args.sha256, args.signer_sha256, args.sdk,
-                              serial, args.adb_port, package, check_only=args.check_installed is not None))
+                              serial, args.adb_port, package, action=operation))
     except Refused as error:
         sys.exit(str(error))
     except (OSError, zipfile.BadZipFile):

@@ -151,7 +151,10 @@ class OfflineChecks(unittest.TestCase):
         base = ["install.py", str(self.apk), "--sdk", str(self.root),
                 "--sha256", installer.digest(self.apk), "--signer-sha256", SIGNER]
         for flags in (["--install", SERIAL, "--check-installed", SERIAL], ["--inst", SERIAL],
-                      ["--check-installed", ""], ["--check-installed", "host:5555"]):
+                      ["--check-installed", ""], ["--check-installed", "host:5555"],
+                      ["--install", SERIAL, "--check-device", SERIAL],
+                      ["--check-device", SERIAL, "--check-installed", SERIAL],
+                      ["--check-device", ""], ["--check-device", "host:5555"], ["--check-dev", SERIAL]):
             with self.subTest(flags=flags), patch("sys.argv", base + flags), patch("sys.stderr"), \
                     patch.object(installer, "run") as sdk, self.assertRaises(SystemExit) as error:
                 installer.main()
@@ -205,11 +208,11 @@ class DeviceChecks(unittest.TestCase):
             return "Performing Streamed Install\nSuccess"
         return self.output[cmd]
 
-    def perform(self, failure=None, package=installer.PACKAGE, *, check_only=False):
+    def perform(self, failure=None, package=installer.PACKAGE, *, action="install"):
         with patch.object(installer, "run", side_effect=self.adb), \
                 patch.object(installer, "inspect", return_value=self.current, side_effect=failure):
             return installer.install(self.apk, 23, hashlib.sha256(b"candidate").hexdigest(),
-                                     SIGNER, self.root, SERIAL, 5183, package, check_only=check_only)
+                                     SIGNER, self.root, SERIAL, 5183, package, action=action)
 
     def fresh(self):
         self.output["shell", "pm", "list", "packages", "--user", "10"] = "package:android"
@@ -218,6 +221,65 @@ class DeviceChecks(unittest.TestCase):
         self.fresh()
         self.perform()
         self.assertEqual(self.calls, [("install", "--no-incremental", "-R", "--user", "10", self.apk)])
+
+    def test_check_device_compares_update_without_replacing(self):
+        argv = ["install.py", str(self.apk), "--sdk", str(self.root), "--check-device", SERIAL,
+                "--adb-port", "5183", "--sha256", installer.digest(self.apk), "--signer-sha256", SIGNER]
+        with patch("sys.argv", argv), patch.object(installer, "run", side_effect=self.adb), \
+                patch.object(installer, "inspect", side_effect=[23, 22]), patch("builtins.print") as log:
+            installer.main()
+            log.assert_called_with("Update from version code 22 passed device checks. No installation attempted.")
+        self.assertIn(("shell", "pm", "list", "users"), self.queries)
+        self.assertIn((*SERVICE_CHECK, installer.PACKAGE + VPN), self.queries)
+        self.assertFalse(self.calls)
+        def reads(queries):
+            # The CLI uses a fresh private directory for each readback.
+            return [(*cmd[:-1], cmd[-1].name) if cmd[0] == "pull" else cmd for cmd in queries]
+
+        checked = reads(self.queries)
+        self.queries.clear()
+        self.perform()
+        self.assertEqual(reads(self.queries[:self.queries.index(self.calls[0])]), checked)
+
+    def test_check_device_new_or_retained_package(self):
+        self.fresh()
+        self.assertEqual(self.perform(action="check-device"),
+                         "New installation passed device checks. No installation attempted.")
+        self.output["shell", "pm", "list", "packages", "-u", "--user", "10", installer.PACKAGE] = (
+            "package:" + installer.PACKAGE)
+        with self.assertRaisesRegex(installer.Refused, "retained"):
+            self.perform(action="check-device")
+        self.assertFalse(self.calls)
+
+    def test_check_device_rejects_foreign_nonincreasing_or_active_update(self):
+        with self.assertRaisesRegex(installer.Refused, "certificate"):
+            self.perform(installer.Refused("certificate"), action="check-device")
+        for self.current in (23, 24):
+            with self.assertRaisesRegex(installer.Refused, "downgrade"):
+                self.perform(action="check-device")
+        self.current = 22
+        self.output[*SERVICE_CHECK, installer.PACKAGE + VPN] = (
+            SERVICES + " * ServiceRecord{abc123 u10 " + installer.PACKAGE + VPN + "}")
+        with self.assertRaises(installer.ActiveVpn):
+            self.perform(action="check-device")
+        self.old, self.current = self.after, 23
+        self.assertEqual(self.perform(action="check-device"), "Already installed. APK bytes match.")
+        self.assertFalse(self.calls)
+
+    def test_check_device_requires_unambiguous_profiles_and_package_lists(self):
+        self.output["shell", "pm", "list", "users"] += "\n\tUserInfo{12:Work:1030}"
+        for apps in ("package:android\npackage:org.keystone.net", "package:android\nPermission denied", ""):
+            self.output["shell", "pm", "list", "packages", "--user", "12"] = apps
+            for action in ("check-device", "install"):
+                with self.assertRaises(installer.Refused):
+                    self.perform(action=action)
+        self.assertFalse(self.calls)
+
+    def test_unrecognized_device_action_does_not_fall_back_to_install(self):
+        for action in (None, "", False, "check", "update"):
+            with self.assertRaisesRegex(installer.Refused, "device action"):
+                self.perform(action=action)
+        self.assertFalse(self.queries)
 
     def test_check_installed_reads_only_the_selected_package(self):
         path = ("shell", "pm", "path", "--user", "10", installer.PREVIEW)
@@ -236,20 +298,20 @@ class DeviceChecks(unittest.TestCase):
 
     def test_check_installed_never_installs_a_missing_or_different_package(self):
         with self.assertRaisesRegex(installer.Refused, "Installed APK differs"):
-            self.perform(check_only=True)
+            self.perform(action="check-installed")
         for path in ("", "Permission denied", "package:/data/app/example/base.apk\npackage:/data/app/example/split.apk"):
             self.output["shell", "pm", "path", "--user", "10", installer.PACKAGE] = path
             with self.assertRaisesRegex(installer.Refused, "Expected one installed"):
-                self.perform(check_only=True)
+                self.perform(action="check-installed")
         self.assertFalse(self.calls)
 
-    def test_package_or_android_user_change_during_pull_rejects_both_actions(self):
+    def test_package_or_android_user_change_during_pull_rejects_all_actions(self):
         self.old = self.after
         original = self.adb
         for key, replacement in [(("shell", "pm", "path", "--user", "10", installer.PACKAGE),
                                   "package:/data/app/other/base.apk"),
                                  (("shell", "am", "get-current-user"), "12")]:
-            for check in (False, True):
+            for action in ("install", "check-installed", "check-device"):
                 self.queries.clear()
 
                 def swap(program, *args):
@@ -260,7 +322,7 @@ class DeviceChecks(unittest.TestCase):
 
                 with patch.dict(self.output), patch.object(self, "adb", side_effect=swap):
                     with self.assertRaisesRegex(installer.Refused, "changed during verification"):
-                        self.perform(check_only=check)
+                        self.perform(action=action)
         self.assertFalse(self.calls)
 
     def test_preview_does_not_read_or_replace_main_apk(self):

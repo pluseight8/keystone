@@ -47,7 +47,9 @@ class PreviewUpgrade:
         self.old = verified([*installer, old_hash, str(args.apk.resolve())])
         self.new = verified(candidate_command)
         require(self.old < self.new, "Expected a newer Preview from the same signer")
-        self.command = [*candidate_command, "--install", args.serial, "--adb-port", str(args.adb_port)]
+        target = [args.serial, "--adb-port", str(args.adb_port)]
+        self.check = [*candidate_command, "--check-device", *target]
+        self.command = [*candidate_command, "--install", *target]
         self.old_hash, self.new_hash = old_hash, new_hash.lower()
 
     def exercise(self, guest, node, controls, dns):
@@ -58,6 +60,10 @@ class PreviewUpgrade:
         guest.probe("suite", "PASS suite", timeout=60)
         controls.check(guest, "active")
         dns.check(guest, "active")
+        require(verified(self.check, active=True) == self.new, "Unexpected device check candidate")
+        guest.verify_apk(PREVIEW, self.old_hash)
+        require(vpn_session(guest, page) == session, "Device check interrupted the original VPN")
+        print("KNP:upgrade:device-check-refused", flush=True)
         require(verified(self.command, active=True) == self.new, "Unexpected replacement candidate")
         guest.verify_apk(PREVIEW, self.old_hash)
         guest.ready()

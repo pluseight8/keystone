@@ -180,7 +180,7 @@ The same guest runs [`--check-session-profile`](emulator_profile.py) in both lan
 
 For a configured upgrade, run [the internet fixture](emulator_internet.py) on a fresh disposable emulator with isolated DNS as in the setup scenario. Use the previous trusted Preview as `--apk`. Add `--preview --check-setup-code --check-direct-families --check-dns-paths --upgrade-preview NEW_APK NEW_SHA256 SIGNER_SHA256`. The two APKs must have the same trusted signing certificate. Use a newer build that includes the session profile and route display. This separate test never uses a personal phone.
 
-[The upgrade controller](emulator_preview_upgrade.py) checks for the specific installer refusal during an active VPN and an echo on the original session. It then disconnects through the app, updates the package, verifies the installed bytes, UID and device identity, and requires a one-tap connection using the saved exit. Direct listeners remain active across both sessions. The normal profile, application, gateway restart and disconnect checks follow the update.
+[The upgrade controller](emulator_preview_upgrade.py) requires both the read-only device check and the installer to refuse replacement during an active VPN. It verifies the original session after each refusal. It then disconnects through the app, updates the package, verifies the installed bytes, UID and device identity, and requires a one-tap connection using the saved exit. Direct listeners remain active across both sessions. The normal profile, application, gateway restart and disconnect checks follow the update.
 
 The hosted language guest runs [`--check-session-modes`](emulator_session.py) on unmetered Wi-Fi. First, the test app opens an ordinary TCP socket. Keystone stays in Normal while the test activity is hidden for at least 12 seconds. The controller records whether the socket still works when the app returns. A fresh connection must succeed. Android can close sockets of cached apps even when the VPN stays up. The report keeps this observation separate from the mode changes.
 
@@ -289,7 +289,15 @@ python3 -IB net/platforms/android/install.py "$APK" \
 
 The command above verifies a private copy offline. It checks the digest, certificate, v3 signature, package name, SDK levels and ZIP alignment. It inspects both uncompressed native libraries for the correct ELF architecture, load segments aligned for 16 KiB pages, a RELRO segment, a non-executable stack and absence of writable executable segments.
 
-For either device action, use recent SDK platform-tools and authorize only a trusted workstation on the test device. Identify its serial with `"$ANDROID_HOME/platform-tools/adb" devices`. Include `--preview` for the separate Preview package.
+For device actions, use recent SDK platform-tools and authorize only a trusted workstation on the test device. Identify its serial with `"$ANDROID_HOME/platform-tools/adb" devices`. Include `--preview` for the separate Preview package.
+
+To check a candidate before installing, run the following command with the **new** APK. It distinguishes a fresh installation, identical bytes and a compatible update. A replacement requires a higher version, the same signer, no use by other profiles and a stopped VPN service. A refusal leaves the app and VPN untouched. This check cannot predict Android's final decision or reserve space. The installer repeats the checks when you explicitly request installation.
+
+```sh
+python3 -IB net/platforms/android/install.py "$APK" \
+    --sha256 "$EXPECTED_APK_SHA256" --signer-sha256 "$EXPECTED_SIGNER_SHA256" \
+    --check-device "$SERIAL"
+```
 
 To check an existing installation, use the following command. It works during a VPN session. It verifies the local APK, pulls only the selected app's base APK for the active user and compares its SHA-256. A missing, split or different package fails the check. If the package path or user changes during readback, check again once the device settles. This action never installs or replaces an app.
 

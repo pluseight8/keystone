@@ -2,7 +2,7 @@
 
 The [runner](run.sh) compiles [DeviceKey.kt](../DeviceKey.kt), [VpnProfile.kt](../VpnProfile.kt), [UnderlayTracker.kt](../UnderlayTracker.kt) and [self-instrumentation checks](IdentityCheck.kt) into a separate test-only APK, `org.keystone.identitytest`. It requests no permissions. The package has its own Android Keystore namespace and private files. It contains no VPN, JNI library or launcher activity. A fresh test certificate signs each build.
 
-The Preview check compares the installed APK with the trusted file using `--check-installed`. An upgrade trial first compares the old installation with the newer file and requires a mismatch. The subsequent explicit update must still install the newer version in place. The final comparison must match.
+Before installation, `--check-device` must leave Preview absent. In an upgrade trial, the same check with a newer APK must identify the previous version and leave the old APK and UID intact. The runner uses `--check-installed` to verify the old bytes and reject a comparison with the newer file. The subsequent explicit update must install the newer version in place. The final comparison must match.
 
 The test also compiles [VpnProtection.kt](../VpnProtection.kt). It checks all four pairs of Android Always-on and lockdown flags, failures of each platform query, the five-second freshness boundary and a clock reversal. Observing the real Android setting requires the separate internet VPN guest.
 

@@ -152,11 +152,11 @@ def verify_recreation(original):
     print("Recreated the main screen twice with the same open Settings and identity.", flush=True)
 
 
-def install_command(variant, *, check_only=False):
+def install_command(variant, action="--install"):
     installer = Path(__file__).resolve().parents[1] / "install.py"
     return [sys.executable, "-IB", installer, os.environ[variant], "--preview",
             "--sha256", os.environ[variant + "_digest"], "--signer-sha256", os.environ["preview_cert"],
-            "--check-installed" if check_only else "--install", SERIAL, "--adb-port", PORT]
+            action, SERIAL, "--adb-port", PORT]
 
 
 def verify_upgrade(command, previous, expected_users, expected_id):
@@ -181,6 +181,11 @@ def main():
     verify_recreation(original)
     command = install_command("preview")
     previous = install_command("previous") if os.environ.get("previous") else None
+    setup = install_command("previous" if previous else "preview", "--check-device")
+    result = subprocess.check_output(setup, text=True)
+    require("New installation passed device checks. No installation attempted." in result.splitlines()
+            and user_ids() == before, "Expected a read-only fresh installation check")
+    print("Device checks left Preview absent.", flush=True)
     result = subprocess.check_output(previous or command, text=True)
     require("Installation verified." in result.splitlines(), "Expected a fresh Preview installation")
     after = user_ids()
@@ -189,14 +194,24 @@ def main():
     separate = identity(PREVIEW)
     require(separate != original, "Preview reused the original identity")
     if previous:
-        mismatch = subprocess.run(install_command("preview", check_only=True), capture_output=True, text=True,
+        old = re.fullmatch(r"Verified org\.keystone\.net\.preview version code ([1-9][0-9]*)\.",
+                           result.splitlines()[0])
+        require(old, "Missing previous Preview version")
+        check = subprocess.check_output(install_command("preview", "--check-device"), text=True)
+        require(f"Update from version code {old[1]} passed device checks. No installation attempted."
+                in check.splitlines(), "Expected a read-only update check")
+        check = subprocess.check_output(install_command("previous", "--check-installed"), text=True)
+        require("Installed APK matches the verified file. No installation attempted." in check.splitlines()
+                and user_ids() == after, "Read-only device checks changed the installation")
+        print("Device checks left the previous Preview installed.", flush=True)
+        mismatch = subprocess.run(install_command("preview", "--check-installed"), capture_output=True, text=True,
                                   timeout=240)
         require(mismatch.returncode == 1 and
                 "Installed APK differs from the verified file. No installation attempted." in mismatch.stderr.splitlines(),
                 "Expected the read-only comparison to refuse different Preview bytes")
         verify_upgrade(command, previous, after, separate)
     require(identity(MAIN) == original, "Main identity changed after installing Preview")
-    result = subprocess.check_output(install_command("preview", check_only=True), text=True)
+    result = subprocess.check_output(install_command("preview", "--check-installed"), text=True)
     require("Installed APK matches the verified file. No installation attempted." in result.splitlines(),
             "Expected a read-only match for the selected Preview APK")
     print("Read-only Preview comparison passed.", flush=True)

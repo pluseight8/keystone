@@ -153,26 +153,29 @@ class PreviewUpgradeTests(unittest.TestCase):
                 guest = self.guest
                 guest.reset_mock()
                 verify.reset_mock()
-                verify.side_effect = [37, 46, 46, 46]
+                verify.side_effect = [37, 46, 46, 46, 46]
                 uid = "package:org.keystone.net.preview uid:10010"
                 guest.shell.side_effect = ["1", uid, "4096", uid + ("1" if fault == "uid" else "")]
                 guest.device_id.return_value = "changed" if fault == "identity" else "original"
-                session.side_effect = [(3, 102), (3, 103 if fault == "session" else 102)]
+                session.side_effect = [(3, 102), (3, 102), (3, 103 if fault == "session" else 102)]
                 plan = upgrade.PreviewUpgrade(self.args, guest, "a" * 64)
+                self.assertEqual(plan.check[-4:], ["--check-device", "emulator-5580", "--adb-port", "5049"])
                 self.assertEqual(plan.command[-4:], ["--install", "emulator-5580", "--adb-port", "5049"])
                 if fault:
                     with self.assertRaises(RuntimeError):
                         plan.exercise(guest, "original", Mock(), Mock())
                     self.assertNotIn("Connect", [call.args[0] for call in guest.click.call_args_list])
-                    self.assertEqual(verify.call_count, 3 if fault == "session" else 4)
+                    self.assertEqual(verify.call_count, 4 if fault == "session" else 5)
                 else:
                     plan.exercise(guest, "original", Mock(), Mock())
                     self.assertEqual([call.args[0] for call in guest.click.call_args_list],
                                      ["Disconnect", "Done", "Connect"])
                     self.assertEqual([call.args[1] for call in guest.verify_apk.call_args_list],
-                                     ["a" * 64, "b" * 64])
+                                     ["a" * 64, "a" * 64, "b" * 64])
+                    self.assertEqual([call.args[0] for call in verify.call_args_list[2:]],
+                                     [plan.check, plan.command, plan.command])
                     self.assertEqual([call.kwargs for call in verify.call_args_list[2:]],
-                                     [{"active": True}, {"update": True}])
+                                     [{"active": True}, {"active": True}, {"update": True}])
 
 
 class PeerFixtureTests(unittest.TestCase):
