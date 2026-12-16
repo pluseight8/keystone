@@ -49,7 +49,7 @@ from emulator_regression import (
 )
 from emulator_handover import active_generation, paired_timing
 from emulator_peer import serve_echoes
-from emulator_smoke import check_asleep, check_data, reconnect_echo, wait_peer_route
+from emulator_smoke import check_asleep, check_data, reconnect_echo, wait_for_tun_removal, wait_peer_route
 from emulator_existing_vpn import start_vpn, wait_for_android_services
 from emulator_nearby import check_layout_protection, make_avd, nearby_failure, require, system_image
 sys.path.insert(0, str(Path(__file__).resolve().parent / "identity-test"))
@@ -649,6 +649,42 @@ class IdleEvidenceTests(unittest.TestCase):
 
 
 class PeerStatusTests(unittest.TestCase):
+    def test_disconnect_requires_both_route_families_to_clear(self):
+        link = "default dev tun0 table 1074"
+        shell = Mock(side_effect=[link, link, "", link, "default dev wlan0", "local ::1 dev lo"])
+        ui = Mock()
+        with patch("emulator_smoke.time.sleep") as delay:
+            wait_for_tun_removal(shell, ui, APP)
+        self.assertEqual(delay.call_count, 2)
+        self.assertEqual([c.args for c in shell.call_args_list],
+                         [("ip", af, "route", "show", "table", "all") for af in ("-4", "-6")] * 3)
+        ui.assert_not_called()
+
+    def test_disconnect_timeout_classifies_only_the_selected_service_and_action(self):
+        route = "private dev tun12 proto kernel"
+        listed = "ServiceRecord{01 u0 org.keystone.net/.KeystoneVpnService}"
+        gone = "ACTIVITY MANAGER SERVICES (dumpsys activity services)\n  (nothing)"
+        connect = {"class": "android.widget.Button", "package": APP, "text": "Connect", "enabled": "true"}
+        disconnect = dict(connect, text="Disconnect")
+        other = dict(connect, package=APP + ".preview")
+        for paths, report, controls, detail in (
+                ([route, ""], listed, [other, disconnect], "v4, service=listed, action=disconnect"),
+                (["", route], gone, [connect, other], "v6, service=absent, action=connect"),
+                ([route, route], "private", [dict(connect, enabled="false"), other],
+                 "v4+v6, service=unknown, action=unknown"),
+                ([route, route], TimeoutError("private"), TimeoutError("private"),
+                 "v4+v6, service=unknown, action=unknown")):
+            shell, ui = Mock(side_effect=paths * 40 + [report]), Mock(side_effect=[controls])
+            with patch("emulator_smoke.time.sleep"), self.assertRaises(RuntimeError) as failed:
+                wait_for_tun_removal(shell, ui, APP)
+            self.assertEqual(shell.call_count, 81)
+            self.assertEqual(shell.call_args.args, ("dumpsys", "activity", "services", APP + "/" + APP + ".KeystoneVpnService"))
+            self.assertEqual(str(failed.exception), f"Android TUN routes after disconnect ({detail})")
+            raw = b"KNP:modem\nKNP:boot\nKNP:scenario\nRuntimeError: " + str(failed.exception).encode()
+            self.assertEqual(failure_hint(raw), str(failed.exception))
+            self.assertNotIn("private", failure_hint(raw + b" private"))
+            self.assertNotIn("private", failure_hint(raw.replace(b"action=", b"action=private")))
+
     def test_wait_for_authentication_scrolls_only_while_the_status_is_offscreen(self):
         def page(label):
             return [{"package": APP, "class": "android.widget.ScrollView"},
@@ -2100,10 +2136,29 @@ class TileTests(unittest.TestCase):
                   "    mOwnerUid=10011 package=org.keystone.net appop=NONE\n"
                   "    mAttrs={(0,0)(fillxwrap) ty=QS_DIALOG\n"
                   "      fl=DIM_BEHIND SECURE SPLIT_TOUCH\n")
-        self.assertTrue(emulator_tile.secure_picker(window, APP))
+        self.assertEqual(emulator_tile.picker_window(window, APP), "secure")
         for broken in (window + window, window.replace(APP, APP + ".preview"), window.replace("SECURE", "INSECURE"),
                        window.replace("ty=QS_DIALOG", "ty=APPLICATION"), window.replace("SECURE", "")):
-            self.assertFalse(emulator_tile.secure_picker(broken, APP))
+            self.assertNotEqual(emulator_tile.picker_window(broken, APP), "secure")
+
+    def test_tile_open_failure_never_taps_or_discloses_a_window_title(self):
+        window = ("  Window #2 Window{ab u0 private}:\n"
+                  "    mOwnerUid=10011 package=org.keystone.net appop=NONE\n"
+                  "    mAttrs={(0,0)(fillxwrap) ty=QS_DIALOG\n"
+                  "      fl=DIM_BEHIND SECURE SPLIT_TOUCH\n")
+        for state, report in (("missing", "private"), ("multiple", window + window),
+                              ("unprotected", window.replace("SECURE", "INSECURE")), ("content", window)):
+            guest = Mock(app=APP, label="Keystone")
+            guest.nodes.return_value = [{"package": "com.android.systemui", "text": s} for s in ("Keystone", "Normal")]
+            guest.shell.return_value = report
+            with patch("emulator_tile.picker", side_effect=[{"Normal": {}}, None]), self.assertRaises(RuntimeError) as exc:
+                emulator_tile.show_tile(guest, "component", "Normal")
+            guest.tap.assert_not_called()
+            message = str(exc.exception)
+            self.assertEqual(message, f"Android tile dialog on opening ({state})")
+            raw = b"KNP:modem\nKNP:boot\nKNP:scenario\nRuntimeError: " + message.encode()
+            self.assertEqual(failure_hint(raw), message)
+            self.assertNotIn("private", failure_hint(raw + b" private"))
 
     def test_tile_picker_checks_actual_xml_and_current_choice(self):
         guest = Mock(app=APP, label="Keystone")

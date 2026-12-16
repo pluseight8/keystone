@@ -409,7 +409,12 @@ def failure_hint(output):
                      rb"\((?:metering|other)\))$", output, re.M)
     if idle:
         return idle[1].decode() + location
-    tile = re.search(rb"^RuntimeError: (Android tile dialog after reading "
+    disconnect = re.search(rb"^RuntimeError: (Android TUN routes after disconnect "
+                           rb"\((?:v4|v6|v4\+v6), service=(?:absent|listed|unknown), "
+                           rb"action=(?:connect|disconnect|unknown)\))$", output, re.M)
+    if disconnect:
+        return disconnect[1].decode() + location
+    tile = re.search(rb"^RuntimeError: (Android tile dialog (?:on opening|after reading) "
                      rb"\((?:missing|multiple|unprotected|content)\))$", output, re.M)
     if tile:
         return tile[1].decode() + location

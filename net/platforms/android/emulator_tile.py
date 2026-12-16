@@ -47,10 +47,6 @@ def picker_window(report, package):
     return "secure" if matches[0] else "unprotected"
 
 
-def secure_picker(report, package):
-    return picker_window(report, package) == "secure"
-
-
 def picker(nodes, guest, expected):
     own = [node for node in nodes if node.get("package") == guest.app]
     title = guest.label + " · Until VPN disconnects"
@@ -90,10 +86,10 @@ def show_tile(guest, component, expected):
     wait(visible, "Missing active Android mode tile", 30)
     guest.shell("cmd", "statusbar", "click-tile", component)
     wait(lambda: picker(guest.nodes(), guest, expected), "Missing Android tile mode dialog", 20)
-    require(secure_picker(guest.shell("dumpsys", "window", "windows"), guest.app),
-            "Expected a secure Android Quick Settings dialog")
+    state = picker_window(guest.shell("dumpsys", "window", "windows"), guest.app)
+    require(state == "secure", f"Android tile dialog on opening ({state})")
     options = picker(guest.nodes(), guest, expected)
-    require(options, "Android tile selection changed")
+    require(options, "Android tile dialog on opening (content)")
     return options
 
 

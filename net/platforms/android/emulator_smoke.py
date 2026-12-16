@@ -16,6 +16,38 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emulator_nearby import check_layout_protection, fresh_nodes
 from emulator_handover import active_generation, read_stage_events
+from install import ActiveVpn, Refused, check_vpn_stopped
+
+
+def wait_for_tun_removal(shell, nodes, app):
+    """Observe one disconnect. Never replay a tap on a changing action button."""
+    for _ in range(40):
+        remaining = [family for family in ("4", "6") if re.search(
+            r"(?:^|\s)dev\s+tun[0-9]+(?=\s|$)", shell("ip", "-" + family, "route", "show", "table", "all"))]
+        if not remaining:
+            return
+        time.sleep(.15)
+
+    # Only collect diagnostics after the original polling budget is spent.
+    # A later state change or an unavailable observation cannot turn this into a pass.
+    try:
+        check_vpn_stopped(shell, app)
+        service = "absent"
+    except ActiveVpn:
+        service = "listed"
+    except (Refused, OSError, subprocess.SubprocessError):
+        service = "unknown"
+    action = "unknown"
+    try:
+        buttons = [node for node in nodes() if node.get("package") == app
+                   and node.get("class") == "android.widget.Button"
+                   and node.get("text") in ("Connect", "Disconnect") and node.get("enabled") == "true"]
+        if len(buttons) == 1:
+            action = buttons[0].get("text").lower()
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        pass
+    families = "+".join("v" + family for family in remaining)
+    raise RuntimeError(f"Android TUN routes after disconnect ({families}, service={service}, action={action})")
 
 
 def wait_peer_route(nodes, app, scroll_back, bounds, events, timeout=50):
@@ -305,14 +337,10 @@ def main():
         tree = nodes()
         action_row(tree, connected=True)
         tap(text_node(tree, "Disconnect"))
-        for _ in range(40):
-            if "dev tun0" not in shell("ip", "route", "show", "table", "all"):
-                wait_text("Stopped")
-                action_row(nodes(), connected=False)
-                print("Disconnect removed guest TUN routes and restored Connect", flush=True)
-                return
-            time.sleep(.15)
-        raise RuntimeError("guest TUN routes survived manual disconnect")
+        wait_for_tun_removal(shell, nodes, app)
+        wait_text("Stopped")
+        action_row(nodes(), connected=False)
+        print("Disconnect removed guest TUN routes and restored Connect", flush=True)
 
     def mobile_data_setting():
         value = shell("settings", "get", "global", "mobile_data").strip()
