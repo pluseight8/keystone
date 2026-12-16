@@ -1,0 +1,156 @@
+{
+  "platform": "Linux JVM 17.0.21.1",
+  "kernel": "6.12.117 UML",
+  "kernel_sha256": "ce657afbe3360d47a5ac43ea0dde27f0d4e0dbbda1bd558dd759aca37063f505",
+  "worker_revision": "9592555e1735f635fd002f4aa0802b70601c28a8",
+  "trial_input_sha256": {
+    "reader": "7382d982bb95d138a9b5571ac7b59f9065c7b2628160244b6e9c6b7cc36dd9c1",
+    "probe": "3ccda154817c1aec3313ba335b57288c472c66e8eb24a1bc74a040a841fdb7bf",
+    "driver": "8890b87d8673df924ba25d440bfa9b4ad142b604db203c51a58fc949342c2fba",
+    "server": "a31d75fa44fb8bd191da6e1ae545c609cf9f9406a40dcf4d42377f6108bb9fec",
+    "runner": "f7f0fc047a1ec33c4e3be6487171405603a0aa73568567c2a5aacc53f4e616fa",
+    "bridge": "514e98e7e475547c85a1eba9f529c94e69589e00b9b9f268cce49056da615290"
+  },
+  "worker_sha256": {
+    "reference": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca"
+  },
+  "gateway": "reference",
+  "lab_log_sha256": "e9e7b2a5faf88fb5da7761e68f924be9d4549c095adf20b21d76b696b63ce0b3",
+  "queue_packets": 500,
+  "bridge_nodelay": false,
+  "trials": [
+    {
+      "client": "reference",
+      "direction": "upload",
+      "ks0": {
+        "rx_bytes": 4447858,
+        "rx_packets": 3629,
+        "rx_dropped": 0,
+        "rx_errors": 0,
+        "tx_bytes": 136501,
+        "tx_packets": 1937,
+        "tx_dropped": 0,
+        "tx_errors": 0
+      },
+      "measurements": [
+        {
+          "family": "v4",
+          "verified_mib": 2,
+          "idle": {
+            "samples": 24,
+            "p50_ms": 2.191,
+            "p95_ms": 52.088,
+            "max_ms": 96.768
+          },
+          "loaded": {
+            "samples": 24,
+            "p50_ms": 120.927,
+            "p95_ms": 478.468,
+            "max_ms": 562.616
+          },
+          "transfers": [
+            {
+              "write_ms": 4552.876288,
+              "receipt_ms": 5007.094784,
+              "echoes": 24
+            }
+          ],
+          "outside_window_ms": []
+        },
+        {
+          "family": "v6",
+          "verified_mib": 2,
+          "idle": {
+            "samples": 24,
+            "p50_ms": 1.925,
+            "p95_ms": 51.818,
+            "max_ms": 99.429
+          },
+          "loaded": {
+            "samples": 24,
+            "p50_ms": 103.698,
+            "p95_ms": 182.026,
+            "max_ms": 383.714
+          },
+          "transfers": [
+            {
+              "write_ms": 3142.432,
+              "receipt_ms": 3667.256832,
+              "echoes": 24
+            }
+          ],
+          "outside_window_ms": []
+        }
+      ]
+    },
+    {
+      "client": "reference",
+      "direction": "download",
+      "ks0": {
+        "rx_bytes": 135335,
+        "rx_packets": 2051,
+        "rx_dropped": 0,
+        "rx_errors": 0,
+        "tx_bytes": 6710469,
+        "tx_packets": 5389,
+        "tx_dropped": 0,
+        "tx_errors": 0
+      },
+      "measurements": [
+        {
+          "family": "v4",
+          "verified_mib": 4,
+          "idle": {
+            "samples": 24,
+            "p50_ms": 3.109,
+            "p95_ms": 99.533,
+            "max_ms": 113.844
+          },
+          "loaded": {
+            "samples": 24,
+            "p50_ms": 144.608,
+            "p95_ms": 1142.975,
+            "max_ms": 3330.997
+          },
+          "transfers": [
+            {
+              "body_ms": 8276.083456,
+              "echoes": 17
+            },
+            {
+              "body_ms": 3851.035392,
+              "echoes": 7
+            }
+          ],
+          "outside_window_ms": [
+            52.343
+          ]
+        },
+        {
+          "family": "v6",
+          "verified_mib": 2,
+          "idle": {
+            "samples": 24,
+            "p50_ms": 2.36,
+            "p95_ms": 62.334,
+            "max_ms": 124.817
+          },
+          "loaded": {
+            "samples": 24,
+            "p50_ms": 65.128,
+            "p95_ms": 204.084,
+            "max_ms": 265.399
+          },
+          "transfers": [
+            {
+              "body_ms": 4354.47296,
+              "echoes": 24
+            }
+          ],
+          "outside_window_ms": []
+        }
+      ]
+    }
+  ],
+  "scope": "Private Java workload in isolated Linux namespaces. The load reader matches the source function. The Android test controller received a separate check for server observations after this run. No Android device results."
+}
