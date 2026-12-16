@@ -18,6 +18,10 @@ final class DnsPath {
     private DnsPath() {}
 
     static String link(ConnectivityManager cm, Network initial) {
+        if (initial == null) {
+            if (cm.getActiveNetwork() != null) throw new IllegalStateException();
+            return "none";
+        }
         NetworkCapabilities caps = cm.getNetworkCapabilities(initial);
         if (caps == null || !initial.equals(cm.getActiveNetwork())) throw new IllegalStateException();
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return "vpn";
@@ -52,8 +56,10 @@ final class DnsPath {
                         if (error.code == DnsResolver.ERROR_SYSTEM && error.getCause() instanceof ErrnoException) {
                             int errno = ((ErrnoException) error.getCause()).errno;
                             if (errno == OsConstants.ETIMEDOUT) result[0] = "timeout";
-                            if (errno == OsConstants.ENETUNREACH || errno == OsConstants.EHOSTUNREACH)
+                            if (errno == OsConstants.ENETUNREACH || errno == OsConstants.EHOSTUNREACH ||
+                                    errno == OsConstants.ENONET)
                                 result[0] = "unreachable";
+                            if (errno == OsConstants.EPERM || errno == OsConstants.EACCES) result[0] = "denied";
                         }
                         completed.countDown();
                     }

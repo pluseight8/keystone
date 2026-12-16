@@ -24,7 +24,7 @@ from emulator_internet import APP, Emulator, check_consent_windows, check_decoy
 from internet_fixture import BULK, Https, NAT4, NAT6
 import emulator_doze
 from emulator_controls import DirectControls, PATHS, STAGES, check_rows
-from emulator_dns import DnsControls, STAGES as DNS_STAGES, answer
+from emulator_dns import DnsControls, LOCKDOWN_STAGES, STAGES as DNS_STAGES, WAKE_STAGES, answer, stopped_and_blocked
 from internet_fixture import SERVICE4, SERVICE6, dns_answer
 from emulator_load import compare, live_mode
 from emulator_language import check_languages, notification_matches, session
@@ -49,7 +49,8 @@ from preview_check import check_launch, system_ui_wait, verify_recreation, verif
 class PreviewGuestTests(unittest.TestCase):
     def test_preview_uses_the_android_16_image_and_an_independent_package(self):
         self.assertEqual(scenario_checks("preview36", False),
-                         ["--preview", "--check-setup-code", "--check-direct-families", "--check-upload", "--check-doze-outage",
+                         ["--preview", "--check-setup-code", "--check-direct-families", "--check-dns-paths",
+                          "--check-upload", "--check-doze-outage",
                           "--endurance-minutes", "2"])
         self.assertEqual(scenario_api("preview36"), 36)
         for name in ("setup", "document", "idle", "backup", "languages", "radio"):
@@ -870,17 +871,19 @@ class DozeOutageTests(unittest.TestCase):
         guest, state = self.guest()
         before = state.copy()
         controls = Mock()
+        dns = Mock()
         clock = [0.0]
         def advance(delay):
             clock[0] += delay
         with (patch("emulator_doze.vpn_session", return_value=1) as identity,
               patch("emulator_doze.time.monotonic", side_effect=lambda: clock[0]),
               patch("emulator_doze.time.sleep", side_effect=advance)):
-            emulator_doze.check_outage(guest, controls, 4096, 1)
+            emulator_doze.check_outage(guest, controls, 4096, 1, dns=dns)
         self.assertEqual(clock[0], 120)
         self.assertEqual(state, before)
         self.assertEqual(identity.call_count, 8)
         controls.check.assert_called_once_with(guest, "wake-offline")
+        dns.check.assert_called_once_with(guest, "wake-offline")
         with (patch("emulator_doze.vpn_session", return_value=1),
               patch("emulator_doze.time.monotonic", side_effect=lambda: clock[0]),
               patch("emulator_doze.time.sleep", side_effect=lambda delay: advance(delay + 10)),
@@ -889,13 +892,18 @@ class DozeOutageTests(unittest.TestCase):
         self.assertEqual(state, before)
 
     def test_only_all_timed_observations_and_offline_wake_before_recovery_count(self):
-        rows = ["paths:before", "paths:active", "phase:gateway-loss", "paths:gateway-down",
+        rows = ["paths:before", "dns:before", "paths:active", "dns:active", "phase:gateway-loss",
+                "paths:gateway-down", "dns:gateway-down",
                 "phase:doze-start", "phase:doze-idle", "doze:idle:0", "doze:idle:30005",
                 "doze:idle:60002", "doze:idle:90007", "doze:idle:120004", "phase:doze-wake",
-                "paths:wake-offline", "doze:restored", "paths:recovered", "doze:recovered", "paths:after"]
+                "paths:wake-offline", "dns:wake-offline", "doze:restored", "paths:recovered", "doze:recovered",
+                "dns:recovered", "paths:after", "dns:after"]
         good = b"\n".join(b"KNP:" + row.encode() for row in rows)
         self.assertEqual(emulator_doze.summary(good)["idle_ms"], [0, 30005, 60002, 90007, 120004])
+        self.assertEqual(emulator_doze.summary(good)["dns_paths"], list(WAKE_STAGES))
         for bad in (good + b"\nKNP:doze:restored", good.replace(b"30005", b"40000"), good.replace(b"0\n", b"00\n"),
+                    good.replace(b"dns:wake-offline", b"dns:recovered"), good + b"\nKNP:dns:after",
+                    good.replace(b"dns:gateway-down", b""), good + b"\nKNP:dns-stop:none:denied:denied",
                     good.replace(b"120004", b"119999"), good.replace(b"90007", b"90007 private"),
                     good.replace(b"paths:wake-offline", b"paths:recovered"), good.replace(b"doze:restored", b"")):
             with self.assertRaisesRegex(RuntimeError, "inconsistent Android Doze"):
@@ -1078,11 +1086,16 @@ class VpnProtectionTests(unittest.TestCase):
                  b"KNP:phase:protection-off", b"KNP:protection:off",
                  b"KNP:phase:protection-always", b"KNP:protection:always",
                  b"KNP:phase:protection-blocked", b"KNP:protection:blocked",
-                 b"KNP:paths:forced-stop", b"KNP:paths:reboot",
+                 b"KNP:paths:forced-stop", b"KNP:dns-stop:none:denied:unreachable", b"KNP:dns:forced-stop",
+                 b"KNP:paths:reboot", b"KNP:dns:reboot",
                  b"KNP:phase:protection-reboot", b"KNP:protection:reboot",
                  b"KNP:phase:disconnect", b"KNP:paths:after", b"KNP:dns:after", b"KNP:phase:revoke"]
         self.assertEqual(protection_summary(b"\n".join(lines + [b"private detail"])), dict(
-            probe_sha256="1" * 64, states=["off", "always", "blocked", "reboot"], dns_paths=list(DNS_STAGES)))
+            probe_sha256="1" * 64, states=["off", "always", "blocked", "reboot"], dns_paths=list(LOCKDOWN_STAGES),
+            stopped_dns=dict(network="none", A="denied", AAAA="unreachable")))
+        for invalid in (b"vpn:denied:unreachable", b"none:direct:denied", b"wifi:timeout:exit", b"none:denied:private"):
+            with self.assertRaises(RuntimeError):
+                protection_summary(b"\n".join(lines).replace(b"none:denied:unreachable", invalid))
         for i, line in enumerate(lines):
             for invalid in (lines[:i] + lines[i+1:], lines[:i] + [line] + lines[i:],
                             lines[:i] + [line + b" private"] + lines[i+1:]):
@@ -1119,15 +1132,22 @@ class DnsControlTests(unittest.TestCase):
                 self.assertIsNone(answer(query[:length])[1])
             self.assertEqual(dns_answer(query.replace(b"ks-", b"no-"))[3], 0x83)
 
-    def exercise(self, *, leak=None, wrong=None, skip=None, repeat=False, broken=False):
-        control = DnsControls()
+    def exercise(self, *, leak=None, wrong=None, skip=None, repeat=False, broken=False,
+                 lockdown=False, doze=False, stop_result=("none", "denied", "unreachable")):
+        control = DnsControls(lockdown=lockdown, doze=doze)
         control.threads = [Mock(), Mock()]
         if broken:
             control.threads[0].is_alive.return_value = False
-        guest = Mock()
-        for index, stage in enumerate(DNS_STAGES):
+        guest = Mock(app=APP)
+        def shell(*args):
+            if args == ("pidof", APP):
+                raise subprocess.CalledProcessError(1, "pidof", output="")
+            return {"always_on_vpn_app": APP, "always_on_vpn_lockdown": "1"}[args[-1]]
+        guest.shell.side_effect = shell
+        for index, stage in enumerate(control.stages):
             direct = stage in ("before", "after")
-            guest.tunnel_routes.return_value = (not direct, not direct)
+            routed = not direct and stage != "forced-stop"
+            guest.tunnel_routes.return_value = (routed, routed)
             record = f"{0 if repeat else index:012x}"
             guest.probe_start.return_value = record
 
@@ -1139,7 +1159,12 @@ class DnsControlTests(unittest.TestCase):
                 if stage == leak:
                     # Even if the response is lost, receipt at the direct listener fails the test.
                     control.receive(self.question(record, "6"))
-                result = "direct" if direct else "timeout" if stage == "gateway-down" else "exit"
+                if stage == "forced-stop":
+                    network, v4, v6 = stop_result
+                    if wrong == stage:
+                        v6 = "direct"
+                    return [f"DNS PATH {network} A {v4}", f"DNS PATH {network} AAAA {v6}", expected]
+                result = "direct" if direct else "timeout" if stage in ("gateway-down", "wake-offline") else "exit"
                 label = "wifi" if direct else "vpn"
                 return [f"DNS PATH {label} A {result}", f"DNS PATH {label} AAAA " +
                         ("invalid" if stage == wrong else result), expected]
@@ -1164,10 +1189,41 @@ class DnsControlTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             DnsControls().__exit__(None, None, None)
 
+    def test_stopped_process_requires_exact_shell_status_and_retained_lockdown(self):
+        guest = Mock(app=APP)
+        for selected, state, reply, expected in (
+                (APP, "1", subprocess.CalledProcessError(1, "pidof", output=""), True),
+                (APP, "0", "", False), ("null", "1", "", False), (APP, "1", "7192", False),
+                (APP, "1", "", False), (APP, "1", subprocess.CalledProcessError(1, "pidof", output="error"), False),
+                (APP, "1", subprocess.CalledProcessError(127, "pidof", output=""), False)):
+            guest.shell.side_effect = [selected, state, reply]
+            self.assertEqual(stopped_and_blocked(guest), expected)
+
+    @patch("builtins.print")
+    def test_no_unobserved_dns_queries_during_force_stop_reboot_or_doze(self, log):
+        with self.assertRaises(ValueError):
+            DnsControls(lockdown=True, doze=True)
+        for name, stages in (("lockdown", LOCKDOWN_STAGES), ("doze", WAKE_STAGES)):
+            controls = self.exercise(**{name: True})
+            self.assertEqual(controls.stage, len(stages))
+            self.assertEqual(sum(controls.received.values()), 4)
+            for stage in stages:
+                for defect in ("leak", "wrong"):
+                    with self.subTest(stage=stage, defect=defect), self.assertRaises(RuntimeError):
+                        self.exercise(**{defect: stage, name: True})
+        self.exercise(lockdown=True, stop_result=("wifi", "timeout", "unreachable"))
+        for result in (("vpn", "timeout", "timeout"), ("none", "direct", "denied"),
+                       ("wifi", "timeout", "exit"), ("none", "invalid", "unreachable")):
+            with self.assertRaises(RuntimeError):
+                self.exercise(lockdown=True, stop_result=result)
+
     def test_dns_hint_reports_only_an_allowlisted_stage(self):
         prefix = (b"KNP:modem\nKNP:boot\nKNP:scenario\nKNP:paths:gateway-down\nKNP:paths:private\n")
         output = prefix + b"RuntimeError: Unexpected direct Android DNS traffic\nprivate DNS name"
         self.assertEqual(failure_hint(output), "Unexpected direct Android DNS traffic at gateway-down")
+        for stage in ("forced-stop", "wake-offline", "reboot"):
+            self.assertEqual(failure_hint(output.replace(b"gateway-down", stage.encode())),
+                             "Unexpected direct Android DNS traffic at " + stage)
 
 
 class ExitRetryTests(unittest.TestCase):

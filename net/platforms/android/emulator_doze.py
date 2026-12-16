@@ -77,7 +77,7 @@ def deep_idle(guest):
         wait(awake, "Android power state was not restored after Doze", 30)
 
 
-def check_outage(guest, controls, page_size, original):
+def check_outage(guest, controls, page_size, original, *, dns=None):
     """Preserve the original service, TUN and both routes across a gateway outage."""
     def same_session():
         require(agrees_with_android(guest, "off"), "Unexpected Android policy during the Doze outage")
@@ -102,6 +102,8 @@ def check_outage(guest, controls, page_size, original):
     same_session()
     # Keep the exit down. A restored gateway could hide a change at wake.
     controls.check(guest, "wake-offline")
+    if dns:
+        dns.check(guest, "wake-offline")
     same_session()
     print("KNP:doze:restored", flush=True)
 
@@ -109,12 +111,13 @@ def check_outage(guest, controls, page_size, original):
 def summary(output):
     """Check the order of the isolated measurements without retaining system dumps."""
     error = "Missing or inconsistent Android Doze observations"
-    rows = [line for line in output.splitlines() if line.startswith((b"KNP:doze:", b"KNP:phase:doze-",
-                                                                   b"KNP:paths:", b"KNP:phase:gateway-loss"))]
-    before = [b"KNP:paths:before", b"KNP:paths:active", b"KNP:phase:gateway-loss", b"KNP:paths:gateway-down",
+    rows = [line for line in output.splitlines() if line.startswith((
+        b"KNP:doze:", b"KNP:phase:doze-", b"KNP:paths:", b"KNP:phase:gateway-loss", b"KNP:dns:", b"KNP:dns-stop:"))]
+    before = [b"KNP:paths:before", b"KNP:dns:before", b"KNP:paths:active", b"KNP:dns:active",
+              b"KNP:phase:gateway-loss", b"KNP:paths:gateway-down", b"KNP:dns:gateway-down",
               b"KNP:phase:doze-start", b"KNP:phase:doze-idle"]
-    after = [b"KNP:phase:doze-wake", b"KNP:paths:wake-offline", b"KNP:doze:restored", b"KNP:paths:recovered",
-             b"KNP:doze:recovered", b"KNP:paths:after"]
+    after = [b"KNP:phase:doze-wake", b"KNP:paths:wake-offline", b"KNP:dns:wake-offline", b"KNP:doze:restored",
+             b"KNP:paths:recovered", b"KNP:doze:recovered", b"KNP:dns:recovered", b"KNP:paths:after", b"KNP:dns:after"]
     require(len(rows) == len(before) + len(OFFSETS) + len(after)
             and rows[:len(before)] == before and rows[-len(after):] == after, error)
     times = []
@@ -122,4 +125,5 @@ def summary(output):
         marker = re.fullmatch(rb"KNP:doze:idle:(0|[1-9][0-9]{0,5})", row)
         require(marker and offset * 1000 <= int(marker[1]) < offset * 1000 + 10000, error)
         times.append(int(marker[1]))
-    return dict(idle_ms=times, wake="blocked", recovery="same-session")
+    return dict(idle_ms=times, wake="blocked", recovery="same-session",
+                dns_paths=[line.split(b":")[-1].decode() for line in rows if line.startswith(b"KNP:dns:")])

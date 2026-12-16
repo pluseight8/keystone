@@ -137,7 +137,6 @@ public final class VpnProbe extends Activity {
                 } else if ("dns-path".equals(action)) {
                     ConnectivityManager cm = getSystemService(ConnectivityManager.class);
                     Network initial = cm.getActiveNetwork();
-                    check(initial != null, "no default network for DNS control");
                     String link = DnsPath.link(cm, initial);
                     for (boolean v6 : new boolean[]{false, true}) {
                         String result = DnsPath.resolve(record, v6);

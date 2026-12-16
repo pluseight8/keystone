@@ -8,12 +8,16 @@ import re
 import socket
 import socketserver
 import struct
+import subprocess
 import threading
 
 from emulator_nearby import require
+from emulator_protection import agrees_with_android
 
 
 STAGES = ("before", "active", "gateway-down", "recovered", "after")
+LOCKDOWN_STAGES = (*STAGES[:-1], "forced-stop", "reboot", "after")
+WAKE_STAGES = (*STAGES[:3], "wake-offline", *STAGES[3:])
 SUFFIX = b"\x03knp\x04test\0"
 NAMES = re.compile(rb"\x0fks-([0-9a-f]{12})\x02v([46])\x03knp\x04test\0")
 ANSWERS = {b"4": (1, socket.inet_pton(socket.AF_INET, "192.0.2.76")),
@@ -38,8 +42,22 @@ def answer(query):
     return (record.decode(), family.decode()), response
 
 
+def stopped_and_blocked(guest):
+    """Accept only the ADB status for no such process. A failed transport is not evidence."""
+    if not agrees_with_android(guest, "blocked"):
+        return False
+    try:
+        guest.shell("pidof", guest.app)
+    except subprocess.CalledProcessError as error:
+        return error.returncode == 1 and error.output == ""
+    return False
+
+
 class DnsControls:
-    def __init__(self):
+    def __init__(self, *, lockdown=False, doze=False):
+        if lockdown and doze:
+            raise ValueError("Use distinct lockdown and Doze guests")
+        self.stages = LOCKDOWN_STAGES if lockdown else WAKE_STAGES if doze else STAGES
         self.received = Counter()
         self.expected = Counter()
         self.used = set()
@@ -102,11 +120,17 @@ class DnsControls:
             require(self.received == self.expected, "Unexpected direct Android DNS traffic")
 
     def check(self, guest, stage):
-        require(self.stage < len(STAGES) and stage == STAGES[self.stage], "Unexpected Android DNS phase")
+        require(self.stage < len(self.stages) and stage == self.stages[self.stage], "Unexpected Android DNS phase")
         direct = stage in ("before", "after")
+        stopped = stage == "forced-stop"
+        routed = not (direct or stopped)
 
         def boundary():
-            require(guest.tunnel_routes() == (not direct, not direct), "VPN routes changed during DNS control")
+            require(guest.tunnel_routes() == (routed, routed), "VPN routes changed during DNS control")
+            if stopped:
+                require(stopped_and_blocked(guest), "Expected Android lockdown with no VPN process")
+            elif stage == "reboot":
+                require(agrees_with_android(guest, "reboot"), "Expected Android lockdown on reboot")
             require(len(self.threads) == 2 and all(t.is_alive() for t in self.threads),
                     "Missing independent Android DNS listener")
             self.verify()
@@ -116,11 +140,22 @@ class DnsControls:
         require(re.fullmatch(r"[0-9a-f]{12}", record) and record not in self.used, "Repeated DNS control")
         self.used.add(record)
         rows = guest.probe_result(record, "PASS DNS paths", timeout=60)
-        network = "wifi" if direct else "vpn"
-        outcome = "direct" if direct else "(?:timeout|unreachable)" if stage == "gateway-down" else "exit"
+        network = "wifi" if direct else "(?:none|wifi)" if stopped else "vpn"
+        if stopped:
+            outcome = "(?:timeout|unreachable|denied)"
+        elif stage in ("gateway-down", "wake-offline"):
+            outcome = "(?:timeout|unreachable)"
+        else:
+            outcome = "direct" if direct else "exit"
+        if not direct:
+            self.verify()
         require(len(rows) == 3 and rows[-1] == "PASS DNS paths" and all(
             re.fullmatch(f"DNS PATH {network} {kind} {outcome}", row)
             for row, kind in zip(rows, ("A", "AAAA"))), "Unexpected Android default DNS result")
+        if stopped:
+            name, name6 = (row.split()[2] for row in rows[:2])
+            require(name == name6, "Unexpected Android default DNS result")
+            print("KNP:dns-stop:" + ":".join([name, rows[0].split()[-1], rows[1].split()[-1]]), flush=True)
         if direct:
             self.expected.update((record, family) for family in ("4", "6"))
         boundary()
@@ -131,4 +166,4 @@ class DnsControls:
         self.stack.close()
         if exc_type is None:
             self.verify()
-            require(self.stage == len(STAGES), "Incomplete Android DNS controls")
+            require(self.stage == len(self.stages), "Incomplete Android DNS controls")

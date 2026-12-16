@@ -43,7 +43,8 @@ SCENARIOS = {
               "--check-direct-families", "--check-dns-paths", "--check-vpn-protection", *EXIT],
     "document": ["--check-setup-document", "--compare-load-modes", "--check-direct-families",
                  "--endurance-minutes", str(DOCUMENT_MINUTES)],
-    "preview36": ["--preview", "--check-setup-code", "--check-direct-families", "--check-upload", "--check-doze-outage",
+    "preview36": ["--preview", "--check-setup-code", "--check-direct-families", "--check-dns-paths",
+                  "--check-upload", "--check-doze-outage",
                   "--endurance-minutes", str(PREVIEW_MINUTES)],
     "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
     "languages": ["--check-languages", "--check-session-modes", "--check-battery-saver",
@@ -175,21 +176,28 @@ def protection_summary(output):
     error = "Incomplete Android VPN protection measurements"
     timeline = [line for line in output.splitlines() if line.startswith((
         b"KNP:probe-sha256:", b"KNP:paths:", b"KNP:phase:lockdown", b"KNP:phase:protection-",
-        b"KNP:protection:", b"KNP:dns:", b"KNP:phase:disconnect", b"KNP:phase:revoke"))]
+        b"KNP:protection:", b"KNP:dns:", b"KNP:dns-stop:", b"KNP:phase:disconnect", b"KNP:phase:revoke"))]
     require(timeline and re.fullmatch(rb"KNP:probe-sha256:[0-9a-f]{64}", timeline[0]), error)
+    stops = [line for line in timeline if line.startswith(b"KNP:dns-stop:")]
+    require(len(stops) == 1, error)
+    blocked = re.fullmatch(rb"KNP:dns-stop:(none|wifi):(timeout|unreachable|denied):(timeout|unreachable|denied)",
+                           stops[0])
+    require(blocked, error)
     states = ["off", "always", "blocked", "reboot"]
-    dns = ["before", "active", "gateway-down", "recovered", "after"]
+    dns = ["before", "active", "gateway-down", "recovered", "forced-stop", "reboot", "after"]
     expected = [timeline[0]]
     for stage in dns[:4]:
         expected.extend([f"KNP:paths:{stage}".encode(), f"KNP:dns:{stage}".encode()])
     expected.append(b"KNP:phase:lockdown")
     for state in states:
         if state == "reboot":
-            expected.extend([b"KNP:paths:forced-stop", b"KNP:paths:reboot"])
+            expected.extend([b"KNP:paths:forced-stop", stops[0], b"KNP:dns:forced-stop",
+                             b"KNP:paths:reboot", b"KNP:dns:reboot"])
         expected.extend([f"KNP:phase:protection-{state}".encode(), f"KNP:protection:{state}".encode()])
     expected.extend([b"KNP:phase:disconnect", b"KNP:paths:after", b"KNP:dns:after", b"KNP:phase:revoke"])
     require(timeline == expected, error)
-    return dict(probe_sha256=timeline[0].split(b":")[-1].decode(), states=states, dns_paths=dns)
+    return dict(probe_sha256=timeline[0].split(b":")[-1].decode(), states=states, dns_paths=dns,
+                stopped_dns=dict(zip(("network", "A", "AAAA"), (field.decode() for field in blocked.groups()))))
 
 
 def handover_summary(output, path):
@@ -334,8 +342,10 @@ def failure_hint(output):
         return "Android VPN routes changed during direct path controls" + location
     if any(e in output for e in (b"Unexpected direct Android DNS traffic", b"VPN routes changed during DNS control",
                                  b"Missing independent Android DNS listener", b"Unexpected Android default DNS result",
-                                 b"probe missing 'PASS DNS paths'", b"Incomplete Android DNS controls")):
-        stages = re.findall(rb"^KNP:paths:(before|active|gateway-down|recovered|after)$", output, re.M)
+                                 b"probe missing 'PASS DNS paths'", b"Incomplete Android DNS controls",
+                                 b"Expected Android lockdown with no VPN process", b"Expected Android lockdown on reboot")):
+        stages = re.findall(rb"^KNP:paths:(before|active|gateway-down|wake-offline|recovered|forced-stop|reboot|after)$",
+                            output, re.M)
         stage = stages[-1].decode() if stages else "initial"
         if b"Unexpected direct Android DNS traffic" in output:
             return "Unexpected direct Android DNS traffic at " + stage + location
