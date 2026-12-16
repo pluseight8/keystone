@@ -1,0 +1,106 @@
+{
+  "date_utc": "2026-12-16",
+  "package_commit": "10f63fc8799f181ab8feb7c8eda3f95439fd1e7d",
+  "installer_sha256": "a8932bd81258345ffc1a6f9f184442ba1271fb878b70863b30c9db82a4071ba0",
+  "archives": {
+    "portable": {
+      "sha256": "ec720bd947466f10cd5e45d65a57d85ff806951ddb56a148c05d4f252c366724",
+      "worker_commit": "9592555e1735f635fd002f4aa0802b70601c28a8",
+      "worker_sha256": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca"
+    },
+    "offline": {
+      "sha256": "a0a2141fe62308e1ea1fca22182b1faf875ddc168c907fad84859f54c60efa36",
+      "worker_commit": "10f63fc8799f181ab8feb7c8eda3f95439fd1e7d",
+      "worker_sha256": "49e829f111283602a805e39fefc9d9cfb63226c841b668f4050f3ce09357a1fc"
+    }
+  },
+  "system": "Bazzite GNOME 45.20261207 Silverblue x86-64 in QEMU TCG with two vCPUs and no external NIC",
+  "kernel": "7.3.6-ogc4.1.fc45.x86_64",
+  "kernel_sha256": "bdf8e89daa152f482a73aadff4878cf89fe05e6ceab6716de732fe0fe7381562",
+  "selinux": "Enforcing",
+  "user_session": "Standard PAM login, headless Wayland",
+  "receive_buffer_ceiling_bytes": 4194304,
+  "installation_sequence": [
+    "portable",
+    "check",
+    "remove",
+    "reinstall",
+    "offline build",
+    "portable"
+  ],
+  "checks": {
+    "clean_doctor": true,
+    "setup_document_mode": "0600",
+    "setup_document_exact_bytes": true,
+    "connection_code_tests": 3,
+    "mode_tests": 10,
+    "gtk": [
+      "nearby enrollment, loss and recovery",
+      "temporary private LAN link and removal",
+      "profile, DNS, internet exit and dual-stack UDP",
+      "existing VPN, isolation, loss and reconnect"
+    ],
+    "offline_worker_vectors": true
+  },
+  "portable_saved_profile_trial": {
+    "traffic": {
+      "v4.knp.test": {
+        "https_bytes": 2097152,
+        "seconds": 13.251843
+      },
+      "v6.knp.test": {
+        "https_bytes": 2097152,
+        "seconds": 12.104178
+      }
+    },
+    "recovery_seconds": {
+      "same-tcp": 0.408,
+      "destination-failed": 0.882,
+      "destination-recovered": 0.252,
+      "egress-failed": 3.023,
+      "egress-recovered": 1.119,
+      "partition-failed": 3.016,
+      "partition-recovered": 3.704,
+      "worker-recovered": 3.326,
+      "exit-failed": 3.13,
+      "exit-recovered": 7.478,
+      "pmtu": 0.407,
+      "tun-failed": 0.256
+    },
+    "status": {
+      "initial": "Connected",
+      "initial_external": "observed",
+      "egress_lost": "Connected",
+      "egress_lost_external": "observed",
+      "partition": "ProtectedTrafficStopped"
+    },
+    "saved_profile": true,
+    "held_tcp_seconds": 6.787,
+    "alternate_relay_verified": true,
+    "observed_ipv4_pmtu": 1100,
+    "service_observations": {
+      "dns": 10,
+      "doh": 2,
+      "https": 1,
+      "https-bulk": 2,
+      "tcp": 9,
+      "udp": 5
+    },
+    "plain_outer_service_packets": 0,
+    "underlay_capture_packets": 8846,
+    "capture_dropped_packets": 0
+  },
+  "failed_guest_units": [
+    "avahi-daemon.service",
+    "bazzite-hardware-setup.service",
+    "bootloader-update.service",
+    "greenboot-healthcheck.service",
+    "rtkit-daemon.service",
+    "systemd-sysusers.service"
+  ],
+  "limitations": [
+    "Direct kernel boot, virtual hardware and disposable user state.",
+    "Program-scoped networking. Whole-machine enforcement and physical enrollment need separate verification.",
+    "The two workers differ. The full packet and GTK tests ran on the portable archive."
+  ]
+}
