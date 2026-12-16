@@ -138,7 +138,15 @@ python3 -IB net/platforms/android/preview_key.py prepare "$key" "$PREVIEW_SIGNER
 
 The helper verifies a private copy before prompting, checks the personal certificate, signs the copy and verifies it again. Both APKs must contain the same manifest, code, resources and native libraries. Packaged contacts are refused. Save the printed **new APK digest** and use it with your **personal** fingerprint and [`install.py --preview`](#test-alongside-an-existing-installation). The original digest and certificate identify only the downloaded file.
 
-To install directly on one authorized device, replace `--output "$FRESH_APK"` with `--install "$SERIAL"`. This also checks the installed bytes. End the VPN session before updating. Keep the same key for each subsequent release and require a greater version code. This operation does not compile the app, uninstall any package or grant VPN permission.
+For one authorized device, you can avoid saving the personal APK. In the command above replace `--output "$FRESH_APK"` with one of the following options. Each invocation rechecks the source, prompts for the password, signs a temporary copy and verifies the personal signature and payload.
+
+| Option | Result |
+| --- | --- |
+| `--check-device "$SERIAL"` | Read-only update or first-install preflight |
+| `--install "$SERIAL"` | Install or update after repeating the checks, then verify the installed bytes |
+| `--check-installed "$SERIAL"` | Compare the installed bytes with the newly signed copy without installing |
+
+For an exact comparison use the same source APK, personal key and Build-Tools. End the VPN session before updating. Keep the same key for each subsequent release and require a greater version code. This operation does not compile the app, uninstall any package or grant VPN permission.
 
 #### Build from source
 

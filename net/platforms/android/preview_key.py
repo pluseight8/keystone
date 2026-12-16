@@ -131,9 +131,12 @@ def install_preview(key, expected, serial, port):
         return install.install(apk, version, sha256, expected.lower(), Path(sdk), serial, port, install.PREVIEW)
 
 
-def prepare_preview(key, expected, source, sha256, source_signer, *, output=None, serial=None, port=5037):
+def prepare_preview(key, expected, source, sha256, source_signer, *, output=None, serial=None,
+                    port=5037, action="install"):
     """Sign a fixed verified Preview payload in a private directory, without compiling it."""
     require((serial is None) != (output is None), "Choose a new APK file or a single authorized device.")
+    require(action in ("install", "check-device", "check-installed") and
+            (serial is not None or action == "install"), "Unexpected Preview device action.")
     if serial is not None:
         install.check_device(serial, port)
     else:
@@ -168,7 +171,8 @@ def prepare_preview(key, expected, source, sha256, source_signer, *, output=None
             raise Refused("Android payload changed while signing.") from error
         digest = install.digest(signed)
         if serial is not None:
-            return install.install(signed, version, digest, expected, Path(sdk), serial, port, install.PREVIEW)
+            return install.install(signed, version, digest, expected, Path(sdk), serial, port, install.PREVIEW,
+                                   action=action)
         signed.chmod(0o600)
         with signed.open("rb") as stream:
             os.fsync(stream.fileno())
@@ -199,6 +203,10 @@ def main():
     destination.add_argument("--output", action=install.Once, type=Path, help="new .apk file for offline verification")
     destination.add_argument("--install", action=install.Once, metavar="SERIAL",
                              help="install on one authorized USB device or emulator")
+    destination.add_argument("--check-device", action=install.Once, metavar="SERIAL",
+                             help="check the personally signed update without installing or saving the APK")
+    destination.add_argument("--check-installed", action=install.Once, metavar="SERIAL",
+                             help="compare installed bytes to a temporary personally signed APK without installing")
     prepare.add_argument("--adb-port", action=install.Once, type=int)
     signing = commands.add_parser("sign", help="internal step of build.sh --preview --personal-key")
     signing.add_argument("keystore", type=Path)
@@ -219,8 +227,14 @@ def main():
             print(install_preview(key, args.expected, args.serial, args.adb_port))
             return
         if args.action == "prepare":
+            if args.check_device is not None:
+                action, serial = "check-device", args.check_device
+            elif args.check_installed is not None:
+                action, serial = "check-installed", args.check_installed
+            else:
+                action, serial = "install", args.install
             print(prepare_preview(key, args.expected, args.source, args.sha256, args.signer_sha256,
-                                  output=args.output, serial=args.install, port=args.adb_port))
+                                  output=args.output, serial=serial, port=args.adb_port, action=action))
             return
         password = read_password(creating)
         if creating:

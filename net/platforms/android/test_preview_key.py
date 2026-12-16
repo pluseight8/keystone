@@ -51,6 +51,13 @@ class PrivateKeyTests(unittest.TestCase):
         base = ["preview_key.py", "prepare", str(self.key), "a" * 64, "sample.apk",
                 "--sha256", "b" * 64, "--signer-sha256", "c" * 64]
         for flags in (["--inst", "usb"], ["--install", "usb1", "--install", "usb2"],
+                      ["--check", "usb"], ["--check-device", "usb", "--install", "usb"],
+                      ["--check-installed", "usb", "--install", "usb"],
+                      ["--check-device", "usb", "--check-installed", "usb"],
+                      ["--check-device", "usb", "--output", "check.apk"],
+                      ["--check-installed", "usb", "--output", "compare.apk"],
+                      ["--check-device", "usb", "--check-device", "usb"],
+                      ["--check-installed", "usb", "--check-installed", "usb"],
                       ["--output", "one.apk", "--output", "two.apk"],
                       ["--install", "usb", "--adb-port", "5037", "--adb-port", "5555"],
                       ["--install", "usb", "--sha256", "d" * 64],
@@ -69,6 +76,50 @@ class PrivateKeyTests(unittest.TestCase):
             if extra:
                 apk.writestr(extra, b"private")
         return path
+
+    def test_prepare_cli_selects_the_exact_action_and_removes_temporary_apk(self):
+        source = self.package("source.apk")
+        self.key.write_bytes(b"existing")
+        self.key.chmod(0o600)
+        digest = install.digest(source)
+
+        def sign(key, password, expected, tools, original, signed):
+            signed.write_bytes(original.read_bytes())
+            with zipfile.ZipFile(signed, "a") as apk:
+                apk.writestr("META-INF/TEST.SF", b"signature")
+
+        for action in ("check-device", "check-installed", "install"):
+            argv = ["preview_key.py", "prepare", str(self.key), "A" * 64, str(source),
+                    "--sha256", digest, "--signer-sha256", "B" * 64,
+                    "--" + action, "emulator-5580", "--adb-port", "5183"]
+            with (self.subTest(action=action), patch.object(sys, "argv", argv), patch.object(os, "umask"),
+                  patch.dict(os.environ, ANDROID_HOME=str(self.root)), patch("builtins.print"),
+                  patch.object(keys, "read_password", return_value=b"test") as prompt,
+                  patch.object(keys, "sign_preview", side_effect=sign),
+                  patch.object(install, "inspect", return_value=50) as inspect,
+                  patch.object(install, "install", return_value="checked") as device):
+                keys.main()
+                prompt.assert_called_once_with(False)
+                self.assertEqual([call.args[2] for call in inspect.call_args_list], ["b" * 64, "a" * 64])
+                device.assert_called_once()
+                self.assertEqual(device.call_args.kwargs, {"action": action})
+                signed, version, sha, *args = device.call_args.args
+                self.assertEqual((version, args), (50, ["a" * 64, self.root, "emulator-5580", 5183, install.PREVIEW]))
+                self.assertNotEqual(sha, digest)
+                self.assertFalse(signed.parent.exists())
+                self.assertEqual(install.digest(source), digest)
+
+    def test_prepared_device_check_rejects_invalid_inputs_before_signing(self):
+        source = self.package("source.apk")
+        for action, serial in (("check", "usb"), ("check-device", "host:5555"),
+                               ("check-installed", ""), ("check-installed", None)):
+            with (patch.object(keys, "read_password") as prompt, patch.object(install, "install") as device,
+                  self.assertRaises((keys.Refused, install.Refused))):
+                keys.prepare_preview(self.key, "a" * 64, source, install.digest(source), "b" * 64,
+                                     output=self.root / "check.apk" if serial is None else None,
+                                     serial=serial, action=action)
+            prompt.assert_not_called()
+            device.assert_not_called()
 
     def test_prepare_checks_both_fingerprints_destination_and_bytes_before_password_or_adb(self):
         source = self.package("source.apk")
@@ -286,6 +337,18 @@ def verify_pair(main, preview):
             raise RuntimeError("Unexpected owner-signed output")
         install.inspect(signed, tools, expected, install.PREVIEW)
         ui_payload.compare(preview, signed, variants=False)
+        # Comparing a fresh temporary copy with an installed APK is useful
+        # only when repeated signing produces the exact same bytes.
+        def compare_again(apk, version, sha, pin, sdk, serial, port, package, *, action):
+            if (action != "check-installed" or pin != expected or package != install.PREVIEW or
+                    sha != install.digest(signed) or sha != install.digest(apk)):
+                raise RuntimeError("Temporary signature did not reproduce the saved Preview")
+            return "repeated signature verified"
+        with (patch.object(keys, "read_password", return_value=password),
+              patch.object(install, "install", side_effect=compare_again)):
+            if keys.prepare_preview(key, expected, preview, install.digest(preview), upstream, serial="test-usb",
+                                    action="check-installed") != "repeated signature verified":
+                raise RuntimeError("Temporary Preview comparison did not run")
         if original != install.digest(key):
             raise RuntimeError("Signing key changed")
     print("Disposable Preview signer, package boundaries and payload checks passed")
