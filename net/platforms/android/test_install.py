@@ -161,6 +161,18 @@ class OfflineChecks(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
             sdk.assert_not_called()
 
+    def test_ambiguous_device_sdk_or_trust_options_never_call_tools(self):
+        base = ["install.py", str(self.apk), "--sdk", str(self.root),
+                "--sha256", installer.digest(self.apk), "--signer-sha256", SIGNER]
+        cases = [[flag, SERIAL, flag, "usb2"] for flag in ("--install", "--check-installed", "--check-device")]
+        for extra in cases + [["--adb-port", "5037", "--adb-port", "5038"], ["--sdk", "/"],
+                              ["--sha256", SIGNER], ["--signer-sha256", "f" * 64]]:
+            with self.subTest(option=extra[0]), patch("sys.argv", base + extra), patch("sys.stderr"), \
+                    patch.object(installer, "run") as sdk, self.assertRaises(SystemExit) as error:
+                installer.main()
+            self.assertEqual(error.exception.code, 2)
+            sdk.assert_not_called()
+
     def test_check_installed_requires_the_reference_signer_before_adb(self):
         argv = ["install.py", str(self.apk), "--sdk", str(self.root), "--check-installed", SERIAL,
                 "--sha256", installer.digest(self.apk), "--signer-sha256", "c" * 64]

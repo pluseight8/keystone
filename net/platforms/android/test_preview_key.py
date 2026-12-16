@@ -47,6 +47,20 @@ class PrivateKeyTests(unittest.TestCase):
         password.assert_not_called()
         deploy.assert_called_once_with(self.key, "a" * 64, "emulator-5580", 5183)
 
+    def test_prepare_refuses_ambiguous_destinations_and_trust_inputs_before_key_access(self):
+        base = ["preview_key.py", "prepare", str(self.key), "a" * 64, "sample.apk",
+                "--sha256", "b" * 64, "--signer-sha256", "c" * 64]
+        for flags in (["--inst", "usb"], ["--install", "usb1", "--install", "usb2"],
+                      ["--output", "one.apk", "--output", "two.apk"],
+                      ["--install", "usb", "--adb-port", "5037", "--adb-port", "5555"],
+                      ["--install", "usb", "--sha256", "d" * 64],
+                      ["--install", "usb", "--signer-sha256", "e" * 64]):
+            with self.subTest(flags=flags), patch.object(sys, "argv", base + flags), patch.object(sys, "stderr"), \
+                    patch.object(keys, "private_path") as opened, self.assertRaises(SystemExit) as error:
+                keys.main()
+            self.assertEqual(error.exception.code, 2)
+            opened.assert_not_called()
+
     def package(self, name, extra=None):
         path = self.root / name
         with zipfile.ZipFile(path, "w") as apk:

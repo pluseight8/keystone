@@ -27,6 +27,15 @@ class ActiveVpn(Refused):
     """Replacing the APK would interrupt this package's VPN service."""
 
 
+class Once(argparse.Action):
+    """Reject conflicting device and trust options before starting the SDK."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            raise argparse.ArgumentError(self, "specify this option only once")
+        setattr(namespace, self.dest, values)
+
+
 def require(ok, message):
     if not ok:
         raise Refused(message)
@@ -272,19 +281,25 @@ def install(apk, version, sha256, signer, sdk, serial, port, package=PACKAGE, *,
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("apk", type=Path)
-    parser.add_argument("--sha256", required=True, type=fingerprint, help="trusted APK SHA-256")
-    parser.add_argument("--signer-sha256", required=True, type=fingerprint, help="trusted certificate SHA-256")
-    parser.add_argument("--sdk", type=Path, default=os.environ.get("ANDROID_HOME"))
+    parser.add_argument("--sha256", action=Once, required=True, type=fingerprint, help="trusted APK SHA-256")
+    parser.add_argument("--signer-sha256", action=Once, required=True, type=fingerprint,
+                        help="trusted certificate SHA-256")
+    parser.add_argument("--sdk", action=Once, type=Path)
     parser.add_argument("--preview", action="store_true",
                         help="accept only the separate org.keystone.net.preview package")
     action = parser.add_mutually_exclusive_group()
-    action.add_argument("--install", metavar="SERIAL", help="install on this authorized USB device or emulator only")
-    action.add_argument("--check-installed", metavar="SERIAL",
+    action.add_argument("--install", action=Once, metavar="SERIAL",
+                        help="install on this authorized USB device or emulator only")
+    action.add_argument("--check-installed", action=Once, metavar="SERIAL",
                         help="compare the active user's installed APK without installing or updating it")
-    action.add_argument("--check-device", metavar="SERIAL",
+    action.add_argument("--check-device", action=Once, metavar="SERIAL",
                         help="check whether a new installation or update would pass preflight without installing it")
-    parser.add_argument("--adb-port", type=int, default=5037)
+    parser.add_argument("--adb-port", action=Once, type=int)
     args = parser.parse_args()
+    if args.adb_port is None:
+        args.adb_port = 5037
+    if args.sdk is None and os.environ.get("ANDROID_HOME"):
+        args.sdk = Path(os.environ["ANDROID_HOME"])
     if not args.sdk or not args.sdk.is_dir():
         parser.error("set ANDROID_HOME or pass --sdk")
     if args.check_installed is not None:

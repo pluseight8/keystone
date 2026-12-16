@@ -177,25 +177,29 @@ def prepare_preview(key, expected, source, sha256, source_signer, *, output=None
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("init", help="create a password-protected local test key").add_argument("keystore", type=Path)
-    deploy = commands.add_parser("install", help="build and install Preview on a single authorized Android device")
+    deploy = commands.add_parser("install", allow_abbrev=False,
+                                 help="build and install Preview on a single authorized Android device")
     deploy.add_argument("keystore", type=Path)
     deploy.add_argument("expected", metavar="SIGNER_SHA256", type=install.fingerprint)
     deploy.add_argument("serial", metavar="SERIAL")
-    deploy.add_argument("--adb-port", type=int, default=5037)
-    prepare = commands.add_parser("prepare", help="use a verified unconfigured Preview APK without building from source")
+    deploy.add_argument("--adb-port", action=install.Once, type=int)
+    prepare = commands.add_parser("prepare", allow_abbrev=False,
+                                  help="use a verified unconfigured Preview APK without building from source")
     prepare.add_argument("keystore", type=Path)
     prepare.add_argument("expected", metavar="PERSONAL_SIGNER_SHA256", type=install.fingerprint)
     prepare.add_argument("source", metavar="PREVIEW_APK", type=Path)
-    prepare.add_argument("--sha256", required=True, type=install.fingerprint, help="trusted source APK SHA-256")
-    prepare.add_argument("--signer-sha256", required=True, type=install.fingerprint,
+    prepare.add_argument("--sha256", action=install.Once, required=True, type=install.fingerprint,
+                         help="trusted source APK SHA-256")
+    prepare.add_argument("--signer-sha256", action=install.Once, required=True, type=install.fingerprint,
                          help="trusted source certificate SHA-256")
     destination = prepare.add_mutually_exclusive_group(required=True)
-    destination.add_argument("--output", type=Path, help="new .apk file for offline verification")
-    destination.add_argument("--install", metavar="SERIAL", help="install on one authorized USB device or emulator")
-    prepare.add_argument("--adb-port", type=int, default=5037)
+    destination.add_argument("--output", action=install.Once, type=Path, help="new .apk file for offline verification")
+    destination.add_argument("--install", action=install.Once, metavar="SERIAL",
+                             help="install on one authorized USB device or emulator")
+    prepare.add_argument("--adb-port", action=install.Once, type=int)
     signing = commands.add_parser("sign", help="internal step of build.sh --preview --personal-key")
     signing.add_argument("keystore", type=Path)
     signing.add_argument("expected")
@@ -203,6 +207,8 @@ def main():
     signing.add_argument("source", type=Path)
     signing.add_argument("output", type=Path)
     args = parser.parse_args()
+    if args.action in ("install", "prepare") and args.adb_port is None:
+        args.adb_port = 5037
     if not sys.platform.startswith("linux") or not hasattr(os, "memfd_create"):
         sys.exit("This personal Preview signing helper requires Linux with memfd support.")
     os.umask(0o077)
