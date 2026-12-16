@@ -501,6 +501,11 @@ jobs:
           path: ${{ runner.temp }}/knp-document/android-endurance.json
           retention-days: 7
           if-no-files-found: error
+      - name: Record the four-hour Android measurements in the check
+        if: ${{ !cancelled() && inputs.android_endurance && env.android_endurance_verified == 'true' }}
+        run: |
+          /usr/bin/python3 -IB net/platforms/android/endurance_annotations.py \
+            "$RUNNER_TEMP/knp-document/android-endurance.json" --emit
       - name: Retain the tested Android bytecode, resources and manifest for local packaging
         if: env.ui_verified == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

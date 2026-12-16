@@ -233,6 +233,29 @@ The [measurement code](emulator_endurance.py) requires the same VPN process and 
 
 The summary compares median resident memory in the first and last windows of up to ten completed suites. Peak RSS and thread counts are sampled, so a short peak between samples can escape observation. Guest CPU time does not predict battery drain or performance on physical hardware. A device that restricts process statistics cannot provide this result without a different measurement method. Leave its access controls intact.
 
+### Replaying the four-hour hosted run
+
+The optional four-hour document scenario saves `android-endurance.json`
+as a seven-day GitHub Actions artifact. After a successful measurement
+the job also records the same allowlisted counters in eight notices. The
+notices are visible to people who can read the check and can remain after
+artifact expiry. They contain no device identifiers, addresses, Android
+logs or APK files. This applies to new runs with the annotation step.
+
+Use the Android job ID from the intended commit and attempt. Verify the
+job's head SHA and conclusion separately. To check one complete resource
+measurement independently of the result of other scenarios, use
+
+```sh
+gh api "repos/pluseight8/keystone/check-runs/$ANDROID_JOB_ID/annotations?per_page=100" > annotations.json
+python3 -IB net/platforms/android/endurance_annotations.py annotations.json --restore counters.json
+```
+
+Use a new destination. The reader checks the sample cadence, digest and
+aggregate, including the APK, worker and probe hashes. A successful replay
+does not establish the result of any other scenario. The sample digest
+detects mixed or changed batches. It is not a signature.
+
 ### Verify and install from Linux
 
 Use Python 3.11+, a JDK and Android SDK build-tools 35.0.0 under `ANDROID_HOME`. Obtain both expected SHA-256 values independently from the trusted builder. Deriving them from an unknown download would let a substituted APK supply its own expected values.

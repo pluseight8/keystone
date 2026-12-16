@@ -24,6 +24,7 @@ from emulator_internet import APP, Emulator, ExitFixture, check_consent_windows,
 from internet_fixture import BULK, CHECKPOINT, Https, NAT4, NAT6, mobile_file
 import emulator_doze
 import emulator_resume
+import endurance_annotations
 from emulator_controls import DirectControls, PATHS, STAGES, check_rows
 from emulator_dns import DnsControls, LOCKDOWN_STAGES, STAGES as DNS_STAGES, WAKE_STAGES, answer, stopped_and_blocked
 from internet_fixture import SERVICE4, SERVICE6, dns_answer
@@ -650,6 +651,50 @@ class ObservationTests(unittest.TestCase):
 
 
 class EnduranceTests(unittest.TestCase):
+    @staticmethod
+    def extended():
+        row = dict(cpu_ticks=100, threads=21, rss_kib=8000, virtual_kib=102400)
+        return dict(duration_seconds=14400, interval_seconds=120, page_bytes=4096, ticks_per_second=100,
+                    webview="passed", package=APP, android_api=35, apk_sha256="a" * 64, probe_sha256="b" * 64,
+                    worker_sha256="c" * 64, verified_https_mib=484, initial=row,
+                    samples=[dict(row, cpu_ticks=100 + i, start_ms=i * 120000, end_ms=i * 120000 + 11000)
+                             for i in range(121)])
+
+    def test_checked_sample_notices_round_trip_and_require_one_coherent_job(self):
+        trial = self.extended()
+        counts = dict(duration_seconds=14400, probe_sha256=trial["probe_sha256"], **summarize(trial))
+        summary = dict(apk_sha256=trial["apk_sha256"], binary_sha256=trial["worker_sha256"],
+                       exit_suites=123, endurance=counts)
+        notices = endurance_annotations.notices(trial)
+        self.assertEqual(len(notices), 8)
+        self.assertTrue(all(len(m) <= 4000 and "\n" not in m and "%" not in m for m in notices))
+        resource = dict(title="Android resources", annotation_level="notice", message=json.dumps(summary))
+        rows = [dict(title=endurance_annotations.TITLE, annotation_level="notice", message=m) for m in notices]
+        self.assertEqual(endurance_annotations.replay([{}, resource, *reversed(rows)]), trial)
+        other = self.extended()
+        other["samples"][55]["threads"] += 1
+        mixed = dict(rows[3], message=endurance_annotations.notices(other)[3])
+        changed = json.loads(rows[-1]["message"])
+        changed["samples"][-1]["rss_kib"] += 1
+        for bad in [rows, [resource, *rows[:-1]], [resource, *rows, rows[-1]], [resource, *rows, resource],
+                    [resource, *rows[:-1], rows[2]], [resource, *rows[:3], mixed, *rows[4:]],
+                    [resource, *rows[:-1], dict(rows[-1], message=json.dumps(changed))],
+                    [dict(resource, message=json.dumps(dict(summary, exit_suites=122))), *rows],
+                    [dict(resource, message=json.dumps(dict(summary, binary_sha256="d" * 64))), *rows]]:
+            with self.assertRaises(RuntimeError):
+                endurance_annotations.replay(bad)
+
+    def test_only_publish_complete_extended_document_counters(self):
+        trial = self.extended()
+        for change in (dict(webview="excluded"), dict(android_api=36), dict(package=APP + ".preview"),
+                       dict(apk_sha256="%0A::notice"), dict(extra="private"),
+                       dict(initial=dict(trial["initial"], pid=123)), dict(samples=trial["samples"][:-1])):
+            with self.assertRaises(RuntimeError):
+                endurance_annotations.notices(dict(trial, **change))
+        trial["samples"][27]["cpu_ticks"] = False
+        with self.assertRaises(RuntimeError):
+            endurance_annotations.notices(trial)
+
     @staticmethod
     def stat(*, pid=120, start=1400, user=12, resident=2000):
         fields = ["S"] + ["0"] * 49
