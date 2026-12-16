@@ -1,0 +1,121 @@
+{
+  "client_revision": "36c38fba996dc7e0c152e9c18e466bfe01a4ff55",
+  "version_code": 49,
+  "apk_sha256": "62e444f06848dd9b6d3585ec5e12afcd9ff871595b898bd98829f4952722d00a",
+  "probe_sha256": "69b6dd3052a333269b7d950c1811b045ca391a367f8c086b1a8bf532cacf7f7c",
+  "controller": "fc54016f67af5c9349266105eb10a9589ff8cdbc",
+  "linux_worker_revision": "9592555e1735f635fd002f4aa0802b70601c28a8",
+  "worker_sha256": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+  "gateway_image_sha256": "334501db3eb1ffc67655ff4cf9c23514deb129c4b89c5dc5ece4c467df872878",
+  "gateway": "Linux UML 6.12.117, private test exit",
+  "android": "AOSP 29 x86_64 software emulator. Host timeouts and startup sequencing adjusted for TCG.",
+  "observed": [
+    "initial_direct",
+    "secure_windows",
+    "setup",
+    "webview_https",
+    "gateway_loss",
+    "manual_disconnect"
+  ],
+  "exit_suites": 3,
+  "direct_controls": {
+    "previous-before": {
+      "TCP v4": "echo",
+      "UDP v4": "echo",
+      "TCP v6": "echo",
+      "UDP v6": "echo"
+    },
+    "previous-active": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "previous-after": {
+      "TCP v4": "echo",
+      "UDP v4": "echo",
+      "TCP v6": "echo",
+      "UDP v6": "echo"
+    },
+    "updated-before": {
+      "TCP v4": "echo",
+      "UDP v4": "echo",
+      "TCP v6": "echo",
+      "UDP v6": "echo"
+    },
+    "updated-active": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "updated-gateway-down": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "updated-recovered": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "updated-after": {
+      "TCP v4": "echo",
+      "UDP v4": "echo",
+      "TCP v6": "echo",
+      "UDP v6": "echo"
+    }
+  },
+  "dns": {
+    "previous-before": {
+      "A": "direct",
+      "AAAA": "direct"
+    },
+    "previous-active": {
+      "A": "exit",
+      "AAAA": "exit"
+    },
+    "previous-after": {
+      "A": "direct",
+      "AAAA": "direct"
+    },
+    "updated-before": {
+      "A": "direct",
+      "AAAA": "direct"
+    },
+    "updated-active": {
+      "A": "exit",
+      "AAAA": "exit"
+    },
+    "updated-gateway-down": {
+      "A": "timeout",
+      "AAAA": "timeout"
+    },
+    "updated-recovered": {
+      "A": "exit",
+      "AAAA": "exit"
+    },
+    "updated-after": {
+      "A": "direct",
+      "AAAA": "direct"
+    }
+  },
+  "prior": {
+    "version_code": 37,
+    "apk_sha256": "c9f11f02cf8c4b8b05807bee548a188a19bef1378ef8641ad6311e8bf912680d"
+  },
+  "upgrade": {
+    "same_uid": true,
+    "same_device_id": true,
+    "active_read_only_check_refused": true,
+    "active_update_refused": true,
+    "original_vpn_retained_on_refusal": true,
+    "reconnected_from_saved_profile": true,
+    "confirmed_profile_views": [
+      "en",
+      "stopped"
+    ]
+  }
+}
