@@ -360,6 +360,28 @@ def backup_contact_summary(output):
     return ["backup-1", "unconfirmed", "backup-1"]
 
 
+def stopped_app_dns(output, kinds):
+    """Distinguish a query seen by the listener from an answer returned to the probe."""
+    stages = output.split(b"\nKNP:paths:forced-stop\n")
+    if len(stages) != 2:
+        return ""
+    before, marker, _ = stages[1].partition(b"\nKNP:stopped-direct-dns:" + kinds + b"\n")
+    rows = before.splitlines()
+    if not marker or len(rows) < 3 or rows[-1] != b"PASS DNS paths" or any(
+            line.startswith((b"DNS PATH ", b"PASS DNS paths", b"KNP:")) for line in rows[:-3]):
+        return ""
+    answers = []
+    for row, kind in zip(rows[-3:-1], (b"A", b"AAAA")):
+        match = re.fullmatch(rb"DNS PATH (none|wifi) " + kind + rb" (direct|timeout|denied|unreachable)", row)
+        if not match or (match[2] == b"direct" and kind not in kinds.split(b"+")):
+            return ""
+        answers.append(match.groups())
+    if answers[0][0] != answers[1][0]:
+        return ""
+    # Never copy arbitrary probe text, names or addresses to CI.
+    return f" · app network={answers[0][0].decode()} A={answers[0][1].decode()} AAAA={answers[1][1].decode()}"
+
+
 def failure_hint(output):
     # Never forward a command, exception, Android log or identity from the child.
     if b"KNP:modem" not in output:
@@ -418,7 +440,8 @@ def failure_hint(output):
         if b"Unexpected direct Android DNS traffic" in output:
             kinds = re.findall(rb"^KNP:stopped-direct-dns:(A|AAAA|A\+AAAA)$", output, re.M)
             if stage == "forced-stop" and len(kinds) == 1:
-                return "Unexpected direct Android DNS traffic at forced-stop (" + kinds[0].decode() + ")" + location
+                return ("Unexpected direct Android DNS traffic at forced-stop (" + kinds[0].decode() + ")"
+                        + stopped_app_dns(output, kinds[0]) + location)
             return "Unexpected direct Android DNS traffic at " + stage + location
         return "Android DNS path check failed at " + stage + location
     if b"RuntimeError: probe missing 'PASS controls'" in output or b"Incomplete Android direct path controls" in output:

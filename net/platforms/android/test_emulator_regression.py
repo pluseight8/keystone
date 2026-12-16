@@ -1891,6 +1891,26 @@ class DnsControlTests(unittest.TestCase):
             self.exercise(lockdown=True, stop_queries="46", changed=True)
         self.assertFalse(any("stopped-direct-dns" in call.args[0] for call in log.call_args_list))
 
+    def test_stopped_app_result_is_separate_from_listener_queries(self):
+        start = b"KNP:modem\nKNP:boot\nKNP:scenario\nKNP:paths:forced-stop\n"
+        reason = "Unexpected direct Android DNS traffic"
+        end = b"PASS DNS paths\nKNP:stopped-direct-dns:A+AAAA\nRuntimeError: " + reason.encode()
+        observed = reason + " at forced-stop (A+AAAA)"
+        for link, a, aaaa in (("none", "direct", "direct"), ("wifi", "timeout", "direct"),
+                              ("none", "unreachable", "denied")):
+            rows = f"DNS PATH {link} A {a}\nDNS PATH {link} AAAA {aaaa}\n".encode()
+            self.assertEqual(failure_hint(start + rows + end),
+                             observed + f" · app network={link} A={a} AAAA={aaaa}")
+        rows = b"DNS PATH none A direct\nDNS PATH none AAAA direct\n"
+        earlier = rows + b"PASS DNS paths\n"
+        for malformed in (rows.replace(b"none A ", b"vpn A "), rows.replace(b"none A ", b"wifi A "),
+                          rows.replace(b"direct", b"private-value"), rows.replace(b"AAAA", b"A"),
+                          earlier + rows, rows + b"private-value\n", rows * 2, b""):
+            self.assertEqual(failure_hint(earlier + start + malformed + end), observed)
+        self.assertEqual(failure_hint(start + rows + end.replace(b"PASS DNS paths", b"FAIL")), observed)
+        self.assertEqual(failure_hint(start + rows + end.replace(b"A+AAAA", b"A")),
+                         reason + " at forced-stop (A)")
+
 
 class ExitRetryTests(unittest.TestCase):
     def test_guard_requires_continuous_bounded_dual_stack_sends(self):
