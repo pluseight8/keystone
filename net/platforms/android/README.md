@@ -1,6 +1,10 @@
 # Keystone for Android
 
-## One-button connection · 0.1.38-alpha-test (39)
+## One-button connection · 0.1.39-alpha-test (40)
+
+During a Keystone internet VPN, the main screen shows the Android **Block without VPN** setting separately from the authenticated exit. Tap it to review what happens if the app stops and open Android VPN settings. For protection during process loss, select this app in those settings and enable **Always-on VPN**, then **Block connections without VPN**. With blocking on, applications can lose internet access while the exit is unavailable. Android applies the setting to the current user or profile. A device administrator can exempt applications.
+
+The **Always-on · blocking off** label means Android can restart the VPN while allowing other routes in the meantime. A missing or contradictory response, or a policy sample at least five seconds old, prompts a check in Android settings. This indicator reports system policy. It cannot verify packets or change settings. The service independently asks Android before accepting a manual disconnect.
 
 From code 39, Android Battery Saver and severe or higher thermal status temporarily select **Economy** on a Keystone VPN. When a limit overrides your choice, the session button shows the active mode and the current reason. Settings shows the mode Keystone will resume when all limits clear. Battery Saver leaves the Wi-Fi billing status unchanged. Network and device limits continue to apply if you change the session preference.
 
@@ -133,6 +137,8 @@ To repeat the check on a Linux KVM host with the default AOSP API 36 x86_64 imag
 python3 -IB net/platforms/android/emulator_regression.py --scenario preview36 \
     --sdk "$ANDROID_HOME" --binary "$WORKER" --apk "$PREVIEW_APK" --evidence "$EVIDENCE"
 ```
+
+The setup guest runs [`--check-vpn-protection`](emulator_protection.py) with the existing lockdown test on a disposable emulator. It compares the app's button and disconnect control with Android's settings before Always-on, with Always-on alone, with blocking and again after an offline boot and recovery. It also opens the protected explanation and checks the shortcut to Android VPN settings. The reader requires the separate IPv4 and IPv6 TCP and UDP controls across gateway loss, force-stop, restart and manual disconnect. Never run the lockdown fixture on a daily-use device.
 
 The **Android handovers** report ties the backup guest's client, worker and probe digests to three ordered changes. The first two move to mobile data and back to Wi-Fi. The final switch to mobile data starts with the screen asleep. Both held sockets must start on an active VPN. The ordinary socket uses the system default and the comparison socket explicitly binds to that VPN. A fresh echo also requires the same default VPN at the beginning and end of that exchange. A failed held socket remains a separate outcome. A finished socket requires all 96 verified replies and a final reply at or after authentication on the new path.
 

@@ -107,7 +107,7 @@ class KeystoneVpnService : VpnService() {
         const val DISCONNECT = "org.keystone.net.DISCONNECT"
         const val START_DIGEST = "org.keystone.net.START_DIGEST"
         private val worker = Executors.newSingleThreadExecutor()
-        @Volatile var systemPolicy = ""
+        @Volatile internal var protection: VpnProtection? = null
             private set
         @Volatile private var serviceStatus: String? = null
         @Volatile private var underlayGeneration = 0L
@@ -120,8 +120,6 @@ class KeystoneVpnService : VpnService() {
             return JSONObject(value).takeIf { it.optString("session_state") == state }
         }
         @Volatile internal var startIssue: StartIssue? = null
-            private set
-        @Volatile var alwaysOn = false
             private set
     }
 
@@ -258,20 +256,8 @@ class KeystoneVpnService : VpnService() {
                 cm.registerNetworkCallback(request, networkCallback, handler)
             }
             showStatus(currentStatus())
-            alwaysOn = isAlwaysOn
-            val policy = when {
-                isLockdownEnabled -> words("Android blocks connections outside this VPN",
-                    "Android блокирует соединения вне этого VPN")
-                isAlwaysOn -> words("Android Always-on is enabled · blocking outside VPN is off",
-                    "Постоянный VPN включён. Соединения вне VPN разрешены.")
-                internet -> words("Enable Always-on and Block connections without VPN in Android settings for process-loss protection",
-                    "Чтобы сохранить защиту при остановке приложения, включите постоянный VPN и блокировку соединений без VPN в настройках Android.")
-                else -> ""
-            }
-            systemPolicy = if (watching) policy else listOf(words(
-                "Waiting for Android network updates. Keystone will retry automatically.",
-                "Ожидаем сведения о сети от Android. Keystone повторит попытку автоматически."
-            ), policy).filter(String::isNotEmpty).joinToString("\n")
+            protection = VpnProtection.read(internet, watching, SystemClock.elapsedRealtime(),
+                { isAlwaysOn }, { isLockdownEnabled })
             updateUnderlay()
             handler.postDelayed(this, 2000)
         }
@@ -325,14 +311,17 @@ class KeystoneVpnService : VpnService() {
             .setContentText(sessionLabel(state)).setContentIntent(intent).setOngoing(true).build()
     }
 
+    // Confirm with Android at the time of the action. The UI cache cannot authorize an override.
+    private fun managedByAndroid(): Boolean? = try { isAlwaysOn } catch (_: RuntimeException) { null }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
         val prefs = getSharedPreferences("peer", Context.MODE_PRIVATE)
         if (action == DISCONNECT) {
-            if (!isAlwaysOn) {
+            if (managedByAndroid() == false) {
                 prefs.edit().putBoolean("resume", false).commit()
                 finishTunnel()
-            }
+            } else if (!running) stopSelf(startId)
             return if (internet) START_STICKY else START_NOT_STICKY
         }
         if (running || stopping) return if (internet) START_STICKY else START_NOT_STICKY
@@ -350,7 +339,8 @@ class KeystoneVpnService : VpnService() {
         } catch (_: IllegalStateException) {
             return refused(StartIssue.FOREGROUND)
         }
-        if (action != CONNECT && !isAlwaysOn && !runCatching { prefs.getBoolean("resume", false) }.getOrDefault(false)) {
+        val managed = managedByAndroid()
+        if (action != CONNECT && managed != true && !runCatching { prefs.getBoolean("resume", false) }.getOrDefault(false)) {
             return refused()
         }
         val profile = runCatching { VpnProfile.saved(prefs) }.getOrNull() ?: return refused(StartIssue.PROFILE)
@@ -362,7 +352,7 @@ class KeystoneVpnService : VpnService() {
         // A VPN may have appeared after consent, or before a sticky restart.
         // Never ask Android to replace it. A running Keystone service returned above.
         if ((action != CONNECT && !profile.internet) || cm.activeVpn() != null ||
-            (!isAlwaysOn && VpnPeerChoice(this).selected)) return refused()
+            (managed != true && VpnPeerChoice(this).selected)) return refused()
         if (!runCatching { prepare(this) == null }.getOrDefault(false)) return refused(StartIssue.PERMISSION)
         internet = profile.internet
         endpoints = (listOf(profile.endpoint) + profile.backups.map { it.second }).map { addr ->
@@ -436,8 +426,7 @@ class KeystoneVpnService : VpnService() {
         }
         serviceStatus = null
         underlayGeneration = 0L
-        systemPolicy = ""
-        alwaysOn = false
+        protection = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

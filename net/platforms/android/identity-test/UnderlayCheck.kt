@@ -6,6 +6,8 @@ import org.keystone.net.UnderlayTracker.Change
 import org.keystone.net.MatchingRoute
 import org.keystone.net.SourceAddress
 import org.keystone.net.coversContact
+import org.keystone.net.VpnProtection
+import org.keystone.net.VpnProtection.State
 import java.net.InetAddress
 
 private fun checkContacts() {
@@ -48,7 +50,25 @@ private fun checkContacts() {
 
 // Uses the production selection and retry logic without any real network.
 // AOSP tests separately exercise the framework and the protected sockets.
+private fun checkVpnProtection() {
+    for ((always, blocks, expected) in listOf(
+            Triple(false, false, State.OFF), Triple(true, false, State.ALWAYS_ON),
+            Triple(true, true, State.LOCKDOWN), Triple(false, true, State.UNKNOWN))) {
+        val sample = VpnProtection.read(true, false, 100L, { always }, { blocks })
+        check(sample.internet && !sample.watching)
+        check(sample.current(99) == State.UNKNOWN)
+        check(sample.current(100) == expected)
+        check(sample.current(5_099) == expected)
+        check(sample.current(5_100) == State.UNKNOWN)
+    }
+    val unavailable = VpnProtection.read(false, true, 50L, { throw SecurityException() }, { true })
+    check(unavailable.current(50) == State.UNKNOWN && !unavailable.internet && unavailable.watching)
+    check(VpnProtection.read(true, true, 50L, { true }, { error("service unavailable") })
+        .current(50) == State.UNKNOWN)
+}
+
 internal fun checkUnderlay() {
+    checkVpnProtection()
     checkContacts()
     val paths = UnderlayTracker<String>()
     var calls = 0

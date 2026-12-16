@@ -26,12 +26,14 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import org.keystone.net.VpnProtection.State as Protection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.ScrollView
@@ -103,6 +105,7 @@ class MainActivity : Activity() {
     private lateinit var nearby: CheckBox
     private lateinit var resourceMode: Spinner
     private lateinit var sessionMode: Button
+    private lateinit var protection: Button
     private val local by lazy { LocalParticipant(this) { render() } }
     private val cm by lazy { getSystemService(ConnectivityManager::class.java) }
     private val vpnChoice by lazy { VpnPeerChoice(this) }
@@ -184,10 +187,13 @@ class MainActivity : Activity() {
             mark.invalidate()
         }
         showConnect = stopped && !local.active
+        val policy = KeystoneVpnService.protection.takeUnless { stopped || local.active }
+        val blocking = policy?.current(SystemClock.elapsedRealtime())
+        val managed = blocking == Protection.ALWAYS_ON || blocking == Protection.LOCKDOWN
         val button = if (showConnect) words("Connect", "Подключиться") else words("Disconnect", "Отключиться")
         if (action.text != button) action.text = button
         action.isEnabled = if (showConnect) hasKey && (!vpnOnly || (vpn != null && rememberedVpnPeers != null))
-            else local.active || !KeystoneVpnService.alwaysOn
+            else local.active || !managed
         action.alpha = if (action.isEnabled) 1f else .5f
         editable.forEach { it.isEnabled = showConnect }
         notificationSettings.isEnabled = !local.active
@@ -203,8 +209,8 @@ class MainActivity : Activity() {
             if (sessionMode.text != label) sessionMode.text = label
             sessionMode.isEnabled = !pending
         } else sessionMode.visibility = View.GONE
-        systemPolicy.text = KeystoneVpnService.systemPolicy
-        updateScope(stopped, metrics, verifiedExit)
+        showProtection(policy, blocking)
+        updateScope(stopped, metrics, verifiedExit, managed)
         export.isEnabled = metrics != null
         val warning = when (metrics?.optString("clock_status")) {
             "local_time_rollback" -> words("Clock stopped or moved back. Check automatic time.",
@@ -233,7 +239,54 @@ class MainActivity : Activity() {
     private fun vpnPeerList(peers: List<VpnProfile>) =
         peers.joinToString("\n\n") { it.target + "\nTLS  " + it.endpoint }
 
-    private fun updateScope(stopped: Boolean, metrics: JSONObject?, verifiedExit: Boolean) {
+    private fun showProtection(policy: VpnProtection?, state: Protection?) {
+        protection.visibility = if (policy?.internet == true && !expanded) View.VISIBLE else View.GONE
+        val label = when (state) {
+            Protection.LOCKDOWN -> words("Block without VPN · on", "Блокировка без VPN · вкл.")
+            Protection.ALWAYS_ON -> words("Always-on · blocking off", "Постоянный VPN · без блокировки")
+            Protection.OFF -> words("Block without VPN · off", "Блокировка без VPN · выкл.")
+            Protection.UNKNOWN -> words("Check blocking without VPN", "Проверьте блокировку без VPN")
+            null -> ""
+        }
+        if (protection.text != label) protection.text = label
+        val description = when (state) {
+            Protection.LOCKDOWN -> words("Android reports that Block connections without VPN is enabled for this VPN.",
+                "По данным Android, блокировка соединений без этого VPN включена.")
+            Protection.ALWAYS_ON -> words("Android Always-on is enabled · blocking outside VPN is off",
+                "Постоянный VPN включён. Соединения вне VPN разрешены.")
+            Protection.OFF -> if (policy?.internet == true) words(
+                "Enable Always-on and Block connections without VPN in Android settings for process-loss protection",
+                "Чтобы сохранить защиту при остановке приложения, включите постоянный VPN и блокировку соединений без VPN в настройках Android.") else ""
+            Protection.UNKNOWN -> words("VPN blocking status unavailable. Check Android VPN settings.",
+                "Нет данных о блокировке. Проверьте настройки VPN в Android.")
+            null -> ""
+        }
+        val text = if (policy?.watching == false) listOf(words(
+            "Waiting for Android network updates. Keystone will retry automatically.",
+            "Ожидаем сведения о сети от Android. Keystone повторит попытку автоматически."
+        ), description).filter(String::isNotEmpty).joinToString("\n") else description
+        if (systemPolicy.text != text) systemPolicy.text = text
+    }
+
+    private fun protectionHelp() {
+        val app = applicationInfo.loadLabel(packageManager).toString()
+        AlertDialog.Builder(this)
+            .setTitle(words("If the VPN stops", "Если VPN остановится"))
+            .setMessage(words(
+                "Always-on lets Android restart the VPN. Until it reconnects, apps may use another route unless blocking is on.\n\n" +
+                    "In Android VPN settings, open the settings for $app. Enable Always-on VPN, then Block connections without VPN. Apps can lose connectivity if the exit is unavailable.\n\n" +
+                    "This setting applies to the current Android profile. Device policy can exempt apps.",
+                "Постоянный VPN позволяет Android снова запустить туннель. Пока связь восстанавливается, без блокировки приложения могут выйти в сеть напрямую.\n\n" +
+                    "В настройках VPN Android откройте параметры $app. Включите постоянный VPN, затем блокировку соединений без VPN. Если выход недоступен, приложения могут остаться без связи.\n\n" +
+                    "Настройка действует в текущем профиле Android. Администратор устройства может задать исключения."))
+            .setPositiveButton(words("Android VPN settings", "Настройки VPN Android")) { _, _ ->
+                openSystemScreen(Intent(Settings.ACTION_VPN_SETTINGS))
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .showProtected()
+    }
+
+    private fun updateScope(stopped: Boolean, metrics: JSONObject?, verifiedExit: Boolean, managed: Boolean = false) {
         val internet = if (stopped) internetMode.isChecked else metrics?.optBoolean("internet_profile")
             ?: getSharedPreferences("peer", MODE_PRIVATE).getBoolean("internet", false)
         val saved = rememberedVpnPeers
@@ -291,7 +344,7 @@ class MainActivity : Activity() {
         val reachability = if (!verifiedExit) "" else if (metrics?.optBoolean("external_reply") == true)
             words("\nExternal reply observed", "\nПолучен ответ из внешней сети")
         else words("\nExternal availability unconfirmed", "\nДоступ в интернет пока не подтверждён")
-        val policy = if (!stopped && KeystoneVpnService.alwaysOn)
+        val policy = if (!stopped && managed)
             words("\nManaged by Android Always-on", "\nПодключением управляет Android Always-on") else ""
         val issue = if (stopped && !local.active && hasKey && !nearby.isChecked &&
             displayedVpn == null && !vpnChoice.selected) KeystoneVpnService.startIssue else null
@@ -815,6 +868,12 @@ class MainActivity : Activity() {
             setOnClickListener { chooseSessionMode() }
         }
         overview.addView(sessionMode)
+        protection = Button(this).apply {
+            visibility = View.GONE
+            isAllCaps = false
+            setOnClickListener { protectionHelp() }
+        }
+        overview.addView(protection)
         overview.addView(column)
         forgetVpnPeer = Button(this).apply {
             visibility = View.GONE
@@ -1015,6 +1074,7 @@ class MainActivity : Activity() {
 
         showSettings = { open ->
             expanded = open
+            if (open) protection.visibility = View.GONE
             toggle.text = if (open) words("Done", "Готово") else words("Settings", "Настройки")
             column.visibility = if (open) View.VISIBLE else View.GONE
             mark.visibility = if (open) View.GONE else View.VISIBLE
@@ -1223,7 +1283,8 @@ class MainActivity : Activity() {
                 if (local.active) {
                     local.stop()
                 } else if (!showConnect) {
-                    if (!KeystoneVpnService.alwaysOn) {
+                    val state = KeystoneVpnService.protection?.current(SystemClock.elapsedRealtime())
+                    if (state != Protection.ALWAYS_ON && state != Protection.LOCKDOWN) {
                         isEnabled = false
                         startService(Intent(this@MainActivity, KeystoneVpnService::class.java).setAction(KeystoneVpnService.DISCONNECT))
                     }
