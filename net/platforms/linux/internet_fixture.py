@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import http.server
 import json
+import re
 import socket
 import socketserver
 import ssl
@@ -116,6 +117,10 @@ def dns_answer(query):
     rr_type = int.from_bytes(query[cursor + 1 : cursor + 3], "big")
     question = query[12 : cursor + 5]
     host = ".".join(labels)
+    # Each Android DNS path check uses a fresh label on a reserved test name.
+    # The ordinary services and their existing fixed test records are unchanged.
+    if len(labels) == 4 and re.fullmatch(r"ks-[0-9a-f]{12}", labels[0]):
+        host = ".".join(labels[1:])
     result = {
         (NAME4, 1): socket.inet_pton(socket.AF_INET, SERVICE4),
         (NAME6, 28): socket.inet_pton(socket.AF_INET6, SERVICE6),

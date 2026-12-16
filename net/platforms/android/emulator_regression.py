@@ -40,7 +40,7 @@ SCENARIOS = {
               "--cost-settle-seconds", "35", "--check-diagnostics", "--check-sleep",
               "--check-emulated-cellular", "--check-reboot"],
     "setup": ["--check-notification-denial", "--check-setup-code", "--check-load",
-              "--check-direct-families", "--check-vpn-protection", *EXIT],
+              "--check-direct-families", "--check-dns-paths", "--check-vpn-protection", *EXIT],
     "document": ["--check-setup-document", "--compare-load-modes", "--check-direct-families",
                  "--endurance-minutes", str(DOCUMENT_MINUTES)],
     "preview36": ["--preview", "--check-setup-code", "--check-direct-families", "--check-upload", "--check-doze-outage",
@@ -96,7 +96,8 @@ def run_guest(args):
     isolated = {"lo", "modem-fixture"}
     avd = AVD + args.scenario.capitalize()
     with guest_device(args, install_fixture=False, before_boot=prepare_modem, avd=avd,
-                      api=scenario_api(args.scenario), preview=args.scenario == "preview36") as guest:
+                      api=scenario_api(args.scenario), preview=args.scenario == "preview36",
+                      dns_control="--check-dns-paths" in SCENARIOS[args.scenario]) as guest:
         # Allow Android's virtual Wi-Fi and cellular services to settle after first boot.
         time.sleep(3)
         check_network(isolated)
@@ -174,18 +175,21 @@ def protection_summary(output):
     error = "Incomplete Android VPN protection measurements"
     timeline = [line for line in output.splitlines() if line.startswith((
         b"KNP:probe-sha256:", b"KNP:paths:", b"KNP:phase:lockdown", b"KNP:phase:protection-",
-        b"KNP:protection:", b"KNP:phase:disconnect", b"KNP:phase:revoke"))]
+        b"KNP:protection:", b"KNP:dns:", b"KNP:phase:disconnect", b"KNP:phase:revoke"))]
     require(timeline and re.fullmatch(rb"KNP:probe-sha256:[0-9a-f]{64}", timeline[0]), error)
     states = ["off", "always", "blocked", "reboot"]
-    expected = [timeline[0], b"KNP:paths:before", b"KNP:paths:active", b"KNP:paths:gateway-down",
-                b"KNP:paths:recovered", b"KNP:phase:lockdown"]
+    dns = ["before", "active", "gateway-down", "recovered", "after"]
+    expected = [timeline[0]]
+    for stage in dns[:4]:
+        expected.extend([f"KNP:paths:{stage}".encode(), f"KNP:dns:{stage}".encode()])
+    expected.append(b"KNP:phase:lockdown")
     for state in states:
         if state == "reboot":
             expected.extend([b"KNP:paths:forced-stop", b"KNP:paths:reboot"])
         expected.extend([f"KNP:phase:protection-{state}".encode(), f"KNP:protection:{state}".encode()])
-    expected.extend([b"KNP:phase:disconnect", b"KNP:paths:after", b"KNP:phase:revoke"])
+    expected.extend([b"KNP:phase:disconnect", b"KNP:paths:after", b"KNP:dns:after", b"KNP:phase:revoke"])
     require(timeline == expected, error)
-    return dict(probe_sha256=timeline[0].split(b":")[-1].decode(), states=states)
+    return dict(probe_sha256=timeline[0].split(b":")[-1].decode(), states=states, dns_paths=dns)
 
 
 def handover_summary(output, path):
@@ -304,7 +308,7 @@ def failure_hint(output):
         return "Check KVM access, ADB, the requested AOSP x86_64 image and emulator boot"
     if b"KNP:verify" in output:
         return "Check the installed APK digest and final network isolation"
-    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language|session|saver|protection|retry)\.py)", line (\d{1,5})', output)
+    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language|session|saver|protection|retry|dns)\.py)", line (\d{1,5})', output)
     location = " at " + " → ".join(f"{name.decode()} line {number.decode()}"
                                     for name, number in frames[-3:]) if frames else ""
     echo = re.search(rb"^RuntimeError: (peer echo (?:TCP|UDP) v[46] (?:empty|payload|timeout|command) "
@@ -328,6 +332,14 @@ def failure_hint(output):
         return path[1].decode() + location
     if b"Unexpected Android routes around direct path controls" in output:
         return "Android VPN routes changed during direct path controls" + location
+    if any(e in output for e in (b"Unexpected direct Android DNS traffic", b"VPN routes changed during DNS control",
+                                 b"Missing independent Android DNS listener", b"Unexpected Android default DNS result",
+                                 b"probe missing 'PASS DNS paths'", b"Incomplete Android DNS controls")):
+        stages = re.findall(rb"^KNP:paths:(before|active|gateway-down|recovered|after)$", output, re.M)
+        stage = stages[-1].decode() if stages else "initial"
+        if b"Unexpected direct Android DNS traffic" in output:
+            return "Unexpected direct Android DNS traffic at " + stage + location
+        return "Android DNS path check failed at " + stage + location
     if b"RuntimeError: probe missing 'PASS controls'" in output or b"Incomplete Android direct path controls" in output:
         return "Direct TCP and UDP controls did not finish" + location
     if b"KNP:ui-reader-killed" in output and b"RuntimeError: fresh UI dump unavailable" in output:

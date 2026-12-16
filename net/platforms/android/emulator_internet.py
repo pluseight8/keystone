@@ -974,6 +974,8 @@ def main():
                         help="require working TCP and UDP controls on both emulator host aliases before and after VPN")
     parser.add_argument("--check-doze-outage", action="store_true",
                         help="verify the original VPN through two minutes of forced deep idle with the gateway stopped")
+    parser.add_argument("--check-dns-paths", action="store_true",
+                        help="check Android default DNS with a disposable -dns-server 127.0.0.1 underlay")
     parser.add_argument(
         "--check-lockdown",
         action="store_true",
@@ -1048,6 +1050,8 @@ def main():
         parser.error("--check-vpn-protection requires --check-lockdown")
     if args.check_exit_retry and not args.check_direct_families:
         parser.error("--check-exit-retry requires --check-direct-families")
+    if args.check_dns_paths and not args.check_direct_families:
+        parser.error("--check-dns-paths requires --check-direct-families")
     if args.focus_lockdown and not args.check_lockdown:
         parser.error("--focus-lockdown requires --check-lockdown")
     default4 = subprocess.check_output(["ip", "route", "show", "default"])
@@ -1082,6 +1086,7 @@ def main():
             raise RuntimeError("Expected an idle AOSP 35 emulator")
         guest.answer_notification_prompt(allow=True)
     from emulator_controls import DirectControls
+    from emulator_dns import DnsControls
     with (
         tempfile.TemporaryDirectory() as work,
         ExitFixture(
@@ -1091,6 +1096,7 @@ def main():
             args.evidence / "exit-services.jsonl",
         ) as fixture,
         (DirectControls() if args.check_direct_families else contextlib.nullcontext()) as controls,
+        (DnsControls() if args.check_dns_paths else contextlib.nullcontext()) as dns,
     ):
         probe = Path(work, "probe.apk")
         run(Path(__file__).parent / "probe/build.sh", fixture.ca, probe)
@@ -1098,12 +1104,14 @@ def main():
         guest.run("install", "-r", str(probe))
         guest.verify_apk(PROBE, probe_hash)
         if (args.endurance_minutes is not None or args.check_session_modes or args.compare_bound
-                or args.check_vpn_protection or args.check_exit_retry):
+                or args.check_vpn_protection or args.check_exit_retry or args.check_dns_paths):
             print("KNP:probe-sha256:" + probe_hash, flush=True)
         guest.await_fixture_wifi()
         guest.probe("initial", "PASS direct socket", fixture.direct_port)
         if controls:
             controls.check(guest, "before")
+        if dns:
+            dns.check(guest, "before")
         check_decoy(fixture, 1, "initial control did not reach only the expected listener")
         print("Direct control passed before VPN setup", flush=True)
         guest.start_app()
@@ -1214,6 +1222,8 @@ def main():
             check_decoy(fixture, 1, "full VPN leaked to underlay")
             if controls:
                 controls.check(guest, "active")
+            if dns:
+                dns.check(guest, "active")
             print("KNP:phase:gateway-loss", flush=True)
             if args.check_doze_outage:
                 from emulator_doze import check_outage
@@ -1227,6 +1237,8 @@ def main():
             guest.tunnel(True)
             if controls:
                 controls.check(guest, "gateway-down")
+            if dns:
+                dns.check(guest, "gateway-down")
             check_decoy(fixture, 1, "VPN leaked when the gateway stopped")
             if args.check_doze_outage:
                 check_outage(guest, controls, page_size, prior_session)
@@ -1244,6 +1256,8 @@ def main():
                 if vpn_session(guest, page_size) != prior_session:
                     raise RuntimeError("VPN session changed during the Doze outage")
                 print("KNP:doze:recovered", flush=True)
+            if dns:
+                dns.check(guest, "recovered")
             if args.endurance_minutes is not None:
                 from emulator_endurance import measure, summarize
                 print("KNP:phase:endurance", flush=True)
@@ -1271,6 +1285,8 @@ def main():
         guest.probe("socket", "PASS direct socket", fixture.direct_port)
         if controls:
             controls.check(guest, "after")
+        if dns:
+            dns.check(guest, "after")
         check_decoy(fixture, 2, "manual stop did not restore ordinary routing cleanly")
         print(
             "Manual disconnect removed both VPN routes and the underlay decoy became reachable again",

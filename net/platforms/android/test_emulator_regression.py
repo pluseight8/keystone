@@ -24,6 +24,8 @@ from emulator_internet import APP, Emulator, check_consent_windows, check_decoy
 from internet_fixture import BULK, Https, NAT4, NAT6
 import emulator_doze
 from emulator_controls import DirectControls, PATHS, STAGES, check_rows
+from emulator_dns import DnsControls, STAGES as DNS_STAGES, answer
+from internet_fixture import SERVICE4, SERVICE6, dns_answer
 from emulator_load import compare, live_mode
 from emulator_language import check_languages, notification_matches, session
 from emulator_session import background_result, check_background, progress, select
@@ -1068,18 +1070,19 @@ class VpnProtectionTests(unittest.TestCase):
 
     def test_setup_binds_all_four_policy_checks_to_direct_path_controls(self):
         options = scenario_checks("setup", False)
-        self.assertTrue({"--check-vpn-protection", "--check-lockdown", "--check-direct-families",
+        self.assertTrue({"--check-vpn-protection", "--check-lockdown", "--check-direct-families", "--check-dns-paths",
                          "--check-revoke", "--offline-boot"}.issubset(options))
-        lines = [b"KNP:probe-sha256:" + b"1" * 64, b"KNP:paths:before", b"KNP:paths:active",
-                 b"KNP:paths:gateway-down", b"KNP:paths:recovered", b"KNP:phase:lockdown",
+        lines = [b"KNP:probe-sha256:" + b"1" * 64, b"KNP:paths:before", b"KNP:dns:before",
+                 b"KNP:paths:active", b"KNP:dns:active", b"KNP:paths:gateway-down", b"KNP:dns:gateway-down",
+                 b"KNP:paths:recovered", b"KNP:dns:recovered", b"KNP:phase:lockdown",
                  b"KNP:phase:protection-off", b"KNP:protection:off",
                  b"KNP:phase:protection-always", b"KNP:protection:always",
                  b"KNP:phase:protection-blocked", b"KNP:protection:blocked",
                  b"KNP:paths:forced-stop", b"KNP:paths:reboot",
                  b"KNP:phase:protection-reboot", b"KNP:protection:reboot",
-                 b"KNP:phase:disconnect", b"KNP:paths:after", b"KNP:phase:revoke"]
+                 b"KNP:phase:disconnect", b"KNP:paths:after", b"KNP:dns:after", b"KNP:phase:revoke"]
         self.assertEqual(protection_summary(b"\n".join(lines + [b"private detail"])), dict(
-            probe_sha256="1" * 64, states=["off", "always", "blocked", "reboot"]))
+            probe_sha256="1" * 64, states=["off", "always", "blocked", "reboot"], dns_paths=list(DNS_STAGES)))
         for i, line in enumerate(lines):
             for invalid in (lines[:i] + lines[i+1:], lines[:i] + [line] + lines[i:],
                             lines[:i] + [line + b" private"] + lines[i+1:]):
@@ -1087,6 +1090,84 @@ class VpnProtectionTests(unittest.TestCase):
                     protection_summary(b"\n".join(invalid))
         with self.assertRaises(RuntimeError):
             protection_summary(b"\n".join(lines[:12] + lines[14:16] + lines[12:14] + lines[16:]))
+
+
+class DnsControlTests(unittest.TestCase):
+    @staticmethod
+    def question(record, family):
+        kind = b"\1" if family == "4" else b"\x1c"
+        return (b"\x12\x34\1\0\0\1" + bytes(6) + b"\x0fks-" + record.encode() +
+                b"\x02v" + family.encode() + b"\x03knp\x04test\0\0" + kind + b"\0\1")
+
+    def test_private_exit_and_direct_dns_are_distinct_and_check_the_full_name(self):
+        record = "123456789abc"
+        for family, direct, exit_ip, af in (("4", "192.0.2.76", SERVICE4, socket.AF_INET),
+                                            ("6", "2001:db8::76", SERVICE6, socket.AF_INET6)):
+            query = self.question(record, family)
+            marker, response = answer(query)
+            self.assertEqual(marker, (record, family))
+            self.assertEqual(response[:12], b"\x12\x34\x81\x80\0\1\0\1" + bytes(4))
+            self.assertEqual(response[12:len(query)], query[12:])
+            self.assertTrue(response.endswith(socket.inet_pton(af, direct)))
+            self.assertEqual(answer(query.upper())[0], marker)
+            self.assertTrue(dns_answer(query).endswith(socket.inet_pton(af, exit_ip)))
+            self.assertEqual(answer(query.replace(b"knp", b"net")), (None, None))
+            for bad in (query[:-1], query.replace(b"ks-", b"no-"), query[:-1] + b"\2",
+                        query.replace(b"\x0fks", b"\x0fqs"), query[:2] + b"\x81" + query[3:]):
+                self.assertEqual(answer(bad), ("unexpected", None))
+            for length in range(len(query)):
+                self.assertIsNone(answer(query[:length])[1])
+            self.assertEqual(dns_answer(query.replace(b"ks-", b"no-"))[3], 0x83)
+
+    def exercise(self, *, leak=None, wrong=None, skip=None, repeat=False, broken=False):
+        control = DnsControls()
+        control.threads = [Mock(), Mock()]
+        if broken:
+            control.threads[0].is_alive.return_value = False
+        guest = Mock()
+        for index, stage in enumerate(DNS_STAGES):
+            direct = stage in ("before", "after")
+            guest.tunnel_routes.return_value = (not direct, not direct)
+            record = f"{0 if repeat else index:012x}"
+            guest.probe_start.return_value = record
+
+            def probe(key, expected, timeout):
+                self.assertEqual(key, record)
+                if direct and stage != skip:
+                    control.receive(self.question(record, "4"))
+                    control.receive(self.question(record, "6"))
+                if stage == leak:
+                    # Even if the response is lost, receipt at the direct listener fails the test.
+                    control.receive(self.question(record, "6"))
+                result = "direct" if direct else "timeout" if stage == "gateway-down" else "exit"
+                label = "wifi" if direct else "vpn"
+                return [f"DNS PATH {label} A {result}", f"DNS PATH {label} AAAA " +
+                        ("invalid" if stage == wrong else result), expected]
+
+            guest.probe_result.side_effect = probe
+            control.check(guest, stage)
+        control.__exit__(None, None, None)
+        return control
+
+    @patch("builtins.print")
+    def test_every_checked_stage_requires_fresh_queries_and_an_independent_observer(self, log):
+        control = self.exercise()
+        self.assertEqual(sum(control.received.values()), 4)
+        self.assertEqual(log.call_count, 5)
+        for stage in DNS_STAGES:
+            for defect in ("leak", "wrong"):
+                with self.subTest(stage=stage, defect=defect), self.assertRaises(RuntimeError):
+                    self.exercise(**{defect: stage})
+        for option in (dict(skip="before"), dict(skip="after"), dict(repeat=True), dict(broken=True)):
+            with self.assertRaises(RuntimeError):
+                self.exercise(**option)
+        with self.assertRaises(RuntimeError):
+            DnsControls().__exit__(None, None, None)
+
+    def test_dns_hint_reports_only_an_allowlisted_stage(self):
+        prefix = (b"KNP:modem\nKNP:boot\nKNP:scenario\nKNP:paths:gateway-down\nKNP:paths:private\n")
+        output = prefix + b"RuntimeError: Unexpected direct Android DNS traffic\nprivate DNS name"
+        self.assertEqual(failure_hint(output), "Unexpected direct Android DNS traffic at gateway-down")
 
 
 class ExitRetryTests(unittest.TestCase):

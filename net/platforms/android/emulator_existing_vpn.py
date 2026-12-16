@@ -90,7 +90,7 @@ def wait_for_android_services(shell):
 
 
 @contextlib.contextmanager
-def guest_device(args, *, install_fixture=True, before_boot=None, avd=AVD, api=35, preview=False):
+def guest_device(args, *, install_fixture=True, before_boot=None, avd=AVD, api=35, preview=False, dns_control=False):
     require(not install_fixture or (api == 35 and not preview), "Expected the regular API 35 VPN fixture")
     make_avd(avd, api=api)
     adb = [str(args.sdk / "platform-tools/adb"), "-P", ADB_PORT]
@@ -104,6 +104,7 @@ def guest_device(args, *, install_fixture=True, before_boot=None, avd=AVD, api=3
                                  "-no-snapshot", "-no-boot-anim", "-no-metrics", "-gpu", "off",
                                  "-feature", "-Vulkan", "-no-skin", "-cores", "2",
                                  "-memory", "2560" if api == 36 else "1536",
+                                 *(("-dns-server", "127.0.0.1") if dns_control else ()),
                                  "-accel", "on"], stdout=log, stderr=subprocess.STDOUT)
         try:
             wait_for_device(guest.run, proc)

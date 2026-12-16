@@ -134,6 +134,17 @@ public final class VpnProbe extends Activity {
                     hold(this, "bound".equals(action), background, this::report);
                 } else if ("guard".equals(action)) {
                     guard(getIntent().getIntExtra("port", 0));
+                } else if ("dns-path".equals(action)) {
+                    ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+                    Network initial = cm.getActiveNetwork();
+                    check(initial != null, "no default network for DNS control");
+                    String link = DnsPath.link(cm, initial);
+                    for (boolean v6 : new boolean[]{false, true}) {
+                        String result = DnsPath.resolve(record, v6);
+                        check(link.equals(DnsPath.link(cm, initial)), "network changed during DNS control");
+                        report("DNS PATH " + link + (v6 ? " AAAA " : " A ") + result);
+                    }
+                    report("PASS DNS paths");
                 } else if ("controls".equals(action)) {
                     int port = getIntent().getIntExtra("port", 0);
                     check(port >= 1024 && port != 15000 && port <= 65535, "invalid control port");
@@ -208,7 +219,8 @@ public final class VpnProbe extends Activity {
                     report("FAIL unknown probe action");
                 }
             } catch (Throwable ex) {
-                report("FAIL " + ex.getClass().getName() + (holding || "guard".equals(action) ? "" : ": " + ex.getMessage()));
+                boolean privateError = holding || "guard".equals(action) || "dns-path".equals(action);
+                report("FAIL " + ex.getClass().getName() + (privateError ? "" : ": " + ex.getMessage()));
             }
         }).start();
     }
