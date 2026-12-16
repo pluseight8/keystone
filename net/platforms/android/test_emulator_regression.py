@@ -44,7 +44,7 @@ from emulator_profile import (check_backup_review, matches_backup_review, matche
 from emulator_saver import battery_saver, battery_source, power_state, check_battery_saver
 from emulator_protection import (LABELS, UNKNOWN, agrees_with_android, check_dns_help, check_protection,
                                  dns_notice, notice_visible, state_button)
-from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
+from emulator_endurance import STEPS, check_suite, measure, process_sample, read_report, summarize
 from emulator_regression import (
     comparison_summary, disclosure_summary, endurance_summary, failure_hint, handover_summary,
     idle_summary, load_summary, observations, scenario_checks,
@@ -875,6 +875,64 @@ class NativeTrialTests(unittest.TestCase):
         for args in ((0, 30), (1, 0), (1, 60), (1000, 20)):
             with self.assertRaises(RuntimeError):
                 native_trials.plan(*args)
+
+
+class SavedEnduranceTests(unittest.TestCase):
+    """Replay the committed counters with no device, private log or network access."""
+
+    directory = Path(__file__).resolve().parents[3] / "docs/network-protocol/evidence"
+
+    def test_preview_summaries_match_their_individual_guest_intervals(self):
+        checked = set()
+        for path in self.directory.glob("android-v*-api*-*.json"):
+            record = read_report(path)
+            if "timed_counters" not in record:
+                continue
+            with self.subTest(record=path.name):
+                raw = path.with_name(path.stem + "-counters.json")
+                self.assertEqual(record["timed_counters"], raw.name)
+                report = read_report(raw)
+                self.assertEqual(report["package"], "org.keystone.net.preview")
+                self.assertTrue(path.name.startswith(
+                    f'android-v{record["version_code"]}-api{report["android_api"]}-'))
+                self.assertEqual(endurance_annotations.canonical(summarize(report)),
+                                 endurance_annotations.canonical(record["summary"]))
+                self.assertEqual(record["direct_controls"], ["before", "active", "gateway-down", "recovered", "after"])
+                self.assertIn("manual_disconnect", record["observed"])
+                self.assertEqual("webview_https" in record["observed"], report["webview"] == "passed")
+                if "experimental_exit_binary_sha256" in record:
+                    self.assertEqual(report["worker_sha256"], record["experimental_exit_binary_sha256"])
+                if "timed_counters_sha256" in record:
+                    self.assertEqual(hashlib.sha256(raw.read_bytes()).hexdigest(), record["timed_counters_sha256"])
+                checked.add(raw)
+        self.assertTrue(checked)
+        self.assertEqual(checked, set(self.directory.glob("android-v*-api*-*-counters.json")))
+
+    def test_hosted_batches_match_the_recorded_workload_even_if_other_scenarios_failed(self):
+        checked = set()
+        for path in self.directory.glob("android-v*-job-*.json"):
+            record = read_report(path)
+            # Early workflows published only aggregates. Never infer raw
+            # samples from an aggregate or count an entire job as successful.
+            if "endurance_counters" not in record:
+                continue
+            with self.subTest(record=path.name):
+                source = record["endurance_counters"]
+                raw = path.with_name(path.name.replace("android-v", "android-endurance-v", 1))
+                self.assertEqual(source["file"], raw.name)
+                self.assertEqual(source["sha256"], hashlib.sha256(raw.read_bytes()).hexdigest())
+                self.assertEqual(path.name, f'android-v{record["version_code"]}-job-{record["source"].split("/")[-1]}.json')
+                self.assertNotIn("document", record["failed_scenarios"])
+                report = read_report(raw)
+                self.assertEqual(record["android_api"], report["android_api"])
+                batches = [dict(annotation_level="notice", title=endurance_annotations.TITLE, message=text)
+                           for text in endurance_annotations.notices(report)]
+                batches.append(dict(annotation_level="notice", title="Android resources",
+                                    message=endurance_annotations.canonical(record["resources"])))
+                self.assertEqual(endurance_annotations.replay(batches), report)
+                checked.add(raw)
+        self.assertTrue(checked)
+        self.assertEqual(checked, set(self.directory.glob("android-endurance-v*-job-*.json")))
 
 
 class EnduranceTests(unittest.TestCase):

@@ -362,6 +362,16 @@ aggregate, including the APK, worker and probe hashes. A successful replay
 does not establish the result of any other scenario. The sample digest
 detects mixed or changed batches. It is not a signature.
 
+The [Android 15 run on code 50](../../../docs/network-protocol/evidence/android-v50-job-153491386680.json) includes [121 timed samples](../../../docs/network-protocol/evidence/android-endurance-v50-job-153491386680.json). Its document scenario completed four hours. The separate DNS and Quick Settings failures kept that job red.
+
+From the repository root, check the saved guest intervals and hosted counters offline with
+
+```sh
+python3 -IB net/platforms/android/test_emulator_regression.py SavedEnduranceTests
+```
+
+This replays the stored counters against their summaries. It checks WebView coverage and regenerates the hosted batches against the recorded application, probe and worker hashes. The original GitHub notices are still needed to verify their origin independently.
+
 ### Review a saved fallback before approving an exit
 
 From code 54, **Use the selected exit?** lists the saved backup contacts Keystone may try for that destination. The order matches the session profile. Check each full NodeId and TLS address independently, including when importing a new code for an exit you used before. To remove an old contact, cancel the prompt and open **Settings → Manage backup contacts** for that destination. A list change while the prompt is open requires another review before the app saves this selection or requests VPN consent.
