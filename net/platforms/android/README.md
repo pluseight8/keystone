@@ -189,7 +189,17 @@ python3 -IB net/platforms/android/install.py "$APK" \
 
 The command above verifies a private copy offline. It checks the digest, certificate, v3 signature, package name, SDK levels and ZIP alignment. It inspects both uncompressed native libraries for the correct ELF architecture, load segments aligned for 16 KiB pages, a RELRO segment, a non-executable stack and absence of writable executable segments.
 
-For installation, use recent SDK platform-tools and authorize only a trusted workstation on the test device. Identify its serial with `"$ANDROID_HOME/platform-tools/adb" devices`. Stop any active session first. An Android package update can interrupt the VPN. Use Android lockdown if applications must stay blocked during the update.
+For either device action, use recent SDK platform-tools and authorize only a trusted workstation on the test device. Identify its serial with `"$ANDROID_HOME/platform-tools/adb" devices`. Include `--preview` for the separate Preview package.
+
+To check an existing installation, use the following command. It works during a VPN session. It verifies the local APK, pulls only the selected app's base APK for the active user and compares its SHA-256. A missing, split or different package fails the check. If the package path or user changes during readback, check again once the device settles. This action never installs or replaces an app.
+
+```sh
+python3 -IB net/platforms/android/install.py "$APK" \
+    --sha256 "$EXPECTED_APK_SHA256" --signer-sha256 "$EXPECTED_SIGNER_SHA256" \
+    --check-installed "$SERIAL"
+```
+
+For installation or an update, stop any active session first. An Android package update can interrupt the VPN. Use Android lockdown if applications must stay blocked during the update.
 
 ```sh
 python3 -IB net/platforms/android/install.py "$APK" \
@@ -201,7 +211,7 @@ The installer checks the active Android user and the existing APK before replaci
 
 Before replacing a package, the installer asks Android about that package's VPN service. It stops the update if the service is running or Android cannot confirm that it is stopped. This check leaves the VPN alone. A byte-for-byte verification still works during a session. The check is a snapshot. Avoid reconnecting during the update and keep Android lockdown enabled if required. A manual APK installation outside the installer skips this check.
 
-An ADB error identifies the failed step. If installation or readback times out, the package may already have changed. Check the device and rerun the same command with the same expected hashes. Matching bytes pass without another write. The installer never repeats a failed operation automatically or prints raw device output.
+An ADB error identifies the failed step. If installation or readback times out, the package may already have changed. Use `--check-installed` with the same expected hashes before deciding whether to retry. The installer never repeats a failed operation automatically or prints raw device output.
 
 ### Connect and inspect the session
 

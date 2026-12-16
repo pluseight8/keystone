@@ -147,6 +147,25 @@ class OfflineChecks(unittest.TestCase):
             installer.main()
         self.assertEqual([c.args[0].name for c in sdk.call_args_list], ["apksigner", "aapt2", "zipalign"])
 
+    def test_device_actions_are_explicit_and_mutually_exclusive(self):
+        base = ["install.py", str(self.apk), "--sdk", str(self.root),
+                "--sha256", installer.digest(self.apk), "--signer-sha256", SIGNER]
+        for flags in (["--install", SERIAL, "--check-installed", SERIAL], ["--inst", SERIAL],
+                      ["--check-installed", ""], ["--check-installed", "host:5555"]):
+            with self.subTest(flags=flags), patch("sys.argv", base + flags), patch("sys.stderr"), \
+                    patch.object(installer, "run") as sdk, self.assertRaises(SystemExit) as error:
+                installer.main()
+            self.assertEqual(error.exception.code, 2)
+            sdk.assert_not_called()
+
+    def test_check_installed_requires_the_reference_signer_before_adb(self):
+        argv = ["install.py", str(self.apk), "--sdk", str(self.root), "--check-installed", SERIAL,
+                "--sha256", installer.digest(self.apk), "--signer-sha256", "c" * 64]
+        with patch("sys.argv", argv), patch.object(installer, "run", return_value=CERT) as sdk:
+            with self.assertRaisesRegex(SystemExit, "Unexpected signing certificate"):
+                installer.main()
+            self.assertEqual([c.args[0].name for c in sdk.call_args_list], ["apksigner"])
+
 
 class DeviceChecks(unittest.TestCase):
     def setUp(self):
@@ -158,6 +177,7 @@ class DeviceChecks(unittest.TestCase):
         self.old = b"previous"
         self.current = 22
         self.calls = []
+        self.queries = []
         self.output = {
             ("get-state",): "device",
             ("shell", "getprop", "ro.build.version.sdk"): "35",
@@ -176,6 +196,7 @@ class DeviceChecks(unittest.TestCase):
         self.assertEqual(program, self.root / "platform-tools/adb")
         self.assertEqual(args[:4], ("-P", "5183", "-s", SERIAL))
         cmd = args[4:]
+        self.queries.append(cmd)
         if cmd[0] == "pull":
             cmd[-1].write_bytes(self.old if cmd[-1].name == "before.apk" else self.after)
             return ""
@@ -184,11 +205,11 @@ class DeviceChecks(unittest.TestCase):
             return "Performing Streamed Install\nSuccess"
         return self.output[cmd]
 
-    def perform(self, failure=None, package=installer.PACKAGE):
+    def perform(self, failure=None, package=installer.PACKAGE, *, check_only=False):
         with patch.object(installer, "run", side_effect=self.adb), \
                 patch.object(installer, "inspect", return_value=self.current, side_effect=failure):
             return installer.install(self.apk, 23, hashlib.sha256(b"candidate").hexdigest(),
-                                     SIGNER, self.root, SERIAL, 5183, package)
+                                     SIGNER, self.root, SERIAL, 5183, package, check_only=check_only)
 
     def fresh(self):
         self.output["shell", "pm", "list", "packages", "--user", "10"] = "package:android"
@@ -197,6 +218,50 @@ class DeviceChecks(unittest.TestCase):
         self.fresh()
         self.perform()
         self.assertEqual(self.calls, [("install", "--no-incremental", "-R", "--user", "10", self.apk)])
+
+    def test_check_installed_reads_only_the_selected_package(self):
+        path = ("shell", "pm", "path", "--user", "10", installer.PREVIEW)
+        self.output[path] = "package:/data/app/org.keystone.net.preview-abc==/base.apk"
+        self.old = self.after
+        argv = ["install.py", str(self.apk), "--sdk", str(self.root), "--check-installed", SERIAL,
+                "--preview", "--adb-port", "5183", "--sha256", installer.digest(self.apk), "--signer-sha256", SIGNER]
+        with patch("sys.argv", argv), patch.object(installer, "run", side_effect=self.adb), \
+                patch.object(installer, "inspect", return_value=23), patch("builtins.print") as log:
+            installer.main()
+            log.assert_called_with("Installed APK matches the verified file. No installation attempted.")
+        self.assertEqual(self.queries[4:5], [path])
+        self.assertEqual(self.queries[5][:2], ("pull", self.output[path].removeprefix("package:")))
+        self.assertEqual(self.queries[6:], [path, ("shell", "am", "get-current-user")])
+        self.assertFalse(self.calls)
+
+    def test_check_installed_never_installs_a_missing_or_different_package(self):
+        with self.assertRaisesRegex(installer.Refused, "Installed APK differs"):
+            self.perform(check_only=True)
+        for path in ("", "Permission denied", "package:/data/app/example/base.apk\npackage:/data/app/example/split.apk"):
+            self.output["shell", "pm", "path", "--user", "10", installer.PACKAGE] = path
+            with self.assertRaisesRegex(installer.Refused, "Expected one installed"):
+                self.perform(check_only=True)
+        self.assertFalse(self.calls)
+
+    def test_package_or_android_user_change_during_pull_rejects_both_actions(self):
+        self.old = self.after
+        original = self.adb
+        for key, replacement in [(("shell", "pm", "path", "--user", "10", installer.PACKAGE),
+                                  "package:/data/app/other/base.apk"),
+                                 (("shell", "am", "get-current-user"), "12")]:
+            for check in (False, True):
+                self.queries.clear()
+
+                def swap(program, *args):
+                    value = original(program, *args)
+                    if args[4] == "pull":
+                        self.output[key] = replacement
+                    return value
+
+                with patch.dict(self.output), patch.object(self, "adb", side_effect=swap):
+                    with self.assertRaisesRegex(installer.Refused, "changed during verification"):
+                        self.perform(check_only=check)
+        self.assertFalse(self.calls)
 
     def test_preview_does_not_read_or_replace_main_apk(self):
         self.output["shell", "pm", "list", "packages", "-u", "--user", "10", installer.PREVIEW] = ""

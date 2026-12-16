@@ -180,7 +180,7 @@ def check_vpn_stopped(shell, package):
             "Could not verify that the Keystone VPN service is stopped. Keep the existing installation.")
 
 
-def install(apk, version, sha256, signer, sdk, serial, port, package=PACKAGE):
+def install(apk, version, sha256, signer, sdk, serial, port, package=PACKAGE, *, check_only=False):
     require(package in (PACKAGE, PREVIEW), "Unexpected Android package selection.")
     check_device(serial, port)
 
@@ -198,14 +198,27 @@ def install(apk, version, sha256, signer, sdk, serial, port, package=PACKAGE):
     user = shell("am", "get-current-user")
     require(re.fullmatch("[0-9]{1,10}", user), "Could not determine the active Android user.")
 
-    def read_back(name):
+    def base_path():
         line = shell("pm", "path", "--user", user, package)
         require(re.fullmatch(r"package:/data/app/[-=~a-zA-Z0-9_.]+/(?:[-=~a-zA-Z0-9_.]+/)?base\.apk", line)
                 and ".." not in line and "/./" not in line, "Expected one installed Keystone base APK.")
+        return line.removeprefix("package:")
+
+    def read_back(name):
+        path = base_path()
         target = apk.parent / name
-        adb("pull", line.removeprefix("package:"), target)
-        require(target.is_file(), "Could not read the installed package.")
+        adb("pull", path, target)
+        require(target.is_file() and not target.is_symlink(), "Could not read the installed package.")
+        require(base_path() == path, "Installed package changed during verification.")
+        require(shell("am", "get-current-user") == user, "Android user changed during verification.")
         return target
+
+    # The local reference has already passed the package, signature and
+    # digest checks. Read only this package, even if absent or different.
+    if check_only:
+        require(digest(read_back("before.apk")) == sha256,
+                "Installed APK differs from the verified file. No installation attempted.")
+        return "Installed APK matches the verified file. No installation attempted."
 
     def has_app(account):
         packages = shell("pm", "list", "packages", "--user", account).splitlines()
@@ -251,21 +264,25 @@ def install(apk, version, sha256, signer, sdk, serial, port, package=PACKAGE):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("apk", type=Path)
     parser.add_argument("--sha256", required=True, type=fingerprint, help="trusted APK SHA-256")
     parser.add_argument("--signer-sha256", required=True, type=fingerprint, help="trusted certificate SHA-256")
     parser.add_argument("--sdk", type=Path, default=os.environ.get("ANDROID_HOME"))
     parser.add_argument("--preview", action="store_true",
                         help="accept only the separate org.keystone.net.preview package")
-    parser.add_argument("--install", metavar="SERIAL", help="install on this authorized USB device or emulator only")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--install", metavar="SERIAL", help="install on this authorized USB device or emulator only")
+    action.add_argument("--check-installed", metavar="SERIAL",
+                        help="compare the active user's installed APK without installing or updating it")
     parser.add_argument("--adb-port", type=int, default=5037)
     args = parser.parse_args()
     if not args.sdk or not args.sdk.is_dir():
         parser.error("set ANDROID_HOME or pass --sdk")
-    if args.install is not None:
+    serial = args.check_installed if args.check_installed is not None else args.install
+    if serial is not None:
         try:
-            check_device(args.install, args.adb_port)
+            check_device(serial, args.adb_port)
         except Refused as error:
             parser.error(str(error))
     elif not 1 <= args.adb_port <= 65535:
@@ -279,9 +296,9 @@ def main():
             package = PREVIEW if args.preview else PACKAGE
             version = inspect(apk, args.sdk / "build-tools/35.0.0", args.signer_sha256, package)
             print(f"Verified {package} version code {version}.")
-            if args.install:
+            if serial is not None:
                 print(install(apk, version, args.sha256, args.signer_sha256, args.sdk,
-                              args.install, args.adb_port, package))
+                              serial, args.adb_port, package, check_only=args.check_installed is not None))
     except Refused as error:
         sys.exit(str(error))
     except (OSError, zipfile.BadZipFile):

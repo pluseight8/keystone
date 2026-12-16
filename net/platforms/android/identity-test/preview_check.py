@@ -152,11 +152,11 @@ def verify_recreation(original):
     print("Recreated the main screen twice with the same open Settings and identity.", flush=True)
 
 
-def install_command(variant):
+def install_command(variant, *, check_only=False):
     installer = Path(__file__).resolve().parents[1] / "install.py"
     return [sys.executable, "-IB", installer, os.environ[variant], "--preview",
             "--sha256", os.environ[variant + "_digest"], "--signer-sha256", os.environ["preview_cert"],
-            "--install", SERIAL, "--adb-port", PORT]
+            "--check-installed" if check_only else "--install", SERIAL, "--adb-port", PORT]
 
 
 def verify_upgrade(command, previous, expected_users, expected_id):
@@ -189,8 +189,17 @@ def main():
     separate = identity(PREVIEW)
     require(separate != original, "Preview reused the original identity")
     if previous:
+        mismatch = subprocess.run(install_command("preview", check_only=True), capture_output=True, text=True,
+                                  timeout=240)
+        require(mismatch.returncode == 1 and
+                "Installed APK differs from the verified file. No installation attempted." in mismatch.stderr.splitlines(),
+                "Expected the read-only comparison to refuse different Preview bytes")
         verify_upgrade(command, previous, after, separate)
     require(identity(MAIN) == original, "Main identity changed after installing Preview")
+    result = subprocess.check_output(install_command("preview", check_only=True), text=True)
+    require("Installed APK matches the verified file. No installation attempted." in result.splitlines(),
+            "Expected a read-only match for the selected Preview APK")
+    print("Read-only Preview comparison passed.", flush=True)
     result = subprocess.check_output(command, text=True)
     require("Already installed. APK bytes match." in result.splitlines(), "Preview readback failed")
     require(identity(PREVIEW) == separate and user_ids() == after, "Preview identity changed on restart")

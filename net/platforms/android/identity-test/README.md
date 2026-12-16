@@ -2,6 +2,8 @@
 
 The [runner](run.sh) compiles [DeviceKey.kt](../DeviceKey.kt), [VpnProfile.kt](../VpnProfile.kt), [UnderlayTracker.kt](../UnderlayTracker.kt) and [self-instrumentation checks](IdentityCheck.kt) into a separate test-only APK, `org.keystone.identitytest`. It requests no permissions. The package has its own Android Keystore namespace and private files. It contains no VPN, JNI library or launcher activity. A fresh test certificate signs each build.
 
+The Preview check compares the installed APK with the trusted file using `--check-installed`. An upgrade trial first compares the old installation with the newer file and requires a mismatch. The subsequent explicit update must still install the newer version in place. The final comparison must match.
+
 ## Run on Linux
 
 The full [Android CI job](../../../../.github/workflows/network-protocol.yml) runs the identity and installation checks twice with the same signed main and Preview packages. It uses a clean API 35 guest, then a clean Android 16 guest after the API 35 network checks. Each has its own private ADB server and data directory. Failure on either API fails the job. A pass here covers identity, consent and installation only. The network workload still runs on API 35.
