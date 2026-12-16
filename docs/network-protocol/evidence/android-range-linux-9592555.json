@@ -1,0 +1,250 @@
+{
+  "harness_revision": "69f987ed0252bcfecb303cda1244e9c2eba89fd8",
+  "client_and_exit_revision": "9592555e1735f635fd002f4aa0802b70601c28a8",
+  "scope": "JDK 17 on a private Linux UML instance. Same Java reader as the Android test app. Each trial kept its application namespace, stopped only the gateway and restored it using the same state. No Android process restart in this run.",
+  "input_sha256": {
+    "driver": "7b0b257f04ca15d7e4c2de88ce7b874b1d45b5e653acd9b30f4c12406f8b5fc9",
+    "probe": "3ccda154817c1aec3313ba335b57288c472c66e8eb24a1bc74a040a841fdb7bf",
+    "server": "d07a888ec073bdeb5966ab47c091b423fbcf340e962193a31ecaf58e0978eba9",
+    "reader": "f3dc87fe58c8c6cb133e10e7ad64319c8157a0952deb50833d9bd573a8d1e8cc",
+    "recovery": "4c4be463049ec81c09a4b2a81fbf6c5b54a1d3dadbe212142e23b1fbca620e81",
+    "runner": "a0b3374bf1964e35692affe909458ea612cd8c51bb9e26bfd50b3eec471f3db9",
+    "controller": "529f462df458b8441498a89ef23628301bbf00333a95f93c66a847598c4daf86",
+    "supervisor": "a4be2a86497f6002a20630c3f94a46dd8bfa535b9027ba5c408c379e9168242c"
+  },
+  "guest_log_sha256": "a9f6f9cbcfbf2931ece3cc1d3e0bc5f24f8cfebf60fb1514712af9dca68a2c04",
+  "trials": [
+    {
+      "platform": "Linux JVM",
+      "kernel": "6.12.117",
+      "sha256": {
+        "client": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+        "gateway": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+        "driver": "7b0b257f04ca15d7e4c2de88ce7b874b1d45b5e653acd9b30f4c12406f8b5fc9",
+        "probe": "3ccda154817c1aec3313ba335b57288c472c66e8eb24a1bc74a040a841fdb7bf",
+        "server": "d07a888ec073bdeb5966ab47c091b423fbcf340e962193a31ecaf58e0978eba9",
+        "recovery": "4c4be463049ec81c09a4b2a81fbf6c5b54a1d3dadbe212142e23b1fbca620e81",
+        "reader": "f3dc87fe58c8c6cb133e10e7ad64319c8157a0952deb50833d9bd573a8d1e8cc"
+      },
+      "bridge_nodelay": false,
+      "direction": "resume",
+      "original_queue": 500,
+      "queue_packets": 500,
+      "ks0": {
+        "rx_bytes": 41227,
+        "rx_packets": 721,
+        "rx_dropped": 0,
+        "rx_errors": 0,
+        "tx_bytes": 2251876,
+        "tx_packets": 1803,
+        "tx_dropped": 0,
+        "tx_errors": 0
+      },
+      "measurements": [
+        {
+          "family": "v4",
+          "interruption": "timeout",
+          "saved_bytes": 524288,
+          "resumed_bytes": 1572864,
+          "verified_bytes": 2097152
+        }
+      ]
+    },
+    {
+      "platform": "Linux JVM",
+      "kernel": "6.12.117",
+      "sha256": {
+        "client": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+        "gateway": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+        "driver": "7b0b257f04ca15d7e4c2de88ce7b874b1d45b5e653acd9b30f4c12406f8b5fc9",
+        "probe": "3ccda154817c1aec3313ba335b57288c472c66e8eb24a1bc74a040a841fdb7bf",
+        "server": "d07a888ec073bdeb5966ab47c091b423fbcf340e962193a31ecaf58e0978eba9",
+        "recovery": "4c4be463049ec81c09a4b2a81fbf6c5b54a1d3dadbe212142e23b1fbca620e81",
+        "reader": "f3dc87fe58c8c6cb133e10e7ad64319c8157a0952deb50833d9bd573a8d1e8cc"
+      },
+      "bridge_nodelay": false,
+      "direction": "resume",
+      "original_queue": 500,
+      "queue_packets": 500,
+      "ks0": {
+        "rx_bytes": 44297,
+        "rx_packets": 573,
+        "rx_dropped": 0,
+        "rx_errors": 0,
+        "tx_bytes": 2322662,
+        "tx_packets": 1858,
+        "tx_dropped": 0,
+        "tx_errors": 0
+      },
+      "measurements": [
+        {
+          "family": "v6",
+          "interruption": "timeout",
+          "saved_bytes": 524288,
+          "resumed_bytes": 1572864,
+          "verified_bytes": 2097152
+        }
+      ]
+    },
+    {
+      "platform": "Linux JVM",
+      "kernel": "6.12.117",
+      "sha256": {
+        "client": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+        "gateway": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+        "driver": "7b0b257f04ca15d7e4c2de88ce7b874b1d45b5e653acd9b30f4c12406f8b5fc9",
+        "probe": "3ccda154817c1aec3313ba335b57288c472c66e8eb24a1bc74a040a841fdb7bf",
+        "server": "d07a888ec073bdeb5966ab47c091b423fbcf340e962193a31ecaf58e0978eba9"
+      },
+      "bridge_nodelay": false,
+      "direction": "upload",
+      "original_queue": 500,
+      "queue_packets": 500,
+      "ks0": {
+        "rx_bytes": 4449106,
+        "rx_packets": 3647,
+        "rx_dropped": 0,
+        "rx_errors": 0,
+        "tx_bytes": 154365,
+        "tx_packets": 2111,
+        "tx_dropped": 0,
+        "tx_errors": 0
+      },
+      "measurements": [
+        {
+          "family": "v4",
+          "verified_mib": 2,
+          "idle": {
+            "samples": 24,
+            "p50_ms": 14.936,
+            "p95_ms": 80.975,
+            "max_ms": 111.192
+          },
+          "loaded": {
+            "samples": 24,
+            "p50_ms": 598.526,
+            "p95_ms": 2011.855,
+            "max_ms": 4140.747
+          },
+          "transfers": [
+            {
+              "write_ms": 23098.711808,
+              "receipt_ms": 25641.5424,
+              "echoes": 24
+            }
+          ],
+          "outside_window_ms": []
+        },
+        {
+          "family": "v6",
+          "verified_mib": 2,
+          "idle": {
+            "samples": 24,
+            "p50_ms": 6.936,
+            "p95_ms": 66.45,
+            "max_ms": 140.653
+          },
+          "loaded": {
+            "samples": 24,
+            "p50_ms": 482.007,
+            "p95_ms": 918.243,
+            "max_ms": 999.78
+          },
+          "transfers": [
+            {
+              "write_ms": 15922.020864,
+              "receipt_ms": 19029.981952,
+              "echoes": 24
+            }
+          ],
+          "outside_window_ms": []
+        }
+      ]
+    },
+    {
+      "platform": "Linux JVM",
+      "kernel": "6.12.117",
+      "sha256": {
+        "client": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+        "gateway": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+        "driver": "7b0b257f04ca15d7e4c2de88ce7b874b1d45b5e653acd9b30f4c12406f8b5fc9",
+        "probe": "3ccda154817c1aec3313ba335b57288c472c66e8eb24a1bc74a040a841fdb7bf",
+        "server": "d07a888ec073bdeb5966ab47c091b423fbcf340e962193a31ecaf58e0978eba9"
+      },
+      "bridge_nodelay": false,
+      "direction": "download",
+      "original_queue": 500,
+      "queue_packets": 500,
+      "ks0": {
+        "rx_bytes": 248394,
+        "rx_packets": 3681,
+        "rx_dropped": 0,
+        "rx_errors": 0,
+        "tx_bytes": 8879344,
+        "tx_packets": 7106,
+        "tx_dropped": 0,
+        "tx_errors": 0
+      },
+      "measurements": [
+        {
+          "family": "v4",
+          "verified_mib": 4,
+          "idle": {
+            "samples": 24,
+            "p50_ms": 6.773,
+            "p95_ms": 81.361,
+            "max_ms": 106.136
+          },
+          "loaded": {
+            "samples": 24,
+            "p50_ms": 483.8,
+            "p95_ms": 1528.928,
+            "max_ms": 2610.471
+          },
+          "transfers": [
+            {
+              "body_ms": 15918.82752,
+              "echoes": 15
+            },
+            {
+              "body_ms": 7559.333888,
+              "echoes": 9
+            }
+          ],
+          "outside_window_ms": [
+            3894.791
+          ]
+        },
+        {
+          "family": "v6",
+          "verified_mib": 4,
+          "idle": {
+            "samples": 24,
+            "p50_ms": 2.491,
+            "p95_ms": 71.724,
+            "max_ms": 73.53
+          },
+          "loaded": {
+            "samples": 24,
+            "p50_ms": 267.779,
+            "p95_ms": 809.656,
+            "max_ms": 985.274
+          },
+          "transfers": [
+            {
+              "body_ms": 8209.440768,
+              "echoes": 20
+            },
+            {
+              "body_ms": 28268.6464,
+              "echoes": 4
+            }
+          ],
+          "outside_window_ms": [
+            72.269
+          ]
+        }
+      ]
+    }
+  ]
+}
