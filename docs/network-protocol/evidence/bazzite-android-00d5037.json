@@ -1,0 +1,69 @@
+{
+  "completed_utc": "2026-12-16",
+  "source_commit": "00d50378f7e85c7f3a6f4a7c381391b9966c7b19",
+  "android_version_code": 37,
+  "source_archive_sha256": "fa66ecfc0ba72142b9728e69059f4dbf44347cfb595ca5187d87111096d88fd3",
+  "system": "Bazzite 45.20261207 Silverblue x86-64 in QEMU TCG, direct kernel boot",
+  "kernel": "7.3.6-ogc4.1.fc45.x86_64",
+  "kernel_sha256": "bdf8e89daa152f482a73aadff4878cf89fe05e6ceab6716de732fe0fe7381562",
+  "isolation": {
+    "external_network_devices": 0,
+    "default_routes": 0,
+    "selinux": "Enforcing",
+    "build_uid": 1000,
+    "session": "PAM login",
+    "cargo_offline": true
+  },
+  "build_input_manifest_sha256": "bee145de82825a9acb9263715a1d35b98fa6309639aa3f849eb9d1d09ca954c4",
+  "tools": {
+    "rustc": "1.99.1",
+    "cargo": "1.99.1",
+    "javac": "21.0.13",
+    "python": "3.15.2"
+  },
+  "tests": {
+    "installer": 27,
+    "emulator_controller": 88,
+    "android_build": 11,
+    "preview_signing": 8,
+    "android_native_linux_release": 13,
+    "doctor_passed": true,
+    "linux_test_vectors_passed": true
+  },
+  "preview": {
+    "apk_sha256": "4308cac47e751dec289b70d3b0722d3700db49b57ed96a0f2a1ae419f9734fce",
+    "test_certificate_sha256": "e7483c7c8ab2a74650202b37dd5cc4907094addb06e37469daa2418ad2b3defc",
+    "signature_v3_verified": true,
+    "payload_sha256": {
+      "AndroidManifest.xml": "6d1d3a6885caa800fd5d97d88aab91ae852e3508eb50423a66afb0756970024c",
+      "res/drawable/keystone_mark.xml": "53d485a1c80bafde2f4f8e1c6de5b58a0cbd1f9222d2ca02b4cdf38d2356f283",
+      "res/drawable/keystone_preview_mark.xml": "c4472514b4a218c2615d43e187f9f02aad0812d5063c20abf0379221af1ac89f",
+      "res/mipmap-anydpi-v26/keystone.xml": "54856b6237e50ef1e74df7736658f86a6f1f56fbb5a5ccd0977b7775b10ae1a4",
+      "res/mipmap-anydpi-v26/keystone_preview.xml": "7a1eef1cf5d79a350ecfbf4e76c8011e71d497562ba88b0ebc69a25452a3dc09",
+      "res/mipmap-anydpi-v33/keystone.xml": "7349a5e0d61eac723b566e2d46d62ac49a05f645236520dc91848502eed29322",
+      "res/mipmap-anydpi-v33/keystone_preview.xml": "f991b802ffb2aacee0ddd8e5b09aca902ad1e3b46178908aa586d54069fdd0ac",
+      "res/xml/data_extraction_rules.xml": "77e85cd650ab7c331f2477241daa8fd529c4423c04ddea60f7b6f4aa6f1d0665",
+      "res/xml/locales_config.xml": "20ef8b2077576a93c9a68d3afc14c693f322d7050899ebf75039a0b9d4c7e5ae",
+      "resources.arsc": "c0dc60ff8ce6851817ccacb8b592ea34435b0396210a18fcc3e346ab4c3f3238",
+      "classes.dex": "d63f823441faf41d92d1a877e3289f0c7f9777dba19c5136a8aa8b6cb506bfe3",
+      "lib/arm64-v8a/libkeystone_android.so": "dcf629f54a4da23662c837cec705e1f1c2677ffe7ebcb5394b3bcdca27417d87",
+      "lib/x86_64/libkeystone_android.so": "f45b0695bafb3ce90b354d2db112051495ed0a8a13b90addd96af8e827a8b267"
+    }
+  },
+  "worker_sha256": "f10399b24b21cde6243249d168e2bc7c9a4e74196a165404a8968dd1406afcde",
+  "comparison": {
+    "reference_sha256": "c9f11f02cf8c4b8b05807bee548a188a19bef1378ef8641ad6311e8bf912680d",
+    "matching_payload_entries": 13,
+    "different_payload_entries": []
+  },
+  "limitations": [
+    "Offline development guest only. No application installation or phone traffic in this trial.",
+    "Disposable guest signing certificate. The 13 payload entries matched the separately signed reference.",
+    "Direct boot and virtual hardware. The zram device timed out at startup."
+  ],
+  "failed_guest_units": [
+    "bazzite-hardware-setup.service",
+    "bootloader-update.service",
+    "greenboot-healthcheck.service"
+  ]
+}
