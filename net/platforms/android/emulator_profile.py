@@ -97,6 +97,18 @@ def matches_profile(message, pin, port, russian, *, resolvers, backup=False, off
     return profile_mismatch(message, pin, port, russian, resolvers=resolvers, backup=backup, offline=offline) is None
 
 
+def matches_route_report(tree, package, russian):
+    """Require the exit status and independent Android route report on the same main screen."""
+    own = [node for node in tree if node.get("package") == package]
+    if any(n.get("class") == "android.widget.EditText" for n in own):
+        return False
+    text = [node.get("text", "") for node in own]
+    title = "Выход подтверждён" if russian else "Authenticated internet exit"
+    report = ("VPN в Android · IPv4, IPv6 и DNS совпадают с профилем." if russian
+              else "Android VPN · IPv4, IPv6 and DNS match the profile.")
+    return text.count(title) == 1 and sum(row.partition("\n")[0] == report for row in text) == 1
+
+
 def profile_check(guest, fixture, stage):
     require(stage in ("ru", "en", "retry", "backup-outage", "backup-restored"), "Unexpected Android profile stage")
     backup = stage.startswith("backup-")
@@ -110,6 +122,9 @@ def profile_check(guest, fixture, stage):
     guest.start_app()
     if any(n.get("package") == guest.app and n.get("text") == done for n in guest.nodes()):
         guest.click(done, package=guest.app)
+    wait(lambda: matches_route_report(guest.nodes(), guest.app, russian),
+         "Missing Android route confirmation on the main screen", 25)
+    print("KNP:route-report:" + stage, flush=True)
     guest.click(settings, package=guest.app)
 
     def visible():

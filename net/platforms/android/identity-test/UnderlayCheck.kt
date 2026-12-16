@@ -10,6 +10,7 @@ import org.keystone.net.coversContact
 import org.keystone.net.VpnProtection
 import org.keystone.net.VpnProtection.State
 import org.keystone.net.VpnRoutes
+import org.keystone.net.DefaultVpnRoutes
 import org.keystone.net.VpnRoutes.DefaultRoute
 import org.keystone.net.SessionModes
 import org.keystone.net.TileSelection
@@ -89,6 +90,49 @@ private fun checkSessionRoutes() {
     check(both.ipv4 && both.ipv6 && both.dns && !both.privateDns)
     val private = view(privateDns = true)
     check(private.ipv4 && private.ipv6 && private.dns && private.privateDns)
+    check(VpnRoutes.report(null) == VpnRoutes.Report.UNAVAILABLE)
+    check(VpnRoutes.report(both) == VpnRoutes.Report.MATCH)
+    check(VpnRoutes.report(private) == VpnRoutes.Report.PRIVATE_DNS)
+    for (valid in 0..6) {
+        val mismatch = VpnRoutes(valid and 1 != 0, valid and 2 != 0, valid and 4 != 0, valid == 6)
+        check(VpnRoutes.report(mismatch) == VpnRoutes.Report.MISMATCH)
+    }
+    val observed = DefaultVpnRoutes<Int>()
+    observed.available(1)
+    observed.ownership(1, true)
+    observed.properties(1, both)
+    check(observed.routes == null)
+    observed.blocked(1, false)
+    check(observed.routes === both)
+    observed.blocked(1, true)
+    check(observed.routes == null)
+    observed.properties(1, private)
+    observed.blocked(1, false)
+    check(observed.routes === private)
+    observed.available(2)
+    observed.blocked(2, false)
+    observed.ownership(1, true)
+    observed.properties(1, both)
+    observed.blocked(1, false)
+    check(observed.routes == null)
+    observed.properties(2, both)
+    observed.ownership(2, true)
+    check(observed.routes == null)
+    observed.properties(2, both)
+    observed.lost(1)
+    check(observed.routes === both)
+    observed.ownership(2, false)
+    observed.ownership(2, true)
+    check(observed.routes == null)
+    observed.properties(2, both)
+    observed.properties(2, null)
+    check(observed.routes == null)
+    observed.properties(2, both)
+    observed.lost(2)
+    observed.ownership(2, true)
+    observed.properties(2, both)
+    observed.blocked(2, false)
+    check(observed.routes == null)
     check(!view(dns = emptyList()).dns && !view(dns = listOf(two, two)).dns)
     check(!view(dns = listOf(two)).dns && !view(dns = listOf(two, v4)).dns)
     check(!view(dns = resolvers + v4).dns)

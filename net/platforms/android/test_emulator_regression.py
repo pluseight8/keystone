@@ -39,7 +39,7 @@ from emulator_language import check_languages, notification_matches, session
 from emulator_session import background_result, check_background, progress, select
 import emulator_tile
 from emulator_retry import guard_progress, worker_restarted
-from emulator_profile import (check_backup_review, matches_backup_review, matches_profile,
+from emulator_profile import (check_backup_review, matches_backup_review, matches_profile, matches_route_report,
                               profile_check, profile_mismatch, stopped_check)
 from emulator_saver import battery_saver, battery_source, power_state, check_battery_saver
 from emulator_protection import (LABELS, UNKNOWN, agrees_with_android, check_dns_help, check_protection,
@@ -1559,6 +1559,26 @@ class VpnProtectionTests(unittest.TestCase):
 
 
 class SessionProfileTests(unittest.TestCase):
+    @staticmethod
+    def home(russian=False):
+        title = "Выход подтверждён" if russian else "Authenticated internet exit"
+        report = ("VPN в Android · IPv4, IPv6 и DNS совпадают с профилем." if russian
+                  else "Android VPN · IPv4, IPv6 and DNS match the profile.")
+        return [dict(package=APP, text=title), dict(package=APP, text=report + "\nMore details")]
+
+    def test_route_report_requires_the_right_app_language_and_authenticated_exit(self):
+        for russian in (False, True):
+            screen = self.home(russian)
+            self.assertTrue(matches_route_report(screen, APP, russian))
+            self.assertFalse(matches_route_report(screen, APP, not russian))
+            title, routes = screen
+            for invalid in ([title], [routes], [title, title, routes], [title, routes, routes],
+                            [title, dict(routes, package="another")], [dict(title, text="Recovering"), routes],
+                            [title, dict(routes, text="Not verified\n" + routes["text"])],
+                            [title, dict(routes, text=routes["text"].replace("IPv6", "IPv4"))],
+                            [title, routes, {"package": APP, "class": "android.widget.EditText"}]):
+                self.assertFalse(matches_route_report(invalid, APP, russian))
+
     pin = "e" * 64
     dual = ("11.77.0.10", "2001:4860:fe::10")
 
@@ -1696,7 +1716,7 @@ class SessionProfileTests(unittest.TestCase):
             fixture.stop.assert_called_once_with(fixture.node)
             self.assertEqual([c.args[0] for c in guest.click.call_args_list], ["Settings", "VPN session profile"])
             return dialog(message.replace("Verified TLS contact · Backup 1", "TLS contact unconfirmed"))
-        nodes = iter([lambda: [dict(package=APP, text="Settings")],
+        nodes = iter([lambda: [dict(package=APP, text="Settings")], self.home,
                       lambda: [dict(package=APP, text="VPN session profile", enabled="true")],
                       lambda: dialog(message), outage])
         guest.nodes.side_effect = lambda: next(nodes)()
@@ -1754,9 +1774,11 @@ class SessionProfileTests(unittest.TestCase):
         lines = [b"KNP:phase:backup-invitation", b"KNP:phase:exit-consent", b"KNP:backup-review:verified",
                  b"KNP:phase:applications", b"PASS suite",
                  b"KNP:phase:gateway-loss", b"KNP:phase:profile-view-backup-outage",
-                 b"KNP:session-profile:backup-connected", b"KNP:session-profile:backup-outage",
+                 b"KNP:route-report:backup-outage", b"KNP:session-profile:backup-connected",
+                 b"KNP:session-profile:backup-outage",
                  b"Gateway loss kept both VPN default routes and blocked the directly reachable TCP decoy",
-                 b"PASS suite", b"KNP:phase:profile-view-backup-restored", b"KNP:session-profile:backup-restored",
+                 b"PASS suite", b"KNP:phase:profile-view-backup-restored", b"KNP:route-report:backup-restored",
+                 b"KNP:session-profile:backup-restored",
                  b"KNP:phase:lockdown", b"PASS suite", b"PASS suite"]
         self.assertEqual(backup_contact_summary(b"private\n" + b"\n".join(lines)),
                          ["backup-1", "unconfirmed", "backup-1"])
@@ -1776,7 +1798,7 @@ class SessionProfileTests(unittest.TestCase):
             def node(**kwargs):
                 return dict(package=APP, **kwargs)
             guest.nodes.side_effect = [
-                [node(text="Settings")], [node(text="VPN session profile", enabled="true")],
+                [node(text="Settings")], self.home(), [node(text="VPN session profile", enabled="true")],
                 [node(text=self.message(), **{"resource-id": "android:id/message"}),
                  node(**{"resource-id": "android:id/button1"})]]
             with patch("emulator_profile.vpn_session", side_effect=[17, final]), \
@@ -1787,23 +1809,24 @@ class SessionProfileTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(RuntimeError, "restarted"):
                         profile_check(guest, self.fixture(), "retry")
-                    log.assert_called_with("KNP:phase:profile-view-retry", flush=True)
+                    log.assert_called_with("KNP:route-report:retry", flush=True)
                 secure.assert_called_once_with("4096", APP, dialog=True)
         guest.nodes.side_effect = None
         guest.nodes.return_value = [dict(package=APP, text="VPN session profile", enabled="true"),
                                     {"package": APP, "class": "android.widget.EditText", "enabled": "true"}]
         with self.assertRaisesRegex(RuntimeError, "previous VPN profile"):
             stopped_check(guest)
+        guest.nodes.side_effect = [[], self.home(), guest.nodes.return_value]
         with patch("emulator_profile.vpn_session", return_value=17), self.assertRaisesRegex(RuntimeError, "draft"):
             profile_check(guest, Mock(), "en")
 
     def test_ordered_profile_markers_include_restart_and_disconnect(self):
         self.assertIn("--check-session-profile", scenario_checks("languages", False))
         trace = [
-            b"KNP:phase:profile-view-en", b"KNP:session-profile:en", b"KNP:phase:language-switch",
-            b"KNP:phase:profile-view-ru", b"KNP:session-profile:ru", b"KNP:phase:language-switch",
+            b"KNP:phase:profile-view-en", b"KNP:route-report:en", b"KNP:session-profile:en", b"KNP:phase:language-switch",
+            b"KNP:phase:profile-view-ru", b"KNP:route-report:ru", b"KNP:session-profile:ru", b"KNP:phase:language-switch",
             b"KNP:languages:en-ru-en", b"KNP:phase:retry-restore", b"KNP:phase:profile-view-retry",
-            b"KNP:session-profile:retry", b"KNP:retry:restored", b"KNP:phase:disconnect",
+            b"KNP:route-report:retry", b"KNP:session-profile:retry", b"KNP:retry:restored", b"KNP:phase:disconnect",
             b"KNP:phase:profile-view-stopped", b"KNP:session-profile:stopped"]
         good = b"\n".join(trace)
         self.assertEqual(profile_summary(good), ["en", "ru", "retry", "stopped"])

@@ -1,12 +1,16 @@
 # Keystone for Android
 
-## One-button connection · 0.1.53-alpha-test (54)
+## One-button connection · 0.1.54-alpha-test (55)
 
 **DNS after a forced stop.** On [Android 10](../../../docs/network-protocol/evidence/android-v46-api29-lockdown-failure.json) and [Android 15](../../../docs/network-protocol/evidence/android-v51-job-153562907511.json), a separate app received direct A and AAAA answers from the private test network with Android blocking enabled. On Android 15 the app reported no active default network. The controller rechecked blocking, the absent VPN process and both missing tunnel routes. These tests used Android's DnsResolver. Do not rely on system blocking for DNS confidentiality after process loss. Test your own OS and device separately.
 
 Starting with code 49, all supported Android versions show this risk before exit approval, in **Block without VPN** help, during the internet session and before reconnecting to a saved exit. Code 48 used the explicit warning only on Android 10. The indicator reports Android's policy. A stopped app cannot control the system resolver.
 
 Use a matching client for the current regression suite. The hosted setup, document and Preview scenarios require the disclosure before cancellation and approval. Setup also opens the English help dialog. The language scenario opens the Russian one. The `dns_disclosure` field records these UI checks separately from the DNS path tests.
+
+From code 55, the main screen shows Android's VPN configuration alongside the exit's authentication state. **IPv4, IPv6 and DNS match the profile** requires both assigned addresses and forwarding default routes, the configured DNS server list, and no Private DNS override. If Android reports Private DNS, check which resolver is being used and leave the system protection in place. If a route is missing or unconfirmed, pause sensitive activity and check **Settings → VPN session profile**. A configuration match alone cannot prove where an application sent a packet or which server answered its DNS lookup.
+
+The app observes default network changes only while the internet session screen is in the foreground. It drops the previous route report on a default network change, loss, pause or session replacement. It requires Android to report an accessible VPN and checks the owner UID on API 30 and above. The screen and the profile dialog use the same callback data. The observer sends no packets. The multilingual and backup guest checks require a matching main-screen report before they inspect the protected session profile.
 
 From code 53 the app keeps the connection action disabled while the worker stops and releases the tunnel descriptor. If this takes time, **Disconnecting…** appears. Android may restore regular routing during this transition. Wait for **Connect** before starting again. The disposable internet test checks the enabled Connect button, the selected VPN service and all IPv4 and IPv6 tunnel routes after a manual stop, then checks that ordinary traffic works again.
 
