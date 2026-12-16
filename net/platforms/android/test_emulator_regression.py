@@ -713,6 +713,22 @@ class PeerStatusTests(unittest.TestCase):
         self.assertEqual(observations(prefix)["last_phase"], "peer-authentication")
         self.assertNotIn("private", failure_hint(prefix + b"Peer route missing UI hidden path private"))
 
+    def test_failed_peer_dials_keep_the_failure_class_only_for_this_attempt_series(self):
+        from emulator_handover import PEER_DIAL_FAILURES, peer_route_progress
+        prefix = b"KNP:modem\nKNP:boot\nKNP:scenario\nRuntimeError: Peer route missing UI recovering path "
+        for reason in PEER_DIAL_FAILURES:
+            events = [(3, name, "private") for name in ("dial", reason, "retry-backoff", "dial", "private")]
+            result = peer_route_progress(events)
+            self.assertEqual(result, "dial last-failure=" + reason + " dials=2")
+            self.assertEqual(failure_hint(prefix + result.encode()), "Peer route missing UI recovering path " + result)
+            self.assertEqual(peer_route_progress(events + [(4, "underlay-Ethernet", "")]), "underlay-Ethernet")
+            self.assertEqual(peer_route_progress(events + [(3, "authenticated", ""), (3, "dial", "")]), "dial")
+            self.assertEqual(peer_route_progress(events[:-2]), "retry-backoff last-failure=" + reason + " dials=1")
+        self.assertEqual(peer_route_progress([(1, "private", "private")]), "unknown")
+        for text in ("dial last-failure=private dials=2", "private last-failure=tcp-connect-failed dials=1",
+                     "dial last-failure=tcp-connect-failed dials=private"):
+            self.assertNotIn("private", failure_hint(prefix + text.encode()))
+
 
 class ObservationTests(unittest.TestCase):
     def test_phase_whitelist_excludes_untrusted_output(self):
@@ -2239,6 +2255,22 @@ class TileTests(unittest.TestCase):
         for broken in (window + window, window.replace(APP, APP + ".preview"), window.replace("SECURE", "INSECURE"),
                        window.replace("ty=QS_DIALOG", "ty=APPLICATION"), window.replace("SECURE", "")):
             self.assertNotEqual(emulator_tile.picker_window(broken, APP), "secure")
+
+    def test_tile_must_close_before_next_selection_and_never_ignores_multiple_windows(self):
+        other = "  Window #1 Window{ab u0 private}:\n    mOwnerUid=10012 package=org.example\n"
+        dialog = ("  Window #2 Window{ab u0 private}:\n"
+                  "    mOwnerUid=10011 package=org.keystone.net appop=NONE\n"
+                  "    mAttrs={(0,0)(fillxwrap) ty=QS_DIALOG\n      fl=SECURE DIM_BEHIND\n")
+        self.assertFalse(emulator_tile.picker_closed(other + dialog, APP))
+        self.assertTrue(emulator_tile.picker_closed(other, APP))
+        for report in ("", "private", dialog + dialog, dialog.replace("SECURE", "INSECURE")):
+            with self.assertRaises(RuntimeError) as exc:
+                emulator_tile.picker_closed(report, APP)
+            self.assertNotIn("private", str(exc.exception))
+        prefix = b"KNP:modem\nKNP:boot\nKNP:scenario\n" + b"KNP:phase:tile-dialog\n" * 2
+        for state in ("multiple", "unprotected"):
+            issue = "Android tile dialog after action (" + state + ")"
+            self.assertEqual(failure_hint(prefix + b"RuntimeError: " + issue.encode()), issue + " on selection 2")
 
     def test_tile_open_failure_never_taps_or_discloses_a_window_title(self):
         window = ("  Window #2 Window{ab u0 private}:\n"

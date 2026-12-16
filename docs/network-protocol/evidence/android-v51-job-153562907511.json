@@ -11,7 +11,7 @@
   "version_code": 51,
   "android_api": 35,
   "abi": "x86_64",
-  "scope": "Hosted Android app measurements from successful scenarios only. Percentiles reported by the guest controller. No raw samples in the annotation. Preview used its own APK on API 36 and the optimized document worker. The stopped app DNS check recorded both direct requests at the listener and direct answers delivered to the independent application despite an absent active network. The Quick Settings check saw multiple matching windows. It cannot establish their lifetime or protection. The idle trial failed before its sampling period. The final peer event was a dial.",
+  "scope": "Hosted Android app measurements from successful scenarios only. Percentiles reported by the guest controller. No raw samples in the annotation. Preview used its own APK on API 36 and the optimized document worker. The stopped app DNS check recorded both direct requests at the listener and direct answers delivered to the independent application despite an absent active network. The Quick Settings check saw multiple matching windows. It cannot establish their lifetime or protection. The idle trial failed before its sampling period. The last event retained by that controller was a dial. Its filter omitted dial failures and backoff events, so the underlying cause is unknown.",
   "document": {
     "scenario": "document",
     "apk_sha256": "30b7be338a47db0a09ab6e0ec46a65e5f6d9dc71a199945ae662b476709a49d3",

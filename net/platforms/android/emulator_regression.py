@@ -29,6 +29,7 @@ import emulator_doze
 import emulator_endurance
 import emulator_load
 from emulator_internet import NAT4, NAT6
+from emulator_handover import PEER_DIAL_FAILURES, PEER_STAGES
 import emulator_resume
 from emulator_existing_vpn import ADB_PORT, SERIAL, guest_device
 from emulator_nearby import AVD, command, require, system_image
@@ -435,10 +436,12 @@ def failure_hint(output):
                            rb"action=(?:connect|disconnect|unknown)\))$", output, re.M)
     if disconnect:
         return disconnect[1].decode() + location
-    tile = re.search(rb"^RuntimeError: (Android tile dialog (?:on opening|after reading) "
+    tile = re.search(rb"^RuntimeError: (Android tile dialog (?:on opening|after reading|after action) "
                      rb"\((?:missing|multiple|unprotected|content)\))$", output, re.M)
     if tile:
-        return tile[1].decode() + location
+        attempt = output.splitlines().count(b"KNP:phase:tile-dialog")
+        suffix = f" on selection {attempt}" if 1 <= attempt <= 3 else ""
+        return tile[1].decode() + suffix + location
     session = re.search(rb"^RuntimeError: (Missing continuous TCP session across the mode switch "
                         rb"\(replies=[0-9]{1,3}, (?:(?:read|write) (?:timeout|reset|network|socket|eof|aborted|pipe|io) "
                         rb"(?:same|absent|changed)|vpn (?:absent|changed)|mismatch|finished|state|unclassified)\))$",
@@ -446,9 +449,10 @@ def failure_hint(output):
     if session:
         return session[1].decode() + location
     peer = re.search(rb"^RuntimeError: (Peer route missing UI (?:stopped|starting|recovering|interface|unavailable|hidden) "
-                     rb"path (?:underlay-(?:Wifi|Cellular|Unknown|update-rejected)|dial|authenticated|"
-                     rb"authenticated-path-lost|retired-for-network-change|unknown))$", output, re.M)
-    if peer:
+                     rb"path ([A-Za-z-]+)(?: last-failure=([a-z-]+) dials=(?:0|[1-9][0-9]{0,2}|many))?)$",
+                     output, re.M)
+    if (peer and peer[2].decode() in PEER_STAGES | {"unknown"}
+            and (not peer[3] or peer[3].decode() in PEER_DIAL_FAILURES)):
         return peer[1].decode() + location
     path = re.search(rb"^RuntimeError: (Unexpected Android direct path (?:traffic|result) for (?:TCP|UDP) v[46])$",
                      output, re.M)
@@ -495,6 +499,7 @@ def failure_hint(output):
                    b"Unexpected direct traffic during mode switch",
                    b"Android mode tile was not added", b"Android mode tile was not removed",
                    b"Missing active Android mode tile", b"Missing Android tile mode dialog",
+                   b"Android tile dialog stayed open after action", b"Missing Android window report",
                    b"Expected a secure Android Quick Settings dialog", b"Android tile selection changed",
                    b"Probe Activity lost the foreground", b"Missing original socket replies after tile action",
                    b"Android VPN changed during Quick Settings check", b"Android VPN changed after Quick Settings check",

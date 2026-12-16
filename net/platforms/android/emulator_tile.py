@@ -48,6 +48,15 @@ def picker_window(report, package):
     return "secure" if matches[0] else "unprotected"
 
 
+def picker_closed(report, package):
+    # System UI may still be animating the dismissed window when the socket
+    # replies arrive. Never open the next picker while one is still attached.
+    require(re.search(r"(?m)^[ \t]*Window #\d+ Window\{", report), "Missing Android window report")
+    state = picker_window(report, package)
+    require(state in ("secure", "missing"), f"Android tile dialog after action ({state})")
+    return state == "missing"
+
+
 def picker(nodes, guest, expected):
     own = [node for node in nodes if node.get("package") == guest.app]
     title = guest.label + " · Until VPN disconnects"
@@ -142,6 +151,8 @@ def check_tile(guest):
                 guest.shell("input", "keyevent", "KEYCODE_BACK")
             else:
                 guest.tap(options[ORDER[index + 1]])
+            wait(lambda: picker_closed(guest.shell("dumpsys", "window", "windows"), guest.app),
+                 "Android tile dialog stayed open after action", 10)
             wait(lambda: exchanges() >= before + 2, "Missing original socket replies after tile action", 20)
             unchanged()
             count, peak, late = progress(guest.probe_rows(record))

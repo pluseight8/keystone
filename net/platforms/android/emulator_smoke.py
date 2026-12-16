@@ -15,7 +15,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from emulator_nearby import check_layout_protection, fresh_nodes
-from emulator_handover import active_generation, read_stage_events
+from emulator_handover import active_generation, peer_route_progress, read_stage_events
 from install import ActiveVpn, Refused, check_vpn_stopped
 
 
@@ -69,10 +69,7 @@ def wait_peer_route(nodes, app, scroll_back, bounds, events, timeout=50):
         if last == "hidden" and any(n.get("class") == "android.widget.ScrollView" for n in own):
             scroll_back(tree)
         time.sleep(.5)
-    stages = [stage for _, stage, _ in events()]
-    known = {"underlay-Wifi", "underlay-Cellular", "underlay-Unknown", "underlay-update-rejected",
-             "dial", "authenticated", "authenticated-path-lost", "retired-for-network-change"}
-    stage = next((s for s in reversed(stages) if s in known), "unknown")
+    stage = peer_route_progress(events())
     raise RuntimeError(f"Peer route missing UI {last} path {stage}")
 
 

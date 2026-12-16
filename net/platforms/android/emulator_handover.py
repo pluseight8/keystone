@@ -11,6 +11,38 @@ import time
 from emulator_internet import APP, Emulator, ExitFixture
 
 
+PEER_DIAL_FAILURES = frozenset({
+    "socket-create-failed", "protect-or-bind-failed", "tcp-connect-failed",
+    "neighbor-verification-failed", "endpoint-verification-failed", "dial-cancelled-by-network-change",
+})
+PEER_STAGES = PEER_DIAL_FAILURES | {
+    "underlay-Wifi", "underlay-Ethernet", "underlay-Cellular", "underlay-Unknown",
+    "underlay-update-rejected", "dial", "authenticated", "authenticated-path-lost",
+    "retired-for-network-change", "retry-backoff", "retry-after-wake",
+}
+
+
+def peer_route_progress(events):
+    """Describe the current generation since its last authentication, without log lines or IDs."""
+    recent = [(generation, name) for generation, name, _ in events if name in PEER_STAGES]
+    if not recent:
+        return "unknown"
+    generation, stage = recent[-1]
+    failure = None
+    attempts = 0
+    for current, name in reversed(recent):
+        if current != generation or name == "authenticated":
+            break
+        if name in PEER_DIAL_FAILURES and failure is None:
+            failure = name
+        if name == "dial":
+            attempts += 1
+    if failure is None:
+        return stage
+    count = str(attempts) if attempts <= 999 else "many"
+    return f"{stage} last-failure={failure} dials={count}"
+
+
 def stage_events(guest):
     return read_stage_events(guest.adb)
 
