@@ -114,7 +114,16 @@ class MainActivity : Activity() {
     private lateinit var forgetVpnPeer: Button
     private lateinit var profileControls: LinearLayout
     private lateinit var reviewProfile: Button
-    private var profileReview: Pair<KeystoneVpnService.Session, AlertDialog>? = null
+    private class ProfileReview(val session: KeystoneVpnService.Session, val dialog: AlertDialog,
+                                private val body: String, private var contact: String) {
+        fun showContact(next: String) {
+            if (next != contact) {
+                contact = next
+                dialog.setMessage("$next\n\n$body")
+            }
+        }
+    }
+    private var profileReview: ProfileReview? = null
     private lateinit var enterCode: Button
     private var displayedVpn: Network? = null
     private var vpnPeers: List<VpnProfile>? = null
@@ -156,12 +165,6 @@ class MainActivity : Activity() {
         // by Android. Never present draft fields as the current VPN profile.
         profileControls.visibility = if (vpnOnly || !stopped) View.GONE else View.VISIBLE
         reviewProfile.visibility = if (live == null) View.GONE else View.VISIBLE
-        profileReview?.let { (session, dialog) ->
-            if (session !== live) {
-                dialog.dismiss()
-                profileReview = null
-            }
-        }
         val forget = if (rememberedVpnPeers.orEmpty().size > 1) words("Forget VPN peers", "Забыть VPN-контакты")
             else words("Forget VPN peer", "Забыть VPN-контакт")
         if (forgetVpnPeer.text != forget) forgetVpnPeer.text = forget
@@ -173,6 +176,14 @@ class MainActivity : Activity() {
         val metrics = result?.getJSONObject("metrics")
         val verifiedExit = raw == "Authenticated internet exit" && metrics?.optBoolean("exit_verified") == true
         val verifiedPeer = raw == "Authenticated peer route" && metrics?.optBoolean("internet_profile") == false
+        profileReview?.let { review ->
+            if (review.session !== live) {
+                review.dialog.dismiss()
+                profileReview = null
+            } else {
+                review.showContact(contactLabel(review.session.profile, result))
+            }
+        }
         val displayed = when {
             raw == "Authenticated internet exit" && !verifiedExit -> words("Verifying exit…", "Проверка выхода…")
             raw == "Authenticated peer route" && !verifiedPeer -> sessionLabel("Recovering")
@@ -284,10 +295,29 @@ class MainActivity : Activity() {
         if (systemPolicy.text != text) systemPolicy.text = text
     }
 
+    // The index comes from the same short-lived private screen sample as
+    // session_state. Never infer a successful contact from the configured list.
+    private fun contactLabel(profile: VpnProfile, snapshot: JSONObject?): String {
+        val confirmed = when (snapshot?.optString("session_state")) {
+            "Authenticated internet exit" -> profile.internet &&
+                snapshot.optJSONObject("metrics")?.optBoolean("exit_verified") == true
+            "Authenticated peer route" -> !profile.internet &&
+                snapshot.optJSONObject("metrics")?.optBoolean("internet_profile") == false
+            else -> false
+        }
+        val index = snapshot?.opt("tls_contact") as? Int
+        if (!confirmed || index == null || index !in 0..profile.backups.size)
+            return words("TLS contact unconfirmed", "Контакт TLS не подтверждён")
+        return if (index == 0) words("Verified TLS contact · Primary", "Подтверждённый контакт TLS · Основной")
+            else words("Verified TLS contact · Backup $index", "Подтверждённый контакт TLS · Резервный $index")
+    }
+
     private fun showSessionProfile() {
         val session = KeystoneVpnService.activeSession ?: return
-        if (currentStatus() == "Stopped" || local.active || profileReview?.second?.isShowing == true) return
+        val state = currentStatus()
+        if (state == "Stopped" || local.active || profileReview?.dialog?.isShowing == true) return
         val profile = session.profile
+        val contact = contactLabel(profile, KeystoneVpnService.currentDetails(state))
         val text = buildString {
             append(words("Configured for this VPN session. Check the main screen for connection status.",
                 "Параметры текущего сеанса VPN. Состояние подключения показано на главном экране."))
@@ -297,8 +327,8 @@ class MainActivity : Activity() {
             if (profile.firstHop != profile.target)
                 append("\n\n" + words("First relay", "Первый ретранслятор") + "\n" + profile.firstHop)
             append("\n\n" + words("Primary TLS address", "Основной адрес TLS") + "\n" + profile.endpoint)
-            for ((pin, endpoint) in profile.backups) {
-                append("\n\n" + words("Backup contact", "Резервный контакт") + "\n" + pin + "\nTLS  " + endpoint)
+            profile.backups.forEachIndexed { i, (pin, endpoint) ->
+                append("\n\n" + words("Backup contact", "Резервный контакт") + " " + (i + 1) + "\n" + pin + "\nTLS  " + endpoint)
             }
             if (profile.internet) {
                 append("\n\nIP  " + profile.assigned.joinToString(", ") { it.hostAddress.orEmpty() })
@@ -311,12 +341,12 @@ class MainActivity : Activity() {
         }
         val dialog = AlertDialog.Builder(this)
             .setTitle(words("VPN session profile", "Профиль сеанса VPN"))
-            .setMessage(text)
+            .setMessage("$contact\n\n$text")
             .setPositiveButton(android.R.string.ok, null)
             .showProtected()
-        profileReview = session to dialog
+        profileReview = ProfileReview(session, dialog, text, contact)
         dialog.setOnDismissListener {
-            if (profileReview?.second === it) profileReview = null
+            if (profileReview?.dialog === it) profileReview = null
         }
     }
 
@@ -1571,6 +1601,7 @@ class MainActivity : Activity() {
     }
     override fun onPause() {
         foreground = false
+        profileReview?.let { it.showContact(contactLabel(it.session.profile, null)) }
         handler.removeCallbacks(refresh)
         super.onPause()
     }
@@ -1579,7 +1610,7 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
     override fun onStop() {
-        profileReview?.second?.dismiss()
+        profileReview?.dialog?.dismiss()
         profileReview = null
         documentRequest?.cancel()
         documentRequest = null

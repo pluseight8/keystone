@@ -63,9 +63,18 @@ impl SampleTime {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct PathState {
     binding: Binding,
-    authenticated: bool,
+    // Ordered TLS contact that completed both the pinned handshake and
+    // endpoint preparation. Zero denotes the primary contact.
+    authenticated_contact: Option<usize>,
     // A backup can replace a failed connection on the very same radio.
     revision: u64,
+}
+
+impl PathState {
+    fn verified_contact(self, internet: bool, exit_verified: bool) -> Option<usize> {
+        self.authenticated_contact
+            .filter(|_| !internet || exit_verified)
+    }
 }
 
 struct ScreenCache {
@@ -97,14 +106,15 @@ impl ScreenCache {
     fn bind(&mut self, next: Binding) {
         if next != self.path.binding {
             self.path.binding = next;
-            self.path.authenticated = false;
+            self.path.authenticated_contact = None;
             self.invalidate();
         }
     }
 
-    fn set_authenticated(&mut self, opened: Binding, connected: bool) {
-        if opened == self.path.binding && opened.ready && self.path.authenticated != connected {
-            self.path.authenticated = connected;
+    fn set_authenticated(&mut self, opened: Binding, contact: Option<usize>) {
+        if opened == self.path.binding && opened.ready && self.path.authenticated_contact != contact
+        {
+            self.path.authenticated_contact = contact;
             self.invalidate();
         }
     }
@@ -387,6 +397,35 @@ mod tests {
     }
 
     #[test]
+    fn tls_contact_follows_the_authenticated_dial_and_exit_verification() {
+        let now = SampleTime::now();
+        let mut cache = ScreenCache::new("Recovering", now);
+        let link = Binding {
+            generation: 4,
+            ready: true,
+        };
+        cache.bind(link);
+        assert_eq!(cache.path.verified_contact(true, true), None);
+        cache.set_authenticated(link, Some(0));
+        let primary = cache.path;
+        assert_eq!(primary.verified_contact(true, false), None);
+        assert_eq!(primary.verified_contact(true, true), Some(0));
+        assert_eq!(primary.verified_contact(false, false), Some(0));
+        cache.publish(primary, now, verified_frame());
+        cache.set_authenticated(link, Some(3));
+        cache.publish(primary, now, verified_frame());
+        assert_unavailable(&mut cache, 4, now);
+        let backup = cache.path;
+        assert_eq!(backup.verified_contact(true, true), Some(3));
+        assert_eq!(backup.verified_contact(true, false), None);
+        cache.set_authenticated(link, None);
+        assert_eq!(cache.path.verified_contact(false, false), None);
+        cache.set_authenticated(link, Some(3));
+        cache.publish(backup, now, verified_frame());
+        assert_unavailable(&mut cache, 4, now);
+    }
+
+    #[test]
     fn network_changes_reject_queued_screens_and_stale_authentication() {
         let now = SampleTime::now();
         let mut cache = ScreenCache::new("Recovering", now);
@@ -399,7 +438,7 @@ mod tests {
             ready: true,
         };
         cache.bind(wifi);
-        cache.set_authenticated(wifi, true);
+        cache.set_authenticated(wifi, Some(0));
         let first = cache.path;
         cache.publish(first, now, verified_frame());
         // Metering changed without a rebind.
@@ -408,18 +447,18 @@ mod tests {
         // Android observed the switch before its worker delivered the update.
         assert_unavailable(&mut cache, 2, now);
         cache.bind(mobile);
-        cache.set_authenticated(wifi, true);
+        cache.set_authenticated(wifi, Some(0));
         cache.publish(first, now, verified_frame());
-        assert!(!cache.path.authenticated);
+        assert!(cache.path.authenticated_contact.is_none());
         assert_unavailable(&mut cache, 2, now);
-        cache.set_authenticated(mobile, true);
+        cache.set_authenticated(mobile, Some(0));
         let second = cache.path;
         cache.publish(second, now, verified_frame());
-        cache.set_authenticated(wifi, false);
+        cache.set_authenticated(wifi, None);
         assert_eq!(cache.read(2, true, now).details, "verified metrics");
         // The backup dial succeeds on the same radio during snapshot collection.
-        cache.set_authenticated(mobile, false);
-        cache.set_authenticated(mobile, true);
+        cache.set_authenticated(mobile, None);
+        cache.set_authenticated(mobile, Some(1));
         cache.publish(second, now, verified_frame());
         assert_unavailable(&mut cache, 2, now);
         cache.publish(cache.path, now, verified_frame());
@@ -432,8 +471,8 @@ mod tests {
             ready: false,
         };
         cache.bind(lost);
-        cache.set_authenticated(lost, true);
-        assert!(!cache.path.authenticated);
+        cache.set_authenticated(lost, Some(0));
+        assert!(cache.path.authenticated_contact.is_none());
         assert_unavailable(&mut cache, 3, now);
     }
 
@@ -463,7 +502,7 @@ mod tests {
         ] {
             let mut cache = ScreenCache::new("Recovering", start);
             cache.bind(binding);
-            cache.set_authenticated(binding, true);
+            cache.set_authenticated(binding, Some(0));
             let pending = cache.path;
             cache.publish(pending, start, verified_frame());
             assert_eq!(

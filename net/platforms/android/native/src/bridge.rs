@@ -619,7 +619,10 @@ fn start(
                 Some(Ok(Ok(path))) => {
                     backoff = 2;
                     transport.event(opened.generation, "authenticated");
-                    path_status.lock().unwrap().set_authenticated(opened, true);
+                    path_status
+                        .lock()
+                        .unwrap()
+                        .set_authenticated(opened, Some(contact_index));
                     let mut exit_health = ExitHealth::default();
                     loop {
                         let health = async {
@@ -667,7 +670,7 @@ fn start(
                 Some(_) => transport.event(opened.generation, failed_stage),
                 None => transport.event(opened.generation, "dial-cancelled-by-network-change"),
             }
-            path_status.lock().unwrap().set_authenticated(opened, false);
+            path_status.lock().unwrap().set_authenticated(opened, None);
             worker.disconnect_neighbor(first_hop).await;
             if *changes.borrow() != opened {
                 // Moving to a new radio invalidates the socket. Retry this
@@ -714,14 +717,14 @@ fn start(
                 None
             };
             let active = internet && presentation_node.ip_exit_active().await;
-            let verified = path.authenticated
+            let verified = path.authenticated_contact.is_some()
                 && active
                 && snapshot
                     .as_ref()
                     .is_none_or(|s| s.exit_connectivity.identity_verified);
             let shown = if verified {
                 "Authenticated internet exit"
-            } else if !internet && path.authenticated {
+            } else if !internet && path.authenticated_contact.is_some() {
                 "Authenticated peer route"
             } else if active {
                 // An old node session may still be retiring on another radio.
@@ -741,7 +744,7 @@ fn start(
                 continue;
             };
             let ledger = snapshot.accounting;
-            let path_metric = if !path.authenticated {
+            let path_metric = if path.authenticated_contact.is_none() {
                 None
             } else if internet {
                 snapshot.active_exit_rtt
@@ -781,7 +784,7 @@ fn start(
                     "metered": snapshot.underlay.metered,
                     "clock_status": snapshot.clock_status,
                     "internet_profile": internet,
-                    "neighbor_reachable": path.authenticated && exit.network_reachable,
+                    "neighbor_reachable": path.authenticated_contact.is_some() && exit.network_reachable,
                     "exit_verified": verified,
                     "external_reply": verified && observed,
                     "rtt": rtt,
@@ -790,6 +793,9 @@ fn start(
                     "overhead_bytes": ledger.daily_overhead.total(),
                     "route_check_bytes": ledger.daily_path_maintenance.total(),
                 },
+                // Private screen field. Exclude even the index from the
+                // exported diagnostics object above.
+                "tls_contact": path.verified_contact(internet, verified),
                 "session_state": shown,
                 "active_mode": active_mode(snapshot.active_profile, snapshot.low_latency_mode),
                 "requested_mode": active_mode(snapshot.preferred_profile, snapshot.low_latency_mode),
