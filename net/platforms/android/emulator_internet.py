@@ -314,7 +314,19 @@ class Emulator:
         controller = "com.android.permissioncontroller"
 
         def permission_dialog():
-            return [node for node in self.nodes() if node.get("package") == controller]
+            tree = self.nodes()
+            nodes = [node for node in tree if node.get("package") == controller]
+            # API 35 can expose only a zero-height root while building the
+            # permission window. Wait within the original observation budget.
+            # Never tap again or retry a populated, unexpected request.
+            if len(tree) == len(nodes) == 1:
+                frame = nodes[0]
+                if (frame.get("class") == "android.widget.FrameLayout"
+                        and frame.get("enabled") == "true" and frame.get("clickable") == "false"
+                        and not any(frame.get(key) for key in ("text", "content-desc", "resource-id"))
+                        and re.fullmatch(r"\[[0-9]+,([0-9]+)\]\[[0-9]+,\1\]", frame.get("bounds", ""))):
+                    return None
+            return nodes
 
         nodes = ExitFixture.wait(permission_dialog, 15)
         role = "allow" if allow else "deny"

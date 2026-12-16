@@ -2511,6 +2511,40 @@ class GuestInputTests(unittest.TestCase):
         guest.tap.assert_called_once_with(decline)
         guest.click.assert_called_with("Done", package=guest.app)
 
+    def test_only_an_empty_zero_height_notification_frame_can_be_read_again(self):
+        controller = "com.android.permissioncontroller"
+        frame = {"class": "android.widget.FrameLayout", "package": controller, "enabled": "true",
+                 "clickable": "false", "text": "", "resource-id": "", "content-desc": "",
+                 "bounds": "[12,411][468,411]"}
+        guest = Emulator([], preview=True)
+        guest.click, guest.tap = Mock(), Mock()
+        prompt = {"package": controller, "text": "Allow Keystone Preview to send you notifications?"}
+        decline = {"package": controller, "enabled": "true", "clickable": "true",
+                   "resource-id": controller + ":id/permission_deny_button"}
+        off = {"package": guest.app, "text": "VPN notifications · off"}
+        guest.nodes = Mock(side_effect=[[frame], [prompt, decline], [off]])
+        guest.shell = Mock(side_effect=["35", " android.permission.POST_NOTIFICATIONS: granted=false, flags=[]"])
+        with patch("builtins.print"), patch("emulator_internet.time.sleep"):
+            guest.decline_notifications()
+        self.assertEqual(guest.nodes.call_count, 3)
+        guest.tap.assert_called_once_with(decline)
+        self.assertEqual(guest.click.call_count, 2)
+        for edit in ({"text": "unexpected"}, {"content-desc": "unexpected"}, {"resource-id": "other"},
+                     {"bounds": "[12,411][468,412]"}, {"bounds": ""}, {"class": "android.widget.Button"},
+                     {"clickable": "true"}, {"enabled": "false"}):
+            guest.tap.reset_mock()
+            guest.shell = Mock(return_value="35")
+            guest.nodes = Mock(side_effect=[[frame | edit], [prompt, decline], [off]])
+            with self.assertRaisesRegex(RuntimeError, "Unexpected Android notification prompt"):
+                guest.decline_notifications()
+            guest.nodes.assert_called_once()
+            guest.tap.assert_not_called()
+        guest.nodes = Mock(return_value=[frame])
+        with patch("emulator_internet.time.monotonic", side_effect=[0, 1, 16]), \
+                patch("emulator_internet.time.sleep"), self.assertRaises(TimeoutError):
+            guest.decline_notifications()
+        guest.tap.assert_not_called()
+
     def test_notification_acceptance_requires_a_fresh_emulator_and_the_complete_os_prompt(self):
         package = "com.android.permissioncontroller"
         prompt = {"package": package, "text": "Allow Keystone to send you notifications?"}
