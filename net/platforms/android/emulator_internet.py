@@ -1017,6 +1017,8 @@ def main():
                         help="change live mode with one ordinary TCP socket and reconnect with saved settings")
     parser.add_argument("--check-session-profile", action="store_true",
                         help="verify a protected session profile for the direct fixture and restore the editor")
+    parser.add_argument("--check-backup-contact", action="store_true",
+                        help="check the signed alternative in an open profile dialog across exit loss and recovery")
     parser.add_argument("--check-battery-saver", action="store_true",
                         help="check automatic Economy and recovery with Android Battery Saver on a fresh emulator")
     setup = parser.add_mutually_exclusive_group()
@@ -1064,6 +1066,8 @@ def main():
         parser.error("--check-dns-paths requires the gateway failure and recovery stages")
     if args.check_session_profile and (args.check_backup or args.focus_lockdown or args.check_handover):
         parser.error("--check-session-profile requires the direct exit fixture")
+    if args.check_backup_contact and (not args.check_backup or args.focus_lockdown):
+        parser.error("--check-backup-contact requires --check-backup and the gateway restart test")
     if args.focus_lockdown and not args.check_lockdown:
         parser.error("--focus-lockdown requires --check-lockdown")
     default4 = subprocess.check_output(["ip", "route", "show", "default"])
@@ -1248,7 +1252,11 @@ def main():
                 if page_size not in (4096, 16384, 65536):
                     raise RuntimeError("Unexpected Android kernel units")
                 prior_session = vpn_session(guest, page_size)
-            fixture.stop(fixture.node)
+            if args.check_backup_contact:
+                from emulator_profile import profile_check
+                profile_check(guest, fixture, "backup-outage")
+            else:
+                fixture.stop(fixture.node)
             guest.probe("socket", "NO CONNECTION", fixture.direct_port)
             guest.tunnel(True)
             if controls:
@@ -1274,6 +1282,8 @@ def main():
                 print("KNP:doze:recovered", flush=True)
             if dns:
                 dns.check(guest, "recovered")
+            if args.check_backup_contact:
+                profile_check(guest, fixture, "backup-restored")
             if args.endurance_minutes is not None:
                 from emulator_endurance import measure, summarize
                 print("KNP:phase:endurance", flush=True)

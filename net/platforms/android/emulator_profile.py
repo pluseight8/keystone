@@ -7,28 +7,40 @@ from emulator_language import vpn_session
 from emulator_nearby import check_secure_windows, require, wait
 
 
-def matches_profile(message, pin, port, russian):
-    """Exact direct-exit profile in the private guest. Never log the dialog."""
+def matches_profile(message, pin, port, russian, *, backup=False, offline=False):
+    """Compare the complete protected dialog. Never log a profile or Android UI dump."""
     lines = message.splitlines()
+    if offline:
+        contact = "Контакт TLS не подтверждён" if russian else "TLS contact unconfirmed"
+    elif backup:
+        contact = "Подтверждённый контакт TLS · Резервный 1" if russian else "Verified TLS contact · Backup 1"
+    else:
+        contact = "Подтверждённый контакт TLS · Основной" if russian else "Verified TLS contact · Primary"
     expected = [
+        contact, "",
         ("Параметры текущего сеанса VPN. Состояние подключения показано на главном экране." if russian else
          "Configured for this VPN session. Check the main screen for connection status."),
         "", "NodeId выхода" if russian else "Exit NodeId", pin, "",
-        "Основной адрес TLS" if russian else "Primary TLS address", f"10.0.2.2:{port}", "",
-        "", "DNS  11.77.0.10", "", "Сохранённый режим · Обычный" if russian else "Saved mode · Normal",
+        "Основной адрес TLS" if russian else "Primary TLS address", f"10.0.2.2:{1 if backup else port}", "",
     ]
-    if len(lines) != len(expected) or lines[:8] != expected[:8] or lines[9:] != expected[9:]:
+    if backup:
+        expected.extend(["Резервный контакт 1" if russian else "Backup contact 1", pin,
+                         f"TLS  10.0.2.2:{port}", ""])
+    index = len(expected)
+    tail = ["DNS  11.77.0.10", "", "Сохранённый режим · Обычный" if russian else "Saved mode · Normal"]
+    if lines[:index] != expected or lines[index + 1:] != tail:
         return False
     prefix = "IP  10.77.0.2, "
     try:
-        return lines[8].startswith(prefix) and (
-            ipaddress.ip_address(lines[8][len(prefix):]) == ipaddress.ip_address("fd42:77::2"))
+        return lines[index].startswith(prefix) and (
+            ipaddress.ip_address(lines[index][len(prefix):]) == ipaddress.ip_address("fd42:77::2"))
     except ValueError:
         return False
 
 
 def profile_check(guest, fixture, stage):
-    require(stage in ("ru", "en", "retry"), "Unexpected Android profile stage")
+    require(stage in ("ru", "en", "retry", "backup-outage", "backup-restored"), "Unexpected Android profile stage")
+    backup = stage.startswith("backup-")
     print("KNP:phase:profile-view-" + stage, flush=True)
     size = int(guest.shell("getconf", "PAGESIZE"))
     require(size in (4096, 16384, 65536), "Unexpected Android kernel units")
@@ -55,15 +67,23 @@ def profile_check(guest, fixture, stage):
     wait(visible, "Missing Android session profile", 25)
     guest.click(label, package=guest.app)
 
-    def approved():
+    def approved(offline=False):
         nodes = [n for n in guest.nodes() if n.get("package") == guest.app]
         messages = [n.get("text", "") for n in nodes if n.get("resource-id") == "android:id/message"]
         return (len(messages) == 1
-                and matches_profile(messages[0], fixture.pin, fixture.protected_port, russian)
+                and matches_profile(messages[0], fixture.pin, fixture.protected_port, russian,
+                                    backup=backup, offline=offline)
                 and any(n.get("resource-id") == "android:id/button1" for n in nodes))
 
     wait(approved, "Android session profile did not match the active exit", 20)
     check_secure_windows(guest.shell("dumpsys", "window", "windows"), guest.app, dialog=True)
+    if stage == "backup-outage":
+        print("KNP:session-profile:backup-connected", flush=True)
+        fixture.stop(fixture.node)
+        # Keep this same dialog open. A newly opened dialog could conceal
+        # an old success indicator left behind on the existing screen.
+        wait(lambda: approved(offline=True), "Android kept a stale verified contact during gateway loss", 45)
+        check_secure_windows(guest.shell("dumpsys", "window", "windows"), guest.app, dialog=True)
     guest.shell("input", "keyevent", "KEYCODE_BACK")
     guest.click(done, package=guest.app)
     require(vpn_session(guest, size) == one, "VPN restarted during profile review")

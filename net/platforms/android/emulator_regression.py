@@ -46,7 +46,7 @@ SCENARIOS = {
     "preview36": ["--preview", "--check-setup-code", "--check-direct-families", "--check-dns-paths",
                   "--check-upload", "--check-doze-outage",
                   "--endurance-minutes", str(PREVIEW_MINUTES)],
-    "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
+    "backup": ["--check-backup", "--check-backup-contact", "--check-handover", "--compare-bound", "first", *EXIT],
     "languages": ["--check-languages", "--check-session-modes", "--check-session-profile", "--check-battery-saver",
                   "--check-exit-retry", "--check-direct-families"],
     "idle": ["--compare-idle"],
@@ -321,6 +321,23 @@ def profile_summary(output):
     return ["en", "ru", "retry", "stopped"]
 
 
+def backup_contact_summary(output):
+    """Only expose the state of the first signed alternative, without addresses or pins."""
+    timeline = [line for line in output.splitlines() if line.startswith((
+        b"KNP:phase:profile-view-", b"KNP:session-profile:", b"KNP:phase:gateway-loss",
+        b"KNP:phase:applications", b"KNP:phase:lockdown", b"KNP:phase:backup-invitation",
+        b"Gateway loss kept both VPN default routes", b"PASS suite"))]
+    require(timeline == [
+        b"KNP:phase:backup-invitation", b"KNP:phase:applications", b"PASS suite",
+        b"KNP:phase:gateway-loss", b"KNP:phase:profile-view-backup-outage",
+        b"KNP:session-profile:backup-connected", b"KNP:session-profile:backup-outage",
+        b"Gateway loss kept both VPN default routes and blocked the directly reachable TCP decoy",
+        b"PASS suite", b"KNP:phase:profile-view-backup-restored", b"KNP:session-profile:backup-restored",
+        b"KNP:phase:lockdown", b"PASS suite", b"PASS suite",
+    ], "Incomplete Android backup contact verification")
+    return ["backup-1", "unconfirmed", "backup-1"]
+
+
 def failure_hint(output):
     # Never forward a command, exception, Android log or identity from the child.
     if b"KNP:modem" not in output:
@@ -407,6 +424,7 @@ def failure_hint(output):
                    b"No new authentication after exit restart",
                    b"Editable draft visible during VPN session", b"Missing Android session profile",
                    b"Android session profile did not match the active exit", b"VPN restarted during profile review",
+                   b"Android kept a stale verified contact during gateway loss",
                    b"Android exposed the previous VPN profile after disconnect",
                    b"Profile editor did not return after disconnect",
                    b"Android identity changed during language check", b"Localized VPN status did not become visible",
@@ -638,7 +656,7 @@ def observations(output):
                         rb"battery-(?:start|enable|restore)|"
                         rb"doze-(?:start|idle|wake)|"
                         rb"retry-(?:cancel|outage|guard|restore)|"
-                        rb"profile-view-(?:en|ru|retry|stopped)|"
+                        rb"profile-view-(?:en|ru|retry|stopped|backup-outage|backup-restored)|"
                         rb"protection-(?:off|always|blocked|reboot)|"
                         rb"peer-(?:consent|authentication)|(?:initial|metered|wake|cellular|wifi|restart|reboot)-echo|"
                         rb"sleep-entry|idle-measurement|idle-wake|switch-[123]-(?:hold|bound|sleep|select|fresh|outcome)|"
@@ -740,6 +758,11 @@ def main():
                     result.setdefault("hint", "Unexpected paired handover results")
             else:
                 result.setdefault("hint", "Missing paired handover results")
+            if "hint" not in result:
+                try:
+                    result["backup_contact"] = backup_contact_summary(output)
+                except RuntimeError:
+                    result["hint"] = "Incomplete Android backup contact verification"
         if args.scenario == "setup" and "notifications_denied" not in result.get("observed", []):
             result.setdefault("hint", "Expected the optional Android notification request to be declined")
         if args.scenario == "setup" and "hint" not in result:

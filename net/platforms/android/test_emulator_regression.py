@@ -36,7 +36,7 @@ from emulator_protection import LABELS, UNKNOWN, agrees_with_android, check_prot
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
 from emulator_regression import (
     comparison_summary, endurance_summary, failure_hint, handover_summary, idle_summary, load_summary, observations, scenario_checks,
-    preview_checks, profile_summary, protection_summary, retry_summary, scenario_api, session_summary, upload_summary,
+    backup_contact_summary, preview_checks, profile_summary, protection_summary, retry_summary, scenario_api, session_summary, upload_summary,
 )
 from emulator_handover import active_generation, paired_timing
 from emulator_peer import serve_echoes
@@ -1114,7 +1114,8 @@ class SessionProfileTests(unittest.TestCase):
     pin = "e" * 64
 
     def message(self, ru=False):
-        return (("Параметры текущего сеанса VPN. Состояние подключения показано на главном экране.\n\nNodeId выхода"
+        return (("Подтверждённый контакт TLS · Основной" if ru else "Verified TLS contact · Primary") + "\n\n" +
+                ("Параметры текущего сеанса VPN. Состояние подключения показано на главном экране.\n\nNodeId выхода"
                  if ru else "Configured for this VPN session. Check the main screen for connection status.\n\nExit NodeId")
                 + "\n" + self.pin + "\n\n" + ("Основной адрес TLS" if ru else "Primary TLS address")
                 + "\n10.0.2.2:4444\n\nIP  10.77.0.2, fd42:77::2\nDNS  11.77.0.10\n\n"
@@ -1132,6 +1133,65 @@ class SessionProfileTests(unittest.TestCase):
                                           (message.splitlines()[-1], "Saved mode · Low Latency")):
                 self.assertFalse(matches_profile(message.replace(original, replacement), self.pin, 4444, ru))
             self.assertFalse(matches_profile(message + "\nprivate", self.pin, 4444, ru))
+
+    def backup_message(self):
+        return self.message().replace("Verified TLS contact · Primary", "Verified TLS contact · Backup 1").replace(
+            "10.0.2.2:4444", "10.0.2.2:1\n\nBackup contact 1\n" + self.pin + "\nTLS  10.0.2.2:4444")
+
+    def test_signed_backup_requires_the_right_endpoint_and_current_contact(self):
+        message = self.backup_message()
+        offline = message.replace("Verified TLS contact · Backup 1", "TLS contact unconfirmed")
+        self.assertTrue(matches_profile(message, self.pin, 4444, False, backup=True))
+        self.assertTrue(matches_profile(offline, self.pin, 4444, False, backup=True, offline=True))
+        self.assertFalse(matches_profile(message, self.pin, 4444, False, backup=True, offline=True))
+        self.assertFalse(matches_profile(offline, self.pin, 4444, False, backup=True))
+        self.assertFalse(matches_profile(message, self.pin, 4444, False))
+        for original, replacement in (("Backup 1", "Primary"), ("Backup 1", "Backup 2"),
+                                      ("Backup contact 1", "Backup contact 2"),
+                                      (self.pin + "\nTLS", "c" * 64 + "\nTLS"), (":1\n", ":2\n"),
+                                      (":4444", ":4445"), ("Verified", "Unknown")):
+            self.assertFalse(matches_profile(message.replace(original, replacement), self.pin, 4444, False, backup=True))
+
+    @patch("builtins.print")
+    def test_outage_with_the_same_protected_dialog(self, log):
+        message = self.backup_message()
+        fixture = Mock(pin=self.pin, protected_port=4444)
+        guest = Mock(app=APP)
+        guest.shell.return_value = "4096"
+        def dialog(text):
+            return [{"package": APP, "resource-id": "android:id/message", "text": text},
+                    {"package": APP, "resource-id": "android:id/button1"}]
+        def outage():
+            fixture.stop.assert_called_once_with(fixture.node)
+            self.assertEqual([c.args[0] for c in guest.click.call_args_list], ["Settings", "VPN session profile"])
+            return dialog(message.replace("Verified TLS contact · Backup 1", "TLS contact unconfirmed"))
+        nodes = iter([lambda: [dict(package=APP, text="Settings")],
+                      lambda: [dict(package=APP, text="VPN session profile", enabled="true")],
+                      lambda: dialog(message), outage])
+        guest.nodes.side_effect = lambda: next(nodes)()
+        with patch("emulator_profile.vpn_session", return_value=17), \
+                patch("emulator_profile.check_secure_windows") as secure:
+            profile_check(guest, fixture, "backup-outage")
+            self.assertEqual(secure.call_count, 2)
+        log.assert_called_with("KNP:session-profile:backup-outage", flush=True)
+
+    def test_backup_contact_requires_both_verified_states_and_the_outage(self):
+        self.assertIn("--check-backup-contact", scenario_checks("backup", False))
+        lines = [b"KNP:phase:backup-invitation", b"KNP:phase:applications", b"PASS suite",
+                 b"KNP:phase:gateway-loss", b"KNP:phase:profile-view-backup-outage",
+                 b"KNP:session-profile:backup-connected", b"KNP:session-profile:backup-outage",
+                 b"Gateway loss kept both VPN default routes and blocked the directly reachable TCP decoy",
+                 b"PASS suite", b"KNP:phase:profile-view-backup-restored", b"KNP:session-profile:backup-restored",
+                 b"KNP:phase:lockdown", b"PASS suite", b"PASS suite"]
+        self.assertEqual(backup_contact_summary(b"private\n" + b"\n".join(lines)),
+                         ["backup-1", "unconfirmed", "backup-1"])
+        for i, line in enumerate(lines):
+            for invalid in (lines[:i] + lines[i + 1:], lines[:i] + [line] + lines[i:]):
+                with self.assertRaises(RuntimeError):
+                    backup_contact_summary(b"\n".join(invalid))
+        for invalid in (lines[::-1], lines + [b"KNP:session-profile:private"]):
+            with self.assertRaises(RuntimeError):
+                backup_contact_summary(b"\n".join(invalid))
 
     @patch("builtins.print")
     def test_profile_check_requires_a_secure_dialog_and_the_original_vpn(self, log):
