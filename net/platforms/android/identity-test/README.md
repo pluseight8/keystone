@@ -6,6 +6,8 @@ The Preview check compares the installed APK with the trusted file using `--chec
 
 The test also compiles [VpnProtection.kt](../VpnProtection.kt). It checks all four pairs of Android Always-on and lockdown flags, failures of each platform query, the five-second freshness boundary and a clock reversal. Observing the real Android setting requires the separate internet VPN guest.
 
+The exit retry checks require a matching saved internet profile and either a resume request or Android Always-on. They reject peer-only routes, withdrawn consent and changes to the exit, address, DNS, contacts or saved mode. The separate VPN guest exercises Android permission, the restart dialog and real traffic.
+
 ## Run on Linux
 
 The full [Android CI job](../../../../.github/workflows/network-protocol.yml) runs the identity and installation checks twice with the same signed main and Preview packages. It uses a clean API 35 guest, then a clean Android 16 guest after the API 35 network checks. Each has its own private ADB server and data directory. Failure on either API fails the job. A pass here covers identity, consent and installation only. The [separate network checks](../emulator_regression.py) use the main package on API 35 and the same signed Preview in a fresh API 36 guest.

@@ -38,6 +38,7 @@ internal fun Context.sessionLabel(state: String): String = when (state) {
     "Authenticated internet exit" -> words(state, "Выход подтверждён")
     "Authenticated peer route" -> words(state, "Связь с устройством подтверждена")
     "Interface stopped" -> words(state, "Туннель остановлен")
+    "Reconnecting to exit" -> words(state, "Повторное подключение к выходу")
     "Recovering" -> words(state, "Восстановление связи")
     "Recovering · internet traffic blocked" -> words(state, "Восстановление связи · интернет-трафик остановлен")
     "Tunnel unavailable · internet traffic blocked" -> words(state, "Туннель недоступен · интернет-трафик остановлен")
@@ -77,7 +78,7 @@ class KeystoneVpnService : VpnService() {
     private val tracker = UnderlayTracker<SocketPath>()
     @Volatile private var endpoints = emptyList<InetAddress>()
     private var running = false
-    private var stopping = false
+    @Volatile private var stopping = false
     private var internet = false
     private var statusText = ""
     private var notificationLanguage = ""
@@ -97,11 +98,19 @@ class KeystoneVpnService : VpnService() {
         }
     }
 
+    // One confirmation belongs to one worker instance. An old dialog, a
+    // second tap or an ended VPN cannot restart a later connection.
+    internal class ExitRetry(private val restart: () -> Boolean) {
+        fun request(): Boolean = exitRetry === this && restart()
+    }
+
     companion object {
         const val STATUS_CHANNEL = "keystone"
         // Both the Activity and service callbacks run on the main looper.
         internal var refreshNotification = false
         internal var sessionModes: SessionModes? = null
+            private set
+        internal var exitRetry: ExitRetry? = null
             private set
         const val CONNECT = "org.keystone.net.CONNECT"
         const val DISCONNECT = "org.keystone.net.DISCONNECT"
@@ -379,34 +388,64 @@ class KeystoneVpnService : VpnService() {
         sessionModes = SessionModes(profile.mode)
         running = true
         serviceStatus = if (internet) "Recovering · internet traffic blocked" else "Recovering"
+        startWorker(tun, profile, replacing = false)
+        statusTick.run()
+        return if (internet) START_STICKY else START_NOT_STICKY
+    }
+
+    private fun retryApproved(profile: VpnProfile): Boolean = try {
+        !stopping && profile.permitsRetry(getSharedPreferences("peer", Context.MODE_PRIVATE),
+            managedByAndroid() == true) && prepare(this) == null
+    } catch (_: RuntimeException) {
+        false
+    }
+
+    private fun retryExit(tun: ParcelFileDescriptor, profile: VpnProfile): Boolean {
+        if (!running || guardTun !== tun || !tun.fileDescriptor.valid() || !retryApproved(profile)) return false
+        serviceStatus = "Reconnecting to exit"
+        showStatus("Reconnecting to exit")
+        pathEvent(tracker.generation, "exit-restart-requested")
+        startWorker(tun, profile, replacing = true)
+        return true
+    }
+
+    private fun startWorker(tun: ParcelFileDescriptor, profile: VpnProfile, replacing: Boolean) {
+        exitRetry = null
         worker.execute {
             // JNI borrows the descriptor only for the duration of start(). The
             // guard remains owned by this service even if preparing arguments,
             // duplicating the TUN or starting the packet pump fails.
             val ok = try {
+                // stop() joins the old reader and releases only its duplicate
+                // descriptor. Never close or re-establish Android's VPN here.
+                if (replacing) Bridge.stop()
                 val seed = DeviceKey.load(this)
                 try {
-                    Bridge.start(tun.fd, seed, profile.wire(),
-                        noBackupFilesDir.resolve("bytes.json").path, this) == 0
+                    (!replacing || retryApproved(profile)) &&
+                        Bridge.start(tun.fd, seed, profile.wire(),
+                            noBackupFilesDir.resolve("bytes.json").path, this) == 0
                 } finally { seed.fill(0) }
             } catch (_: Exception) {
                 false
             } finally {
-                if (!internet) runCatching { tun.close() }
+                if (!profile.internet) runCatching { tun.close() }
             }
             handler.post {
                 if (stopping) return@post
                 serviceStatus = if (ok) null else if (internet) "Tunnel unavailable · internet traffic blocked" else null
+                if (replacing) pathEvent(tracker.generation, if (ok) "exit-worker-started" else "exit-worker-failed")
+                if (internet) exitRetry = ExitRetry { retryExit(tun, profile) }
                 if (ok || internet) {
                     underlayJson = ""
                     updateUnderlay()
                     handler.removeCallbacks(statusTick)
                     statusTick.run()
-                } else refused(StartIssue.SESSION)
+                } else {
+                    startIssue = StartIssue.SESSION
+                    finishTunnel()
+                }
             }
         }
-        statusTick.run()
-        return if (internet) START_STICKY else START_NOT_STICKY
     }
 
     private fun finishTunnel() {
@@ -416,6 +455,7 @@ class KeystoneVpnService : VpnService() {
         available.clear()
         handler.removeCallbacks(statusTick)
         sessionModes = null
+        exitRetry = null
         if (running) {
             running = false
             val guard = guardTun

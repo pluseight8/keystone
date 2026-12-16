@@ -167,10 +167,16 @@ class IdentityCheck : Instrumentation() {
         check(editor.commit())
         fun denied() {
             check(runCatching { VpnProfile.saved(prefs) }.exceptionOrNull() is IllegalArgumentException)
+            check(!profile.permitsRetry(prefs, true) && !profile.permitsRetry(prefs, false))
         }
         denied()
         check(prefs.edit().putString("approved_profile", prior).commit())
         check(VpnProfile.saved(prefs) == profile)
+        stage = "exit-retry"
+        check(prefs.edit().putBoolean("resume", false).commit())
+        check(!profile.permitsRetry(prefs, false) && profile.permitsRetry(prefs, true))
+        check(prefs.edit().putBoolean("resume", true).commit())
+        check(profile.permitsRetry(prefs, false))
         stage = "manual-start-binding"
         val request = profile.startDigest()
         check(VpnProfile.saved(prefs).matchesStart(request))
@@ -181,7 +187,10 @@ class IdentityCheck : Instrumentation() {
             profile.copy(endpoint = "192.0.2.1:444"), profile.copy(assigned = profile.assigned.reversed()),
             profile.copy(resolvers = listOf(profile.assigned.first())), profile.copy(mode = "Economy"),
             profile.copy(backups = listOf(relay to "192.0.2.3:443"))
-        )) check(!changed.matchesStart(request))
+        )) {
+            check(!changed.matchesStart(request))
+            check(!changed.permitsRetry(prefs, false) && !changed.permitsRetry(prefs, true))
+        }
         for ((key, replacement) in mapOf("id" to relay, "first_hop" to relay, "endpoint" to "192.0.2.1:444",
                 "local4" to "198.51.100.3", "local6" to "2001:db8::3", "dns" to "198.51.100.54")) {
             stage = "changed-$key"
@@ -213,11 +222,13 @@ class IdentityCheck : Instrumentation() {
         check(prefs.getString("contacts-$exit", null) == legacy)
         check(VpnProfile.saveContacts(prefs, exit, review.usable))
         check(VpnProfile.saved(prefs).backups == listOf(backup))
+        check(!profile.permitsRetry(prefs, true))
         stage = "exit-resource-mode"
         for (mode in VpnProfile.MODES) {
             check(prefs.edit().putString("resource_mode", mode).commit())
             val saved = VpnProfile.saved(prefs)
             check(saved.mode == mode && saved.backups == listOf(backup) && saved.approvalRecord() == prior)
+            check(saved.permitsRetry(prefs, false) && saved.permitsRetry(prefs, true))
         }
         stage = "revoked-exit"
         check(prefs.edit().remove("approved_profile").putBoolean("resume", true).commit())
@@ -230,6 +241,7 @@ class IdentityCheck : Instrumentation() {
         stage = "personal-contact"
         check(prefs.edit().putString("endpoint", "192.0.2.4:443").commit())
         val peer = VpnProfile.saved(prefs)
+        check(!peer.permitsRetry(prefs, true) && !peer.permitsRetry(prefs, false))
         check(!peer.internet && peer.endpoint == "192.0.2.4:443" &&
                 peer.resolvers.isEmpty() && peer.backups.isEmpty())
         check(prefs.edit().clear().commit())

@@ -106,6 +106,7 @@ class MainActivity : Activity() {
     private lateinit var resourceMode: Spinner
     private lateinit var sessionMode: Button
     private lateinit var protection: Button
+    private lateinit var retryExit: Button
     private val local by lazy { LocalParticipant(this) { render() } }
     private val cm by lazy { getSystemService(ConnectivityManager::class.java) }
     private val vpnChoice by lazy { VpnPeerChoice(this) }
@@ -210,6 +211,9 @@ class MainActivity : Activity() {
             sessionMode.isEnabled = !pending
         } else sessionMode.visibility = View.GONE
         showProtection(policy, blocking)
+        retryExit.visibility = if (policy?.internet == true && KeystoneVpnService.exitRetry != null &&
+            (expanded || raw.startsWith("Recovering") || raw.startsWith("Tunnel unavailable") ||
+                raw == "Session status unavailable")) View.VISIBLE else View.GONE
         updateScope(stopped, metrics, verifiedExit, managed)
         export.isEnabled = metrics != null
         val warning = when (metrics?.optString("clock_status")) {
@@ -266,6 +270,23 @@ class MainActivity : Activity() {
             "Ожидаем сведения о сети от Android. Keystone повторит попытку автоматически."
         ), description).filter(String::isNotEmpty).joinToString("\n") else description
         if (systemPolicy.text != text) systemPolicy.text = text
+    }
+
+    private fun confirmRetry() {
+        val retry = KeystoneVpnService.exitRetry ?: return
+        AlertDialog.Builder(this)
+            .setTitle(words("Reconnect to exit?", "Переподключиться к выходу?"))
+            .setMessage(words(
+                "Keystone will restart the connection to the same approved exit. The VPN interface, routes and DNS stay in place. Open connections may close and internet access may pause.",
+                "Keystone заново подключится к тому же подтверждённому выходу. Интерфейс VPN, маршруты и DNS сохранятся. Действующие соединения могут прерваться, а интернет временно пропасть."))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(words("Reconnect", "Переподключиться")) { _, _ ->
+                if (retry.request()) showSettings(false) else message(words(
+                    "Could not restart this connection. Check the current session, approved profile and Android VPN permission.",
+                    "Не удалось перезапустить подключение. Проверьте текущий сеанс, подтверждённый профиль и разрешение VPN в Android."))
+                render()
+            }
+            .showProtected()
     }
 
     private fun protectionHelp() {
@@ -875,6 +896,13 @@ class MainActivity : Activity() {
         }
         overview.addView(protection)
         overview.addView(column)
+        retryExit = Button(this).apply {
+            visibility = View.GONE
+            isAllCaps = false
+            text = words("Reconnect to exit", "Переподключиться к выходу")
+            setOnClickListener { confirmRetry() }
+        }
+        overview.addView(retryExit)
         forgetVpnPeer = Button(this).apply {
             visibility = View.GONE
             setOnClickListener {

@@ -196,6 +196,12 @@ data class VpnProfile(
     fun matchesStart(expected: ByteArray?): Boolean =
         expected != null && expected.size == 32 && startDigest().contentEquals(expected)
 
+    // A repair can only reopen this exact internet profile, including the
+    // contacts, DNS and saved mode. A live mode selection is session-local.
+    fun permitsRetry(prefs: SharedPreferences, alwaysOn: Boolean): Boolean = internet && runCatching {
+        (alwaysOn || prefs.getBoolean("resume", false)) && saved(prefs).matchesStart(startDigest())
+    }.getOrDefault(false)
+
     fun wire(): String = JSONObject().apply {
         put("target", target)
         put("first_hop", firstHop)
