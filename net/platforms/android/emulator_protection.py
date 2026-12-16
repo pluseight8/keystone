@@ -15,8 +15,13 @@ LABELS = {
 UNKNOWN = "Check blocking without VPN"
 
 
-def dns_notice(api, russian=False):
+def dns_notice(api, russian=False, *, version):
     require(type(api) is int and api >= 29, "Unexpected Android API for DNS disclosure")
+    require(type(version) is int and version >= 48, "Unexpected app version for DNS disclosure")
+    if version >= 49:
+        return ("После остановки Keystone Android может отправлять DNS-запросы вне VPN даже при включённой блокировке."
+                if russian else
+                "If Keystone stops, Android may send DNS requests outside the VPN even with blocking on.")
     if api == 29:
         return ("После остановки Keystone Android 10 может отправлять DNS-запросы вне VPN даже при включённой блокировке."
                 if russian else
@@ -26,10 +31,10 @@ def dns_notice(api, russian=False):
             "If Keystone stops, Android controls DNS. Check DNS separately even with blocking on.")
 
 
-def notice_visible(tree, app, api, russian=False):
+def notice_visible(tree, app, api, russian=False, *, version):
     messages = [n.get("text", "") for n in tree if n.get("package") == app
                 and n.get("resource-id") == "android:id/message"]
-    return len(messages) == 1 and messages[0].startswith(dns_notice(api, russian) + "\n\n")
+    return len(messages) == 1 and messages[0].startswith(dns_notice(api, russian, version=version) + "\n\n")
 
 
 def check_dns_help(guest, *, russian=False):
@@ -41,7 +46,7 @@ def check_dns_help(guest, *, russian=False):
     api = int(guest.shell("getprop", "ro.build.version.sdk"))
     if russian:
         guest.click("Блокировка без VPN · выкл.", scroll=True, package=guest.app)
-    wait(lambda: notice_visible(guest.nodes(), guest.app, api, russian),
+    wait(lambda: notice_visible(guest.nodes(), guest.app, api, russian, version=int(version[1])),
          "Missing DNS disclosure in Android VPN settings help", 15)
     check_secure_windows(guest.shell("dumpsys", "window", "windows"), guest.app, dialog=True)
     if russian:

@@ -270,12 +270,9 @@ class MainActivity : Activity() {
 
     // Lockdown is a system policy observation. Once our process has
     // stopped we cannot observe or enforce the platform resolver's path.
-    private fun stoppedDnsNotice() = if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) words(
-        "If Keystone stops, Android 10 may send DNS requests outside the VPN even with blocking on.",
-        "После остановки Keystone Android 10 может отправлять DNS-запросы вне VPN даже при включённой блокировке.")
-    else words(
-        "If Keystone stops, Android controls DNS. Check DNS separately even with blocking on.",
-        "После остановки Keystone за DNS отвечает Android. Проверьте DNS отдельно даже при включённой блокировке.")
+    private fun stoppedDnsNotice() = words(
+        "If Keystone stops, Android may send DNS requests outside the VPN even with blocking on.",
+        "После остановки Keystone Android может отправлять DNS-запросы вне VPN даже при включённой блокировке.")
 
     private fun showProtection(policy: VpnProtection?, state: Protection?) {
         protection.visibility = if (policy?.internet == true && !expanded) View.VISIBLE else View.GONE
@@ -490,7 +487,7 @@ class MainActivity : Activity() {
                 "TCP и UDP к устройству по адресам 192.0.2.2 и 2001:db8:1::2. DNS использует маршруты Android.")
             stopped && internet -> words("Connect to route IPv4, IPv6 and system DNS through the selected exit.",
                 "После подключения IPv4, IPv6 и системный DNS пойдут через выбранный выход.") +
-                if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) "\n" + stoppedDnsNotice() else ""
+                "\n" + stoppedDnsNotice()
             internet && !verifiedExit -> words("Waiting for the selected exit. The VPN keeps the internet and system DNS routes.",
                 "Ожидаем подтверждения выхода. Маршруты для интернета и системного DNS остаются в VPN.")
             internet -> words("Internet and system DNS via the selected exit", "Интернет и системный DNS через выбранный выход")
@@ -523,8 +520,7 @@ class MainActivity : Activity() {
                 "Android не удалось запустить службу VPN. Откройте Keystone и проверьте настройки VPN в Android.")
             null -> ""
         }
-        val warning = if (!stopped && !expanded && internet && Build.VERSION.SDK_INT == Build.VERSION_CODES.Q)
-            "\n" + stoppedDnsNotice() else ""
+        val warning = if (!stopped && !expanded && internet) "\n" + stoppedDnsNotice() else ""
         val text = (if (guidance.isEmpty()) "" else guidance + "\n\n") + summary + reachability + policy + warning
         if (scope.text != text) scope.text = text
     }

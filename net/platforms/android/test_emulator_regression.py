@@ -1343,21 +1343,38 @@ class VpnProtectionTests(unittest.TestCase):
     def test_stopped_dns_notice_must_lead_the_app_dialog_in_the_correct_language(self):
         for api in (29, 30, 35, 36):
             for ru in (True, False):
-                warning = dns_notice(api, ru)
+                warning = dns_notice(api, ru, version=48)
                 self.assertEqual("Android 10" in warning, api == 29)
                 self.assertIn("DNS", warning)
                 self.assertIn("блокировк" if ru else "blocking", warning)
                 text = warning + "\n\nbody"
                 item = {"package": APP, "resource-id": "android:id/message", "text": text}
-                self.assertTrue(notice_visible([item], APP, api, ru))
-                self.assertFalse(notice_visible([item], APP, api, not ru))
-                self.assertFalse(notice_visible([item], APP, 35 if api == 29 else 29, ru))
+                self.assertTrue(notice_visible([item], APP, api, ru, version=48))
+                self.assertFalse(notice_visible([item], APP, api, not ru, version=48))
+                self.assertFalse(notice_visible([item], APP, 35 if api == 29 else 29, ru, version=48))
                 for bad in ([], [item, item], [dict(item, package="android")], [dict(item, text="body\n" + text)],
                             [dict(item, text=warning[:-1])], [dict(item, **{"resource-id": "android:id/title"})]):
-                    self.assertFalse(notice_visible(bad, APP, api, ru))
+                    self.assertFalse(notice_visible(bad, APP, api, ru, version=48))
         for bad in (28, "29", None, False):
             with self.assertRaises(RuntimeError):
-                dns_notice(bad)
+                dns_notice(bad, version=48)
+
+    def test_current_dns_notice_on_all_supported_android_releases(self):
+        for api in (29, 30, 35, 36):
+            for ru in (True, False):
+                warning = dns_notice(api, ru, version=49)
+                self.assertIn("вне VPN" if ru else "outside the VPN", warning)
+                self.assertIn("блокировк" if ru else "blocking", warning)
+                self.assertEqual(warning, dns_notice(29, ru, version=50))
+                item = {"package": APP, "resource-id": "android:id/message", "text": warning + "\n\nbody"}
+                self.assertTrue(notice_visible([item], APP, api, ru, version=49))
+                self.assertFalse(notice_visible([item], APP, api, not ru, version=49))
+                self.assertFalse(notice_visible([item], APP, api, ru, version=48))
+                old = dict(item, text=dns_notice(api, ru, version=48) + "\n\nbody")
+                self.assertFalse(notice_visible([old], APP, api, ru, version=49))
+        for bad in (47, "49", None, False):
+            with self.assertRaises(RuntimeError):
+                dns_notice(35, version=bad)
 
     def test_record_only_complete_dns_disclosures_for_the_requested_scenario(self):
         direct = [b"KNP:phase:setup-code", b"KNP:dns-notice:cancel", b"KNP:consent:secure-windows",
@@ -1382,7 +1399,7 @@ class VpnProtectionTests(unittest.TestCase):
         guest = Mock(app=APP)
         guest.shell.side_effect = ["versionCode=48 targetSdk=35", "35", "window", ""]
         guest.nodes.return_value = [{"package": APP, "resource-id": "android:id/message",
-                                     "text": dns_notice(35, True) + "\n\nbody"}]
+                                     "text": dns_notice(35, True, version=48) + "\n\nbody"}]
         with patch("emulator_protection.check_secure_windows") as check, patch("builtins.print") as messages:
             check_dns_help(guest, russian=True)
             check.assert_called_once_with("window", APP, dialog=True)

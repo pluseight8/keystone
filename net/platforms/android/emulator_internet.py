@@ -495,7 +495,8 @@ class Emulator:
                 raise RuntimeError("verified setup code was rejected")
             if version >= 48:
                 from emulator_protection import notice_visible
-                if not notice_visible(tree, self.app, int(self.shell("getprop", "ro.build.version.sdk"))):
+                if not notice_visible(tree, self.app, int(self.shell("getprop", "ro.build.version.sdk")),
+                                      version=version):
                     raise RuntimeError("Missing DNS disclosure before Android exit approval")
                 print("KNP:dns-notice:" + ("cancel" if cancel else "review"), flush=True)
             review_text = next(n.get("text") for n in tree if n.get("resource-id") == "android:id/message")
