@@ -1,0 +1,43 @@
+{
+  "source": "06b35cc2aef127aab7d2bde7dcae30cb8705202f",
+  "installer_commit": "8fe03febd55ad1a95f3ded16e2fd5288c4451f29",
+  "installer_sha256": "76d95926e20b51672e1847a834f6e3cd1076b4cb27ac9e6a0ae2ff0b0549de12",
+  "scope": "Disposable Android 10 x86_64 API 29 software emulator on private loopback. Host-side waits and timing diagnostics adapted for TCG. No identity or network endpoint in this receipt.",
+  "build": "QSR1.210820.001",
+  "version_code": 47,
+  "previous_preview_code": 37,
+  "main_apk_sha256": "3c780123729d6b30a9c812b7bf46ca993f5f8647fe969749e8589b9ce14bbdd2",
+  "preview_apk_sha256": "0c75e378d0ffddc0a40dde260c637b2ede30060f5159a24119b9e867818a2b2b",
+  "previous_preview_apk_sha256": "c9f11f02cf8c4b8b05807bee548a188a19bef1378ef8641ad6311e8bf912680d",
+  "identity_test_apk_sha256": "3c706f5afcc84723e49007ab6402baae80378c3fd7e73bf38d4e4b3663492c63",
+  "instrumentation_sources_sha256": {
+    "IdentityCheck.kt": "6fd23480d20d29c2f11eb23cb3deb49e9f91e4b87e7480c23eaf47673a6828ab",
+    "UnderlayCheck.kt": "a6ccd295c43ccb2b403add795dcd95183df8a542d0f69370ddbd57ad0a95e60b",
+    "AndroidManifest.xml": "2799f192ff0896379d4bc01bf8510c8d79b7483ee63aa7e8e3d818509dbebdef"
+  },
+  "adapted_controller_sha256": {
+    "run.sh": "ad1263549943348a87d32cf92f37ad4db35bfd5541c3296782fc3df12122bc84",
+    "preview_check.py": "f8567174d799069e6528486ea0999738fa787a090e7ff394f41682ef92285bc1"
+  },
+  "local_log_sha256": "4ca7d9ace6b4bb008145c3a0d1ee700440e69676e7d1a0797cb8e191d1129d8e",
+  "matching_zip_entries_with_disposable_ci_signers": {
+    "primary": 13,
+    "preview": 13
+  },
+  "verified_events": [
+    "INSTRUMENTATION_RESULT: identity=passed",
+    "INSTRUMENTATION_CODE: -1",
+    "Installation verified.",
+    "Verified org.keystone.net version code 47.",
+    "Unexpected signing certificate. Keep the installed app and its data.",
+    "Already installed. APK bytes match.",
+    "Verified the original device identity",
+    "Recreated the main screen twice with the same open Settings and identity.",
+    "Device checks left Preview absent.",
+    "Device checks left the previous Preview installed.",
+    "In-place Preview upgrade preserved its UID and identity. Downgrade refused.",
+    "Read-only Preview comparison passed.",
+    "Independent Android UIDs and distinct device identities survived both restarts.",
+    "Already installed. APK bytes match."
+  ]
+}
