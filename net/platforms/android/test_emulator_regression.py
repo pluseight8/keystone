@@ -731,10 +731,10 @@ class NativeTrialTests(unittest.TestCase):
     @staticmethod
     def record():
         transitions = native_trials.TRANSITIONS
-        rows = [[i * 8000, i * 8000 + 60, [100 + i, 11000, 12000, 5, 11], [10 + i, 8000, 8500, 5, 12]]
+        rows = [[i * 8000, i * 8000 + 60, [100 + i * 10000000, 11000, 5, 11], [10 + i, 8000, 5, 12]]
                 for i in range(len(transitions) + 1)]
-        return dict(format="android-policy-tun/1", binary_sha256="a" * 64, tls_family=4, cycles=1,
-                    period_seconds=8, ticks_per_second=100, clean_shutdown=True,
+        return dict(format="android-policy-tun/2", binary_sha256="a" * 64, tls_family=4, cycles=1,
+                    period_seconds=8, clean_shutdown=True,
                     columns=["start_ms", "end_ms", "client", "exit"], process_columns=list(native_trials.COUNTERS),
                     transitions=[[m, next(iter(limits), None), outcome] for m, limits, outcome in transitions],
                     samples=rows)
@@ -762,7 +762,7 @@ class NativeTrialTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 native_trials.summarize(trial)
         for column in (2, 3):
-            for index, value in ((0, 0), (0, True), (1, 20000), (2, 19000), (3, 0), (4, -1)):
+            for index, value in ((0, 0), (0, 10), (0, True), (1, -1), (2, 0), (3, -1)):
                 trial = self.record()
                 trial["samples"][1][column][index] = value
                 with self.subTest(column=column, index=index, value=value), self.assertRaises(RuntimeError):

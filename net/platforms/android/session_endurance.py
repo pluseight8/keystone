@@ -3,6 +3,7 @@
 """Sustain the Android native policy test over Linux TUNs and replay its process counters."""
 
 import argparse
+import ctypes
 import hashlib
 import json
 import os
@@ -18,7 +19,7 @@ from session_lab import TRANSITIONS, require, verify
 
 
 ROLES = ("client", "exit")
-COUNTERS = ("cpu_ticks", "rss_kib", "high_water_kib", "threads", "open_fds")
+COUNTERS = ("cpu_ns", "rss_kib", "threads", "open_fds")
 
 
 def digest(path):
@@ -29,10 +30,18 @@ def digest(path):
 def sample(proc, binary):
     root = Path("/proc") / str(proc.pid)
     require(proc.poll() is None and (root / "exe").samefile(binary), "Native test process changed")
-    fields = (root / "stat").read_bytes().rsplit(b") ", 1)[1].split()
-    memory = dict(re.findall(rb"^(VmRSS|VmHWM):\s+([0-9]+) kB$", (root / "status").read_bytes(), re.M))
-    return [int(fields[11]) + int(fields[12]), int(memory[b"VmRSS"]), int(memory[b"VmHWM"]),
-            int(fields[17]), len(list((root / "fd").iterdir()))]
+    # Linux process clocks include all worker threads. Preserve nanoseconds,
+    # since a short exchange may consume less than one scheduler tick.
+    clock = ctypes.c_int()
+    getclock = ctypes.CDLL(None).clock_getcpuclockid
+    getclock.argtypes = (ctypes.c_int, ctypes.POINTER(ctypes.c_int))
+    require(getclock(proc.pid, ctypes.byref(clock)) == 0, "Process CPU clock unavailable")
+    cpu = time.clock_gettime_ns(clock.value)
+    # Walk the process mappings rather than inferring a lifetime high-water
+    # mark from the approximate counters in /proc/PID/status.
+    rss, = re.findall(rb"^Rss:\s+([0-9]+) kB$", (root / "smaps_rollup").read_bytes(), re.M)
+    threads, = re.findall(rb"^Threads:\s+([0-9]+)$", (root / "status").read_bytes(), re.M)
+    return [cpu, int(rss), int(threads), len(list((root / "fd").iterdir()))]
 
 
 def plan(cycles, period):
@@ -45,17 +54,16 @@ def plan(cycles, period):
 
 def summarize(record):
     require(type(record) is dict and set(record) == {
-                "format", "binary_sha256", "tls_family", "cycles", "period_seconds", "ticks_per_second",
+                "format", "binary_sha256", "tls_family", "cycles", "period_seconds",
                 "transitions", "columns", "process_columns", "samples", "clean_shutdown"}
-            and record["format"] == "android-policy-tun/1" and record["clean_shutdown"] is True
+            and record["format"] == "android-policy-tun/2" and record["clean_shutdown"] is True
             and type(record["binary_sha256"]) is str
             and re.fullmatch("[0-9a-f]{64}", record["binary_sha256"])
             and type(record["tls_family"]) is int and record["tls_family"] in (4, 6)
             and record["transitions"] == [[mode, next(iter(limits), None), result]
                                           for mode, limits, result in TRANSITIONS]
             and record["columns"] == ["start_ms", "end_ms", *ROLES]
-            and record["process_columns"] == list(COUNTERS)
-            and type(record["ticks_per_second"]) is int and record["ticks_per_second"] > 0,
+            and record["process_columns"] == list(COUNTERS),
             "Unexpected native policy trial")
     period = record["period_seconds"]
     rows = record["samples"]
@@ -71,14 +79,11 @@ def summarize(record):
     window = min(10, len(rows) // 2)
     for column, role in enumerate(ROLES, 2):
         values = [row[column] for row in rows]
-        require(all(type(v) is list and len(v) == len(COUNTERS) and all(type(n) is int for n in v)
-                    and v[0] >= 0 and 0 < v[1] <= v[2] and v[3] > 0 and v[4] > 0 for v in values),
+        require(all(type(v) is list and len(v) == len(COUNTERS)
+                    and all(type(n) is int and n > 0 for n in v) for v in values),
                 "Invalid process counters")
-        require(all(a[0] <= b[0] and a[2] <= b[2] for a, b in zip(values, values[1:])),
-                "Regressing process counters")
-        ticks = values[-1][0] - values[0][0]
-        require(ticks > 0, "No measured CPU use")
-        stats = dict(cpu_seconds=ticks / record["ticks_per_second"], window=window)
+        require(all(a[0] < b[0] for a, b in zip(values, values[1:])), "Process CPU did not advance")
+        stats = dict(cpu_seconds=(values[-1][0] - values[0][0]) / 1e9, window=window)
         for name, sequence in zip(COUNTERS[1:], list(zip(*values))[1:]):
             stats[name] = dict(first_median=statistics.median(sequence[:window]),
                                last_median=statistics.median(sequence[-window:]), peak=max(sequence))
@@ -109,8 +114,8 @@ def exercise(binary, outer, cycles, period):
 
     verify(binary, outer, schedule=schedule)
     require(digest(binary) == expected, "Native test executable changed")
-    return dict(format="android-policy-tun/1", binary_sha256=expected, tls_family=outer,
-                cycles=cycles, period_seconds=period, ticks_per_second=os.sysconf("SC_CLK_TCK"),
+    return dict(format="android-policy-tun/2", binary_sha256=expected, tls_family=outer,
+                cycles=cycles, period_seconds=period,
                 transitions=[[m, next(iter(limits), None), result] for m, limits, result in TRANSITIONS],
                 columns=["start_ms", "end_ms", *ROLES], process_columns=list(COUNTERS),
                 samples=rows, clean_shutdown=True)
