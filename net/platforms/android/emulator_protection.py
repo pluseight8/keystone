@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 """Compare the internet VPN's protection indicator with Android on a fresh AOSP guest."""
 
+import re
+
 from emulator_nearby import check_secure_windows, require, wait
 
 
@@ -11,6 +13,40 @@ LABELS = {
     "reboot": "Block without VPN · on",
 }
 UNKNOWN = "Check blocking without VPN"
+
+
+def dns_notice(api, russian=False):
+    require(type(api) is int and api >= 29, "Unexpected Android API for DNS disclosure")
+    if api == 29:
+        return ("После остановки Keystone Android 10 может отправлять DNS-запросы вне VPN даже при включённой блокировке."
+                if russian else
+                "If Keystone stops, Android 10 may send DNS requests outside the VPN even with blocking on.")
+    return ("После остановки Keystone за DNS отвечает Android. Проверьте DNS отдельно даже при включённой блокировке."
+            if russian else
+            "If Keystone stops, Android controls DNS. Check DNS separately even with blocking on.")
+
+
+def notice_visible(tree, app, api, russian=False):
+    messages = [n.get("text", "") for n in tree if n.get("package") == app
+                and n.get("resource-id") == "android:id/message"]
+    return len(messages) == 1 and messages[0].startswith(dns_notice(api, russian) + "\n\n")
+
+
+def check_dns_help(guest, *, russian=False):
+    report = guest.shell("dumpsys", "package", guest.app)
+    version = re.search(r"\bversionCode=(\d+)\b", report)
+    require(version, "Missing app version during DNS disclosure check")
+    if int(version[1]) < 48:
+        return
+    api = int(guest.shell("getprop", "ro.build.version.sdk"))
+    if russian:
+        guest.click("Блокировка без VPN · выкл.", scroll=True, package=guest.app)
+    wait(lambda: notice_visible(guest.nodes(), guest.app, api, russian),
+         "Missing DNS disclosure in Android VPN settings help", 15)
+    check_secure_windows(guest.shell("dumpsys", "window", "windows"), guest.app, dialog=True)
+    if russian:
+        guest.shell("input", "keyevent", "KEYCODE_BACK")
+    print("KNP:dns-notice:help-" + ("ru" if russian else "en"), flush=True)
 
 
 def agrees_with_android(guest, state):
@@ -63,6 +99,7 @@ def check_protection(guest, state):
         wait(lambda: any(n.get("package") == guest.app and n.get("text") == "If the VPN stops"
                          for n in guest.nodes()), "Missing VPN blocking explanation", 12)
         check_secure_windows(guest.shell("dumpsys", "window", "windows"), guest.app, dialog=True)
+        check_dns_help(guest)
         guest.click("Android VPN settings", package=guest.app)
         wait(lambda: any(n.get("package") == "com.android.settings" and
                          guest.label in (n.get("text"), n.get("content-desc")) for n in guest.nodes()),

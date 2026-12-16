@@ -493,6 +493,11 @@ class Emulator:
             tree = review(fields, operator_file=document and not cancel)
             if not any(n.get("text") == "Use the selected exit?" for n in tree):
                 raise RuntimeError("verified setup code was rejected")
+            if version >= 48:
+                from emulator_protection import notice_visible
+                if not notice_visible(tree, self.app, int(self.shell("getprop", "ro.build.version.sdk"))):
+                    raise RuntimeError("Missing DNS disclosure before Android exit approval")
+                print("KNP:dns-notice:" + ("cancel" if cancel else "review"), flush=True)
             review_text = next(n.get("text") for n in tree if n.get("resource-id") == "android:id/message")
             if (fixture.pin not in review_text.splitlines() or f"{host}:{port}" not in review_text
                     or "DNS  " + SERVICE4 not in review_text):

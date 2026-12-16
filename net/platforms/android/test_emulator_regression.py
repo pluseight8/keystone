@@ -37,7 +37,8 @@ import emulator_tile
 from emulator_retry import guard_progress, worker_restarted
 from emulator_profile import matches_profile, profile_check, stopped_check
 from emulator_saver import battery_saver, battery_source, power_state, check_battery_saver
-from emulator_protection import LABELS, UNKNOWN, agrees_with_android, check_protection, state_button
+from emulator_protection import (LABELS, UNKNOWN, agrees_with_android, check_dns_help, check_protection,
+                                 dns_notice, notice_visible, state_button)
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
 from emulator_regression import (
     comparison_summary, endurance_summary, failure_hint, handover_summary, idle_summary, load_summary, observations, scenario_checks,
@@ -1337,6 +1338,46 @@ class VpnProtectionTests(unittest.TestCase):
             for wrong in ([APP + ".preview", blocked], [app, "2"], [app, "0" if blocked == "1" else "1"]):
                 guest.shell.side_effect = wrong
                 self.assertFalse(agrees_with_android(guest, state))
+
+    def test_stopped_dns_notice_must_lead_the_app_dialog_in_the_correct_language(self):
+        for api in (29, 30, 35, 36):
+            for ru in (True, False):
+                warning = dns_notice(api, ru)
+                self.assertEqual("Android 10" in warning, api == 29)
+                self.assertIn("DNS", warning)
+                self.assertIn("блокировк" if ru else "blocking", warning)
+                text = warning + "\n\nbody"
+                item = {"package": APP, "resource-id": "android:id/message", "text": text}
+                self.assertTrue(notice_visible([item], APP, api, ru))
+                self.assertFalse(notice_visible([item], APP, api, not ru))
+                self.assertFalse(notice_visible([item], APP, 35 if api == 29 else 29, ru))
+                for bad in ([], [item, item], [dict(item, package="android")], [dict(item, text="body\n" + text)],
+                            [dict(item, text=warning[:-1])], [dict(item, **{"resource-id": "android:id/title"})]):
+                    self.assertFalse(notice_visible(bad, APP, api, ru))
+        for bad in (28, "29", None, False):
+            with self.assertRaises(RuntimeError):
+                dns_notice(bad)
+
+    def test_russian_help_checks_the_active_dialog_and_leaves_the_vpn_alone(self):
+        guest = Mock(app=APP)
+        guest.shell.side_effect = ["versionCode=48 targetSdk=35", "35", "window", ""]
+        guest.nodes.return_value = [{"package": APP, "resource-id": "android:id/message",
+                                     "text": dns_notice(35, True) + "\n\nbody"}]
+        with patch("emulator_protection.check_secure_windows") as check, patch("builtins.print") as messages:
+            check_dns_help(guest, russian=True)
+            check.assert_called_once_with("window", APP, dialog=True)
+            messages.assert_called_once_with("KNP:dns-notice:help-ru", flush=True)
+        guest.click.assert_called_once_with("Блокировка без VPN · выкл.", scroll=True, package=APP)
+        guest.shell.assert_called_with("input", "keyevent", "KEYCODE_BACK")
+
+    def test_unreadable_version_is_not_an_older_release(self):
+        guest = Mock(app=APP)
+        guest.shell.return_value = "unavailable"
+        with self.assertRaises(RuntimeError):
+            check_dns_help(guest)
+        guest.shell.return_value = "versionCode=47"
+        check_dns_help(guest)
+        guest.nodes.assert_not_called()
 
     def test_require_a_unique_active_control_and_correct_disconnect_policy(self):
         for state, label in LABELS.items():

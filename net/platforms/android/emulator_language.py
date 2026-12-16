@@ -86,7 +86,9 @@ def check_languages(guest, identity, *, review=None):
         verify(tag)
         if tag == "ru-RU" and review is not None:
             from emulator_profile import profile_check
+            from emulator_protection import check_dns_help
             profile_check(guest, review, "ru")
+            check_dns_help(guest, russian=True)
     print("KNP:phase:language-session", flush=True)
     require(guest.device_id() == identity, "Android identity changed during language check")
     guest.click("Done", package=guest.app)
