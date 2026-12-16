@@ -1,0 +1,84 @@
+{
+  "client_revision": "b75e9468e94ea9cc17b8888d2e214dc0f56aa5bb",
+  "version_code": 45,
+  "apk_sha256": "45f0a8f1490389799851d512456eea4b30f4b9049d640aa005b3a471ce7f94a4",
+  "probe_sha256": "f2ded1d3a2f72a532aa6484b47c7712edf77231ab43deea5f059c4ab74581fa6",
+  "controller": "c00c899459628d4ae75c0babd220ce96d6401165",
+  "linux_worker_revision": "9592555e1735f635fd002f4aa0802b70601c28a8",
+  "worker_sha256": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+  "gateway_image_sha256": "334501db3eb1ffc67655ff4cf9c23514deb129c4b89c5dc5ece4c467df872878",
+  "gateway": "Linux UML 6.12.117, private test exit",
+  "android": "AOSP 29 x86_64 software emulator. Host timeouts and startup sequencing adjusted for TCG.",
+  "observed": [
+    "initial_direct",
+    "secure_windows",
+    "setup",
+    "webview_https",
+    "gateway_loss",
+    "manual_disconnect"
+  ],
+  "exit_suites": 2,
+  "direct_controls": {
+    "before": {
+      "TCP v4": "echo",
+      "UDP v4": "echo",
+      "TCP v6": "echo",
+      "UDP v6": "echo"
+    },
+    "active": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "gateway-down": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "recovered": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "after": {
+      "TCP v4": "echo",
+      "UDP v4": "echo",
+      "TCP v6": "echo",
+      "UDP v6": "echo"
+    }
+  },
+  "dns": {
+    "before": {
+      "A": "direct",
+      "AAAA": "direct"
+    },
+    "active": {
+      "A": "exit",
+      "AAAA": "exit"
+    },
+    "gateway-down": {
+      "A": "timeout",
+      "AAAA": "timeout"
+    },
+    "recovered": {
+      "A": "exit",
+      "AAAA": "exit"
+    },
+    "after": {
+      "A": "direct",
+      "AAAA": "direct"
+    }
+  },
+  "resumed_file": {
+    "family": "v6",
+    "interruption": "timeout",
+    "saved_bytes": 524288,
+    "resumed_bytes": 1572864,
+    "verified_bytes": 2097152,
+    "fresh_process": true,
+    "same_vpn": true
+  }
+}
