@@ -54,7 +54,7 @@ SCENARIOS = {
     "backup": ["--check-backup", "--check-backup-contact", "--check-handover", "--compare-bound", "first",
                "--check-direct-families", "--check-backup-dns", *EXIT],
     "languages": ["--check-languages", "--check-session-modes", "--check-mode-tile",
-                  "--check-session-profile", "--check-battery-saver",
+                  "--check-session-profile", "--check-exit-approval", "--check-battery-saver",
                   "--check-exit-retry", "--check-direct-families"],
     "idle": ["--compare-idle"],
 }
@@ -340,22 +340,34 @@ def retry_summary(output):
 def profile_summary(output):
     """Only four successful observations in the same multilingual scenario count."""
     timeline = [line for line in output.splitlines() if line.startswith((
-        b"KNP:phase:profile-view-", b"KNP:session-profile:", b"KNP:phase:language-switch",
+        b"KNP:phase:profile-view-", b"KNP:session-profile:", b"KNP:route-report:", b"KNP:phase:language-switch",
         b"KNP:languages:", b"KNP:phase:retry-restore", b"KNP:retry:restored", b"KNP:phase:disconnect"))]
     expected = [
-        b"KNP:phase:profile-view-en", b"KNP:session-profile:en", b"KNP:phase:language-switch",
-        b"KNP:phase:profile-view-ru", b"KNP:session-profile:ru", b"KNP:phase:language-switch",
+        b"KNP:phase:profile-view-en", b"KNP:route-report:en", b"KNP:session-profile:en", b"KNP:phase:language-switch",
+        b"KNP:phase:profile-view-ru", b"KNP:route-report:ru", b"KNP:session-profile:ru", b"KNP:phase:language-switch",
         b"KNP:languages:en-ru-en", b"KNP:phase:retry-restore", b"KNP:phase:profile-view-retry",
-        b"KNP:session-profile:retry", b"KNP:retry:restored", b"KNP:phase:disconnect",
+        b"KNP:route-report:retry", b"KNP:session-profile:retry", b"KNP:retry:restored", b"KNP:phase:disconnect",
         b"KNP:phase:profile-view-stopped", b"KNP:session-profile:stopped"]
     require(timeline == expected, "Incomplete Android session profile verification")
     return ["en", "ru", "retry", "stopped"]
 
 
+def approval_summary(output):
+    steps = ["cancelled", "revoked", "reopened", "review-required"]
+    timeline = [line for line in output.splitlines() if line.startswith((
+        b"KNP:phase:disconnect", b"KNP:session-profile:stopped", b"KNP:phase:exit-approval",
+        b"KNP:exit-approval:", b"Manual disconnect removed both VPN routes"))]
+    expected = [b"KNP:phase:disconnect", b"KNP:session-profile:stopped", b"KNP:phase:exit-approval",
+                *(b"KNP:exit-approval:" + step.encode() for step in steps),
+                b"Manual disconnect removed both VPN routes and the underlay decoy became reachable again"]
+    require(timeline == expected, "Incomplete Android exit approval verification")
+    return steps
+
+
 def backup_contact_summary(output):
     """Only expose the state of the first signed alternative, without addresses or pins."""
     timeline = [line for line in output.splitlines() if line.startswith((
-        b"KNP:phase:profile-view-", b"KNP:session-profile:", b"KNP:phase:gateway-loss",
+        b"KNP:phase:profile-view-", b"KNP:session-profile:", b"KNP:route-report:", b"KNP:phase:gateway-loss",
         b"KNP:phase:applications", b"KNP:phase:lockdown", b"KNP:phase:backup-invitation",
         b"KNP:phase:exit-consent", b"KNP:backup-review:",
         b"Gateway loss kept both VPN default routes", b"PASS suite"))]
@@ -363,9 +375,10 @@ def backup_contact_summary(output):
         b"KNP:phase:backup-invitation", b"KNP:phase:exit-consent", b"KNP:backup-review:verified",
         b"KNP:phase:applications", b"PASS suite",
         b"KNP:phase:gateway-loss", b"KNP:phase:profile-view-backup-outage",
-        b"KNP:session-profile:backup-connected", b"KNP:session-profile:backup-outage",
+        b"KNP:route-report:backup-outage", b"KNP:session-profile:backup-connected", b"KNP:session-profile:backup-outage",
         b"Gateway loss kept both VPN default routes and blocked the directly reachable TCP decoy",
-        b"PASS suite", b"KNP:phase:profile-view-backup-restored", b"KNP:session-profile:backup-restored",
+        b"PASS suite", b"KNP:phase:profile-view-backup-restored", b"KNP:route-report:backup-restored",
+        b"KNP:session-profile:backup-restored",
         b"KNP:phase:lockdown", b"PASS suite", b"PASS suite",
     ], "Incomplete Android backup contact verification")
     return ["backup-1", "unconfirmed", "backup-1"]
@@ -585,6 +598,7 @@ def failure_hint(output):
                    b"Editable draft visible during VPN session", b"Missing Android session profile",
                    b"Android session profile did not match the active exit", b"VPN restarted during profile review",
                    b"Android kept a stale verified contact during gateway loss",
+                   b"Missing Android route confirmation on the main screen",
                    b"Android exit review did not match the saved backup contact",
                    b"Android exposed the previous VPN profile after disconnect",
                    b"Profile editor did not return after disconnect",
@@ -827,7 +841,7 @@ def observations(output):
                         rb"protection-(?:off|always|blocked|reboot)|"
                         rb"peer-(?:consent|authentication)|(?:initial|metered|wake|cellular|wifi|restart|reboot)-echo|"
                         rb"sleep-entry|idle-measurement|idle-wake|switch-[123]-(?:hold|bound|sleep|select|fresh|outcome)|"
-                        rb"exit-consent|initial-route|handover|load|applications|gateway-loss|endurance|lockdown|disconnect|revoke)$",
+                        rb"exit-consent|exit-approval|initial-route|handover|load|applications|gateway-loss|endurance|lockdown|disconnect|revoke)$",
                         output, re.M)
     path_labels = {b"KNP:paths:" + stage.encode(): stage
                    for stage in (*emulator_controls.BACKUP_STAGES, *emulator_controls.DOZE_STAGES)}
@@ -984,6 +998,11 @@ def main():
                     result["profile_views"] = profile_summary(child.stdout)
                 except RuntimeError:
                     result["hint"] = "Incomplete Android session profile verification"
+            if "hint" not in result:
+                try:
+                    result["exit_approval"] = approval_summary(child.stdout)
+                except RuntimeError:
+                    result["hint"] = "Incomplete Android exit approval verification"
         if args.scenario in ("setup", "document") and "secure_windows" not in result.get("observed", []):
             result.setdefault("hint", "Expected secure Android activity and consent windows")
         if args.scenario in ("setup", "backup") and result.get("exit_suites") != 4:

@@ -1,12 +1,20 @@
 # Keystone for Android
 
-## One-button connection · 0.1.53-alpha-test (54)
+## One-button connection · 0.1.56-alpha-test (57)
+
+In code 57 **Settings → Export diagnostics** shows the effective mode under `profile`, including **Low Latency**. Earlier reports used the underlying resource budget, which could show **Normal** during Low Latency. Under a power or cost restriction, expect **Economy** when that is the active mode. A file contains the sample you reviewed, even if the mode changes while the document picker is open.
+
+The exporter copies only the documented fields and the five public RTT measurements. A missing or malformed required value prevents export. An unknown field is omitted. Review the byte counts and timing before sharing. The Android load comparison now checks the secure preview for each mode outside the traffic measurement and cancels it without creating files.
 
 **DNS after a forced stop.** On [Android 10](../../../docs/network-protocol/evidence/android-v46-api29-lockdown-failure.json) and [Android 15](../../../docs/network-protocol/evidence/android-v51-job-153562907511.json), a separate app received direct A and AAAA answers from the private test network with Android blocking enabled. On Android 15 the app reported no active default network. The controller rechecked blocking, the absent VPN process and both missing tunnel routes. These tests used Android's DnsResolver. Do not rely on system blocking for DNS confidentiality after process loss. Test your own OS and device separately.
 
 Starting with code 49, all supported Android versions show this risk before exit approval, in **Block without VPN** help, during the internet session and before reconnecting to a saved exit. Code 48 used the explicit warning only on Android 10. The indicator reports Android's policy. A stopped app cannot control the system resolver.
 
 Use a matching client for the current regression suite. The hosted setup, document and Preview scenarios require the disclosure before cancellation and approval. Setup also opens the English help dialog. The language scenario opens the Russian one. The `dns_disclosure` field records these UI checks separately from the DNS path tests.
+
+From code 55, the main screen shows Android's VPN configuration alongside the exit's authentication state. **IPv4, IPv6 and DNS match the profile** requires both assigned addresses and forwarding default routes, the configured DNS server list, and no Private DNS override. If Android reports Private DNS, check which resolver is being used and leave the system protection in place. If a route is missing or unconfirmed, pause sensitive activity and check **Settings → VPN session profile**. A configuration match alone cannot prove where an application sent a packet or which server answered its DNS lookup.
+
+The app observes default network changes only while the internet session screen is in the foreground. It drops the previous route report on a default network change, loss, pause or session replacement. It requires Android to report an accessible VPN and checks the owner UID on API 30 and above. The screen and the profile dialog use the same callback data. The observer sends no packets. The multilingual and backup guest checks require a matching main-screen report before they inspect the protected session profile.
 
 From code 53 the app keeps the connection action disabled while the worker stops and releases the tunnel descriptor. If this takes time, **Disconnecting…** appears. Android may restore regular routing during this transition. Wait for **Connect** before starting again. The disposable internet test checks the enabled Connect button, the selected VPN service and all IPv4 and IPv6 tunnel routes after a manual stop, then checks that ordinary traffic works again.
 
@@ -258,7 +266,7 @@ The [languages guest](emulator_language.py) accepts the optional notification pr
 
 The same guest runs [`--check-session-profile`](emulator_profile.py) in both languages and again with Low Latency active after a manual exit restart. It requires the verified primary label, original Normal preference, exact exit, primary address, assigned IPv4 and IPv6 and DNS in a protected dialog. It also checks that the session button disappears and an editable form returns after disconnect.
 
-[`--check-mode-tile`](emulator_tile.py) opens Quick Settings over a foreground test app with an ordinary TCP socket. The controller leaves the first picker open for at least 35 seconds and rechecks its protective window flag and selected item. It requires Normal → Low Latency → Normal, cancels the last dialog, removes the tile and confirms the original VPN process and interface. Each row in `mode_tile` includes the time from observing the protected dialog to acting on it in `visible_ms`, and pre-action and post-action exchange counts.
+[`--check-mode-tile`](emulator_tile.py) opens Quick Settings over a foreground test app with an ordinary TCP socket. The controller leaves the first picker open for at least 35 seconds and rechecks its protective window flag and selected item. It requires Normal → Low Latency → Economy → Normal, cancels the last dialog, removes the tile and confirms the original VPN process and interface. Each row in `mode_tile` includes the time from observing the protected dialog to acting on it in `visible_ms`, and pre-action and post-action exchange counts.
 
 For a configured upgrade, run [the internet fixture](emulator_internet.py) on a fresh disposable emulator with isolated DNS as in the setup scenario. Use the previous trusted Preview as `--apk`. Add `--preview --check-setup-code --check-direct-families --check-dns-paths --upgrade-preview NEW_APK NEW_SHA256 SIGNER_SHA256`. The two APKs must have the same trusted signing certificate. Use a newer build that includes the session profile and route display. This separate test never uses a personal phone.
 
@@ -494,6 +502,16 @@ python3 -IB net/platforms/linux/connection_code.py \
 The private directory must exist and support hard links. The writer creates a new mode-0600 file without printing the code. Existing files and symlinks are preserved. Transfer the document privately to the intended device, then verify the exit separately. Generating the file neither enrolls a client nor opens a network listener.
 
 ## VPN profiles
+
+### Revoke a previously approved internet exit
+
+On code 56 or later, stop the session and choose **Settings → Revoke exit approval**. Check the full NodeId and TLS contact for the saved exit. They can differ from an unsaved form. **Cancel** leaves approval in place. **Revoke** clears approval and automatic resume. Keystone must obtain fresh approval before manually connecting or resuming this exit, including under Always-on. Android may keep blocking connections. Keep system protection enabled and pause sensitive traffic while the VPN is stopped.
+
+The device key, connection fields, named profiles and backup contacts stay on the device. Removing a named profile deletes only that copy. If Android cannot save the revocation, the old approval could return after a restart. Check available storage before trying again.
+
+For a disposable test guest, the language scenario adds `--check-exit-approval` after the profile check. It cancels once, confirms revocation, opens a new app process and compares the public identity with the original. Connect must then show the full exit review, including the original assigned addresses and DNS list. The test cancels that review and requires both tunnel routes to stay absent. The summary contains only the four stage names. This check is separate from Android's system action to forget a VPN.
+
+### Routing scope
 
 Android offers two explicit profiles. **Personal peer** routes TCP and UDP to `192.0.2.2/32` and `2001:db8:1::2/128`; other destinations and system DNS use ordinary Android routing. **Internet through a chosen exit** installs both default routes and supplied numeric DNS resolvers. It requires the public NodeId of the selected exit, an optional independently pinned relay and TLS/TCP numeric contact, and one IPv4 and one IPv6 address assigned to this client by the exit. The exit operator must authorize the client's public NodeId and those exact addresses. The user confirms trust in the exit before Android's own VPN consent. The internet exit sees application traffic after KNP decryption. TCP and UDP, including DNS and application TLS or encrypted DNS, can traverse it. Unsupported IP protocols, IPv4 options and fragments outside the supported packet profile are dropped. The inner TUN MTU is 1280.
 
