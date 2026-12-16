@@ -2,6 +2,8 @@
 package org.keystone.identitytest
 
 import org.keystone.net.UnderlayTracker
+import org.keystone.net.CallbackRegistration
+import org.keystone.net.VpnNotice
 import org.keystone.net.UnderlayTracker.Change
 import org.keystone.net.UnderlayUpdate
 import org.keystone.net.MatchingRoute
@@ -72,6 +74,81 @@ private fun checkVpnProtection() {
     check(unavailable.current(50) == State.UNKNOWN && !unavailable.internet && unavailable.watching)
     check(VpnProtection.read(true, true, 50L, { true }, { error("service unavailable") })
         .current(50) == State.UNKNOWN)
+}
+
+private fun checkNotices() {
+    val exit = "Authenticated internet exit"
+    val peer = "Authenticated peer route"
+    val reports = (0..15).map { bits ->
+        VpnRoutes(bits and 1 != 0, bits and 2 != 0, bits and 4 != 0, bits and 8 != 0)
+    } + null
+    val good = VpnNotice.forState(exit, true, reports[7])
+    check(good.verified && good.routes == VpnRoutes.Report.MATCH)
+    for ((index, report) in reports.withIndex()) {
+        val shown = VpnNotice.forState(exit, true, report)
+        check(shown.verified == (index == 7))
+        check((shown == good) == (index == 7))
+        check(shown.routes == VpnRoutes.report(report))
+        check(VpnNotice.forState(peer, false, report).verified)
+        check(!VpnNotice.forState(peer, true, report).verified)
+        check(!VpnNotice.forState(exit, false, report).verified)
+        for (state in listOf("Starting", "Stopped", "Recovering", "Interface stopped", "Reconnecting to exit",
+                             "Session status unavailable", VpnShutdown.STATUS, "unknown")) {
+            for (internet in listOf(true, false)) {
+                val inactive = VpnNotice.forState(state, internet, report)
+                check(!inactive.verified && inactive.routes == null && inactive.state == state)
+            }
+        }
+    }
+    val observer = DefaultVpnRoutes<Int>()
+    fun notice() = VpnNotice.forState(exit, true, observer.routes)
+    observer.available(10)
+    observer.ownership(10, true)
+    observer.properties(10, reports[7])
+    observer.blocked(10, false)
+    check(notice() == good)
+    observer.blocked(10, true)
+    check(!notice().verified)
+    observer.blocked(10, false)
+    check(notice() == good)
+    observer.properties(10, reports[15])
+    check(notice().routes == VpnRoutes.Report.PRIVATE_DNS && !notice().verified)
+    observer.properties(10, reports[6])
+    check(notice().routes == VpnRoutes.Report.MISMATCH && !notice().verified)
+    observer.available(11)
+    observer.properties(10, reports[7])
+    observer.blocked(10, false)
+    check(notice().routes == VpnRoutes.Report.UNAVAILABLE && !notice().verified)
+    observer.ownership(11, true)
+    observer.properties(11, reports[7])
+    observer.blocked(11, false)
+    check(notice() == good)
+    observer.lost(11)
+    check(!notice().verified)
+}
+
+private fun checkRegistrationLifetime() {
+    val routes = CallbackRegistration()
+    val underlay = UnderlayTracker<Int>()
+    var attempts = 0
+    var stops = 0
+    check(underlay.ensureRegistered(0) {})
+    // Failed route subscriptions must never cancel the transport subscription.
+    for (now in listOf(0L, 2_000L, 6_000L, 14_000L, 30_000L, 62_000L, 122_000L)) {
+        if (now > 0) check(!routes.ensureRegistered(now - 1) { attempts++ })
+        check(!routes.ensureRegistered(now) { attempts++; throw SecurityException() })
+        check(!routes.registered)
+        check(underlay.ensureRegistered(now) { error("duplicate subscription") })
+    }
+    check(attempts == 7 && routes.ensureRegistered(182_000) { attempts++ })
+    check(routes.ensureRegistered(183_000) { attempts++ } && attempts == 8)
+    check(underlay.update(1) { true } == Change.APPLIED)
+    routes.close { stops++; throw SecurityException() }
+    routes.close { stops++ }
+    check(stops == 1 && !routes.registered && underlay.selected?.path == 1)
+    check(!routes.ensureRegistered(250_000) { attempts++ } && attempts == 8)
+    underlay.close { stops++ }
+    check(stops == 2)
 }
 
 private fun checkSessionRoutes() {
@@ -247,6 +324,8 @@ internal fun checkUnderlay() {
     checkSessionModes()
     checkVpnProtection()
     checkSessionRoutes()
+    checkNotices()
+    checkRegistrationLifetime()
     checkContacts()
     val paths = UnderlayTracker<String>()
     var calls = 0

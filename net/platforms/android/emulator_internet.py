@@ -1357,6 +1357,11 @@ def main():
                 controls.check(guest, "active")
             if dns:
                 dns.check(guest, "active")
+            notices = None
+            if args.check_languages:
+                from emulator_language import ExitNotices
+                notices = ExitNotices(guest)
+                notices.check(guest, "active")
             print("KNP:phase:gateway-loss", flush=True)
             if args.check_doze_outage:
                 from emulator_doze import check_outage
@@ -1381,6 +1386,8 @@ def main():
                 controls.check(guest, "gateway-down")
             if dns:
                 dns.check(guest, "gateway-down")
+            if notices:
+                notices.check(guest, "gateway-down")
             check_decoy(fixture, 1, "VPN leaked when the gateway stopped")
             if args.check_doze_outage:
                 check_outage(guest, controls, page_size, prior_session, dns=dns)
@@ -1408,6 +1415,8 @@ def main():
                 print("KNP:doze:recovered", flush=True)
             if dns:
                 dns.check(guest, "recovered")
+            if notices:
+                notices.check(guest, "recovered")
             if args.check_backup_contact:
                 profile_check(guest, fixture, "backup-restored")
             elif args.resume_download:

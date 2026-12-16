@@ -2871,6 +2871,59 @@ class LiveModeTests(unittest.TestCase):
 
 
 class LanguageTests(unittest.TestCase):
+    @patch("emulator_language.session")
+    @patch("builtins.print")
+    def test_background_notice_requires_the_same_vpn_and_resumed_probe(self, log, observe):
+        from emulator_language import ExitNotices
+        guest = Mock(app=APP, label="Keystone")
+        probe = "mResumedActivity: ActivityRecord{abc u0 org.keystone.net.probe/.VpnProbe t8}"
+        hidden = probe.replace(".probe/.VpnProbe", "/.MainActivity")
+        live = self.report()
+        down = self.report(title="Keystone", state="Recovering · internet traffic blocked")
+        observe.return_value = (9, 15)
+        guest.shell.return_value = "4096"
+        notices = ExitNotices(guest)
+
+        def once(check, message, seconds):
+            self.assertEqual(seconds, 30)
+            if not check():
+                raise RuntimeError(message)
+
+        for phase, expected, stale in (("active", live, down), ("gateway-down", down, live),
+                                       ("recovered", live, down)):
+            with self.subTest(phase=phase), patch("emulator_language.wait", side_effect=once):
+                log.reset_mock()
+                guest.shell.side_effect = [probe, expected, probe]
+                notices.check(guest, phase)
+                log.assert_called_once_with("KNP:notice:" + phase, flush=True)
+                log.reset_mock()
+                for fault in ([probe, stale], [probe, expected, hidden], [hidden],
+                              [probe, expected.replace("vis=PRIVATE", "vis=PUBLIC")]):
+                    guest.shell.side_effect = fault
+                    with self.assertRaises(RuntimeError):
+                        notices.check(guest, phase)
+                log.assert_not_called()
+        for initial, final in (((8, 15), (9, 15)), ((9, 15), (9, 16))):
+            observe.side_effect = [initial, final]
+            guest.shell.side_effect = [probe, live, probe]
+            with self.assertRaisesRegex(RuntimeError, "VPN changed during notification"):
+                notices.check(guest, "active")
+            log.assert_not_called()
+
+    def test_notice_evidence_tracks_both_sides_of_gateway_loss(self):
+        from emulator_regression import notice_summary
+        rows = [b"KNP:paths:before", b"KNP:phase:applications", b"KNP:paths:active", b"KNP:notice:active",
+                b"KNP:phase:gateway-loss", b"KNP:paths:gateway-down", b"KNP:notice:gateway-down",
+                b"KNP:paths:recovered", b"KNP:notice:recovered", b"KNP:phase:disconnect", b"KNP:paths:after"]
+        self.assertEqual(notice_summary(b"private\n" + b"\n".join(rows)), ["active", "gateway-down", "recovered"])
+        for index, row in enumerate(rows):
+            for bad in ([], [row, row], [row + b"-other"]):
+                with self.assertRaises(RuntimeError):
+                    notice_summary(b"\n".join(rows[:index] + bad + rows[index + 1:]))
+        rows[6], rows[8] = rows[8], rows[6]
+        with self.assertRaises(RuntimeError):
+            notice_summary(b"\n".join(rows))
+
     @staticmethod
     def report(app=APP, state="Authenticated internet exit", title="Keystone · internet via exit",
                channel="Keystone tunnel"):

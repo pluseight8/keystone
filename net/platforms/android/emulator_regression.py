@@ -318,6 +318,18 @@ def session_summary(output):
                 background_normal=dict(before=initial, hidden=hidden, after=resumed, operation=operation, cause=cause))
 
 
+def notice_summary(output):
+    """Require one matching background status per pair of routed socket controls."""
+    rows = [line for line in output.splitlines() if line.startswith((
+        b"KNP:paths:", b"KNP:notice:", b"KNP:phase:gateway-loss", b"KNP:phase:applications", b"KNP:phase:disconnect"))]
+    require(rows == [
+        b"KNP:paths:before", b"KNP:phase:applications", b"KNP:paths:active", b"KNP:notice:active",
+        b"KNP:phase:gateway-loss", b"KNP:paths:gateway-down", b"KNP:notice:gateway-down",
+        b"KNP:paths:recovered", b"KNP:notice:recovered", b"KNP:phase:disconnect", b"KNP:paths:after",
+    ], "Incomplete Android background notifications")
+    return ["active", "gateway-down", "recovered"]
+
+
 def retry_summary(output):
     """Keep the second, automatic gateway recovery separate from the manual retry."""
     error = "Incomplete Android exit restart measurements"
@@ -561,6 +573,9 @@ def failure_hint(output):
                    b"Expected a fresh emulator with notifications off", b"Unexpected Android notification prompt",
                    b"Android notification permission was not granted", b"Android app locale did not change",
                    b"Expected one active Android VPN interface", b"Notification grant changed during language check",
+                   b"VPN changed during notification check", b"Probe Activity lost the foreground during notification check",
+                   b"Background VPN notification did not match active", b"Background VPN notification did not match gateway-down",
+                   b"Background VPN notification did not match recovered",
                    b"VPN routes changed during session check", b"VPN session restarted during language check",
                    b"Unexpected session mode dialog", b"Worker did not confirm the new session mode",
                    b"Missing continuous TCP session across the mode switch", b"Missing initial TCP reply",
@@ -1003,6 +1018,11 @@ def main():
                     result["exit_approval"] = approval_summary(child.stdout)
                 except RuntimeError:
                     result["hint"] = "Incomplete Android exit approval verification"
+            if "hint" not in result:
+                try:
+                    result["background_notifications"] = notice_summary(child.stdout)
+                except RuntimeError:
+                    result["hint"] = "Incomplete Android background notifications"
         if args.scenario in ("setup", "document") and "secure_windows" not in result.get("observed", []):
             result.setdefault("hint", "Expected secure Android activity and consent windows")
         if args.scenario in ("setup", "backup") and result.get("exit_suites") != 4:

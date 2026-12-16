@@ -91,6 +91,28 @@ internal class VpnRoutes(
     }
 }
 
+// An authenticated exit is independent of Android's current default route.
+// Include the report in notification equality so losing a route revokes the
+// lock icon even if the same authenticated transport survives.
+@ConsistentCopyVisibility
+internal data class VpnNotice private constructor(val state: String, val routes: VpnRoutes.Report?) {
+    val verified: Boolean get() = when (state) {
+        "Authenticated internet exit" -> routes == VpnRoutes.Report.MATCH
+        "Authenticated peer route" -> routes == null
+        else -> false
+    }
+
+    companion object {
+        fun forState(state: String, internet: Boolean, routes: VpnRoutes?): VpnNotice = when (state) {
+            "Authenticated internet exit" -> if (internet) VpnNotice(state, VpnRoutes.report(routes))
+                else VpnNotice("Session status unavailable", null)
+            "Authenticated peer route" -> if (!internet) VpnNotice(state, null)
+                else VpnNotice("Session status unavailable", null)
+            else -> VpnNotice(state, null)
+        }
+    }
+}
+
 // All calls run on the main looper. Never combine a previous default's
 // addresses with the new default's VPN capabilities or blocked status.
 internal class DefaultVpnRoutes<N : Any> {

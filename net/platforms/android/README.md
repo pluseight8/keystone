@@ -1,6 +1,8 @@
 # Keystone for Android
 
-## One-button connection · 0.1.56-alpha-test (57)
+## One-button connection · 0.1.57-alpha-test (58)
+
+In code 58 the lock icon and **internet via exit** in the VPN notification require an authenticated exit and a matching Android VPN configuration. When the route report is missing or inconsistent, or Android reports Private DNS, open **Settings → VPN session profile**. Pause sensitive transfers until you understand the discrepancy. A matching configuration cannot prove how every application resolves names. The forced-stop limitation below still applies.
 
 In code 57 **Settings → Export diagnostics** shows the effective mode under `profile`, including **Low Latency**. Earlier reports used the underlying resource budget, which could show **Normal** during Low Latency. Under a power or cost restriction, expect **Economy** when that is the active mode. A file contains the sample you reviewed, even if the mode changes while the document picker is open.
 
@@ -14,7 +16,7 @@ Use a matching client for the current regression suite. The hosted setup, docume
 
 From code 55, the main screen shows Android's VPN configuration alongside the exit's authentication state. **IPv4, IPv6 and DNS match the profile** requires both assigned addresses and forwarding default routes, the configured DNS server list, and no Private DNS override. If Android reports Private DNS, check which resolver is being used and leave the system protection in place. If a route is missing or unconfirmed, pause sensitive activity and check **Settings → VPN session profile**. A configuration match alone cannot prove where an application sent a packet or which server answered its DNS lookup.
 
-The app observes default network changes only while the internet session screen is in the foreground. It drops the previous route report on a default network change, loss, pause or session replacement. It requires Android to report an accessible VPN and checks the owner UID on API 30 and above. The screen and the profile dialog use the same callback data. The observer sends no packets. The multilingual and backup guest checks require a matching main-screen report before they inspect the protected session profile.
+During an internet session the VPN service subscribes to default network changes, including while another app is in front. The notification, main screen and profile dialog share one passive observer. It sends no packets and releases its callback on shutdown. A default network change, loss, blocking or session replacement invalidates the previous report. The check requires an accessible VPN and, on API 30 and above, the correct owner UID. If Android refuses registration, the service retries with delays from two seconds up to one minute. Transport monitoring has a separate subscription and retry schedule.
 
 From code 53 the app keeps the connection action disabled while the worker stops and releases the tunnel descriptor. If this takes time, **Disconnecting…** appears. Android may restore regular routing during this transition. Wait for **Connect** before starting again. The disposable internet test checks the enabled Connect button, the selected VPN service and all IPv4 and IPv6 tunnel routes after a manual stop, then checks that ordinary traffic works again.
 
@@ -60,7 +62,9 @@ From code 35 the main launcher icon has round nodes on teal. **Keystone Preview*
 
 **VPN status notifications are optional.** Open **Settings** and tap **VPN notifications · off** to request them. On Android 13 or later the app asks once, when you tap. If you dismiss or decline, you can still approve the VPN and connect. Another tap opens Android's notification settings. On older phones the button takes you straight to system settings. Android's VPN consent and always-on controls are separate. The foreground service still has to start even with notifications disabled.
 
-The lock icon in Keystone's notification appears only for a verified route. A starting or reconnecting tunnel uses a sync icon. If Android refuses to start the foreground service, return to the app and check the message before reconnecting.
+Starting, reconnecting and unconfirmed internet routes use the sync icon. A peer notification refers only to the authenticated peer route. If Android refuses to start the foreground service, return to the app and check the message before reconnecting.
+
+The language scenario checks the active private notification while the independent probe is in front. It requires the same VPN process, interface and both default routes before and after gateway loss. The notification must lose its internet title during the outage and restore it after recovery. Only stage names are saved in `background_notifications`. The guest also checks the main screen and profile in English and Russian.
 
 Keystone requests screenshot protection for the main window and its confirmation dialogs. It also hides non-system overlays where supported on Android 12 or later. If Android marks a touch as covered, even partially, Keystone cancels that gesture. Close any floating windows and tap again. On Android 13 or later the app disables its recent-apps thumbnail. These measures do not prevent a camera, an untrusted keyboard or a privileged accessibility service from reading input.
 

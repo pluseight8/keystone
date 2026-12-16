@@ -17,10 +17,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.ConnectivityManager
-import android.net.LinkProperties
 import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.RouteInfo
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -166,8 +163,7 @@ class MainActivity : Activity() {
         displayedVpn = vpn
         val vpnOnly = vpnChoice.selected
         val live = KeystoneVpnService.activeSession.takeUnless { stopped || local.active }
-        watchRoutes(live?.takeIf { foreground && !disconnecting && it.profile.internet })
-        val routing = VpnRoutes.report(routeWatch?.state?.routes)
+        val routing = VpnRoutes.report(live?.takeIf { foreground && !disconnecting }?.routes)
         // An unsaved form may differ from an Always-on connection started
         // by Android. Never present draft fields as the current VPN profile.
         profileControls.visibility = if (vpnOnly || !stopped) View.GONE else View.VISIBLE
@@ -331,61 +327,10 @@ class MainActivity : Activity() {
             else words("Verified TLS contact · Backup $index", "Подтверждённый контакт TLS · Резервный $index")
     }
 
-    // Inspect only the VPN Android currently exposes as the default to this UID.
-    // Observe only while visible. Do not poll system services or send traffic
-    // to test an unconfirmed route. Late callbacks belong to the old observer.
-    private class RouteWatch(val session: KeystoneVpnService.Session) : ConnectivityManager.NetworkCallback() {
-        val state = DefaultVpnRoutes<Network>()
-        var registered = false
-
-        override fun onAvailable(network: Network) = state.available(network)
-        override fun onLost(network: Network) = state.lost(network)
-        override fun onBlockedStatusChanged(network: Network, blocked: Boolean) = state.blocked(network, blocked)
-
-        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-            state.ownership(network, caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                (Build.VERSION.SDK_INT < 30 || caps.ownerUid == android.os.Process.myUid()))
-        }
-
-        override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) {
-            val routes = try { compare(link) } catch (_: RuntimeException) { null }
-            state.properties(network, routes)
-        }
-
-        private fun compare(link: LinkProperties): VpnRoutes? {
-            val profile = session.profile
-            val name = link.interfaceName?.takeIf(String::isNotBlank) ?: return null
-            val defaults = link.routes.filter { it.destination.prefixLength == 0 }.map {
-                VpnRoutes.DefaultRoute(it.destination.address.address.size * 8, it.isDefaultRoute &&
-                    it.getInterface() == name && (Build.VERSION.SDK_INT < 33 || it.type == RouteInfo.RTN_UNICAST))
-            }
-            return VpnRoutes.compare(profile.assigned, profile.resolvers, link.linkAddresses.map { it.sourceAddress() },
-                defaults, link.dnsServers, link.isPrivateDnsActive || link.privateDnsServerName != null)
-        }
-    }
-
-    private var routeWatch: RouteWatch? = null
-    private fun watchRoutes(session: KeystoneVpnService.Session?) {
-        if (routeWatch?.session === session) return
-        routeWatch?.takeIf { it.registered }?.let { old ->
-            runCatching { cm.unregisterNetworkCallback(old) }
-        }
-        routeWatch = session?.let {
-            val watch = RouteWatch(it)
-            // A denied registration leaves the report unavailable. Reopen
-            // the screen or start a new session to make another attempt.
-            try {
-                cm.registerDefaultNetworkCallback(watch, handler)
-                watch.registered = true
-            } catch (_: RuntimeException) { }
-            watch
-        }
-    }
-
     private fun profileHeading(profile: VpnProfile, snapshot: JSONObject?): String {
         val contact = contactLabel(profile, snapshot.takeIf { foreground })
         if (!profile.internet) return contact
-        val routes = routeWatch?.takeIf { foreground && it.session.profile === profile }?.state?.routes
+        val routes = KeystoneVpnService.activeSession?.takeIf { foreground && it.profile === profile }?.routes
         if (routes == null) return contact + "\n" + words("Android VPN routes unavailable",
             "Нет данных о маршрутах VPN в Android")
         fun route(matches: Boolean) = if (matches) words("address and default route match",
@@ -1769,7 +1714,6 @@ class MainActivity : Activity() {
     }
     override fun onPause() {
         foreground = false
-        watchRoutes(null)
         profileReview?.let { it.update(profileHeading(it.session.profile, null)) }
         handler.removeCallbacks(refresh)
         super.onPause()
