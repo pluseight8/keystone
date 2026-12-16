@@ -2516,11 +2516,16 @@ class TileTests(unittest.TestCase):
 
     def test_receipt_demands_one_continuous_socket_and_a_restored_tile_list(self):
         rows = ["tile-add", "tile-dialog", "Normal:2:4:14:0:35000", "tile-dialog",
-                "Low Latency:8:11:17:0:110", "tile-dialog", "Normal:20:23:4300:1:320", "removed"]
+                "Low Latency:8:11:17:0:110", "tile-dialog", "Economy:13:16:19:0:270",
+                "tile-dialog", "Normal:20:23:4300:1:320", "removed"]
         lines = [(("KNP:phase:" if s.startswith("tile-") else "KNP:tile:") + s).encode() for s in rows]
         good = b"\n".join(lines)
-        self.assertEqual([item["after"] for item in emulator_tile.summary(good)], [4, 11, 23])
-        self.assertEqual([item["visible_ms"] for item in emulator_tile.summary(good)], [35000, 110, 320])
+        summary = emulator_tile.summary(good)
+        self.assertEqual([item["mode"] for item in summary], ["Normal", "Low Latency", "Economy", "Normal"])
+        self.assertEqual([item["after"] for item in summary], [4, 11, 16, 23])
+        self.assertEqual([item["visible_ms"] for item in summary], [35000, 110, 270, 320])
+        with self.assertRaises(RuntimeError):
+            emulator_tile.summary(b"\n".join(lines[:5] + lines[7:]))
         for line in lines:
             for invalid in (b"", line + b" private", b"\n".join((line, line))):
                 with self.assertRaises(RuntimeError):
@@ -2528,7 +2533,8 @@ class TileTests(unittest.TestCase):
         for start, end in ((b":35000", b":34999"), (b":35000", b""), (b":35000", b":035000"),
                            (b"20:23", b"9:23"), (b"20:23", b"20:720"), (b"8:11", b"8:9"),
                            (b"4300:1", b"4300:0"), (b"17:0", b"13:0"),
-                           (b"Low Latency", b"Economy"), (b"2:4:14", b"1:4:14")):
+                           (b"Low Latency", b"Economy"), (b"Economy", b"Normal"), (b"13:16", b"13:14"),
+                           (b"2:4:14", b"1:4:14")):
             with self.assertRaises(RuntimeError):
                 emulator_tile.summary(good.replace(start, end))
 

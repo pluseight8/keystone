@@ -12,7 +12,7 @@ from emulator_session import progress
 
 PROBE = "org.keystone.net.probe"
 TILE = "org.keystone.net.ModeTileService"
-ORDER = ("Normal", "Low Latency", "Normal")
+ORDER = ("Normal", "Low Latency", "Economy", "Normal")
 READ_SECONDS = 35
 
 
@@ -173,7 +173,8 @@ def check_tile(guest):
 def summary(output):
     markers = [row for row in output.splitlines() if row.startswith((b"KNP:phase:tile-", b"KNP:tile:"))]
     error = "Incomplete Android Quick Settings verification"
-    require(len(markers) == 8 and markers[0] == b"KNP:phase:tile-add" and markers[-1] == b"KNP:tile:removed", error)
+    require(len(markers) == 2 + 2 * len(ORDER) and markers[0] == b"KNP:phase:tile-add"
+            and markers[-1] == b"KNP:tile:removed", error)
     results = []
     last, peak, late = 2, 0, 0
     for index, mode in enumerate(ORDER):
