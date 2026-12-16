@@ -1,0 +1,45 @@
+{
+  "duration_seconds": 1200,
+  "interval_seconds": 600,
+  "page_bytes": 4096,
+  "ticks_per_second": 100,
+  "initial": {
+    "cpu_ticks": 29604,
+    "threads": 20,
+    "rss_kib": 156528,
+    "virtual_kib": 5062920
+  },
+  "samples": [
+    {
+      "start_ms": 0,
+      "end_ms": 80331,
+      "cpu_ticks": 31645,
+      "threads": 20,
+      "rss_kib": 156792,
+      "virtual_kib": 5062920
+    },
+    {
+      "start_ms": 600000,
+      "end_ms": 678469,
+      "cpu_ticks": 34683,
+      "threads": 20,
+      "rss_kib": 156436,
+      "virtual_kib": 5062920
+    },
+    {
+      "start_ms": 1200000,
+      "end_ms": 1269133,
+      "cpu_ticks": 37509,
+      "threads": 20,
+      "rss_kib": 155676,
+      "virtual_kib": 5062920
+    }
+  ],
+  "verified_https_mib": 12,
+  "webview": "excluded",
+  "package": "org.keystone.net.preview",
+  "android_api": 29,
+  "apk_sha256": "c9f11f02cf8c4b8b05807bee548a188a19bef1378ef8641ad6311e8bf912680d",
+  "probe_sha256": "1718cf0a69ec736928eaf847a835337ddaefe3a972d2d356eb603a0776644e03",
+  "worker_sha256": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca"
+}
