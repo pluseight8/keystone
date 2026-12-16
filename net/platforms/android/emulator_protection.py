@@ -41,7 +41,7 @@ def check_protection(guest, state):
             and guest.shell("am", "get-current-user").strip() == "0", "Expected the disposable Android user")
     wait(lambda: agrees_with_android(guest, state), "Unexpected system VPN protection state", 20)
     guest.tunnel(True)
-    guest.start_app()
+    guest.start_app(return_from_settings=state in ("always", "blocked"))
     wait(lambda: any(n.get("package") == guest.app and n.get("text") in ("Settings", "Done")
                      for n in guest.nodes()), "Missing VPN protection screen", 20)
     if any(n.get("package") == guest.app and n.get("text") == "Done" for n in guest.nodes()):

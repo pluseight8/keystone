@@ -116,7 +116,12 @@ def summary(output):
     before = [b"KNP:paths:before", b"KNP:dns:before", b"KNP:paths:active", b"KNP:dns:active",
               b"KNP:phase:gateway-loss", b"KNP:paths:gateway-down", b"KNP:dns:gateway-down",
               b"KNP:phase:doze-start", b"KNP:phase:doze-idle"]
+    ready = [row for row in rows if row.startswith(b"KNP:doze:ready:")]
+    require(len(ready) == 1 and re.fullmatch(rb"KNP:doze:ready:[1-9][0-9]{0,4}", ready[0]), error)
+    ready_ms = int(ready[0].split(b":")[-1])
+    require(ready_ms < 40000, error)
     after = [b"KNP:phase:doze-wake", b"KNP:paths:wake-offline", b"KNP:dns:wake-offline", b"KNP:doze:restored",
+             b"KNP:phase:doze-reconnect", ready[0],
              b"KNP:paths:recovered", b"KNP:doze:recovered", b"KNP:dns:recovered", b"KNP:paths:after", b"KNP:dns:after"]
     require(len(rows) == len(before) + len(OFFSETS) + len(after)
             and rows[:len(before)] == before and rows[-len(after):] == after, error)
@@ -125,5 +130,5 @@ def summary(output):
         marker = re.fullmatch(rb"KNP:doze:idle:(0|[1-9][0-9]{0,5})", row)
         require(marker and offset * 1000 <= int(marker[1]) < offset * 1000 + 10000, error)
         times.append(int(marker[1]))
-    return dict(idle_ms=times, wake="blocked", recovery="same-session",
+    return dict(idle_ms=times, wake="blocked", recovery="same-session", ready_ms=ready_ms,
                 dns_paths=[line.split(b":")[-1].decode() for line in rows if line.startswith(b"KNP:dns:")])

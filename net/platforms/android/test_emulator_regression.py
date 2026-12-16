@@ -1039,12 +1039,18 @@ class DozeOutageTests(unittest.TestCase):
                 "paths:gateway-down", "dns:gateway-down",
                 "phase:doze-start", "phase:doze-idle", "doze:idle:0", "doze:idle:30005",
                 "doze:idle:60002", "doze:idle:90007", "doze:idle:120004", "phase:doze-wake",
-                "paths:wake-offline", "dns:wake-offline", "doze:restored", "paths:recovered", "doze:recovered",
+                "paths:wake-offline", "dns:wake-offline", "doze:restored", "phase:doze-reconnect",
+                "doze:ready:15273", "paths:recovered", "doze:recovered",
                 "dns:recovered", "paths:after", "dns:after"]
         good = b"\n".join(b"KNP:" + row.encode() for row in rows)
         self.assertEqual(emulator_doze.summary(good)["idle_ms"], [0, 30005, 60002, 90007, 120004])
         self.assertEqual(emulator_doze.summary(good)["dns_paths"], list(WAKE_STAGES))
+        self.assertEqual(emulator_doze.summary(good)["ready_ms"], 15273)
+        for changed in (b"0", b"015273", b"40000", b"15273 private", b""):
+            with self.assertRaises(RuntimeError):
+                emulator_doze.summary(good.replace(b"15273", changed))
         for bad in (good + b"\nKNP:doze:restored", good.replace(b"30005", b"40000"), good.replace(b"0\n", b"00\n"),
+                    good + b"\nKNP:doze:ready:15273", good.replace(b"phase:doze-reconnect", b""),
                     good.replace(b"dns:wake-offline", b"dns:recovered"), good + b"\nKNP:dns:after",
                     good.replace(b"dns:gateway-down", b""), good + b"\nKNP:dns-stop:none:denied:denied",
                     good.replace(b"120004", b"119999"), good.replace(b"90007", b"90007 private"),
@@ -1183,6 +1189,16 @@ class DirectControlTests(unittest.TestCase):
 
 
 class VpnProtectionTests(unittest.TestCase):
+    def test_return_from_android_settings_reuses_the_keystone_activity_without_force_stop(self):
+        guest = Emulator([], preview=True)
+        guest.shell = Mock()
+        component = APP + ".preview/" + APP + ".MainActivity"
+        guest.start_app()
+        guest.shell.assert_called_with("am", "start", "-W", "-n", component)
+        guest.start_app(return_from_settings=True)
+        guest.shell.assert_called_with("am", "start", "-W", "-f", "0x34000000", "-n", component)
+        self.assertEqual(guest.shell.call_count, 4)
+
     def setUp(self):
         self.chip = {"package": APP, "class": "android.widget.Button", "enabled": "true", "clickable": "true"}
         self.stop = dict(self.chip, text="Disconnect", enabled="false")

@@ -665,7 +665,7 @@ def observations(output):
                         rb"session-(?:start|background|transfer|switch|restore)|"
                         rb"tile-(?:add|dialog)|"
                         rb"battery-(?:start|enable|restore)|"
-                        rb"doze-(?:start|idle|wake)|"
+                        rb"doze-(?:start|idle|wake|reconnect)|"
                         rb"retry-(?:cancel|outage|guard|restore)|"
                         rb"profile-view-(?:en|ru|retry|stopped|backup-outage|backup-restored)|"
                         rb"protection-(?:off|always|blocked|reboot)|"

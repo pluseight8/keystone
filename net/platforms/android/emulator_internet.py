@@ -282,9 +282,13 @@ class Emulator:
         except TimeoutError:
             raise RuntimeError("guest Wi-Fi was not selected before VPN setup") from None
 
-    def start_app(self):
+    def start_app(self, *, return_from_settings=False):
         self.shell("wm", "dismiss-keyguard")
-        return self.shell("am", "start", "-W", "-n", self.app + "/" + APP + ".MainActivity")
+        # Android can keep VPN Settings above MainActivity in Keystone's
+        # task. Bring the existing Activity back without stopping the VPN.
+        # NEW_TASK | CLEAR_TOP | SINGLE_TOP, only on a disposable Settings visit.
+        flags = ("-f", "0x34000000") if return_from_settings else ()
+        return self.shell("am", "start", "-W", *flags, "-n", self.app + "/" + APP + ".MainActivity")
 
     def nodes(self):
         return fresh_nodes(self.shell, "/data/local/tmp/keystone-internet-ui.xml", self.app)
@@ -1292,7 +1296,15 @@ def main():
                 flush=True,
             )
             fixture.start_gateway()
+            if args.check_doze_outage:
+                print("KNP:phase:doze-reconnect", flush=True)
+                restarted = time.monotonic()
             guest.ready()
+            if args.check_doze_outage:
+                ready_ms = int((time.monotonic() - restarted) * 1000)
+                if not 0 < ready_ms < 40000:
+                    raise RuntimeError("Exit recovery after Doze exceeded the readiness deadline")
+                print(f"KNP:doze:ready:{ready_ms}", flush=True)
             guest.probe("suite", "PASS suite", timeout=suite_timeout)
             if controls:
                 controls.check(guest, "recovered")
