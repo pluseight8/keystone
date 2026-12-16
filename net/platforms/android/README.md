@@ -1,6 +1,6 @@
 # Keystone for Android
 
-## One-button connection · 0.1.50-alpha-test (51)
+## One-button connection · 0.1.51-alpha-test (52)
 
 **DNS after a forced stop.** On [Android 10](../../../docs/network-protocol/evidence/android-v46-api29-lockdown-failure.json) and [Android 15](../../../docs/network-protocol/evidence/android-v49-job-153430088680.json), an isolated test detected DNS outside the VPN with Android blocking enabled. On Android 10 the independent app received direct A and AAAA answers while direct TCP and UDP were denied on both IP families. On Android 15 the private listener saw both record types. The controller rechecked blocking, the absent VPN process and the missing tunnel routes. It did not establish whether the app received the replies. Avoid relying on system blocking for DNS confidentiality after process loss. Test your own OS and device separately.
 
