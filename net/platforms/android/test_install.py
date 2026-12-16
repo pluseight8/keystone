@@ -17,6 +17,10 @@ spec.loader.exec_module(installer)
 
 SIGNER = "b" * 64
 SERIAL = "emulator-5580"
+SERVICES = "ACTIVITY MANAGER SERVICES (dumpsys activity services)\n"
+QUIET = SERVICES + "  Other Android service state\n  (nothing)"
+SERVICE_CHECK = ("shell", "dumpsys", "activity", "services")
+VPN = "/org.keystone.net.KeystoneVpnService"
 CERT = ("Verified using v3 scheme (APK Signature Scheme v3): true\n"
         "Signer #1 certificate SHA-256 digest: " + SIGNER)
 INFO = ("package: name='org.keystone.net' versionCode='23' versionName='test'\n"
@@ -159,6 +163,7 @@ class DeviceChecks(unittest.TestCase):
             ("shell", "getprop", "ro.build.version.sdk"): "35",
             ("shell", "getprop", "ro.product.cpu.abilist"): "arm64-v8a,armeabi-v7a",
             ("shell", "am", "get-current-user"): "10",
+            (*SERVICE_CHECK, installer.PACKAGE + VPN): QUIET,
             ("shell", "pm", "list", "users"): "Users:\n\tUserInfo{10:User:4c13} running",
             ("shell", "pm", "list", "packages", "--user", "10"): "package:android\npackage:org.keystone.net",
             ("shell", "pm", "list", "packages", "-u", "--user", "10", installer.PACKAGE): "",
@@ -220,6 +225,40 @@ class DeviceChecks(unittest.TestCase):
     def test_explicit_upgrade(self):
         self.perform()
         self.assertEqual(self.calls, [("install", "--no-incremental", "-r", "--user", "10", self.apk)])
+
+    def test_active_service_blocks_only_replacement(self):
+        query = (*SERVICE_CHECK, installer.PACKAGE + VPN)
+        for service in ("/.KeystoneVpnService", VPN):
+            self.output[query] = SERVICES + " * ServiceRecord{abc123 u10 " + installer.PACKAGE + service + "}"
+            with self.assertRaises(installer.ActiveVpn):
+                self.perform()
+        self.old = self.after
+        self.current = 23
+        self.assertIn("Already installed", self.perform())
+        self.assertFalse(self.calls)
+
+    def test_vpn_preflight_rejects_unavailable_or_incomplete_output(self):
+        for response in ("", "(nothing)", SERVICES, SERVICES + "  ServiceRecord{",
+                         SERVICES + "  Permission Denial\n  (nothing)",
+                         SERVICES + "  KeystoneVpnService\n  (nothing)", QUIET + "\nDUMP TIMEOUT"):
+            self.output[*SERVICE_CHECK, installer.PACKAGE + VPN] = response
+            with self.assertRaisesRegex(installer.Refused, "Could not verify"):
+                self.perform()
+        self.assertFalse(self.calls)
+
+    def test_preview_upgrade_uses_its_exact_service(self):
+        preview = installer.PREVIEW
+        self.output["shell", "pm", "list", "packages", "--user", "10"] += "\npackage:" + preview
+        path = ("shell", "pm", "path", "--user", "10")
+        self.output[*path, preview] = self.output[*path, installer.PACKAGE].replace(installer.PACKAGE, preview)
+        query = (*SERVICE_CHECK, preview + VPN)
+        self.output[query] = SERVICES + " * ServiceRecord{abc u10 " + preview + VPN + "}"
+        with self.assertRaises(installer.ActiveVpn):
+            self.perform(package=preview)
+        self.assertFalse(self.calls)
+        self.output[query] = QUIET
+        self.perform(package=preview)
+        self.assertEqual(len(self.calls), 1)
 
     def test_other_profile_without_keystone(self):
         self.output["shell", "pm", "list", "users"] += "\n\tUserInfo{12:Другой: портфель:1030}"

@@ -940,6 +940,9 @@ def main():
         print("Direct control passed before VPN setup", flush=True)
         guest.start_app()
         using_code = args.check_setup_code or args.check_setup_document
+        if args.check_setup_code:
+            from install import ActiveVpn, check_vpn_stopped
+            check_vpn_stopped(guest.shell, guest.app)
         if using_code:
             print("KNP:phase:setup-code", flush=True)
             guest.setup_code(fixture, document=args.check_setup_document)
@@ -985,6 +988,13 @@ def main():
         guest.click("OK", package="com.android.vpndialogs")
         guest.tunnel(True)
         print("KNP:phase:initial-route", flush=True)
+        if args.check_setup_code:
+            try:
+                check_vpn_stopped(guest.shell, guest.app)
+            except ActiveVpn:
+                print("KNP:installer:active-vpn-refused", flush=True)
+            else:
+                raise RuntimeError("Installer failed to recognize the running VPN")
         if args.check_handover:
             guest.probe("socket", "NO CONNECTION", fixture.direct_port)
             check_decoy(fixture, 1, "direct connection during VPN initial setup before authentication")

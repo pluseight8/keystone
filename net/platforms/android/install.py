@@ -23,6 +23,10 @@ class Refused(Exception):
     """Only fixed, non-sensitive diagnostics are suitable for display."""
 
 
+class ActiveVpn(Refused):
+    """Replacing the APK would interrupt this package's VPN service."""
+
+
 def require(ok, message):
     if not ok:
         raise Refused(message)
@@ -41,6 +45,7 @@ def adb_failure(command, error):
         ("get-state",): "device connection",
         ("shell", "getprop"): "device capabilities",
         ("shell", "am", "get-current-user"): "active user check",
+        ("shell", "dumpsys", "activity", "services"): "VPN service check",
         ("shell", "pm", "list", "users"): "profile check",
         ("shell", "pm", "list", "packages"): "installed package check",
         ("shell", "pm", "path"): "installed APK lookup",
@@ -156,6 +161,25 @@ def check_device(serial, port):
     require(type(port) is int and 1 <= port <= 65535, "Expected an ADB server port from 1 to 65535.")
 
 
+def check_vpn_stopped(shell, package):
+    """Read only the selected component. A package filter also matches Preview."""
+    require(package in (PACKAGE, PREVIEW), "Unexpected Android package selection.")
+    component = f"{package}/{PACKAGE}.KeystoneVpnService"
+    report = shell("dumpsys", "activity", "services", component)
+    record = (r"ServiceRecord\{[^\r\n}]*\s" + re.escape(package) + r"/"
+              + (r"(?:org\.keystone\.net)?" if package == PACKAGE else re.escape(PACKAGE))
+              + r"\.KeystoneVpnService(?:\s|\})")
+    if re.search(record, report):
+        raise ActiveVpn("Keystone VPN service is running. Keep the installed app and update after the session ends.")
+    # Android may include unrelated ActivityManager state even for an empty
+    # match. Never treat missing, incomplete or denied output as an idle VPN.
+    lines = report.strip().splitlines()
+    require(len(lines) >= 2 and lines[0] == "ACTIVITY MANAGER SERVICES (dumpsys activity services)"
+            and lines[-1].strip() == "(nothing)" and "KeystoneVpnService" not in report
+            and not re.search(r"permission denial|permission denied|timed out|dump timeout", report, re.I),
+            "Could not verify that the Keystone VPN service is stopped. Keep the existing installation.")
+
+
 def install(apk, version, sha256, signer, sdk, serial, port, package=PACKAGE):
     require(package in (PACKAGE, PREVIEW), "Unexpected Android package selection.")
     check_device(serial, port)
@@ -211,6 +235,7 @@ def install(apk, version, sha256, signer, sdk, serial, port, package=PACKAGE):
             return "Already installed. APK bytes match."
         require(version > previous, "Refusing a downgrade or different bytes at the same version.")
         check_other_users()
+        check_vpn_stopped(shell, package)
     else:
         # The pm filter is a substring match. Preview and the ordinary app
         # can coexist, with independent signers and Android Keystore entries.
