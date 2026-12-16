@@ -39,7 +39,7 @@ SCENARIOS = {
     "document": ["--check-setup-document", "--compare-load-modes", "--check-direct-families",
                  "--endurance-minutes", str(DOCUMENT_MINUTES)],
     "backup": ["--check-backup", "--check-handover", "--compare-bound", "first", *EXIT],
-    "languages": ["--check-languages", "--check-direct-families"],
+    "languages": ["--check-languages", "--check-session-modes", "--check-direct-families"],
     "idle": ["--compare-idle"],
 }
 
@@ -146,6 +146,35 @@ def endurance_summary(path, output, apk, worker, *, extended=False, counters=Non
     return dict(duration_seconds=report["duration_seconds"], probe_sha256=report["probe_sha256"], **counts)
 
 
+def session_summary(output):
+    """Validate the two in-place changes independently of fresh socket success."""
+    lines = output.splitlines()
+    digests = [line for line in lines if line.startswith(b"KNP:probe-sha256:")]
+    markers = [line for line in lines if line.startswith(b"KNP:live-mode:")]
+    error = "Missing or inconsistent live mode measurements"
+    require(len(digests) == 1 and re.fullmatch(rb"KNP:probe-sha256:[0-9a-f]{64}", digests[0]), error)
+    require(len(markers) == 3 and markers[-1] == b"KNP:live-mode:restored-normal", error)
+    timeline = [line for line in lines if line.startswith(
+        (b"KNP:probe-sha256:", b"KNP:phase:session-", b"KNP:live-mode:"))]
+    require(timeline == [digests[0], b"KNP:phase:session-start", b"KNP:phase:session-switch", markers[0],
+                         b"KNP:phase:session-switch", markers[1], b"KNP:phase:session-restore", markers[2]], error)
+    results = []
+    previous = peak = late = 0
+    for line, mode in zip(markers[:2], ("Low Latency", "Economy")):
+        match = re.fullmatch(rb"KNP:live-mode:" + mode.encode() +
+                             rb":([1-9]\d{0,2}):([1-9]\d{0,2}):(0|[1-9]\d{0,4}):(0|[1-9]\d{0,2})", line)
+        require(match, error)
+        before, after, latency, delayed = map(int, match.groups())
+        require(1 <= before <= after - 2 and previous <= before and after < 720
+                and peak <= latency and late <= delayed <= late + after - previous
+                and (latency > 3500) == (delayed > 0)
+                and (latency <= 3500 or latency == peak or delayed > late), error)
+        results.append(dict(mode=mode, exchanges_at_switch=before, exchanges_after=after,
+                            peak_ms=latency, late_exchanges=delayed))
+        previous, peak, late = after, latency, delayed
+    return dict(probe_sha256=digests[0].split(b":")[-1].decode(), changes=results, restored="Normal")
+
+
 def failure_hint(output):
     # Never forward a command, exception, Android log or identity from the child.
     if b"KNP:modem" not in output:
@@ -156,7 +185,7 @@ def failure_hint(output):
         return "Check KVM access, ADB, AOSP API 35 default x86_64 and emulator boot"
     if b"KNP:verify" in output:
         return "Check the installed APK digest and final network isolation"
-    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language)\.py)", line (\d{1,5})', output)
+    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language|session)\.py)", line (\d{1,5})', output)
     location = " at " + " → ".join(f"{name.decode()} line {number.decode()}"
                                     for name, number in frames[-3:]) if frames else ""
     echo = re.search(rb"^RuntimeError: (peer echo (?:TCP|UDP) v[46] (?:empty|payload|timeout|command) "
@@ -183,7 +212,11 @@ def failure_hint(output):
                    b"Expected a fresh emulator with notifications off", b"Unexpected Android notification prompt",
                    b"Android notification permission was not granted", b"Android app locale did not change",
                    b"Expected one active Android VPN interface", b"Notification grant changed during language check",
-                   b"VPN routes changed during language check", b"VPN session restarted during language check",
+                   b"VPN routes changed during session check", b"VPN session restarted during language check",
+                   b"Unexpected session mode dialog", b"Worker did not confirm the new session mode",
+                   b"Missing continuous TCP session across the mode switch", b"Missing initial TCP reply",
+                   b"Missing TCP replies after mode switch", b"VPN session restarted during mode switch",
+                   b"Unexpected direct traffic during mode switch",
                    b"Android identity changed during language check", b"Localized VPN status did not become visible",
                    b"Localized service notification did not match",
                    b"profile keyboard did not close", b"guest did not reach Asleep before the sample",
@@ -388,6 +421,7 @@ def observations(output):
             active = None
     phases = re.findall(rb"^KNP:phase:(notifications|setup-code|manual-profile|profile-restore|backup-invitation|file-picker|"
                         rb"language-(?:switch|ui|notification|session)|"
+                        rb"session-(?:start|switch|restore)|"
                         rb"(?:initial|metered|wake|cellular|wifi|restart|reboot)-echo|"
                         rb"sleep-entry|idle-measurement|idle-wake|switch-[123]-(?:hold|bound|sleep|select|fresh|outcome)|"
                         rb"exit-consent|initial-route|handover|load|applications|gateway-loss|endurance|lockdown|disconnect|revoke)$",
@@ -493,6 +527,11 @@ def main():
             expected = {"notifications_granted", "languages", "webview_https", "gateway_loss", "manual_disconnect"}
             if result.get("exit_suites") != 2 or not expected.issubset(result.get("observed", [])):
                 result.setdefault("hint", "Expected the complete language switch and both application suites")
+            if "hint" not in result:
+                try:
+                    result["session_modes"] = session_summary(child.stdout)
+                except RuntimeError:
+                    result["hint"] = "Missing or inconsistent live mode measurements"
         if args.scenario in ("setup", "document") and "secure_windows" not in result.get("observed", []):
             result.setdefault("hint", "Expected secure Android activity and consent windows")
         if args.scenario in ("setup", "backup") and result.get("exit_suites") != 4:

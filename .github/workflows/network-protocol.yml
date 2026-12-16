@@ -456,6 +456,8 @@ jobs:
                     echo "android_endurance_verified=true" >> "$GITHUB_ENV"
                   fi
                 fi
+              elif [[ "$scenario" == languages ]]; then
+                jq -er '"::notice title=Android session::\({scenario,apk_sha256,binary_sha256,direct_paths,exit_suites,session_modes} | tojson)"' "$evidence/summary.json"
               elif [[ "$scenario" == idle ]]; then
                 jq -er '"::notice title=Android idle::\({apk_sha256,binary_sha256,modes} | tojson)"' "$evidence/summary.json"
               fi

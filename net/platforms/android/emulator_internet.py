@@ -986,6 +986,8 @@ def main():
                                help="decline the optional notification request before connecting on Android 13+")
     notifications.add_argument("--check-languages", action="store_true",
                                help="approve notifications and verify English and Russian on an active AOSP 35 VPN")
+    parser.add_argument("--check-session-modes", action="store_true",
+                        help="change live mode with one ordinary TCP socket and reconnect with saved settings")
     setup = parser.add_mutually_exclusive_group()
     setup.add_argument("--check-setup-code", action="store_true",
                         help="exercise direct TLS exit setup, wrong-device codes, cancellation and explicit approval")
@@ -1068,7 +1070,7 @@ def main():
         probe_hash = hashlib.sha256(probe.read_bytes()).hexdigest()
         guest.run("install", "-r", str(probe))
         guest.verify_apk(PROBE, probe_hash)
-        if args.endurance_minutes is not None:
+        if args.endurance_minutes is not None or args.check_session_modes:
             print("KNP:probe-sha256:" + probe_hash, flush=True)
         guest.await_fixture_wifi()
         guest.probe("initial", "PASS direct socket", fixture.direct_port)
@@ -1145,6 +1147,9 @@ def main():
         if args.check_languages:
             from emulator_language import check_languages
             check_languages(guest, node)
+        if args.check_session_modes:
+            from emulator_session import check_session_modes
+            check_session_modes(guest, fixture)
         if args.check_handover:
             from emulator_handover import verify_handover
 

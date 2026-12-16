@@ -75,11 +75,12 @@ public final class VpnProbe extends Activity {
             web.loadUrl(page);
             return;
         }
-        boolean holding = "hold".equals(action) || "bound".equals(action);
+        boolean session = "session".equals(action);
+        boolean holding = "hold".equals(action) || "bound".equals(action) || session;
         new Thread(() -> {
             try {
                 if (holding) {
-                    hold("bound".equals(action));
+                    hold("bound".equals(action), session);
                 } else if ("controls".equals(action)) {
                     int port = getIntent().getIntExtra("port", 0);
                     check(port >= 1024 && port != 15000 && port <= 65535, "invalid control port");
@@ -266,14 +267,15 @@ public final class VpnProbe extends Activity {
         return failure instanceof java.net.SocketException ? "socket" : "io";
     }
 
-    /** One connection opened before the host switches the emulated radio. */
-    private void hold(boolean bind) throws Exception {
+    /** One connection opened before a radio or resource-mode transition. */
+    private void hold(boolean bind, boolean session) throws Exception {
         byte[] sent = new byte[8192];
         byte[] received = new byte[sent.length];
         Arrays.fill(sent, (byte) 42);
         try (Socket conn = new Socket()) {
             ConnectivityManager cm = getSystemService(ConnectivityManager.class);
             Network vpn = activeVpn(cm);
+            if (session) check(vpn != null, "VPN required");
             if (bind) {
                 check(vpn != null, "VPN required");
                 vpn.bindSocket(conn);
@@ -287,16 +289,21 @@ public final class VpnProbe extends Activity {
             boolean opened = false;
             long peakMs = 0;
             int lateEchoes = 0;
-            for (int attempt = 0; attempt < 96; attempt++) {
+            // Leave enough time for real UI transitions. The controller
+            // closes this session probe after the last confirmed exchange.
+            int attempts = session ? 720 : 96;
+            for (int attempt = 0; attempt < attempts; attempt++) {
                 String op = "write";
                 try {
                     long started = System.nanoTime();
                     sent[0] = (byte) attempt;
+                    if (session) sent[1] = (byte) (attempt >>> 8);
                     out.writeInt(sent.length);
                     out.write(sent);
                     op = "read";
                     in.readFully(received);
                     check(Arrays.equals(sent, received), "held echo changed");
+                    if (session) check("same".equals(vpnChange(cm, vpn)), "default VPN changed");
                     if (!opened) {
                         report("HOLD opened before transition");
                         opened = true;

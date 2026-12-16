@@ -32,7 +32,11 @@ def notification_matches(report, package, title, status, channel):
 
 def session(guest, page_size):
     require(guest.notification_permission() is True, "Notification grant changed during language check")
-    require(guest.tunnel_routes() == (True, True), "VPN routes changed during language check")
+    return vpn_session(guest, page_size)
+
+
+def vpn_session(guest, page_size):
+    require(guest.tunnel_routes() == (True, True), "VPN routes changed during session check")
     links = re.findall(r"(?m)^([1-9][0-9]*): tun[0-9]+:", guest.shell("ip", "-o", "link", "show"))
     require(len(links) == 1, "Expected one active Android VPN interface")
     return links[0], process_sample(guest, page_size)[0]

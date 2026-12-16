@@ -20,9 +20,11 @@ from emulator_internet import APP, Emulator, check_consent_windows, check_decoy
 from emulator_controls import DirectControls, PATHS, STAGES, check_rows
 from emulator_load import compare, live_mode
 from emulator_language import check_languages, notification_matches, session
+from emulator_session import progress, select
 from emulator_endurance import STEPS, check_suite, measure, process_sample, summarize
 from emulator_regression import (
     comparison_summary, endurance_summary, failure_hint, idle_summary, load_summary, observations, scenario_checks,
+    session_summary,
 )
 from emulator_handover import active_generation, paired_timing
 from emulator_peer import serve_echoes
@@ -726,6 +728,78 @@ class DirectControlTests(unittest.TestCase):
             guest.probe_rows = Mock(return_value=rows)
             with self.subTest(rows=rows), self.assertRaises(RuntimeError):
                 guest.probe_result("rec", "NO CONNECTION", timeout=1)
+
+
+class LiveModeTests(unittest.TestCase):
+    def test_only_uninterrupted_original_socket_exchanges_count(self):
+        opening = "HOLD opened before transition"
+        first = "HOLD exchange 1 peak_ms=230 late=0"
+        second = "HOLD exchange 2 peak_ms=4000 late=1"
+        self.assertEqual(progress([opening, first, second]), (2, 4000, 1))
+        for rows in ([], [first, second], [opening, second], [opening, first, first],
+                     [opening, first, "PASS exit ready"], [opening, first, "HOLD interrupted"],
+                     [opening, first, "FAIL java.lang.AssertionError"],
+                     [opening, first, "HOLD finished on original socket op=done cause=ok vpn=same"],
+                     [opening, first, second.replace("4000", "12")], [opening, first, second.replace("1", "0")],
+                     [opening, first, second.replace("late=1", "late=2")],
+                     [opening, first, second, "HOLD exchange 3 peak_ms=5000 late=1"],
+                     [opening, first.replace("late=0", "late=00")]):
+            with self.assertRaisesRegex(RuntimeError, "continuous TCP"):
+                progress(rows)
+
+    def test_live_mode_receipt_needs_two_new_exchanges_per_choice_and_a_real_reconnect(self):
+        digest = b"KNP:probe-sha256:" + b"d" * 64
+        first = b"KNP:live-mode:Low Latency:2:4:11:0"
+        second = b"KNP:live-mode:Economy:7:10:4000:1"
+        restored = b"KNP:live-mode:restored-normal"
+        start = b"KNP:phase:session-start"
+        switch = b"KNP:phase:session-switch"
+        restore = b"KNP:phase:session-restore"
+        good = b"\n".join([digest, b"private", start, switch, first, switch, second, restore, restored])
+        summary = session_summary(good)
+        self.assertEqual(summary["restored"], "Normal")
+        self.assertEqual([r["exchanges_after"] for r in summary["changes"]], [4, 10])
+        self.assertEqual(summary["probe_sha256"], "d" * 64)
+        self.assertNotIn("private", json.dumps(summary))
+        for bad in (good.replace(restored, b""), good + b"\n" + restored, good + b"\n" + digest,
+                    good.replace(digest, b""), good.replace(b"2:4:", b"2:3:"), good.replace(b"7:10:", b"3:10:"),
+                    good.replace(b"4000:1", b"4000:0"), good.replace(b"4000:1", b"2:0"),
+                    good.replace(b"7:10:", b"7:720:"), good.replace(first, second), good.replace(first, b"x" + first),
+                    good.replace(switch, b"", 1), good.replace(restore, switch), good.replace(start, restore),
+                    good.replace(restore, b""), good.replace(b"7:10:", b"07:10:"),
+                    good.replace(b"11:0", b"3800:1"), good.replace(digest + b"\n", b"") + b"\n" + digest,
+                    good.replace(second, second + b" private")):
+            with self.assertRaisesRegex(RuntimeError, "inconsistent live mode"):
+                session_summary(bad)
+
+    def test_selection_requires_protected_dialog_saved_selection_and_worker_status(self):
+        guest = Emulator([])
+        guest.click, guest.tap, guest.shell = Mock(), Mock(), Mock(return_value="window")
+        title = {"text": "Until VPN disconnects", "package": APP}
+        entries = [{"package": APP, "text": label, "class": "android.widget.CheckedTextView",
+                    "checked": "true" if label == "Normal" else "false", "enabled": "true"}
+                   for label in ("Normal", "Economy", "Low Latency")]
+        current = [title, *entries]
+        active = [{"package": APP, "text": "Session mode · Economy", "enabled": "true"}]
+        def check(test, reason, _):
+            if not test():
+                raise RuntimeError(reason)
+        with patch("emulator_session.wait", side_effect=check), \
+                patch("emulator_session.check_secure_windows") as secure:
+            for other in ([dict(title, package="android"), *entries], [title, *entries[::-1]],
+                          [title, dict(entries[0], checked="false"), *entries[1:]],
+                          [title, entries[0], dict(entries[1], enabled="false"), entries[2]]):
+                guest.nodes = Mock(side_effect=[current, other])
+                with self.assertRaisesRegex(RuntimeError, "mode dialog"):
+                    select(guest, "Normal", "Economy")
+                guest.tap.assert_not_called()
+            guest.nodes = Mock(side_effect=[current, current, active])
+            select(guest, "Normal", "Economy")
+            guest.tap.assert_called_once_with(entries[1])
+            secure.assert_called_with("window", APP, dialog=True)
+            guest.nodes = Mock(side_effect=[current, current, [dict(active[0], enabled="false")]])
+            with self.assertRaisesRegex(RuntimeError, "Worker did not confirm"):
+                select(guest, "Normal", "Economy")
 
 
 class LanguageTests(unittest.TestCase):
