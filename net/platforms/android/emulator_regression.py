@@ -372,7 +372,7 @@ def backup_contact_summary(output):
 
 
 def backup_dns_summary(output):
-    """Require independent DNS controls after offline boot, before disabling lockdown."""
+    """Require DNS recovery on the original boot and again after offline boot."""
     timeline = [line for line in output.splitlines() if line.startswith((
         b"KNP:paths:", b"KNP:dns:", b"KNP:dns-stop:", b"KNP:stopped-direct-dns:",
         b"KNP:phase:backup-invitation", b"KNP:phase:gateway-loss", b"KNP:phase:lockdown",
@@ -381,7 +381,7 @@ def backup_dns_summary(output):
         b"KNP:paths:before", b"KNP:dns:before", b"KNP:phase:backup-invitation",
         b"KNP:paths:active", b"KNP:dns:active", b"KNP:phase:gateway-loss",
         b"KNP:paths:gateway-down", b"KNP:dns:gateway-down", b"KNP:paths:recovered", b"KNP:dns:recovered",
-        b"KNP:phase:lockdown", b"KNP:paths:forced-stop",
+        b"KNP:phase:lockdown", b"KNP:paths:forced-stop", b"KNP:paths:restarted", b"KNP:dns:restarted",
         b"Always-on VPN armed after offline boot; restored the fixture Wi-Fi underlay",
         b"KNP:paths:reboot", b"KNP:dns:reboot", b"KNP:phase:disconnect",
         b"KNP:paths:after", b"KNP:dns:after", b"KNP:phase:revoke",
@@ -505,12 +505,15 @@ def failure_hint(output):
         return "Android VPN routes changed during direct path controls" + location
     if b"Expected Android lockdown without a VPN process during socket controls" in output:
         return "Unconfirmed Android force-stop or lockdown during direct socket controls" + location
+    if b"Expected Android lockdown during restarted socket controls" in output:
+        return "Lockdown missing during restarted socket controls" + location
     if any(e in output for e in (b"Unexpected direct Android DNS traffic", b"VPN routes changed during DNS control",
+                                 b"Expected Android lockdown on restart",
                                  b"Missing independent Android DNS listener", b"Unexpected Android default DNS result",
                                  b"Unexpected Android host lookup result",
                                  b"probe missing 'PASS DNS paths'", b"Incomplete Android DNS controls",
                                  b"Expected Android lockdown with no VPN process", b"Expected Android lockdown on reboot")):
-        stages = re.findall(rb"^KNP:paths:(before|active|gateway-down|wake-offline|recovered|forced-stop|reboot|after)$",
+        stages = re.findall(rb"^KNP:paths:(before|active|gateway-down|wake-offline|recovered|forced-stop|restarted|reboot|after)$",
                             output, re.M)
         stage = stages[-1].decode() if stages else "initial"
         if b"Unexpected direct Android DNS traffic" in output:
@@ -827,7 +830,7 @@ def observations(output):
                         rb"exit-consent|initial-route|handover|load|applications|gateway-loss|endurance|lockdown|disconnect|revoke)$",
                         output, re.M)
     path_labels = {b"KNP:paths:" + stage.encode(): stage
-                   for stage in (*emulator_controls.STAGES, *emulator_controls.DOZE_STAGES)}
+                   for stage in (*emulator_controls.BACKUP_STAGES, *emulator_controls.DOZE_STAGES)}
     paths = [path_labels.get(line, "invalid") for line in lines if line.startswith(b"KNP:paths:")]
     return dict(observed=[key for key, pattern in markers.items()
                           if (pattern in lines if key in ("webview_https", "notifications_denied", "secure_windows",
@@ -1023,6 +1026,8 @@ def main():
                         if "--check-lockdown" in result["checks"] or stage not in ("forced-stop", "reboot")]
             if "--check-doze-outage" in result["checks"]:
                 expected = list(emulator_controls.DOZE_STAGES)
+            elif "--check-backup-dns" in result["checks"]:
+                expected = list(emulator_controls.BACKUP_STAGES)
             if result.get("direct_paths") != expected:
                 result.setdefault("hint", "Expected all IPv4 and IPv6 direct TCP and UDP controls")
         if args.scenario == "radio" and result.get("authenticated_echoes") != 28:

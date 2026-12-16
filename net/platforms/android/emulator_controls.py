@@ -12,6 +12,7 @@ import threading
 
 PATHS = ("TCP v4", "UDP v4", "TCP v6", "UDP v6")
 STAGES = ("before", "active", "gateway-down", "recovered", "forced-stop", "reboot", "after")
+BACKUP_STAGES = (*STAGES[:-2], "restarted", *STAGES[-2:])
 DOZE_STAGES = ("before", "active", "gateway-down", "wake-offline", "recovered", "after")
 
 
@@ -107,7 +108,7 @@ class DirectControls:
                     raise RuntimeError("Unexpected Android direct path traffic for " + path)
 
     def check(self, guest, stage):
-        if stage not in STAGES and stage not in DOZE_STAGES:
+        if stage not in BACKUP_STAGES and stage not in DOZE_STAGES:
             raise ValueError("Unknown direct path control")
         direct = stage in ("before", "after")
         def boundary():
@@ -118,6 +119,10 @@ class DirectControls:
                 from emulator_dns import stopped_and_blocked
                 if not stopped_and_blocked(guest):
                     raise RuntimeError("Expected Android lockdown without a VPN process during socket controls")
+            elif stage == "restarted":
+                from emulator_protection import agrees_with_android
+                if not agrees_with_android(guest, "blocked"):
+                    raise RuntimeError("Expected Android lockdown during restarted socket controls")
             self.verify()
 
         boundary()

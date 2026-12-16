@@ -1389,6 +1389,28 @@ class DirectControlTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "routes|lockdown"):
                         controls.check(guest, "forced-stop")
 
+    @patch("builtins.print")
+    def test_restarted_socket_probes_require_both_routes_and_lockdown(self, log):
+        routed = (True, True)
+        for routes, blocked in (([(True, False)], []), ([routed, (False, True)], [True]),
+                                ([routed], [False]), ([routed, routed], [True, False]),
+                                ([routed, routed], [True, True])):
+            with self.subTest(routes=routes, blocked=blocked):
+                guest = Mock()
+                guest.tunnel_routes.side_effect = routes
+                guest.probe.return_value = self.responses("timeout")
+                with DirectControls() as controls, patch("emulator_protection.agrees_with_android",
+                                                        side_effect=blocked) as policy:
+                    if routes == [routed, routed] and all(blocked):
+                        controls.check(guest, "restarted")
+                        log.assert_called_once_with("KNP:paths:restarted", flush=True)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "routes|lockdown"):
+                            controls.check(guest, "restarted")
+                        log.assert_not_called()
+                    self.assertEqual(policy.call_count, len(blocked))
+                    self.assertTrue(all(call.args == (guest, "blocked") for call in policy.call_args_list))
+
     def test_host_detects_tcp_connect_without_payload_or_unacknowledged_udp(self):
         for path in PATHS:
             with (self.subTest(path=path), self.assertRaisesRegex(RuntimeError, "traffic for " + path),
@@ -2054,6 +2076,8 @@ class DnsControlTests(unittest.TestCase):
                 self.assertEqual(results["reboot"], "exit" + families)
                 if scenario == "setup":
                     self.assertEqual(results["forced-stop"], "unresolved")
+                else:
+                    self.assertEqual(results["restarted"], "exit" + families)
                 for i, row in enumerate(rows):
                     if row.startswith(b"KNP:dns-stop:"):
                         continue
@@ -2150,15 +2174,30 @@ class DnsControlTests(unittest.TestCase):
             dns.check.side_effect = lambda _, name: seen.append("dns-" + name)
             controls.check.side_effect = lambda _, name: seen.append("sockets-" + name)
             Emulator.verify_lockdown(guest, fixture, True, controls, **{"backup_dns" if backup else "dns": dns})
-            self.assertEqual(seen, ["on", "sockets-forced-stop", *([] if backup else ["dns-forced-stop"]),
+            self.assertEqual(seen, ["on", "sockets-forced-stop",
+                                    *(["sockets-restarted", "dns-restarted"] if backup else ["dns-forced-stop"]),
                                     "Offline", "reboot", "Wifi", "sockets-reboot", "dns-reboot", "off"])
             guest.shell.assert_any_call("am", "force-stop", APP)
             guest.reboot.reset_mock()
             dns.check.side_effect = RuntimeError("Unexpected direct Android DNS traffic")
             with self.assertRaisesRegex(RuntimeError, "Unexpected direct Android DNS traffic"):
                 Emulator.verify_lockdown(guest, fixture, True, controls, **{"backup_dns" if backup else "dns": dns})
-            self.assertEqual(guest.reboot.call_count, int(backup))
+            guest.reboot.assert_not_called()
             self.assertEqual(seen.count("off"), 1)
+
+    @patch("builtins.print")
+    def test_restart_dns_needs_lockdown_on_both_sides_of_the_lookup(self, log):
+        for conditions in ([False], [True, False]):
+            with patch("emulator_dns.agrees_with_android", side_effect=conditions) as policy:
+                with self.assertRaisesRegex(RuntimeError, "Expected Android lockdown on restart"):
+                    self.exercise(backup=True, lookup=True)
+                self.assertEqual(policy.call_count, len(conditions))
+                self.assertEqual(policy.call_args.args[1], "blocked")
+        for defect in ({"host_change": ("restarted", "wifi", "exit46")},
+                       {"host_change": ("restarted", "vpn", "direct46")},
+                       {"host_leak": "restarted"}, {"wrong": "restarted"}):
+            with self.subTest(defect=defect), self.assertRaises(RuntimeError):
+                self.exercise(backup=True, lookup=True, **defect)
 
     def test_backup_dns_options_preserve_the_setup_gate(self):
         from emulator_internet import main
@@ -2200,10 +2239,11 @@ class DnsControlTests(unittest.TestCase):
         rows = [b"KNP:paths:before", b"KNP:dns:before", b"KNP:phase:backup-invitation",
                 b"KNP:paths:active", b"KNP:dns:active", b"KNP:phase:gateway-loss", b"KNP:paths:gateway-down",
                 b"KNP:dns:gateway-down", b"KNP:paths:recovered", b"KNP:dns:recovered", b"KNP:phase:lockdown",
-                b"KNP:paths:forced-stop", b"Always-on VPN armed after offline boot; restored the fixture Wi-Fi underlay",
+                b"KNP:paths:forced-stop", b"KNP:paths:restarted", b"KNP:dns:restarted",
+                b"Always-on VPN armed after offline boot; restored the fixture Wi-Fi underlay",
                 b"KNP:paths:reboot", b"KNP:dns:reboot", b"KNP:phase:disconnect", b"KNP:paths:after",
                 b"KNP:dns:after", b"KNP:phase:revoke"]
-        expected = ["before", "active", "gateway-down", "recovered", "reboot", "after"]
+        expected = ["before", "active", "gateway-down", "recovered", "restarted", "reboot", "after"]
         output = b"private\n" + b"\n".join(rows)
         self.assertEqual(backup_dns_summary(output), expected)
         with self.assertRaises(RuntimeError):
@@ -2222,7 +2262,7 @@ class DnsControlTests(unittest.TestCase):
         prefix = (b"KNP:modem\nKNP:boot\nKNP:scenario\nKNP:paths:gateway-down\nKNP:paths:private\n")
         output = prefix + b"RuntimeError: Unexpected direct Android DNS traffic\nprivate DNS name"
         self.assertEqual(failure_hint(output), "Unexpected direct Android DNS traffic at gateway-down")
-        for stage in ("forced-stop", "wake-offline", "reboot"):
+        for stage in ("forced-stop", "wake-offline", "restarted", "reboot"):
             self.assertEqual(failure_hint(output.replace(b"gateway-down", stage.encode())),
                              "Unexpected direct Android DNS traffic at " + stage)
 

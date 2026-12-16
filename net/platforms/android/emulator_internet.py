@@ -925,6 +925,11 @@ class Emulator:
             self.reconnect(fixture.pin)
         self.ready()
         self.probe("suite", "PASS suite", timeout=60)
+        if backup_dns:
+            # Exercise recovery on the original boot before a reboot can
+            # reset the resolver. The setup guest still tests the stopped VPN.
+            controls.check(self, "restarted")
+            backup_dns.check(self, "restarted")
         if offline_boot:
             from emulator_handover import select_radio
             select_radio(self, "Offline")

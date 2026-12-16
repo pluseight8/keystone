@@ -20,7 +20,7 @@ UPGRADE_STAGES = ("before", "active", "after", *STAGES)
 LOCKDOWN_STAGES = (*STAGES[:-1], "forced-stop", "reboot", "after")
 # The backup guest can exercise recovery even when the independent setup
 # guest fails at force-stop. Never count it as a stopped-process DNS test.
-BACKUP_STAGES = (*STAGES[:-1], "reboot", "after")
+BACKUP_STAGES = (*STAGES[:-1], "restarted", "reboot", "after")
 WAKE_STAGES = (*STAGES[:3], "wake-offline", *STAGES[3:])
 SUFFIX = b"\x03knp\x04test\0"
 NAMES = re.compile(rb"\x0fks-([0-9a-f]{12})\x02v([46])\x03knp\x04test\0")
@@ -58,7 +58,7 @@ def valid_lookup(stage, result):
     if stage in ("gateway-down", "forced-stop", "wake-offline"):
         return result == "unresolved"
     path = "direct" if stage in ("before", "after") else "exit"
-    return stage in STAGES + ("reboot",) and result in (path + "4", path + "6", path + "46")
+    return stage in STAGES + ("restarted", "reboot") and result in (path + "4", path + "6", path + "46")
 
 
 def stopped_and_blocked(guest):
@@ -157,6 +157,8 @@ class DnsControls:
             require(guest.tunnel_routes() == (routed, routed), "VPN routes changed during DNS control")
             if stopped:
                 require(stopped_and_blocked(guest), "Expected Android lockdown with no VPN process")
+            elif stage == "restarted":
+                require(agrees_with_android(guest, "blocked"), "Expected Android lockdown on restart")
             elif stage == "reboot":
                 require(agrees_with_android(guest, "reboot"), "Expected Android lockdown on reboot")
             require(len(self.threads) == 2 and all(t.is_alive() for t in self.threads),
