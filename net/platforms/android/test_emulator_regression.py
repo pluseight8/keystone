@@ -2082,13 +2082,13 @@ class DnsControlTests(unittest.TestCase):
         return self.question(record, family).replace(b"\x02v" + family.encode(), b"\x03app")
 
     def test_address_lookup_uses_one_fresh_host_with_separate_query_counters(self):
-        key = "123456789abc"
+        record = "123456789abc"
         for family, direct, exit_ip, af in (("4", "192.0.2.76", SERVICE4, socket.AF_INET),
                                             ("6", "2001:db8::76", SERVICE6, socket.AF_INET6)):
-            query = self.host_question(key, family)
+            query = self.host_question(record, family)
             for q in (query, query + b"\0" * 11):
                 marker, reply = answer(q)
-                self.assertEqual(marker, (key, "host" + family))
+                self.assertEqual(marker, (record, "host" + family))
                 self.assertTrue(reply.endswith(socket.inet_pton(af, direct)))
                 self.assertTrue(dns_answer(q).endswith(socket.inet_pton(af, exit_ip)))
             for bad in (query.replace(b"app", b"aaa"), query.replace(b"ks-", b"ks_"),
