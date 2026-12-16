@@ -482,7 +482,7 @@ jobs:
                   fi
                 fi
               elif [[ "$scenario" == backup ]]; then
-                jq -er '"::notice title=Android handovers::\({scenario,apk_sha256,binary_sha256,probe_sha256,exit_suites,handovers,backup_contact} | tojson)"' "$evidence/summary.json"
+                jq -er '"::notice title=Android handovers::\({scenario,apk_sha256,binary_sha256,probe_sha256,exit_suites,handovers,backup_contact,direct_paths,backup_dns} | tojson)"' "$evidence/summary.json"
               elif [[ "$scenario" == languages ]]; then
                 jq -er '"::notice title=Android session::\({scenario,apk_sha256,binary_sha256,direct_paths,exit_suites,session_modes,exit_retry,profile_views,mode_tile,dns_disclosure} | tojson)"' "$evidence/summary.json"
               elif [[ "$scenario" == preview36 ]]; then

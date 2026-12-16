@@ -111,9 +111,13 @@ class DirectControls:
             raise ValueError("Unknown direct path control")
         direct = stage in ("before", "after")
         def boundary():
-            # During force-stop Android lockdown must hold even without a TUN.
-            if stage != "forced-stop" and guest.tunnel_routes() != (not direct, not direct):
+            routed = not direct and stage != "forced-stop"
+            if guest.tunnel_routes() != (routed, routed):
                 raise RuntimeError("Unexpected Android routes around direct path controls")
+            if stage == "forced-stop":
+                from emulator_dns import stopped_and_blocked
+                if not stopped_and_blocked(guest):
+                    raise RuntimeError("Expected Android lockdown without a VPN process during socket controls")
             self.verify()
 
         boundary()

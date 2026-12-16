@@ -24,6 +24,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import idle_counters
 import emulator_controls
+import emulator_dns
 import emulator_doze
 import emulator_endurance
 import emulator_load
@@ -48,7 +49,8 @@ SCENARIOS = {
     "preview36": ["--preview", "--check-setup-code", "--check-direct-families", "--check-dns-paths",
                   "--check-upload", "--check-doze-outage", "--resume-download", "v6",
                   "--endurance-minutes", str(PREVIEW_MINUTES)],
-    "backup": ["--check-backup", "--check-backup-contact", "--check-handover", "--compare-bound", "first", *EXIT],
+    "backup": ["--check-backup", "--check-backup-contact", "--check-handover", "--compare-bound", "first",
+               "--check-direct-families", "--check-backup-dns", *EXIT],
     "languages": ["--check-languages", "--check-session-modes", "--check-mode-tile",
                   "--check-session-profile", "--check-battery-saver",
                   "--check-exit-retry", "--check-direct-families"],
@@ -101,7 +103,8 @@ def run_guest(args):
     avd = AVD + args.scenario.capitalize()
     with guest_device(args, install_fixture=False, before_boot=prepare_modem, avd=avd,
                       api=scenario_api(args.scenario), preview=args.scenario == "preview36",
-                      dns_control="--check-dns-paths" in SCENARIOS[args.scenario]) as guest:
+                      dns_control=any(flag in SCENARIOS[args.scenario]
+                                      for flag in ("--check-dns-paths", "--check-backup-dns"))) as guest:
         # Allow Android's virtual Wi-Fi and cellular services to settle after first boot.
         time.sleep(3)
         check_network(isolated)
@@ -360,6 +363,24 @@ def backup_contact_summary(output):
     return ["backup-1", "unconfirmed", "backup-1"]
 
 
+def backup_dns_summary(output):
+    """Require independent DNS controls after offline boot, before disabling lockdown."""
+    timeline = [line for line in output.splitlines() if line.startswith((
+        b"KNP:paths:", b"KNP:dns:", b"KNP:dns-stop:", b"KNP:stopped-direct-dns:",
+        b"KNP:phase:backup-invitation", b"KNP:phase:gateway-loss", b"KNP:phase:lockdown",
+        b"Always-on VPN armed after offline boot", b"KNP:phase:disconnect", b"KNP:phase:revoke"))]
+    require(timeline == [
+        b"KNP:paths:before", b"KNP:dns:before", b"KNP:phase:backup-invitation",
+        b"KNP:paths:active", b"KNP:dns:active", b"KNP:phase:gateway-loss",
+        b"KNP:paths:gateway-down", b"KNP:dns:gateway-down", b"KNP:paths:recovered", b"KNP:dns:recovered",
+        b"KNP:phase:lockdown", b"KNP:paths:forced-stop",
+        b"Always-on VPN armed after offline boot; restored the fixture Wi-Fi underlay",
+        b"KNP:paths:reboot", b"KNP:dns:reboot", b"KNP:phase:disconnect",
+        b"KNP:paths:after", b"KNP:dns:after", b"KNP:phase:revoke",
+    ], "Incomplete Android backup DNS recovery")
+    return list(emulator_dns.BACKUP_STAGES)
+
+
 def stopped_app_dns(output, kinds):
     """Distinguish a query seen by the listener from an answer returned to the probe."""
     stages = output.split(b"\nKNP:paths:forced-stop\n")
@@ -435,6 +456,8 @@ def failure_hint(output):
         return path[1].decode() + location
     if b"Unexpected Android routes around direct path controls" in output:
         return "Android VPN routes changed during direct path controls" + location
+    if b"Expected Android lockdown without a VPN process during socket controls" in output:
+        return "Unconfirmed Android force-stop or lockdown during direct socket controls" + location
     if any(e in output for e in (b"Unexpected direct Android DNS traffic", b"VPN routes changed during DNS control",
                                  b"Missing independent Android DNS listener", b"Unexpected Android default DNS result",
                                  b"probe missing 'PASS DNS paths'", b"Incomplete Android DNS controls",
@@ -840,6 +863,11 @@ def main():
                     result["backup_contact"] = backup_contact_summary(output)
                 except RuntimeError:
                     result["hint"] = "Incomplete Android backup contact verification"
+            if "hint" not in result:
+                try:
+                    result["backup_dns"] = backup_dns_summary(output)
+                except RuntimeError:
+                    result["hint"] = "Incomplete Android backup DNS recovery"
         if args.scenario == "setup" and "notifications_denied" not in result.get("observed", []):
             result.setdefault("hint", "Expected the optional Android notification request to be declined")
         if args.scenario in ("setup", "document", "preview36", "languages") and "hint" not in result:
@@ -917,7 +945,7 @@ def main():
             result.setdefault("hint", "Expected a complete Android WebView HTTPS check")
         if "--check-direct-families" in SCENARIOS[args.scenario]:
             expected = [stage for stage in emulator_controls.STAGES
-                        if args.scenario == "setup" or stage not in ("forced-stop", "reboot")]
+                        if "--check-lockdown" in result["checks"] or stage not in ("forced-stop", "reboot")]
             if "--check-doze-outage" in result["checks"]:
                 expected = list(emulator_controls.DOZE_STAGES)
             if result.get("direct_paths") != expected:

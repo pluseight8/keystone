@@ -30,7 +30,8 @@ import emulator_resume
 import endurance_annotations
 import session_endurance as native_trials
 from emulator_controls import DirectControls, PATHS, STAGES, check_rows
-from emulator_dns import DnsControls, LOCKDOWN_STAGES, STAGES as DNS_STAGES, WAKE_STAGES, answer, stopped_and_blocked
+from emulator_dns import (BACKUP_STAGES, DnsControls, LOCKDOWN_STAGES, STAGES as DNS_STAGES, WAKE_STAGES,
+                          answer, stopped_and_blocked)
 from internet_fixture import FixtureHttps, SERVICE4, SERVICE6, V6Https, certificate, dns_answer
 from emulator_load import compare, live_mode
 from emulator_language import check_languages, notification_matches, session
@@ -45,7 +46,8 @@ from emulator_endurance import STEPS, check_suite, measure, process_sample, summ
 from emulator_regression import (
     comparison_summary, disclosure_summary, endurance_summary, failure_hint, handover_summary,
     idle_summary, load_summary, observations, scenario_checks,
-    backup_contact_summary, preview_checks, profile_summary, protection_summary, retry_summary, scenario_api, session_summary, upload_summary,
+    backup_contact_summary, backup_dns_summary, preview_checks, profile_summary, protection_summary, retry_summary,
+    scenario_api, session_summary, upload_summary,
 )
 from emulator_handover import active_generation, paired_timing
 from emulator_peer import serve_echoes
@@ -1287,13 +1289,27 @@ class DirectControlTests(unittest.TestCase):
             controls.check(guest, "before")
             guest.probe.side_effect = None
             guest.probe.return_value = self.responses("timeout")
-            guest.tunnel_routes.return_value = (True, True)
             for stage in (*STAGES[1:-1], "wake-offline"):
-                controls.check(guest, stage)
+                guest.tunnel_routes.return_value = (stage != "forced-stop",) * 2
+                with patch("emulator_dns.stopped_and_blocked", return_value=True) as stopped:
+                    controls.check(guest, stage)
+                    self.assertEqual(stopped.call_count, 2 if stage == "forced-stop" else 0)
             guest.probe.side_effect = exchange
             guest.tunnel_routes.return_value = (False, False)
             controls.check(guest, "after")
             self.assertEqual(controls.received, dict.fromkeys(PATHS, 2))
+
+    def test_force_stop_socket_probes_require_lockdown_and_an_absent_vpn_at_both_boundaries(self):
+        absent = (False, False)
+        for routes, blocked in (([absent, (True, False)], [True]), ([(False, True)], []),
+                                ([absent], [False]), ([absent, absent], [True, False])):
+            with self.subTest(routes=routes, blocked=blocked):
+                guest = Mock()
+                guest.tunnel_routes.side_effect = routes
+                guest.probe.return_value = self.responses("denied")
+                with DirectControls() as controls, patch("emulator_dns.stopped_and_blocked", side_effect=blocked):
+                    with self.assertRaisesRegex(RuntimeError, "routes|lockdown"):
+                        controls.check(guest, "forced-stop")
 
     def test_host_detects_tcp_connect_without_payload_or_unacknowledged_udp(self):
         for path in PATHS:
@@ -1801,8 +1817,8 @@ class DnsControlTests(unittest.TestCase):
 
     def exercise(self, *, leak=None, wrong=None, skip=None, repeat=False, broken=False,
                  lockdown=False, doze=False, upgrade=False, stop_result=("none", "denied", "unreachable"),
-                 stop_queries=(), changed=False):
-        control = DnsControls(lockdown=lockdown, doze=doze, upgrade=upgrade)
+                 stop_queries=(), changed=False, backup=False):
+        control = DnsControls(lockdown=lockdown, doze=doze, upgrade=upgrade, backup=backup)
         control.threads = [Mock(), Mock()]
         if broken:
             control.threads[0].is_alive.return_value = False
@@ -1875,7 +1891,7 @@ class DnsControlTests(unittest.TestCase):
     def test_no_unobserved_dns_queries_during_force_stop_reboot_or_doze(self, log):
         with self.assertRaises(ValueError):
             DnsControls(lockdown=True, doze=True)
-        for name, stages in (("lockdown", LOCKDOWN_STAGES), ("doze", WAKE_STAGES)):
+        for name, stages in (("lockdown", LOCKDOWN_STAGES), ("doze", WAKE_STAGES), ("backup", BACKUP_STAGES)):
             controls = self.exercise(**{name: True})
             self.assertEqual(controls.stage, len(stages))
             self.assertEqual(sum(controls.received.values()), 4)
@@ -1901,6 +1917,89 @@ class DnsControlTests(unittest.TestCase):
         for fault in ({"repeat": True}, {"leak": "active"}, {"skip": "after"}, {"wrong": "recovered"}):
             with self.assertRaises(RuntimeError):
                 self.exercise(upgrade=True, **fault)
+
+    @patch("builtins.print")
+    @patch("emulator_handover.select_radio")
+    def test_backup_probe_checks_dns_before_disabling_lockdown_and_after_restoring_wifi(self, radio, log):
+        for backup in (False, True):
+            guest = Mock(app=APP)
+            fixture = Mock(direct_connections=[object()], direct_bytes=[b"\x0b"])
+            seen = []
+            guest.lockdown.side_effect = lambda enable, **_: seen.append("on" if enable else "off")
+            guest.shell.return_value = "1234"
+            guest.reboot.side_effect = lambda: seen.append("reboot")
+            radio.side_effect = lambda _, name: seen.append(name)
+            dns, controls = Mock(), Mock()
+            dns.check.side_effect = lambda _, name: seen.append("dns-" + name)
+            controls.check.side_effect = lambda _, name: seen.append("sockets-" + name)
+            Emulator.verify_lockdown(guest, fixture, True, controls, **{"backup_dns" if backup else "dns": dns})
+            self.assertEqual(seen, ["on", "sockets-forced-stop", *([] if backup else ["dns-forced-stop"]),
+                                    "Offline", "reboot", "Wifi", "sockets-reboot", "dns-reboot", "off"])
+            guest.shell.assert_any_call("am", "force-stop", APP)
+            guest.reboot.reset_mock()
+            dns.check.side_effect = RuntimeError("Unexpected direct Android DNS traffic")
+            with self.assertRaisesRegex(RuntimeError, "Unexpected direct Android DNS traffic"):
+                Emulator.verify_lockdown(guest, fixture, True, controls, **{"backup_dns" if backup else "dns": dns})
+            self.assertEqual(guest.reboot.call_count, int(backup))
+            self.assertEqual(seen.count("off"), 1)
+
+    def test_backup_dns_options_preserve_the_setup_gate(self):
+        from emulator_internet import main
+        fixed = ["emulator_internet.py", "--serial", "unused", "--apk", "unused",
+                 "--binary", "unused", "--evidence", "unused"]
+        checks = scenario_checks("backup", False)
+        for flags in [checks, scenario_checks("setup", False),
+                      *(checks + [other] for other in ("--check-dns-paths", "--check-vpn-protection",
+                                                        "--check-doze-outage", "--focus-lockdown")),
+                      *([f for f in checks if f != omit] for omit in ("--check-backup-contact", "--check-backup",
+                                                                      "--check-direct-families", "--offline-boot",
+                                                                      "--check-lockdown"))]:
+            with (self.subTest(flags=flags), patch.object(sys, "argv", fixed + flags),
+                  patch.object(sys, "stderr", io.StringIO()) as err,
+                  patch.object(subprocess, "check_output", return_value=b"default") as route,
+                  self.assertRaises(SystemExit) as refused):
+                main()
+            self.assertEqual(refused.exception.code, 2)
+            valid = flags in (checks, scenario_checks("setup", False))
+            self.assertEqual(route.call_count, 2 if valid else 0)
+            self.assertEqual("isolated host network namespace" in err.getvalue(), valid)
+        output = (b"KNP:modem\nKNP:boot\nKNP:scenario\nKNP:paths:recovered\nRuntimeError: "
+                  b"Expected Android lockdown without a VPN process during socket controls")
+        self.assertEqual(failure_hint(output), "Unconfirmed Android force-stop or lockdown during direct socket controls")
+
+    def test_backup_recovery_has_its_own_complete_timeline_and_cannot_replace_lockdown(self):
+        setup = scenario_checks("setup", False)
+        backup = scenario_checks("backup", False)
+        for checks in (setup, backup):
+            for flag in ("--check-direct-families", "--check-lockdown", "--offline-boot", "--check-revoke"):
+                self.assertIn(flag, checks)
+        self.assertIn("--check-dns-paths", setup)
+        self.assertNotIn("--check-backup-dns", setup)
+        self.assertIn("--check-backup-dns", backup)
+        self.assertNotIn("--check-dns-paths", backup)
+        for option in ("lockdown", "doze", "upgrade"):
+            with self.assertRaises(ValueError):
+                DnsControls(backup=True, **{option: True})
+        rows = [b"KNP:paths:before", b"KNP:dns:before", b"KNP:phase:backup-invitation",
+                b"KNP:paths:active", b"KNP:dns:active", b"KNP:phase:gateway-loss", b"KNP:paths:gateway-down",
+                b"KNP:dns:gateway-down", b"KNP:paths:recovered", b"KNP:dns:recovered", b"KNP:phase:lockdown",
+                b"KNP:paths:forced-stop", b"Always-on VPN armed after offline boot; restored the fixture Wi-Fi underlay",
+                b"KNP:paths:reboot", b"KNP:dns:reboot", b"KNP:phase:disconnect", b"KNP:paths:after",
+                b"KNP:dns:after", b"KNP:phase:revoke"]
+        expected = ["before", "active", "gateway-down", "recovered", "reboot", "after"]
+        output = b"private\n" + b"\n".join(rows)
+        self.assertEqual(backup_dns_summary(output), expected)
+        with self.assertRaises(RuntimeError):
+            protection_summary(output)
+        for index, row in enumerate(rows):
+            for invalid in (rows[:index] + rows[index + 1:], rows[:index] + [row] + rows[index:],
+                            rows[:index] + rows[index + 1:] + [row]):
+                if invalid != rows:
+                    with self.subTest(row=row), self.assertRaises(RuntimeError):
+                        backup_dns_summary(b"\n".join(invalid))
+        for extra in (b"KNP:dns:forced-stop", b"KNP:stopped-direct-dns:A+AAAA", b"KNP:dns-stop:none:denied:denied"):
+            with self.assertRaises(RuntimeError):
+                backup_dns_summary(output + b"\n" + extra)
 
     def test_dns_hint_reports_only_an_allowlisted_stage(self):
         prefix = (b"KNP:modem\nKNP:boot\nKNP:scenario\nKNP:paths:gateway-down\nKNP:paths:private\n")

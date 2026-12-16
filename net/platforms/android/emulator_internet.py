@@ -898,7 +898,8 @@ class Emulator:
 
         ExitFixture.wait(read_only_echo, 40)
 
-    def verify_lockdown(self, fixture, offline_boot=False, controls=None, *, check_policy=False, dns=None):
+    def verify_lockdown(self, fixture, offline_boot=False, controls=None, *, check_policy=False, dns=None,
+                        backup_dns=None):
         if check_policy:
             from emulator_protection import check_protection
             check_protection(self, "off")
@@ -908,7 +909,7 @@ class Emulator:
         if check_policy:
             check_protection(self, "blocked")
         self.probe("socket", "NO CONNECTION", fixture.direct_port)
-        if dns and not re.fullmatch("[1-9][0-9]{0,8}", self.shell("pidof", self.app).strip()):
+        if (dns or backup_dns) and not re.fullmatch("[1-9][0-9]{0,8}", self.shell("pidof", self.app).strip()):
             raise RuntimeError("Missing original Android VPN process")
         self.shell("am", "force-stop", self.app)
         self.probe("socket", "NO CONNECTION", fixture.direct_port)
@@ -943,6 +944,8 @@ class Emulator:
             controls.check(self, "reboot")
         if dns:
             dns.check(self, "reboot")
+        if backup_dns:
+            backup_dns.check(self, "reboot")
         if check_policy:
             check_protection(self, "reboot")
         check_decoy(fixture, 1, "reboot with lockdown leaked to the ordinary network")
@@ -1018,6 +1021,8 @@ def main():
                         help="verify the original VPN through two minutes of forced deep idle with the gateway stopped")
     parser.add_argument("--check-dns-paths", action="store_true",
                         help="check Android default DNS with a disposable -dns-server 127.0.0.1 underlay")
+    parser.add_argument("--check-backup-dns", action="store_true",
+                        help="check backup DNS through gateway loss and offline reboot in a separate guest")
     parser.add_argument(
         "--check-lockdown",
         action="store_true",
@@ -1111,6 +1116,11 @@ def main():
         parser.error("--check-dns-paths requires --check-direct-families")
     if args.check_dns_paths and args.focus_lockdown:
         parser.error("--check-dns-paths requires the gateway failure and recovery stages")
+    if args.check_backup_dns:
+        if args.check_dns_paths or args.check_doze_outage or args.check_vpn_protection:
+            parser.error("use a separate guest for backup DNS recovery")
+        if not (args.check_backup_contact and args.check_direct_families and args.offline_boot):
+            parser.error("--check-backup-dns requires --check-backup-contact --check-direct-families --offline-boot")
     if args.check_session_profile and (args.check_backup or args.focus_lockdown or args.check_handover):
         parser.error("--check-session-profile requires the direct exit fixture")
     if args.check_backup_contact and (not args.check_backup or args.focus_lockdown):
@@ -1154,6 +1164,11 @@ def main():
         guest.answer_notification_prompt(allow=True)
     from emulator_controls import DirectControls
     from emulator_dns import DnsControls
+    dns_observer = contextlib.nullcontext()
+    if args.check_dns_paths:
+        dns_observer = DnsControls(lockdown=args.check_lockdown, doze=args.check_doze_outage, upgrade=upgrade is not None)
+    elif args.check_backup_dns:
+        dns_observer = DnsControls(backup=True)
     with (
         tempfile.TemporaryDirectory() as work,
         ExitFixture(
@@ -1163,8 +1178,7 @@ def main():
             args.evidence / "exit-services.jsonl",
         ) as fixture,
         (DirectControls() if args.check_direct_families else contextlib.nullcontext()) as controls,
-        (DnsControls(lockdown=args.check_lockdown, doze=args.check_doze_outage, upgrade=upgrade is not None)
-         if args.check_dns_paths else contextlib.nullcontext()) as dns,
+        dns_observer as dns,
     ):
         probe = Path(work, "probe.apk")
         run(Path(__file__).parent / "probe/build.sh", fixture.ca, probe)
@@ -1365,7 +1379,9 @@ def main():
                 check_decoy(fixture, 1, "Direct traffic after the Android endurance interval")
         if args.check_lockdown:
             print("KNP:phase:lockdown", flush=True)
-            guest.verify_lockdown(fixture, args.offline_boot, controls, check_policy=args.check_vpn_protection, dns=dns)
+            guest.verify_lockdown(fixture, args.offline_boot, controls, check_policy=args.check_vpn_protection,
+                                  dns=dns if args.check_dns_paths else None,
+                                  backup_dns=dns if args.check_backup_dns else None)
         print("KNP:phase:disconnect", flush=True)
         guest.start_app()
         # Android can tear down the VPN when the user turns Always-on off.
