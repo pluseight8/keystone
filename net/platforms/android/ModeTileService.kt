@@ -71,7 +71,7 @@ class ModeTileService : TileService() {
                 tile.subtitle = label
                 tile.updateTile()
             }
-            // Request a fresh native screen sample only while the shade is open.
+            // The shade needs fresh samples only while System UI is listening.
             handler.postDelayed(this, 1500)
         }
     }
@@ -105,10 +105,28 @@ class ModeTileService : TileService() {
             update.run()
         }.create()
         checkNotNull(dialog.window).protectInput()
-        dialog.setOnDismissListener { if (picker === it) picker = null }
+        // System UI can stop listening as soon as the shade collapses.
+        // A user reading the dialog may take longer than the worker's
+        // four-second detail window. Keep sampling only for this dialog.
+        val refreshPicker = object : Runnable {
+            override fun run() {
+                if (picker !== dialog || !dialog.isShowing) return
+                if (!unlocked() || KeystoneVpnService.activeSession !== session) {
+                    dialog.dismiss()
+                    return
+                }
+                if (!listening) session.confirmed()
+                handler.postDelayed(this, 1500)
+            }
+        }
+        dialog.setOnDismissListener {
+            handler.removeCallbacks(refreshPicker)
+            if (picker === it) picker = null
+        }
         picker = dialog
         try {
             showDialog(dialog)
+            handler.postDelayed(refreshPicker, 1500)
         } catch (_: WindowManager.BadTokenException) {
             // System UI can revoke the tile token while the shade is closing.
             picker = null
@@ -119,7 +137,7 @@ class ModeTileService : TileService() {
 
     override fun onDestroy() {
         listening = false
-        handler.removeCallbacks(update)
+        handler.removeCallbacksAndMessages(null)
         picker?.dismiss()
         picker = null
         super.onDestroy()
