@@ -1,0 +1,86 @@
+{
+  "client_revision": "71dca63c8121184b223c7ed1dde83a8d80a023f6",
+  "version_code": 41,
+  "linux_worker_revision": "9592555e1735f635fd002f4aa0802b70601c28a8",
+  "gateway": "Bazzite 45.20261207, SELinux enforcing, private network namespace in a disposable VM",
+  "android": "AOSP API 29 x86_64, software emulation",
+  "profile": "setup-code",
+  "observed": [
+    "initial_direct",
+    "secure_windows",
+    "setup",
+    "gateway_loss",
+    "manual_disconnect"
+  ],
+  "direct_controls": [
+    "before",
+    "active",
+    "gateway-down",
+    "recovered",
+    "after"
+  ],
+  "suites_outside_schedule": 2,
+  "timed_counters": "android-v41-api29-bazzite45-counters.json",
+  "summary": {
+    "webview": "excluded",
+    "interval_seconds": 600,
+    "suites": 2,
+    "verified_https_mib": 8,
+    "elapsed_ms": 660675,
+    "cpu_seconds": 37.47,
+    "peak_threads": 20,
+    "peak_rss_kib": 155024,
+    "window": 1,
+    "first_median_rss_kib": 154940,
+    "last_median_rss_kib": 155024
+  },
+  "dns": [
+    {
+      "stage": "before",
+      "network": "wifi",
+      "A": "direct",
+      "AAAA": "direct"
+    },
+    {
+      "stage": "active",
+      "network": "vpn",
+      "A": "exit",
+      "AAAA": "exit"
+    },
+    {
+      "stage": "gateway-down",
+      "network": "vpn",
+      "A": "timeout",
+      "AAAA": "timeout"
+    },
+    {
+      "stage": "recovered",
+      "network": "vpn",
+      "A": "exit",
+      "AAAA": "exit"
+    },
+    {
+      "stage": "after",
+      "network": "wifi",
+      "A": "direct",
+      "AAAA": "direct"
+    }
+  ],
+  "portable_archive_sha256": "ec720bd947466f10cd5e45d65a57d85ff806951ddb56a148c05d4f252c366724",
+  "setup_writer_sha256": "5e9049b3611768c7e0170f8e02bd08cb40ee9e044f080ca13a6d9cfa7c68ae33",
+  "installer_revision": "d974fadff69fd1c08da5ac80ea92266e5c443427",
+  "installer_sha256": "34b8944276e6449c03e9e333893e64ab416dded3652ea295b9e21e92b5e11d80",
+  "active_preview_checks": [
+    "update guard refused",
+    "40 differs",
+    "41 matches",
+    "same original process start and TUN with fresh application echo"
+  ],
+  "failed_guest_units_at_start": [
+    "bazzite-hardware-setup.service",
+    "bootloader-update.service",
+    "greenboot-healthcheck.service"
+  ],
+  "scope": "Two software-emulated guests joined by a private test link, with no public route. Synthetic DNS, echo and HTTPS only. Bazzite boot used a longer service start budget and a 210-minute limit for the lab service. The active check compared the installed APK without replacing it. No phone power or carrier results.",
+  "integrated_client_revision": "d9d85ede291ad6397400c295854a9d1203c55162"
+}
