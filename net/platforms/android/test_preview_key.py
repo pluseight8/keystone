@@ -159,7 +159,7 @@ def verify_pair(main, preview):
         keys.sign_preview(key, password, expected, tools, preview, signed)
         install.inspect(signed, tools, expected, install.PREVIEW)
         with zipfile.ZipFile(preview) as before, zipfile.ZipFile(signed) as after:
-            for name in ("AndroidManifest.xml", "classes.dex",
+            for name in ("AndroidManifest.xml", "classes.dex", "resources.arsc", "res/xml/data_extraction_rules.xml",
                          *(f"lib/{abi}/libkeystone_android.so" for abi in install.ABIS)):
                 if before.read(name) != after.read(name):
                     raise RuntimeError("Preview payload changed during signing")

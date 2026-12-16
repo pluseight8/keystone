@@ -5,13 +5,58 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import native_build
+
+
+RULES = "res/xml/data_extraction_rules.xml"
+SCOPES = ("cloud-backup", "device-transfer")
+DOMAINS = ("root", "file", "database", "sharedpref", "external",
+           "device_root", "device_file", "device_database", "device_sharedpref")
+
+
+def check_extraction_rules(apk):
+    """Inspect compiled AAPT2 resources, including the manifest's reference."""
+    tool = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0/aapt2"
+
+    def dump(what, *args):
+        return subprocess.check_output([tool, "dump", what, apk, *args], text=True)
+
+    manifest = dump("xmltree", "--file", "AndroidManifest.xml")
+    for attribute in ("allowBackup", "fullBackupContent"):
+        if not re.search(rf":{attribute}\(0x[0-9a-f]+\)=false$", manifest, re.M):
+            raise ValueError("Backup must be disabled in the APK")
+    rule = re.search(r":dataExtractionRules\(0x[0-9a-f]+\)=@(0x[0-9a-f]+)$", manifest, re.M)
+    if not rule or f"resource {rule[1]} xml/data_extraction_rules" not in dump("resources"):
+        raise ValueError("Missing data extraction policy in the APK")
+    tree = dump("xmltree", "--file", RULES)
+    # The pinned build tools emit depth and type before the element or attribute.
+    actual = [line.split(" (", 1)[0].rstrip() for line in tree.splitlines() if line.strip()]
+    expected = ["E: data-extraction-rules"]
+    for scope in SCOPES:
+        expected.append(f"    E: {scope}")
+        for domain in DOMAINS:
+            expected.extend(["        E: exclude", f'          A: domain="{domain}"', '          A: path="."'])
+    if actual != expected:
+        raise ValueError("Unexpected backup or device transfer scope in the APK")
+
+
+class StorageTests(unittest.TestCase):
+    def test_cloud_and_device_transfer_exclude_all_storage(self):
+        rules = ElementTree.parse(native_build.ANDROID / RULES).getroot()
+        self.assertEqual(rules.tag, "data-extraction-rules")
+        self.assertCountEqual([scope.tag for scope in rules], SCOPES)
+        for scope in rules:
+            self.assertCountEqual([(element.tag, element.attrib) for element in scope],
+                                  [("exclude", {"domain": domain, "path": "."}) for domain in DOMAINS])
 
 
 class PathTests(unittest.TestCase):
@@ -91,4 +136,5 @@ class ArchiveTests(unittest.TestCase):
 if __name__ == "__main__":
     for apk in sys.argv[1:]:
         native_build.check_archive(apk)
+        check_extraction_rules(apk)
     unittest.main(argv=sys.argv[:1])

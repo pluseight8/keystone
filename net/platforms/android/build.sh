@@ -106,7 +106,8 @@ if [[ "$preview" == true ]]; then
     manifest="$work/AndroidManifest.xml"
     variant=(--rename-manifest-package org.keystone.net.preview)
 fi
-"$tools/aapt2" link -I "$android" --manifest "$manifest" "${variant[@]}" -o "$work/unsigned.apk"
+"$tools/aapt2" compile --dir "$src/res" -o "$work/resources.zip"
+"$tools/aapt2" link -I "$android" --manifest "$manifest" "${variant[@]}" "$work/resources.zip" -o "$work/unsigned.apk"
 if [[ "$preview" == true ]]; then
     "$tools/aapt2" dump xmltree "$work/unsigned.apk" --file AndroidManifest.xml >"$work/manifest.txt"
     for value in org.keystone.net.preview "Keystone Preview" org.keystone.net.MainActivity \

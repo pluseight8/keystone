@@ -1,6 +1,10 @@
 # Keystone for Android
 
-## One-button connection · 0.1.32-alpha-test (33)
+## One-button connection · 0.1.33-alpha-test (34)
+
+On a new phone, enroll that device and verify the exit again. Keystone disables Android backup. From code 34 it also excludes its private storage, preferences and app-specific external files from both cloud backup and device transfer on Android 12 and later. Files you explicitly saved with the system picker have their own storage and sharing settings. Manufacturer transfer tools need separate device checks.
+
+After a network change, wait for a fresh status. Code 34 withdraws a verified indication on a route or contact change, or when the latest status sample reaches five seconds of age. A late sample from the old connection cannot restore it. Open **Export diagnostics** to review a fresh snapshot. The saved file contains exactly the metrics shown in the review. A missing status does not establish that traffic is blocked.
 
 Before the VPN uses Wi-Fi, cellular or Ethernet, Keystone waits for Android to report that access is unblocked. It skips source addresses that are tentative or failed duplicate address detection. Losing the only usable path leaves the internet tunnel in recovery with its default routes in place. A renewal that only changes the lease timestamps keeps the current binding.
 
@@ -245,9 +249,9 @@ python3 -IB net/platforms/android/test_native_build.py "$FIRST_APK" "$SECOND_APK
 cmp "$FIRST_APK" "$SECOND_APK"
 ```
 
-The first command checks archive dates, Unix metadata and common local paths in both native libraries. Only the second command compares all signed bytes. The build uses a fixed ZIP order and timestamps and maps Rust paths to project-relative paths or public dependency names. Target-specific Cargo flags can override the path mappings. If the local path check fails, keep any required security flags and pass them in `CARGO_ENCODED_RUSTFLAGS` or `RUSTFLAGS` so the build can append its mappings.
+The first command checks archive dates, Unix metadata, common local paths in both native libraries and the compiled Android backup rules with AAPT2 from `$ANDROID_HOME/build-tools/35.0.0`. Run the checker from the revision that produced the APK. The second command compares all signed bytes. The build uses a fixed ZIP order and timestamps and maps Rust paths to project-relative paths or public dependency names. Target-specific Cargo flags can override the path mappings. If the local path check fails, keep any required security flags and pass them in `CARGO_ENCODED_RUSTFLAGS` or `RUSTFLAGS` so the build can append its mappings.
 
-Independent signing keys change the signed bytes. On a different machine, verify each APK against its own trusted digest and certificate first. Then compare the extracted `classes.dex` and both `lib/*/libkeystone_android.so` entries. A matching payload does not establish trust in a signing key.
+Independent signing keys change the signed bytes. On a different machine, verify each APK against its own trusted digest and certificate first. Then compare the extracted `AndroidManifest.xml`, `resources.arsc`, `res/xml/data_extraction_rules.xml`, `classes.dex`, both `lib/*/libkeystone_android.so` entries and any packaged peer asset for the same variant. A matching payload does not establish trust in a signing key.
 
 ### Optional packaged personal peer
 

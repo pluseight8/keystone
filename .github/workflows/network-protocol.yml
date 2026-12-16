@@ -333,7 +333,7 @@ jobs:
           /usr/bin/python3 -IB net/platforms/android/install.py "$preview" --preview \
             --sha256 "$preview_sha" --signer-sha256 "$preview_cert"
           /usr/bin/python3 -IB net/platforms/android/test_preview_key.py "$apk" "$preview"
-          for entry in classes.dex lib/{arm64-v8a,x86_64}/libkeystone_android.so; do
+          for entry in classes.dex res/xml/data_extraction_rules.xml lib/{arm64-v8a,x86_64}/libkeystone_android.so; do
             unzip -p "$apk" "$entry" > "$RUNNER_TEMP/payload-main"
             test -s "$RUNNER_TEMP/payload-main"
             unzip -p "$preview" "$entry" | cmp "$RUNNER_TEMP/payload-main" -
@@ -468,17 +468,18 @@ jobs:
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'system-images;android-36;default;x86_64'
             check_android_identity 36
             if [[ "$failed" == 0 && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
-              # Only the compiled UI and manifest from the exact tested APK.
+              # Only the compiled UI, manifest and storage rules from the exact tested APK.
               # No installable APK, signer, user settings or guest state.
               mkdir "$RUNNER_TEMP/knp-ui"
               cd "$RUNNER_TEMP/knp-ui"
-              unzip -q "$RUNNER_TEMP/keystone-debug.apk" AndroidManifest.xml classes.dex
-              sha256sum AndroidManifest.xml classes.dex
+              files=(AndroidManifest.xml classes.dex resources.arsc res/xml/data_extraction_rules.xml)
+              unzip -q "$RUNNER_TEMP/keystone-debug.apk" "${files[@]}"
+              sha256sum "${files[@]}"
               echo "ui_verified=true" >> "$GITHUB_ENV"
             fi
           fi
           exit "$failed"
-      - name: Retain the tested Android bytecode and manifest for local packaging
+      - name: Retain the tested Android bytecode, resources and manifest for local packaging
         if: env.ui_verified == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -486,6 +487,8 @@ jobs:
           path: |
             ${{ runner.temp }}/knp-ui/AndroidManifest.xml
             ${{ runner.temp }}/knp-ui/classes.dex
+            ${{ runner.temp }}/knp-ui/resources.arsc
+            ${{ runner.temp }}/knp-ui/res/xml/data_extraction_rules.xml
           retention-days: 2
           if-no-files-found: error
 
