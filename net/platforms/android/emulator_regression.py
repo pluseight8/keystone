@@ -603,6 +603,11 @@ def failure_hint(output):
         return "Guest did not select Wi-Fi before the direct control"
     if b"RuntimeError: probe missing 'PASS direct socket'" in output:
         if b"Direct control passed before VPN setup" not in output:
+            stages = re.findall(rb"^FAIL java\.lang\.IllegalStateException: initial Wi-Fi unavailable to application "
+                                rb"\((default|capabilities|transport|vpn|suspended|link|route|source|settling)\)$",
+                                output, re.M)
+            if len(stages) == 1:
+                return "initial Wi-Fi unavailable to application (" + stages[0].decode() + ")"
             for reason in (b"initial Wi-Fi unavailable to application", b"initial Wi-Fi changed during direct control"):
                 if b"FAIL java.lang.IllegalStateException: " + reason in output:
                     return reason.decode()

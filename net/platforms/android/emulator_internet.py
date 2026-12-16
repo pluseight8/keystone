@@ -277,13 +277,30 @@ class Emulator:
         return None
 
     def await_fixture_wifi(self):
-        # Wait for the default network on this fresh, isolated Android guest.
-        # Do not retry any of the positive control connections.
-        if not self.default_wifi():
-            from emulator_handover import select_radio
-            select_radio(self, "Wifi")
+        # A fresh guest can briefly prefer AndroidWifi before switching
+        # back to cellular. Observe one continuously selected network ID.
+        # Select the fixture SSID at most once, before the first TCP control.
+        selected = False
+        candidate = since = None
+
+        def ready():
+            nonlocal selected, candidate, since
+            current = self.default_wifi()
+            if current is None:
+                candidate = since = None
+                if not selected:
+                    from emulator_handover import select_radio
+                    select_radio(self, "Wifi")
+                    selected = True
+                return False
+            now = time.monotonic()
+            if current != candidate:
+                candidate, since = current, now
+                return False
+            return now - since >= 5
+
         try:
-            ExitFixture.wait(self.default_wifi, 60)
+            wait(ready, "Wi-Fi did not settle", 60)
         except TimeoutError:
             raise RuntimeError("guest Wi-Fi was not selected before VPN setup") from None
 

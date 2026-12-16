@@ -149,6 +149,7 @@ class Transport:
     def __init__(self, namespace):
         self.namespace = namespace
         self.direct = self.controls = self.outbound = self.inbound = self.starts = 0
+        self.close_flags = 0
         self.stop = threading.Event()
         self.hold = threading.Event()
         self.dials = 0
@@ -186,6 +187,8 @@ class Transport:
                                 continue
                             os.write(link, packet)
                             self.outbound += 1
+                            if packet[33] & 0x05:  # FIN or RST forwarded to the isolated peer
+                                self.close_flags += 1
                     else:
                         packet = os.read(link, 1281)
                         if remote and allowed(packet, False):
@@ -421,10 +424,47 @@ def cancel_pending(guest, link, route, peers):
     return link.starts - stopped
 
 
+class StopTimeout(TimeoutError):
+    """Only these fixed categories can reach a public runner annotation."""
+    def __init__(self, stopped, forwarded):
+        super().__init__()
+        self.stopped = stopped
+        self.forwarded = forwarded
+
+    def category(self):
+        if not self.stopped:
+            return "Client stop unconfirmed"
+        if self.forwarded:
+            return "Peer still established after close signal"
+        return "Peer still established without close signal"
+
+
+def stop_client(guest, link):
+    before = link.close_flags
+    guest.shell("am", "force-stop", APP)
+    stopped = False
+
+    def closed():
+        nonlocal stopped
+        stopped = False
+        try:
+            guest.shell("pidof", APP)
+        except subprocess.CalledProcessError as error:
+            # Only pidof's no-match exit proves absence. Losing ADB does not.
+            if error.returncode != 1 or error.output != "":
+                raise
+            stopped = True
+        return stopped and link.connections() == 0
+
+    try:
+        wait(closed, "client connection did not close", 15)
+    except TimeoutError:
+        raise StopTimeout(stopped, link.close_flags > before) from None
+
+
 def restart_client(guest, link, route, *, saved=()):
     starts = link.starts
-    guest.shell("am", "force-stop", APP)
-    wait(lambda: link.connections() == 0, "client connection did not close", 15)
+    stop_client(guest, link)
     tx = link.outbound
     guest.start_app()
     state = labels(guest)
@@ -643,6 +683,8 @@ def main():
         kind = next((e.__name__ for e in (TimeoutError, subprocess.TimeoutExpired, subprocess.CalledProcessError,
                                          AssertionError, RuntimeError, ValueError, OSError)
                      if isinstance(error, e)), "other")
+        if isinstance(error, StopTimeout):
+            kind = error.category()
         print(f"::notice title=Android VPN contact::{kind} at {location}", flush=True)
         raise SystemExit(1) from None
     isolated()

@@ -55,7 +55,7 @@ from emulator_regression import (
 from emulator_handover import active_generation, paired_timing
 from emulator_peer import serve_echoes
 from emulator_smoke import check_asleep, check_data, reconnect_echo, wait_for_tun_removal, wait_peer_route
-from emulator_existing_vpn import start_vpn, wait_for_android_services
+from emulator_existing_vpn import StopTimeout, start_vpn, stop_client, wait_for_android_services
 from emulator_nearby import check_layout_protection, make_avd, nearby_failure, require, system_image
 sys.path.insert(0, str(Path(__file__).resolve().parent / "identity-test"))
 from preview_check import check_launch, system_ui_wait, verify_recreation, verify_upgrade
@@ -148,6 +148,52 @@ class PreviewGuestTests(unittest.TestCase):
             self.assertFalse(preview_checks(marker, seen - {step}))
         for output in (b"", b"Error: " + marker, 2 * marker, marker + b"KNP:installer:other"):
             self.assertFalse(preview_checks(output, seen))
+
+
+class ExistingVpnStopTests(unittest.TestCase):
+    @staticmethod
+    def absent():
+        return subprocess.CalledProcessError(1, "pidof", output="")
+
+    def test_require_both_process_absence_and_no_established_peer(self):
+        guest, link = Mock(), Mock(close_flags=3)
+        guest.shell.side_effect = ["", "135", self.absent(), self.absent()]
+        link.connections.side_effect = [1, 0]
+        def checks(probe, reason, seconds):
+            self.assertEqual(seconds, 15)
+            self.assertFalse(probe())
+            self.assertFalse(probe())
+            self.assertTrue(probe())
+        with patch("emulator_existing_vpn.wait", checks):
+            stop_client(guest, link)
+        self.assertEqual([c.args for c in guest.shell.call_args_list],
+                         [("am", "force-stop", APP)] + [("pidof", APP)] * 3)
+        self.assertEqual(link.connections.call_count, 2)
+
+    def test_timeout_categories_disclose_no_process_or_network_details(self):
+        for stopped, signal, message in (
+                (False, True, "Client stop unconfirmed"),
+                (True, True, "Peer still established after close signal"),
+                (True, False, "Peer still established without close signal")):
+            guest, link = Mock(), Mock(close_flags=7)
+            guest.shell.side_effect = ["", self.absent() if stopped else "123"]
+            link.connections.return_value = 1
+            def checks(probe, reason, seconds):
+                self.assertFalse(probe())
+                link.close_flags += int(signal)
+                raise TimeoutError("private")
+            with patch("emulator_existing_vpn.wait", checks), self.assertRaises(StopTimeout) as err:
+                stop_client(guest, link)
+            self.assertEqual(err.exception.category(), message)
+            self.assertNotIn("private", str(err.exception))
+
+    def test_adb_failure_is_not_a_stopped_process(self):
+        for status, output in ((1, "error"), (1, None), (2, "")):
+            guest, link = Mock(), Mock(close_flags=0)
+            guest.shell.side_effect = ["", subprocess.CalledProcessError(status, "pidof", output=output)]
+            with self.assertRaises(subprocess.CalledProcessError):
+                stop_client(guest, link)
+            link.connections.assert_not_called()
 
 
 class PreviewUpgradeTests(unittest.TestCase):
@@ -3508,21 +3554,31 @@ class DefaultNetworkTests(unittest.TestCase):
 
     def test_wait_for_wifi_before_the_first_probe(self):
         guest = Emulator([])
-        for initial in (None, "8"):
-            with self.subTest(initial=initial), patch("emulator_handover.select_radio") as select:
-                guest.default_wifi = Mock(side_effect=[initial, "8"])
+        for ids, times in (
+                (["8", "8", "8"], [0, 4.999, 5]),
+                (["8", "9", "9", "9"], [0, 4, 5, 9]),
+                (["8", None, "8", None, None, "8", "8", "8"], [0, 4, 6, 10, 11]),
+                ([None, "9", "9"], [5, 10])):
+            guest.default_wifi = Mock(side_effect=ids)
+            def check(probe, reason, seconds):
+                self.assertEqual(seconds, 60)
+                for _ in ids[:-1]:
+                    self.assertFalse(probe())
+                self.assertTrue(probe())
+            with (self.subTest(ids=ids), patch("emulator_handover.select_radio") as select,
+                  patch("emulator_internet.wait", check), patch("emulator_internet.time.monotonic", side_effect=times)):
                 guest.await_fixture_wifi()
-                if initial:
-                    select.assert_not_called()
-                else:
+                if None in ids:
                     select.assert_called_once_with(guest, "Wifi")
-                self.assertEqual(guest.default_wifi.call_count, 2)
+                else:
+                    select.assert_not_called()
+                self.assertEqual(guest.default_wifi.call_count, len(ids))
 
     def test_missing_wifi_stops_setup(self):
         guest = Emulator([])
         guest.default_wifi = Mock(return_value=None)
         with (patch("emulator_handover.select_radio"),
-              patch("emulator_internet.ExitFixture.wait", side_effect=TimeoutError)):
+              patch("emulator_internet.wait", side_effect=TimeoutError)):
             with self.assertRaisesRegex(RuntimeError, "Wi-Fi was not selected"):
                 guest.await_fixture_wifi()
 
@@ -3540,6 +3596,17 @@ class DefaultNetworkTests(unittest.TestCase):
         for reason in (b"initial Wi-Fi unavailable to application", b"initial Wi-Fi changed during direct control"):
             rows = b"FAIL java.lang.IllegalStateException: " + reason
             self.assertEqual(failure_hint(steps + rows + error), reason.decode())
+        prefix = b"initial Wi-Fi unavailable to application"
+        failure = b"FAIL java.lang.IllegalStateException: " + prefix
+        for stage in (b"default", b"capabilities", b"transport", b"vpn", b"suspended", b"link", b"route",
+                      b"source", b"settling"):
+            tag = b" (" + stage + b")"
+            row = failure + tag
+            self.assertEqual(failure_hint(steps + row + error), (prefix + tag).decode())
+            for bad in (row + b" private", row + b"\n" + row, failure + b" (private)", failure + tag.upper()):
+                self.assertEqual(failure_hint(steps + bad + error), prefix.decode())
+            self.assertEqual(failure_hint(steps + b"Direct control passed before VPN setup\n" + row + error),
+                             "Direct TCP control failed after VPN teardown")
         for reason in (b"timeout", b"unreachable", b"denied", b"refused", b"timeout private"):
             text = failure_hint(steps + b"NO CONNECTION " + reason + error)
             self.assertNotIn("private", text)

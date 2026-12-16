@@ -255,8 +255,6 @@ public final class VpnProbe extends Activity {
     // UDP connect selects a source without sending a datagram. Require that
     // source on this Wi-Fi link before making the single positive TCP attempt.
     private static InetAddress selectedSource(InetSocketAddress destination, LinkProperties link) {
-        if (link == null || link.getRoutes().stream().noneMatch(r -> r.matches(destination.getAddress())))
-            return null;
         try (DatagramSocket socket = new DatagramSocket()) {
             socket.connect(destination);
             InetAddress selected = socket.getLocalAddress();
@@ -276,14 +274,23 @@ public final class VpnProbe extends Activity {
         Network previous = null;
         InetAddress lastSource = null;
         long since = 0;
+        String stage = "default";
         while (SystemClock.elapsedRealtime() < deadline) {
             Network network = cm.getActiveNetwork();
             NetworkCapabilities caps = network == null ? null : cm.getNetworkCapabilities(network);
             LinkProperties link = network == null ? null : cm.getLinkProperties(network);
-            InetAddress source = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
-                    ? selectedSource(destination, link) : null;
+            InetAddress source = null;
+            if (network == null) stage = "default";
+            else if (caps == null) stage = "capabilities";
+            else if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) stage = "transport";
+            else if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) stage = "vpn";
+            else if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)) stage = "suspended";
+            else if (link == null) stage = "link";
+            else if (link.getRoutes().stream().noneMatch(r -> r.matches(destination.getAddress()))) stage = "route";
+            else {
+                source = selectedSource(destination, link);
+                stage = source == null ? "source" : "settling";
+            }
             if (source != null && network.equals(cm.getActiveNetwork())) {
                 long now = SystemClock.elapsedRealtime();
                 if (!network.equals(previous) || !source.equals(lastSource)) since = now;
@@ -296,7 +303,7 @@ public final class VpnProbe extends Activity {
             }
             Thread.sleep(500);
         }
-        throw new IllegalStateException("initial Wi-Fi unavailable to application");
+        throw new IllegalStateException("initial Wi-Fi unavailable to application (" + stage + ")");
     }
 
     // A read timeout or bad echo after the TCP handshake is never evidence
