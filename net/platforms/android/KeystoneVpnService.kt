@@ -51,8 +51,8 @@ object Bridge {
     external fun start(fd: Int, seed: ByteArray, profile: String, ledger: String, service: KeystoneVpnService): Int
     external fun stop()
     external fun underlay(json: String, generation: Long)
-    external fun details(): String
-    external fun status(): String
+    external fun details(generation: Long): String
+    external fun status(generation: Long): String
     external fun joinLocal(seed: ByteArray, network: String): Int
     external fun joinVpnPeer(seed: ByteArray, pin: String, endpoint: String, session: Any): Int
     external fun localNeighbors(): Int
@@ -89,8 +89,16 @@ class KeystoneVpnService : VpnService() {
         private val worker = Executors.newSingleThreadExecutor()
         @Volatile var systemPolicy = ""
             private set
-        @Volatile var serviceStatus: String? = null
-            private set
+        @Volatile private var serviceStatus: String? = null
+        @Volatile private var underlayGeneration = 0L
+
+        fun currentStatus() = serviceStatus ?: Bridge.status(underlayGeneration)
+
+        fun currentDetails(state: String): JSONObject? {
+            if (serviceStatus != null || state == "Stopped") return null
+            val value = Bridge.details(underlayGeneration).takeIf { it.isNotEmpty() } ?: return null
+            return JSONObject(value).takeIf { it.optString("session_state") == state }
+        }
         @Volatile internal var startIssue: StartIssue? = null
             private set
         @Volatile var alwaysOn = false
@@ -156,6 +164,13 @@ class KeystoneVpnService : VpnService() {
             setUnderlyingNetworks(path?.let { arrayOf(it.network) } ?: emptyArray())
         }
         val selected = tracker.selected
+        val generation = tracker.generation
+        val changed = underlayGeneration != generation
+        if (changed) {
+            // The worker can still be queueing a previous radio update.
+            underlayGeneration = generation
+            if (statusText.startsWith("Authenticated ")) showStatus("Recovering")
+        }
         val caps = if (selected == null) null else choice?.second
         val type = networkType(caps)
         when (change) {
@@ -183,9 +198,8 @@ class KeystoneVpnService : VpnService() {
             })
             put("own_app_active_load", false)
         }.toString()
-        if (json != underlayJson) {
+        if (changed || json != underlayJson) {
             underlayJson = json
-            val generation = tracker.generation
             pathEvent(generation, if (metered) "cost-metered" else "cost-unmetered")
             worker.execute { Bridge.underlay(json, generation) }
         }
@@ -221,11 +235,7 @@ class KeystoneVpnService : VpnService() {
                     .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
                 cm.registerNetworkCallback(request, networkCallback, handler)
             }
-            val state = serviceStatus ?: Bridge.status()
-            if (state != statusText) {
-                statusText = state
-                getSystemService(NotificationManager::class.java).notify(1, notification(state))
-            }
+            showStatus(currentStatus())
             alwaysOn = isAlwaysOn
             val policy = when {
                 isLockdownEnabled -> words("Android blocks connections outside this VPN",
@@ -243,6 +253,12 @@ class KeystoneVpnService : VpnService() {
             updateUnderlay()
             handler.postDelayed(this, 2000)
         }
+    }
+
+    private fun showStatus(state: String) {
+        if (state == statusText) return
+        statusText = state
+        getSystemService(NotificationManager::class.java).notify(1, notification(state))
     }
 
     private fun notification(state: String): Notification {
@@ -361,6 +377,7 @@ class KeystoneVpnService : VpnService() {
             }
         }
         serviceStatus = null
+        underlayGeneration = 0L
         systemPolicy = ""
         alwaysOn = false
         stopForeground(STOP_FOREGROUND_REMOVE)

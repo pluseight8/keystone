@@ -4,7 +4,7 @@ use super::*;
 use std::fs::File;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use anyhow::ensure;
 use jni::objects::{GlobalRef, JByteArray, JObject, JString, JValue};
@@ -407,7 +407,7 @@ fn start(
     } else {
         "Recovering"
     };
-    let status = Arc::new(Mutex::new(recovering));
+    let screen = Arc::new(Mutex::new(ScreenCache::new(recovering, SampleTime::now())));
     let pump_node = node.clone();
     let pump = runtime.spawn(async move {
         let _ = drive_linux_tun(pump_node, fd, inbound).await;
@@ -433,7 +433,7 @@ fn start(
         }
     });
     let worker = node.clone();
-    let path_status = status.clone();
+    let path_status = screen.clone();
     let connect = runtime.spawn(async move {
         let mut backoff = 2;
         let mut next_dial = tokio::time::Instant::now();
@@ -505,11 +505,7 @@ fn start(
                 Some(Ok(Ok(path))) => {
                     backoff = 2;
                     transport.event(opened.generation, "authenticated");
-                    *path_status.lock().unwrap() = if internet {
-                        "Authenticated internet exit"
-                    } else {
-                        "Authenticated peer route"
-                    };
+                    path_status.lock().unwrap().set_authenticated(opened, true);
                     let mut exit_health = ExitHealth::default();
                     loop {
                         let health = async {
@@ -557,7 +553,7 @@ fn start(
                 Some(_) => transport.event(opened.generation, failed_stage),
                 None => transport.event(opened.generation, "dial-cancelled-by-network-change"),
             }
-            *path_status.lock().unwrap() = recovering;
+            path_status.lock().unwrap().set_authenticated(opened, false);
             worker.disconnect_neighbor(first_hop).await;
             if *changes.borrow() != opened {
                 // Moving to a new radio invalidates the socket. Retry this
@@ -586,10 +582,6 @@ fn start(
 
     // Android's service/Activity threads read cached presentation state only.
     // They never wait for the Tokio scheduler, a path lock, or a disk reservation.
-    let screen = Arc::new(Mutex::new(ScreenCache::new(
-        recovering,
-        std::time::Instant::now(),
-    )));
     let presentation = screen.clone();
     let presentation_node = node.clone();
     let update_screen = runtime.spawn(async move {
@@ -597,30 +589,47 @@ fn start(
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tick.tick().await;
-            let mut shown = *status.lock().unwrap();
-            let collect = presentation
-                .lock()
-                .unwrap()
-                .needs_details(std::time::Instant::now());
+            let started = SampleTime::now();
+            let (path, collect) = {
+                let cache = presentation.lock().unwrap();
+                (cache.path, cache.needs_details(started.monotonic))
+            };
             let snapshot = if collect {
                 Some(presentation_node.snapshot().await)
             } else {
                 None
             };
-            if internet
-                && shown == "Authenticated internet exit"
-                && !presentation_node.ip_exit_active().await
-            {
-                shown = recovering;
-            }
+            let active = internet && presentation_node.ip_exit_active().await;
+            let verified = path.authenticated
+                && active
+                && snapshot
+                    .as_ref()
+                    .is_none_or(|s| s.exit_connectivity.identity_verified);
+            let shown = if verified {
+                "Authenticated internet exit"
+            } else if !internet && path.authenticated {
+                "Authenticated peer route"
+            } else if active {
+                // An old node session may still be retiring on another radio.
+                "Recovering"
+            } else {
+                recovering
+            };
             let Some(snapshot) = snapshot else {
-                let mut screen = presentation.lock().unwrap();
-                screen.value.status = shown;
-                screen.value.details.clear();
+                presentation.lock().unwrap().publish(
+                    path,
+                    started,
+                    Screen {
+                        status: shown,
+                        details: String::new(),
+                    },
+                );
                 continue;
             };
             let ledger = snapshot.accounting;
-            let path_metric = if internet {
+            let path_metric = if !path.authenticated {
+                None
+            } else if internet {
                 snapshot.active_exit_rtt
             } else {
                 metrics.lock().unwrap().percentiles()
@@ -658,25 +667,30 @@ fn start(
                     "metered": snapshot.underlay.metered,
                     "clock_status": snapshot.clock_status,
                     "internet_profile": internet,
-                    "neighbor_reachable": exit.network_reachable,
-                    "exit_verified": internet && exit.identity_verified,
-                    "external_reply": internet && observed,
+                    "neighbor_reachable": path.authenticated && exit.network_reachable,
+                    "exit_verified": verified,
+                    "external_reply": verified && observed,
                     "rtt": rtt,
                     "own_bytes": ledger.daily_own_app.total(),
                     "transit_bytes": ledger.daily_transit.total(),
                     "overhead_bytes": ledger.daily_overhead.total(),
                     "route_check_bytes": ledger.daily_path_maintenance.total(),
                 },
+                "session_state": shown,
                 "active_mode": active_mode(snapshot.active_profile, snapshot.low_latency_mode),
                 "mode_limited": snapshot.active_profile != snapshot.preferred_profile,
                 "reply_age_s": age,
                 "last_change": exit.last_change.map(|event| event.kind),
             })
             .to_string();
-            presentation.lock().unwrap().value = Screen {
-                status: shown,
-                details,
-            };
+            presentation.lock().unwrap().publish(
+                path,
+                started,
+                Screen {
+                    status: shown,
+                    details,
+                },
+            );
         }
     });
     Ok(Client {
@@ -746,6 +760,10 @@ pub extern "system" fn Java_org_keystone_net_Bridge_underlay(
             generation,
             ready: !state.interface_id.is_empty(),
         };
+        if next.generation < client.binding.borrow().generation {
+            return;
+        }
+        client.screen.lock().unwrap().bind(next);
         client.binding.send_if_modified(|previous| {
             if next == *previous {
                 return false;
@@ -758,27 +776,41 @@ pub extern "system" fn Java_org_keystone_net_Bridge_underlay(
 }
 
 impl Client {
-    fn current_screen(&self, details: bool) -> Screen {
-        current_screen(&self.tasks, &self.screen, self.internet, details)
+    fn current_screen(&self, generation: i64, details: bool) -> Screen {
+        current_screen(
+            &self.tasks,
+            &self.screen,
+            self.internet,
+            generation,
+            details,
+        )
     }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_org_keystone_net_Bridge_status(env: JNIEnv, _: JObject) -> jstring {
+pub extern "system" fn Java_org_keystone_net_Bridge_status(
+    env: JNIEnv,
+    _: JObject,
+    generation: jlong,
+) -> jstring {
     let slot = CLIENT.lock().unwrap();
     let value = slot
         .as_ref()
-        .map_or("Stopped", |c| c.current_screen(false).status);
+        .map_or("Stopped", |c| c.current_screen(generation, false).status);
     env.new_string(value)
         .map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
 
 #[no_mangle]
-pub extern "system" fn Java_org_keystone_net_Bridge_details(env: JNIEnv, _: JObject) -> jstring {
+pub extern "system" fn Java_org_keystone_net_Bridge_details(
+    env: JNIEnv,
+    _: JObject,
+    generation: jlong,
+) -> jstring {
     let slot = CLIENT.lock().unwrap();
     let value = slot
         .as_ref()
-        .map_or_else(String::new, |c| c.current_screen(true).details);
+        .map_or_else(String::new, |c| c.current_screen(generation, true).details);
     env.new_string(value)
         .map_or(std::ptr::null_mut(), |s| s.into_raw())
 }

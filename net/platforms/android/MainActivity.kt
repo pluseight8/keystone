@@ -91,7 +91,6 @@ class MainActivity : Activity() {
     private lateinit var clockWarning: TextView
     private lateinit var export: Button
     private var pendingExport: String? = null
-    private var diagnostics: JSONObject? = null
     private lateinit var action: Button
     private lateinit var scope: TextView
     private lateinit var mark: View
@@ -119,7 +118,7 @@ class MainActivity : Activity() {
     private val editable = mutableListOf<View>()
     private var hasKey = false
     private val handler = Handler(Looper.getMainLooper())
-    private fun currentStatus() = KeystoneVpnService.serviceStatus ?: Bridge.status()
+    private fun currentStatus() = KeystoneVpnService.currentStatus()
     private val refresh = object : Runnable {
         override fun run() {
             if (local.active && currentStatus() != "Stopped") local.stop(true)
@@ -147,7 +146,7 @@ class MainActivity : Activity() {
         val codeLabel = if (vpn == null) words("Enter setup code", "Ввести код подключения")
             else words("Enter VPN peer code", "Ввести код контакта для VPN")
         if (enterCode.text != codeLabel) enterCode.text = codeLabel
-        val result = Bridge.details().takeIf { it.isNotEmpty() }?.let { JSONObject(it) }
+        val result = KeystoneVpnService.currentDetails(raw)
         val metrics = result?.getJSONObject("metrics")
         val verifiedExit = raw == "Authenticated internet exit" && metrics?.optBoolean("exit_verified") == true
         val verifiedPeer = raw == "Authenticated peer route" && metrics?.optBoolean("internet_profile") == false
@@ -186,7 +185,6 @@ class MainActivity : Activity() {
         editable.forEach { it.isEnabled = showConnect }
         systemPolicy.text = KeystoneVpnService.systemPolicy
         updateScope(stopped, metrics, verifiedExit)
-        diagnostics = metrics
         export.isEnabled = metrics != null
         val warning = when (metrics?.optString("clock_status")) {
             "local_time_rollback" -> words("Clock stopped or moved back. Check automatic time.",
@@ -1166,7 +1164,13 @@ class MainActivity : Activity() {
         export = Button(this).apply {
             text = words("Export diagnostics", "Экспорт диагностики")
             isEnabled = false
-            setOnClickListener { diagnostics?.let(::saveDiagnostics) }
+            setOnClickListener {
+                val metrics = KeystoneVpnService.currentDetails(currentStatus())?.optJSONObject("metrics")
+                if (metrics == null) {
+                    render()
+                    message(words("Waiting for fresh diagnostics", "Ожидаем обновления диагностики"))
+                } else saveDiagnostics(metrics)
+            }
         }
         pendingExport = savedInstanceState?.getString("pending_export")
         column.addView(export)
