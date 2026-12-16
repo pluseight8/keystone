@@ -11,7 +11,7 @@ def notification_matches(report, package, title, status, channel):
     sections = re.split(r"(?m)^  Notification List:[ \t]*$", report)
     if len(sections) != 2:
         return False
-    active = re.split(r"(?m)^  (?:[^ \t\n]|$)", sections[1], 1)[0]
+    active = re.split(r"(?m)^  (?:[^ \t\n]|$)", sections[1], maxsplit=1)[0]
     records = re.split(r"(?m)^    NotificationRecord\(", active)[1:]
     found = []
     for record in records:
