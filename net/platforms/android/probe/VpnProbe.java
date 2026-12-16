@@ -134,7 +134,7 @@ public final class VpnProbe extends Activity {
                     hold(this, "bound".equals(action), background, this::report);
                 } else if ("guard".equals(action)) {
                     guard(getIntent().getIntExtra("port", 0));
-                } else if ("dns-path".equals(action)) {
+                } else if ("dns-path".equals(action) || "dns-path-host".equals(action)) {
                     ConnectivityManager cm = getSystemService(ConnectivityManager.class);
                     Network initial = cm.getActiveNetwork();
                     String link = DnsPath.link(cm, initial);
@@ -142,6 +142,12 @@ public final class VpnProbe extends Activity {
                         String result = DnsPath.resolve(record, v6);
                         check(link.equals(DnsPath.link(cm, initial)), "network changed during DNS control");
                         report("DNS PATH " + link + (v6 ? " AAAA " : " A ") + result);
+                    }
+                    if ("dns-path-host".equals(action)) {
+                        // Both resolve() calls above verify the emulator and marker first.
+                        String lookup = DnsProbe.lookup(record);
+                        check(link.equals(DnsPath.link(cm, initial)), "network changed during host lookup");
+                        report("DNS HOST " + link + " " + lookup);
                     }
                     report("PASS DNS paths");
                 } else if ("controls".equals(action)) {
@@ -238,6 +244,7 @@ public final class VpnProbe extends Activity {
                 }
             } catch (Throwable ex) {
                 boolean privateError = holding || "guard".equals(action) || "dns-path".equals(action)
+                        || "dns-path-host".equals(action)
                         || (action != null && (action.startsWith("interrupt-") || action.startsWith("resume-")));
                 report("FAIL " + ex.getClass().getName() + (privateError ? "" : ": " + ex.getMessage()));
             }

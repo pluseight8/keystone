@@ -141,6 +141,10 @@ def dns_answer(query):
     # The ordinary services and their existing fixed test records are unchanged.
     if len(labels) == 4 and re.fullmatch(r"ks-[0-9a-f]{12}", labels[0]):
         host = ".".join(labels[1:])
+        # getAllByName chooses the question types for a single application
+        # name. Keep the unmarked name and the v4/v6 records unchanged.
+        if host == "app.knp.test" and rr_type in (1, 28):
+            host = NAME4 if rr_type == 1 else NAME6
     result = {
         (NAME4, 1): socket.inet_pton(socket.AF_INET, SERVICE4),
         (NAME6, 28): socket.inet_pton(socket.AF_INET6, SERVICE6),

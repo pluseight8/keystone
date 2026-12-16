@@ -1193,9 +1193,10 @@ def main():
     from emulator_dns import DnsControls
     dns_observer = contextlib.nullcontext()
     if args.check_dns_paths:
-        dns_observer = DnsControls(lockdown=args.check_lockdown, doze=args.check_doze_outage, upgrade=upgrade is not None)
+        dns_observer = DnsControls(lockdown=args.check_lockdown, doze=args.check_doze_outage,
+                                   upgrade=upgrade is not None, lookup=args.check_lockdown)
     elif args.check_backup_dns:
-        dns_observer = DnsControls(backup=True)
+        dns_observer = DnsControls(backup=True, lookup=True)
     with (
         tempfile.TemporaryDirectory() as work,
         ExitFixture(

@@ -477,7 +477,7 @@ jobs:
                 # Keep the complete comparison within the per-step annotation limit.
                 jq -er '"::notice title=Android TCP load::\({scenario,apk_sha256,binary_sha256,direct_paths,load} | tojson)"' "$evidence/summary.json"
                 if [[ "$scenario" == setup ]]; then
-                  jq -er '"::notice title=Android VPN protection::\({scenario,apk_sha256,binary_sha256,exit_suites,direct_paths,vpn_protection,dns_disclosure} | tojson)"' "$evidence/summary.json"
+                  jq -er '"::notice title=Android VPN protection::\({scenario,apk_sha256,binary_sha256,exit_suites,direct_paths,vpn_protection,dns_disclosure,host_lookup} | tojson)"' "$evidence/summary.json"
                 fi
                 if [[ "$scenario" == document ]]; then
                   jq -er '"::notice title=Android resources::\({apk_sha256,binary_sha256,exit_suites,resumed_file,endurance,dns_disclosure} | tojson)"' "$evidence/summary.json"
@@ -487,7 +487,7 @@ jobs:
                   fi
                 fi
               elif [[ "$scenario" == backup ]]; then
-                jq -er '"::notice title=Android handovers::\({scenario,apk_sha256,binary_sha256,probe_sha256,exit_suites,handovers,backup_review,backup_contact,direct_paths,backup_dns} | tojson)"' "$evidence/summary.json"
+                jq -er '"::notice title=Android handovers::\({scenario,apk_sha256,binary_sha256,probe_sha256,exit_suites,handovers,backup_review,backup_contact,direct_paths,backup_dns,host_lookup} | tojson)"' "$evidence/summary.json"
               elif [[ "$scenario" == languages ]]; then
                 jq -er '"::notice title=Android session::\({scenario,apk_sha256,binary_sha256,direct_paths,exit_suites,session_modes,exit_retry,profile_views,mode_tile,dns_disclosure} | tojson)"' "$evidence/summary.json"
               elif [[ "$scenario" == preview36 ]]; then
