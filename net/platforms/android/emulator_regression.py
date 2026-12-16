@@ -351,7 +351,8 @@ def failure_hint(output):
         return "Check KVM access, ADB, the requested AOSP x86_64 image and emulator boot"
     if b"KNP:verify" in output:
         return "Check the installed APK digest and final network isolation"
-    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language|session|saver|protection|retry|dns|profile|resume)\.py)", line (\d{1,5})', output)
+    frames = re.findall(rb'File "[^"\n]*/(emulator_(?:smoke|internet|handover|peer|nearby|language|session|saver|'
+                        rb'protection|retry|dns|profile|resume|tile)\.py)", line (\d{1,5})', output)
     location = " at " + " → ".join(f"{name.decode()} line {number.decode()}"
                                     for name, number in frames[-3:]) if frames else ""
     echo = re.search(rb"^RuntimeError: (peer echo (?:TCP|UDP) v[46] (?:empty|payload|timeout|command) "
@@ -404,6 +405,12 @@ def failure_hint(output):
                    b"Missing continuous TCP session across the mode switch", b"Missing initial TCP reply",
                    b"Missing TCP replies after mode switch", b"VPN session restarted during mode switch",
                    b"Unexpected direct traffic during mode switch",
+                   b"Android mode tile was not added", b"Android mode tile was not removed",
+                   b"Missing active Android mode tile", b"Missing Android tile mode dialog",
+                   b"Expected a secure Android Quick Settings dialog", b"Android tile selection changed",
+                   b"Probe Activity lost the foreground", b"Missing original socket replies after tile action",
+                   b"Android VPN changed during Quick Settings check", b"Android VPN changed after Quick Settings check",
+                   b"Incomplete Android HTTPS range recovery",
                    b"Expected a powered, awake emulator before Doze",
                    b"Expected no Doze exemption for the VPN or application",
                    b"Screen did not sleep before Doze", b"Android did not enter deep Doze",

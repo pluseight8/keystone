@@ -1625,6 +1625,13 @@ class BatterySaverTests(unittest.TestCase):
 
 
 class TileTests(unittest.TestCase):
+    def test_diagnostic_contains_only_the_fixed_stage_and_public_frame(self):
+        base = b'KNP:modem\nKNP:boot\nKNP:scenario\nFile "/private/'
+        for filename, reason in (("tile", "Missing active Android mode tile"),
+                                 ("resume", "Incomplete Android HTTPS range recovery")):
+            frame = f'emulator_{filename}.py", line 23\nRuntimeError: {reason} private'
+            self.assertEqual(failure_hint(base + frame.encode()), f"{reason} at emulator_{filename}.py line 23")
+
     def test_only_the_requested_package_and_tile_are_observed(self):
         self.assertIn("--check-mode-tile", scenario_checks("languages", False))
         preview = APP + ".preview"
