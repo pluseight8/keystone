@@ -19,6 +19,7 @@ import org.keystone.net.ScreenDraft
 import org.keystone.net.TouchGuard
 import org.keystone.net.VpnPeerChoice
 import org.keystone.net.VpnProfile
+import org.keystone.net.VpnShutdown
 import org.keystone.net.connectionLimit
 import org.keystone.net.readDocument
 import java.io.ByteArrayInputStream
@@ -386,6 +387,36 @@ class IdentityCheck : Instrumentation() {
         }
     }
 
+    private fun checkShutdownDescriptor() {
+        stage = "vpn-shutdown"
+        val started = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        lateinit var work: FutureTask<Unit>
+        val shutdown = VpnShutdown { task ->
+            work = FutureTask { task.run() }
+            Thread(work).start()
+        }
+        val (reader, writer) = ParcelFileDescriptor.createPipe()
+        ParcelFileDescriptor.AutoCloseInputStream(reader).use { input ->
+            writer.use {
+                val descriptor = writer.fileDescriptor
+                shutdown.enqueue(writer) {
+                    started.countDown()
+                    check(finish.await(30, TimeUnit.SECONDS))
+                }
+                try {
+                    check(started.await(10, TimeUnit.SECONDS))
+                    check(descriptor.valid() && shutdown.status { "Stopped" } == VpnShutdown.STATUS)
+                } finally {
+                    finish.countDown()
+                }
+                work.get(10, TimeUnit.SECONDS)
+                check(!descriptor.valid() && input.read() == -1)
+                check(!shutdown.pending && shutdown.status { "Stopped" } == "Stopped")
+            }
+        }
+    }
+
     private fun runChecks(ctx: Context) {
         check(ctx.packageName == "org.keystone.identitytest")
         val dir = ctx.noBackupFilesDir
@@ -419,6 +450,7 @@ class IdentityCheck : Instrumentation() {
 
         checkApproval(ctx)
         checkDocumentFiles(ctx)
+        checkShutdownDescriptor()
         fresh()
         stage = "underlay"
         checkUnderlay()

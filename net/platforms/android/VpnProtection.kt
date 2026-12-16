@@ -1,7 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 package org.keystone.net
 
+import java.io.Closeable
 import java.net.InetAddress
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
+
+// The native client leaves its slot before its tasks stop. The Android TUN
+// can still be open then. Count queued stops across service recreation.
+internal class VpnShutdown(private val worker: Executor) {
+    companion object { const val STATUS = "Disconnecting" }
+
+    private val stops = AtomicInteger()
+    val pending: Boolean get() = stops.get() != 0
+
+    fun status(readNative: () -> String): String = if (pending) STATUS else readNative()
+
+    fun enqueue(guard: Closeable?, stop: () -> Unit) {
+        stops.incrementAndGet()
+        worker.execute {
+            try {
+                guard.use { stop() }
+            } finally {
+                stops.decrementAndGet()
+            }
+        }
+    }
+}
 
 /** Android policy belongs to this VPN service and user, independently of exit reachability. */
 internal class VpnProtection private constructor(

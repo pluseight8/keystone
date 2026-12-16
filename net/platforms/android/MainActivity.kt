@@ -154,6 +154,7 @@ class MainActivity : Activity() {
     private fun render() {
         val raw = currentStatus()
         val stopped = raw == "Stopped"
+        val disconnecting = raw == VpnShutdown.STATUS
         val vpn = if (stopped) cm.activeVpn() else null
         if (vpn != displayedVpn || (vpnPeers != null && vpnDraft != peerDraft())) {
             vpnPeers = null
@@ -218,7 +219,7 @@ class MainActivity : Activity() {
         val button = if (showConnect) words("Connect", "Подключиться") else words("Disconnect", "Отключиться")
         if (action.text != button) action.text = button
         action.isEnabled = if (showConnect) hasKey && (!vpnOnly || (vpn != null && rememberedVpnPeers != null))
-            else local.active || !managed
+            else !disconnecting && (local.active || !managed)
         action.alpha = if (action.isEnabled) 1f else .5f
         editable.forEach { it.isEnabled = showConnect }
         notificationSettings.isEnabled = !local.active
@@ -237,7 +238,7 @@ class MainActivity : Activity() {
         retryExit.visibility = if (policy?.internet == true && KeystoneVpnService.exitRetry != null &&
             (expanded || raw.startsWith("Recovering") || raw.startsWith("Tunnel unavailable") ||
                 raw == "Session status unavailable")) View.VISIBLE else View.GONE
-        updateScope(stopped, metrics, verifiedExit, managed)
+        updateScope(stopped, metrics, verifiedExit, managed, disconnecting)
         export.isEnabled = metrics != null
         val warning = when (metrics?.optString("clock_status")) {
             "local_time_rollback" -> words("Clock stopped or moved back. Check automatic time.",
@@ -435,12 +436,16 @@ class MainActivity : Activity() {
             .showProtected()
     }
 
-    private fun updateScope(stopped: Boolean, metrics: JSONObject?, verifiedExit: Boolean, managed: Boolean = false) {
+    private fun updateScope(stopped: Boolean, metrics: JSONObject?, verifiedExit: Boolean,
+                            managed: Boolean = false, disconnecting: Boolean = false) {
         val internet = if (stopped) internetMode.isChecked else KeystoneVpnService.activeSession?.profile?.internet
             ?: metrics?.optBoolean("internet_profile")
             ?: getSharedPreferences("peer", MODE_PRIVATE).getBoolean("internet", false)
         val saved = rememberedVpnPeers
         val summary = when {
+            disconnecting -> words(
+                "Android may resume regular routing while the VPN closes. Wait before reconnecting.",
+                "При отключении VPN Android может вернуть обычные маршруты. Дождитесь завершения отключения.")
             !hasKey && stopped -> words("Keep app data and restore the original device key.",
                 "Сохраните данные приложения и восстановите исходный ключ устройства.")
             local.viaVpn -> words(
@@ -1446,13 +1451,15 @@ class MainActivity : Activity() {
             val shape = GradientDrawable().apply { setColor(accent); cornerRadius = dp(18).toFloat() }
             background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), shape, null)
             setOnClickListener {
-                if (showConnect != (currentStatus() == "Stopped" && !local.active)) return@setOnClickListener
+                val state = currentStatus()
+                if (state == VpnShutdown.STATUS || showConnect != (state == "Stopped" && !local.active))
+                    return@setOnClickListener
                 val vpn = cm.activeVpn()
                 if (local.active) {
                     local.stop()
                 } else if (!showConnect) {
-                    val state = KeystoneVpnService.protection?.current(SystemClock.elapsedRealtime())
-                    if (state != Protection.ALWAYS_ON && state != Protection.LOCKDOWN) {
+                    val blocking = KeystoneVpnService.protection?.current(SystemClock.elapsedRealtime())
+                    if (blocking != Protection.ALWAYS_ON && blocking != Protection.LOCKDOWN) {
                         isEnabled = false
                         startService(Intent(this@MainActivity, KeystoneVpnService::class.java).setAction(KeystoneVpnService.DISCONNECT))
                     }

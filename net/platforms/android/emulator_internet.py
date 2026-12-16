@@ -989,6 +989,33 @@ def check_decoy(fixture, expected, reason):
         raise RuntimeError(reason)
 
 
+def check_disconnect_screen(guest):
+    """Check UI, selected service and both route tables before leaving for the socket probe."""
+    from emulator_smoke import wait_for_tun_removal
+    from install import ActiveVpn, check_vpn_stopped
+
+    def ready():
+        own = [n for n in guest.nodes() if n.get("package") == guest.app]
+        actions = [n for n in own if n.get("text") in ("Connect", "Disconnect")]
+        if (len(actions) != 1 or actions[0].get("text") != "Connect"
+                or actions[0].get("class") != "android.widget.Button"
+                or any(actions[0].get(flag) != "true" for flag in ("enabled", "clickable"))
+                or any(n.get("text") in ("Disconnecting…", "VPN session profile") for n in own)):
+            return False
+        try:
+            check_vpn_stopped(guest.shell, guest.app)
+        except ActiveVpn:
+            return False
+        return guest.tunnel_routes() == (False, False)
+
+    try:
+        ExitFixture.wait(ready, 15)
+    except TimeoutError:
+        raise RuntimeError("Android VPN shutdown not confirmed") from None
+    wait_for_tun_removal(guest.shell, guest.nodes, guest.app)
+    print("KNP:disconnect:service-routes-ui", flush=True)
+
+
 def main():
     from emulator_endurance import INTERVAL, INTERVALS
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1395,8 +1422,9 @@ def main():
         guest.tunnel(True)
         ExitFixture.wait(lambda: any(n.get("package") == guest.app and n.get("text") == "Disconnect"
                                      and n.get("enabled") == "true" for n in guest.nodes()), 15)
-        guest.click("Disconnect")
+        guest.click("Disconnect", package=guest.app)
         guest.tunnel(False)
+        check_disconnect_screen(guest)
         guest.probe("socket", "PASS direct socket", fixture.direct_port)
         if controls:
             controls.check(guest, "after")

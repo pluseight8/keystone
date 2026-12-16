@@ -477,6 +477,7 @@ def failure_hint(output):
     if b"KNP:ui-reader-killed" in output and b"RuntimeError: fresh UI dump unavailable" in output:
         return "Android stopped the UI reader and no fresh screen was available" + location
     for detail in (b"Missing DNS disclosure before Android exit approval",
+                   b"Android VPN shutdown not confirmed",
                    b"Missing DNS disclosure in Android VPN settings help",
                    b"code field did not match test input", b"verified setup code was rejected",
                    b"exit review omitted the identity, TLS contact or DNS", b"code field did not gain focus",

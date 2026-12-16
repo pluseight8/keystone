@@ -1,12 +1,14 @@
 # Keystone for Android
 
-## One-button connection · 0.1.51-alpha-test (52)
+## One-button connection · 0.1.52-alpha-test (53)
 
 **DNS after a forced stop.** On [Android 10](../../../docs/network-protocol/evidence/android-v46-api29-lockdown-failure.json) and [Android 15](../../../docs/network-protocol/evidence/android-v49-job-153430088680.json), an isolated test detected DNS outside the VPN with Android blocking enabled. On Android 10 the independent app received direct A and AAAA answers while direct TCP and UDP were denied on both IP families. On Android 15 the private listener saw both record types. The controller rechecked blocking, the absent VPN process and the missing tunnel routes. It did not establish whether the app received the replies. Avoid relying on system blocking for DNS confidentiality after process loss. Test your own OS and device separately.
 
 Starting with code 49, all supported Android versions show this risk before exit approval, in **Block without VPN** help, during the internet session and before reconnecting to a saved exit. Code 48 used the explicit warning only on Android 10. The indicator reports Android's policy. A stopped app cannot control the system resolver.
 
 Use a matching client for the current regression suite. The hosted setup, document and Preview scenarios require the disclosure before cancellation and approval. Setup also opens the English help dialog. The language scenario opens the Russian one. The `dns_disclosure` field records these UI checks separately from the DNS path tests.
+
+From code 53 the app keeps the connection action disabled while the worker stops and releases the tunnel descriptor. If this takes time, **Disconnecting…** appears. Android may restore regular routing during this transition. Wait for **Connect** before starting again. The disposable internet test checks the enabled Connect button, the selected VPN service and all IPv4 and IPv6 tunnel routes after a manual stop, then checks that ordinary traffic works again.
 
 On codes 45 and 46, the Quick Settings dialog can lose its fresh session sample if you pause before choosing a mode. Check the resulting mode on the tile and use **Session mode** in Keystone if needed. From code 47, the tile requests fresh samples while the dialog is visible for that unlocked session. On a slow Android 10 emulator, a second check could not confirm the protected dialog after a pause. If the dialog closes or your choice does not take effect, reopen the tile or use **Session mode** in Keystone. A change still requires a fresh, authenticated connection.
 
