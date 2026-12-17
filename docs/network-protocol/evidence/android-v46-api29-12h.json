@@ -1,0 +1,49 @@
+{
+  "client_revision": "370fa69eb7300be20e54c5df4af64dffc29410cc",
+  "version_code": 46,
+  "controller_revision": "6490623740d76d9fe571df79b5edcd2d3fff7681",
+  "dns_controls": [
+    "before",
+    "active",
+    "gateway-down",
+    "recovered",
+    "after"
+  ],
+  "setup_document": true,
+  "emulator_notes": "Isolated software guest. Host timeouts and boot sequencing adapted for API 29. WebView check before timed interval.",
+  "linux_worker_revision": "9592555e1735f635fd002f4aa0802b70601c28a8",
+  "gateway": "Linux UML 6.12.117",
+  "android": "AOSP API 29 x86_64, software emulation",
+  "profile": "setup-code",
+  "observed": [
+    "initial_direct",
+    "secure_windows",
+    "setup",
+    "webview_https",
+    "gateway_loss",
+    "manual_disconnect"
+  ],
+  "direct_controls": [
+    "before",
+    "active",
+    "gateway-down",
+    "recovered",
+    "after"
+  ],
+  "suites_outside_schedule": 2,
+  "timed_counters": "android-v46-api29-12h-counters.json",
+  "summary": {
+    "webview": "passed",
+    "interval_seconds": 600,
+    "suites": 73,
+    "verified_https_mib": 292,
+    "elapsed_ms": 43244676,
+    "cpu_seconds": 1813.39,
+    "peak_threads": 19,
+    "peak_rss_kib": 155800,
+    "window": 10,
+    "first_median_rss_kib": 154760.0,
+    "last_median_rss_kib": 154324.0
+  },
+  "timed_counters_sha256": "6643559c53a9047e951dc61a9b1c80ebe756146f2337598d8cdbfe952b30e7a6"
+}
