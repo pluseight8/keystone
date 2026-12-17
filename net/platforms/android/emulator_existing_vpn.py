@@ -503,6 +503,17 @@ def check_locked(guest, expected):
     verify_no_own_vpn(guest)
 
 
+def fixture_routes_removed(guest):
+    # While Android tears down the fixture the interface can disappear
+    # between "ip route" and "ip addr show dev". Observe both tables
+    # directly. A command error must still fail the test.
+    for family in ("-4", "-6"):
+        table = guest.shell("ip", family, "route", "show", "table", "all")
+        if re.search(r"(?:^|\s)dev\s+tun[0-9]+(?=\s|$)", table):
+            return False
+    return True
+
+
 def reestablish_vpn(guest, link, previous):
     # Re-open the same test provider after losing its original interface.
     # Approval is retained, but a new VPN must never start KNP by itself.
@@ -516,7 +527,7 @@ def reestablish_vpn(guest, link, previous):
                 "unexpected connection on the new VPN")
         verify_no_own_vpn(guest)
     guest.shell("am", "force-stop", VPN)
-    wait(lambda: not vpn_route(guest), "replacement VPN did not stop", 10)
+    wait(lambda: fixture_routes_removed(guest), "replacement VPN did not stop", 10)
 
 
 def forget(guest, peers, device):

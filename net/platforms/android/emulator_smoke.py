@@ -20,6 +20,24 @@ from emulator_handover import active_generation, peer_route_progress, read_stage
 from install import ActiveVpn, Refused, check_vpn_stopped
 
 
+def disconnect_button(nodes, action_row, app):
+    """Wait for a stationary, unambiguous footer before the single tap."""
+    previous = None
+    for _ in range(5):
+        tree = nodes()
+        layout = action_row(tree, connected=True)
+        matches = [node for node in tree if node.get("text") == "Disconnect"]
+        if (len(matches) != 1 or matches[0].get("package") != app
+                or matches[0].get("class") != "android.widget.Button"
+                or matches[0].get("enabled") != "true" or matches[0].get("clickable") != "true"):
+            raise RuntimeError("Missing or ambiguous Android disconnect button")
+        if layout == previous:
+            return matches[0]
+        previous = layout
+        time.sleep(.15)
+    raise RuntimeError("Android disconnect button unstable")
+
+
 def wait_for_tun_removal(shell, nodes, app):
     """Observe one disconnect. Never replay a tap on a changing action button."""
     for _ in range(40):
@@ -332,9 +350,7 @@ def main():
             raise RuntimeError(f"AndroidWifi policy update failed: {result.stdout} {result.stderr}")
 
     def disconnect():
-        tree = nodes()
-        action_row(tree, connected=True)
-        tap(text_node(tree, "Disconnect"))
+        tap(disconnect_button(nodes, action_row, app))
         wait_for_tun_removal(shell, nodes, app)
         wait_text("Stopped")
         action_row(nodes(), connected=False)

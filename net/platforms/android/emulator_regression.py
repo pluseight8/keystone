@@ -504,6 +504,11 @@ def failure_hint(output):
                            rb"action=(?:connect|disconnect|unknown)\))$", output, re.M)
     if disconnect:
         return disconnect[1].decode() + location
+    guard = re.search(rb"^RuntimeError: (Incomplete Android VPN guard observation "
+                      rb"\((?:unavailable|callback|changed|send4|send6|expired|service|record|sequence|gap)\))$",
+                      output, re.M)
+    if guard:
+        return guard[1].decode() + location
     tile = re.search(rb"^RuntimeError: (Android tile dialog (?:on opening|after reading|after action) "
                      rb"\((?:missing|multiple|unprotected|content)\))$", output, re.M)
     if tile:
@@ -601,6 +606,7 @@ def failure_hint(output):
                    b"Battery Saver ended before verification", b"Emulator battery state was not restored",
                    b"Android did not show the expected Battery Saver mode",
                    b"Unexpected direct traffic during Battery Saver", b"VPN session restarted during Battery Saver",
+                   b"Missing or ambiguous Android disconnect button", b"Android disconnect button unstable",
                    b"Incomplete Android VPN guard observation", b"Unexpected Android exit restart",
                    b"Network changed during exit restart", b"Unexpected authentication after exit restart",
                    b"Missing Android exit restart control", b"Missing Android exit restart review",

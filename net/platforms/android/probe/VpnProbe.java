@@ -47,8 +47,8 @@ public final class VpnProbe extends Activity {
     }
     private void report(String value) { Log.i(TAG, record + " " + value); }
 
-    // Android can close sockets when an Activity becomes cached. For the live
-    // transfer, keep sending from a user-visible dataSync service in the same
+    // Android can freeze a cached Activity while the user changes a setting.
+    // Keep continuous probes in a user-visible dataSync service in the same
     // ordinary probe UID. No binding, reconnect, wake lock or power exemption.
     public static final class ActiveTransfer extends Service {
         private boolean started;
@@ -59,21 +59,27 @@ public final class VpnProbe extends Activity {
             if (started) return START_NOT_STICKY;
             String id = intent.getStringExtra("record");
             check(id != null && id.matches("[0-9a-f]{12}"), "invalid transfer marker");
+            boolean observeRestart = intent.getBooleanExtra("guard", false);
+            int port = intent.getIntExtra("port", 0);
             NotificationChannel channel = new NotificationChannel(
                     "transfer", "Test transfer", NotificationManager.IMPORTANCE_LOW);
             getSystemService(NotificationManager.class).createNotificationChannel(channel);
             startForeground(1, new Notification.Builder(this, channel.getId())
                     .setSmallIcon(android.R.drawable.stat_notify_sync)
                     .setContentTitle("Keystone lab probe")
-                    .setContentText("Verifying a TCP transfer")
+                    .setContentText(observeRestart ? "Checking VPN continuity" : "Verifying a TCP transfer")
                     .setOngoing(true).build());
             started = true;
             Consumer<String> report = row -> Log.i(TAG, id + " " + row);
             new Thread(() -> {
                 try {
-                    hold(this, false, true, report);
+                    if (observeRestart) {
+                        guard(this, id, port, report);
+                    } else {
+                        hold(this, false, true, report);
+                    }
                 } catch (Exception ex) {
-                    report.accept("FAIL " + ex.getClass().getName());
+                    report.accept(observeRestart ? "FAIL guard service" : "FAIL " + ex.getClass().getName());
                 } finally {
                     stopSelf();
                 }
@@ -121,9 +127,11 @@ public final class VpnProbe extends Activity {
             web.loadUrl(page);
             return;
         }
-        if ("session".equals(action)) {
+        if ("session".equals(action) || "guard".equals(action)) {
             check(record != null && record.matches("[0-9a-f]{12}"), "invalid transfer marker");
-            startForegroundService(new Intent(this, ActiveTransfer.class).putExtra("record", record));
+            startForegroundService(new Intent(this, ActiveTransfer.class)
+                    .putExtra("record", record).putExtra("guard", "guard".equals(action))
+                    .putExtra("port", getIntent().getIntExtra("port", 0)));
             return;
         }
         boolean background = "background".equals(action);
@@ -132,8 +140,6 @@ public final class VpnProbe extends Activity {
             try {
                 if (holding) {
                     hold(this, "bound".equals(action), background, this::report);
-                } else if ("guard".equals(action)) {
-                    guard(getIntent().getIntExtra("port", 0));
                 } else if ("dns-path".equals(action) || "dns-path-host".equals(action)) {
                     ConnectivityManager cm = getSystemService(ConnectivityManager.class);
                     Network initial = cm.getActiveNetwork();
@@ -243,7 +249,7 @@ public final class VpnProbe extends Activity {
                     report("FAIL unknown probe action");
                 }
             } catch (Throwable ex) {
-                boolean privateError = holding || "guard".equals(action) || "dns-path".equals(action)
+                boolean privateError = holding || "dns-path".equals(action)
                         || "dns-path-host".equals(action)
                         || (action != null && (action.startsWith("interrupt-") || action.startsWith("resume-")));
                 report("FAIL " + ex.getClass().getName() + (privateError ? "" : ": " + ex.getMessage()));
@@ -381,7 +387,7 @@ public final class VpnProbe extends Activity {
     // Observe an in-place exit restart from a separate ordinary application.
     // Each send uses a new unbound socket. Only the independent host listeners
     // can establish whether either emulator alias was actually reached.
-    private void guard(int port) throws Exception {
+    private static void guard(Context context, String record, int port, Consumer<String> report) throws Exception {
         check("ranchu".equals(android.os.Build.HARDWARE) || "goldfish".equals(android.os.Build.HARDWARE),
                 "emulator required");
         check(port >= 1024 && port != 15000 && port <= 65535 && record.matches("[a-f0-9]{12}"),
@@ -389,9 +395,12 @@ public final class VpnProbe extends Activity {
         byte[] marker = record.getBytes(StandardCharsets.US_ASCII);
         InetSocketAddress v4 = new InetSocketAddress("10.0.2.2", port);
         InetSocketAddress v6 = new InetSocketAddress("fec0::2", port);
-        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
         Network vpn = activeVpn(cm);
-        check(vpn != null, "VPN required");
+        if (vpn == null) {
+            report.accept("FAIL guard unavailable");
+            return;
+        }
         AtomicBoolean changed = new AtomicBoolean(false);
         CountDownLatch available = new CountDownLatch(1);
         ConnectivityManager.NetworkCallback observer = new ConnectivityManager.NetworkCallback() {
@@ -403,24 +412,36 @@ public final class VpnProbe extends Activity {
         };
         cm.registerDefaultNetworkCallback(observer);
         try {
-            check(available.await(5, TimeUnit.SECONDS), "missing default VPN");
+            if (!available.await(5, TimeUnit.SECONDS)) {
+                report.accept("FAIL guard callback");
+                return;
+            }
             long previous = SystemClock.elapsedRealtime();
             long peak = 0;
             for (int round = 1; round <= 1200; round++) {
-                check(!changed.get() && vpn.equals(activeVpn(cm)), "default VPN changed");
+                if (changed.get() || !vpn.equals(activeVpn(cm))) {
+                    report.accept("FAIL guard changed");
+                    return;
+                }
                 for (InetSocketAddress target : new InetSocketAddress[]{v4, v6}) {
                     try (DatagramSocket socket = new DatagramSocket()) {
                         socket.send(new DatagramPacket(marker, marker.length, target));
+                    } catch (IOException failure) {
+                        report.accept(target == v4 ? "FAIL guard send4" : "FAIL guard send6");
+                        return;
                     }
                 }
-                check(!changed.get() && vpn.equals(activeVpn(cm)), "default VPN changed");
+                if (changed.get() || !vpn.equals(activeVpn(cm))) {
+                    report.accept("FAIL guard changed");
+                    return;
+                }
                 long now = SystemClock.elapsedRealtime();
                 peak = Math.max(peak, now - previous);
                 previous = now;
-                if (round % 5 == 0) report("GUARD pairs=" + round + " peak_gap_ms=" + peak);
+                if (round % 5 == 0) report.accept("GUARD pairs=" + round + " peak_gap_ms=" + peak);
                 Thread.sleep(100);
             }
-            throw new IllegalStateException("guard observation expired");
+            report.accept("FAIL guard expired");
         } finally {
             cm.unregisterNetworkCallback(observer);
         }

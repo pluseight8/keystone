@@ -767,6 +767,26 @@ class IdleEvidenceTests(unittest.TestCase):
 
 
 class PeerStatusTests(unittest.TestCase):
+    def test_disconnect_requires_same_enabled_footer_before_single_tap(self):
+        from emulator_smoke import disconnect_button
+        def action(y, *, name="Disconnect", package=APP, enabled="true"):
+            return ET.Element("node", {"text": name, "bounds": str(y), "class": "android.widget.Button",
+                                       "package": package, "enabled": enabled, "clickable": "true"})
+        layout = Mock(side_effect=lambda tree, connected: (tree[-1].get("bounds"),))
+        target = action(400)
+        frames = Mock(side_effect=[[action(300)], [action(400)], [target]])
+        with patch("emulator_smoke.time.sleep"):
+            self.assertIs(disconnect_button(frames, layout, APP), target)
+        self.assertEqual(frames.call_count, 3)
+        self.assertTrue(all(call.kwargs == {"connected": True} for call in layout.call_args_list))
+        for invalid in ([target, action(400)], [action(400, name="Connect")],
+                        [action(400, package="other")], [action(400, enabled="false")]):
+            with patch("emulator_smoke.time.sleep"), self.assertRaises(RuntimeError):
+                disconnect_button(Mock(side_effect=[[target], invalid]), layout, APP)
+        frames = Mock(side_effect=[[action(i)] for i in range(8)])
+        with patch("emulator_smoke.time.sleep"), self.assertRaisesRegex(RuntimeError, "unstable"):
+            disconnect_button(frames, layout, APP)
+
     def test_disconnect_requires_both_route_families_to_clear(self):
         link = "default dev tun0 table 1074"
         shell = Mock(side_effect=[link, link, "", link, "default dev wlan0", "local ::1 dev lo"])
@@ -2523,6 +2543,48 @@ class DnsControlTests(unittest.TestCase):
 
 
 class ExitRetryTests(unittest.TestCase):
+    def test_guard_diagnostics_expose_only_fixed_failure_categories(self):
+        prefix = b"KNP:modem\nKNP:boot\nKNP:scenario\nRuntimeError: "
+        first = "GUARD pairs=5 peak_gap_ms=104"
+        for rows, reason in [
+                (["FAIL guard unavailable"], "unavailable"),
+                (["FAIL guard callback"], "callback"),
+                ([first, "FAIL guard changed"], "changed"),
+                ([first, "FAIL guard send4"], "send4"),
+                ([first, "FAIL guard send6"], "send6"),
+                ([first, "FAIL guard expired"], "expired"),
+                ([first, "FAIL guard service"], "service"),
+                ([first, first], "sequence"),
+                (["GUARD pairs=5 peak_gap_ms=5001"], "gap"),
+                ([first, "FAIL guard changed private"], "record"),
+                (["FAIL request private"], "record")]:
+            with self.subTest(reason=reason), self.assertRaises(RuntimeError) as failed:
+                guard_progress(rows)
+            expected = f"Incomplete Android VPN guard observation ({reason})"
+            self.assertEqual(str(failed.exception), expected)
+            self.assertEqual(failure_hint(prefix + expected.encode()), expected)
+        for detail in ("private", "callback private", "gap) private", "send5"):
+            output = prefix + f"Incomplete Android VPN guard observation ({detail})".encode()
+            self.assertEqual(failure_hint(output), "Incomplete Android VPN guard observation")
+
+    def test_replacement_provider_shutdown_observes_tables_without_following_a_removed_interface(self):
+        from emulator_existing_vpn import fixture_routes_removed
+        guest = Mock()
+        def table(*args):
+            self.assertIn(args, [("ip", "-" + family, "route", "show", "table", "all")
+                                 for family in ("4", "6")])
+            return routes[args[1]]
+        guest.shell.side_effect = table
+        routes = {"-4": "10.77.42.2 dev tun0 scope link", "-6": ""}
+        self.assertFalse(fixture_routes_removed(guest))
+        routes.update({"-4": "default via 10.0.2.2 dev wlan0", "-6": "local fd42::2 dev tun17"})
+        self.assertFalse(fixture_routes_removed(guest))
+        routes["-6"] = "default via fe80::1 dev wlan0"
+        self.assertTrue(fixture_routes_removed(guest))
+        guest.shell.side_effect = subprocess.CalledProcessError(1, ["ip"])
+        with self.assertRaises(subprocess.CalledProcessError):
+            fixture_routes_removed(guest)
+
     def test_guard_requires_continuous_bounded_dual_stack_sends(self):
         first = "GUARD pairs=5 peak_gap_ms=103"
         second = "GUARD pairs=10 peak_gap_ms=119"

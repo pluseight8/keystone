@@ -15,9 +15,13 @@ def guard_progress(rows):
     """Only completed IPv4 + IPv6 send pairs on the initial default VPN count."""
     peak = 0
     for index, row in enumerate(rows, 1):
+        failure = re.fullmatch(r"FAIL guard (unavailable|callback|changed|send4|send6|expired|service)", row)
+        if failure:
+            raise RuntimeError(f"Incomplete Android VPN guard observation ({failure[1]})")
         match = re.fullmatch(r"GUARD pairs=([1-9][0-9]{0,3}) peak_gap_ms=([1-9][0-9]{0,3})", row)
-        require(match and int(match[1]) == index * 5 < 1200 and max(peak, 90) <= int(match[2]) <= 5000,
-                "Incomplete Android VPN guard observation")
+        require(match, "Incomplete Android VPN guard observation (record)")
+        require(int(match[1]) == index * 5 < 1200, "Incomplete Android VPN guard observation (sequence)")
+        require(max(peak, 90) <= int(match[2]) <= 5000, "Incomplete Android VPN guard observation (gap)")
         peak = int(match[2])
     return len(rows) * 5, peak
 
