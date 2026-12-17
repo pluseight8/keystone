@@ -1,0 +1,129 @@
+{
+  "client_revision": "a0d0bc9ce22137f6a6defe14b527d299f23a7e80",
+  "version_code": 59,
+  "apk_sha256": "ab109370a89b27011d49919f1420dc62c92c6a6275bb3d4020dd159c823f2408",
+  "probe_sha256": "9da5ba4db820457acf58da921201f2495658a62965c8e88cff84244a6dd138ed",
+  "controller": "a0d0bc9ce22137f6a6defe14b527d299f23a7e80",
+  "linux_worker_revision": "6307ae4e02a1cefde93e1bc00e84fe6526a1ad46",
+  "worker_sha256": "e0608aa25fd6cbc27a15e71bb4549f0b653a754e28026b7729094cc554a5d481",
+  "gateway_image_sha256": "1342ed712f8e53222d98ff791a4ff1dcc362e3a17ce7c7c478f76ef5068fc33e",
+  "gateway": "Linux UML 6.12.117, private test exit",
+  "android": "AOSP 29 x86_64 software emulator. Host timeouts and startup sequencing adjusted for TCG.",
+  "observed": [
+    "initial_direct",
+    "secure_windows",
+    "setup",
+    "webview_https",
+    "gateway_loss",
+    "manual_disconnect"
+  ],
+  "exit_suites": 2,
+  "direct_controls": {
+    "before": {
+      "TCP v4": "echo",
+      "UDP v4": "echo",
+      "TCP v6": "echo",
+      "UDP v6": "echo"
+    },
+    "active": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "gateway-down": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "recovered": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "after": {
+      "TCP v4": "echo",
+      "UDP v4": "echo",
+      "TCP v6": "echo",
+      "UDP v6": "echo"
+    }
+  },
+  "dns": {
+    "before": {
+      "A": "direct",
+      "AAAA": "direct"
+    },
+    "active": {
+      "A": "exit",
+      "AAAA": "exit"
+    },
+    "gateway-down": {
+      "A": "timeout",
+      "AAAA": "timeout"
+    },
+    "recovered": {
+      "A": "exit",
+      "AAAA": "exit"
+    },
+    "after": {
+      "A": "direct",
+      "AAAA": "direct"
+    }
+  },
+  "profile_views": [
+    "en",
+    "stopped"
+  ],
+  "exit_approval": [
+    "cancelled",
+    "revoked",
+    "reopened",
+    "review-required"
+  ],
+  "disconnect_review": [
+    "cancelled",
+    "confirmed"
+  ],
+  "dns_disclosure": [
+    "cancel",
+    "review"
+  ],
+  "controller_script_sha256": "f34c37b8cd0120f213282f899ebcd8c0fb2ae95fe65125cfdd462663688fca62",
+  "scope": "Software guest with isolated gateway, fixture-only traffic and a disposable profile. Physical handset and carrier behavior remain unverified.",
+  "mode_tile": [
+    {
+      "mode": "Normal",
+      "before": 198,
+      "after": 223,
+      "peak_ms": 742,
+      "late": 0,
+      "visible_ms": 46239
+    },
+    {
+      "mode": "Low Latency",
+      "before": 289,
+      "after": 315,
+      "peak_ms": 1562,
+      "late": 0,
+      "visible_ms": 4917
+    },
+    {
+      "mode": "Economy",
+      "before": 379,
+      "after": 408,
+      "peak_ms": 1562,
+      "late": 0,
+      "visible_ms": 5489
+    },
+    {
+      "mode": "Normal",
+      "before": 474,
+      "after": 505,
+      "peak_ms": 1562,
+      "late": 0,
+      "visible_ms": 5350
+    }
+  ]
+}
