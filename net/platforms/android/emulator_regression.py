@@ -367,9 +367,10 @@ def profile_summary(output):
 def approval_summary(output):
     steps = ["cancelled", "revoked", "reopened", "review-required"]
     timeline = [line for line in output.splitlines() if line.startswith((
-        b"KNP:phase:disconnect", b"KNP:session-profile:stopped", b"KNP:phase:exit-approval",
+        b"KNP:phase:disconnect", b"KNP:disconnect-review:", b"KNP:session-profile:stopped", b"KNP:phase:exit-approval",
         b"KNP:exit-approval:", b"Manual disconnect removed both VPN routes"))]
-    expected = [b"KNP:phase:disconnect", b"KNP:session-profile:stopped", b"KNP:phase:exit-approval",
+    expected = [b"KNP:phase:disconnect", b"KNP:disconnect-review:cancelled", b"KNP:disconnect-review:confirmed",
+                b"KNP:session-profile:stopped", b"KNP:phase:exit-approval",
                 *(b"KNP:exit-approval:" + step.encode() for step in steps),
                 b"Manual disconnect removed both VPN routes and the underlay decoy became reachable again"]
     require(timeline == expected, "Incomplete Android exit approval verification")

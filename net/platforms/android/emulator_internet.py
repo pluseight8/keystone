@@ -565,6 +565,14 @@ class Emulator:
         x1, y1, x2, y2 = self.bounds(node)
         self.shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
+    def disconnect_exit(self, *, review=False):
+        # An upgrade trial can start with an older Preview in this same guest.
+        from emulator_profile import disconnect_exit
+        versions = re.findall(r"\bversionCode=([1-9][0-9]*)\b", self.shell("dumpsys", "package", self.app))
+        if len(versions) != 1:
+            raise RuntimeError("Expected one installed Android client version")
+        disconnect_exit(self, int(versions[0]), review=review)
+
     def click(self, label, scroll=False, package=None):
         def matches():
             return [node for node in self.nodes()
@@ -1462,7 +1470,7 @@ def main():
         guest.tunnel(True)
         ExitFixture.wait(lambda: any(n.get("package") == guest.app and n.get("text") == "Disconnect"
                                      and n.get("enabled") == "true" for n in guest.nodes()), 15)
-        guest.click("Disconnect", package=guest.app)
+        guest.disconnect_exit(review=args.check_exit_approval)
         guest.tunnel(False)
         check_disconnect_screen(guest)
         guest.probe("socket", "PASS direct socket", fixture.direct_port)

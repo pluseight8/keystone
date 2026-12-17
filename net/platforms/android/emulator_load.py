@@ -98,7 +98,7 @@ def verify_mode(guest, expected):
 def switch(guest, fixture, previous, selected):
     # Start a new connection to the same approved exit. Both action buttons
     # are outside the scroll view. Reopening Settings returns it to the top.
-    guest.click("Disconnect", package=guest.app)
+    guest.disconnect_exit()
     guest.tunnel(False)
     guest.click("Done", package=guest.app)
     guest.click("Settings", package=guest.app)

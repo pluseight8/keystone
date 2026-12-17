@@ -121,7 +121,9 @@ class KeystoneVpnService : VpnService() {
 
     // Only the main looper accesses this object. A dialog retained by an
     // older screen cannot apply its choice to a later VPN session.
-    internal class Session(val profile: VpnProfile) {
+    internal class Session(val profile: VpnProfile, private val end: SessionDisconnect) {
+        fun disconnect(): Boolean = activeSession === this && end.request()
+
         private val registration = CallbackRegistration()
         private var routeWatch: RouteWatch? = null
         val routes get() = routeWatch?.state?.routes
@@ -137,7 +139,8 @@ class KeystoneVpnService : VpnService() {
             }
         }
 
-        fun closeRoutes(cm: ConnectivityManager) {
+        fun close(cm: ConnectivityManager) {
+            end.close()
             val previous = routeWatch
             routeWatch = null
             registration.close { previous?.let { cm.unregisterNetworkCallback(it) } }
@@ -181,7 +184,6 @@ class KeystoneVpnService : VpnService() {
         internal var exitRetry: ExitRetry? = null
             private set
         const val CONNECT = "org.keystone.net.CONNECT"
-        const val DISCONNECT = "org.keystone.net.DISCONNECT"
         const val START_DIGEST = "org.keystone.net.START_DIGEST"
         private val worker = Executors.newSingleThreadExecutor()
         private val shutdown = VpnShutdown(worker)
@@ -410,13 +412,6 @@ class KeystoneVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
         val prefs = getSharedPreferences("peer", Context.MODE_PRIVATE)
-        if (action == DISCONNECT) {
-            if (managedByAndroid() == false) {
-                prefs.edit().putBoolean("resume", false).commit()
-                finishTunnel()
-            } else if (!running) stopSelf(startId)
-            return if (internet) START_STICKY else START_NOT_STICKY
-        }
         if (running || stopping) return if (internet) START_STICKY else START_NOT_STICKY
         startIssue = null
         fun refused(reason: StartIssue? = null): Int {
@@ -470,7 +465,10 @@ class KeystoneVpnService : VpnService() {
         // After whole-process loss Android owns blocking. DNS may still
         // leave the device outside the VPN even with lockdown enabled.
         guardTun = if (internet) tun else null
-        activeSession = Session(profile)
+        activeSession = Session(profile, SessionDisconnect({ isAlwaysOn }, { isLockdownEnabled }) {
+            prefs.edit().putBoolean("resume", false).commit()
+            finishTunnel()
+        })
         running = true
         serviceStatus = if (internet) "Recovering · internet traffic blocked" else "Recovering"
         startWorker(tun, profile, replacing = false)
@@ -539,7 +537,7 @@ class KeystoneVpnService : VpnService() {
         tracker.close { cm.unregisterNetworkCallback(networkCallback) }
         available.clear()
         handler.removeCallbacks(statusTick)
-        activeSession?.closeRoutes(cm)
+        activeSession?.close(cm)
         activeSession = null
         exitRetry = null
         if (running) {

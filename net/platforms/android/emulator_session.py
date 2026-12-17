@@ -146,7 +146,7 @@ def check_session_modes(guest, fixture):
             "Unexpected direct traffic during mode switch")
     print("KNP:phase:session-restore", flush=True)
     guest.start_app()
-    guest.click("Disconnect", package=guest.app)
+    guest.disconnect_exit()
     guest.tunnel(False)
     guest.reconnect(fixture.pin)
     guest.ready()

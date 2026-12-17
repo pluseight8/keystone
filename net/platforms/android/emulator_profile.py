@@ -196,6 +196,56 @@ def stopped_check(guest):
     print("KNP:session-profile:stopped", flush=True)
 
 
+def disconnect_dialog(tree, package):
+    """Accept only the protected English review with its two distinct actions."""
+    own = [n for n in tree if n.get("package") == package]
+    expected = ("Apps and DNS queries may immediately use the network outside Keystone. "
+                "Pause sensitive transfers first.")
+    if [n.get("text") for n in own if n.get("resource-id") == "android:id/message"] != [expected]:
+        return False
+    if sum(n.get("text") == "Disconnect internet VPN?" for n in own) != 1:
+        return False
+    buttons = {}
+    for key, label in (("button1", "disconnect vpn"), ("button2", "cancel")):
+        matches = [n for n in own if n.get("resource-id") == "android:id/" + key]
+        if (len(matches) != 1 or matches[0].get("enabled") != "true" or
+                matches[0].get("text", "").casefold() != label):
+            return False
+        buttons[key] = matches[0]
+    return buttons
+
+
+def disconnect_exit(guest, version, *, review):
+    if version < 59:
+        require(not review, "Missing Android disconnect review")
+        guest.click("Disconnect", package=guest.app)
+        return
+
+    def open_dialog():
+        guest.click("Disconnect", package=guest.app)
+        wait(lambda: disconnect_dialog(guest.nodes(), guest.app), "Missing Android disconnect warning", 15)
+        check_secure_windows(guest.shell("dumpsys", "window", "windows"), guest.app, dialog=True)
+        buttons = disconnect_dialog(guest.nodes(), guest.app)
+        require(buttons, "Android disconnect warning changed")
+        return buttons
+
+    if review:
+        size = int(guest.shell("getconf", "PAGESIZE"))
+        original = vpn_session(guest, size)
+        guest.tap(open_dialog()["button2"])
+        wait(lambda: any(n.get("package") == guest.app and n.get("text") == "Disconnect"
+                         and n.get("enabled") == "true" for n in guest.nodes()),
+             "Android disconnect cancellation did not return to the active session", 15)
+        require(vpn_session(guest, size) == original, "Android disconnect cancellation changed the session")
+        print("KNP:disconnect-review:cancelled", flush=True)
+    confirm = open_dialog()["button1"]
+    if review:
+        require(vpn_session(guest, size) == original, "Android VPN changed during disconnect review")
+    guest.tap(confirm)
+    if review:
+        print("KNP:disconnect-review:confirmed", flush=True)
+
+
 def approval_dialog(tree, package, api, pin, port, resolvers, *, reconnect=False):
     """Inspect the selection locally. Only the result may leave the emulator controller."""
     messages = [node.get("text", "") for node in tree if node.get("package") == package

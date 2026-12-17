@@ -40,8 +40,11 @@ internal class VpnProtection private constructor(
 
     companion object {
         fun read(internet: Boolean, watching: Boolean, now: Long,
-                 alwaysOn: () -> Boolean, lockdown: () -> Boolean): VpnProtection {
-            val state = try {
+                 alwaysOn: () -> Boolean, lockdown: () -> Boolean): VpnProtection =
+            VpnProtection(internet, watching, now, policy(alwaysOn, lockdown))
+
+        internal fun policy(alwaysOn: () -> Boolean, lockdown: () -> Boolean): State =
+            try {
                 val managed = alwaysOn()
                 val blocked = lockdown()
                 when {
@@ -54,9 +57,27 @@ internal class VpnProtection private constructor(
             } catch (_: RuntimeException) {
                 State.UNKNOWN
             }
-            return VpnProtection(internet, watching, now, state)
-        }
     }
+}
+
+// Bound to one service session on the main looper. A dismissed or stale
+// screen must never be able to stop a replacement connection, even when
+// both sessions use the same saved profile.
+internal class SessionDisconnect(alwaysOn: () -> Boolean, lockdown: () -> Boolean, stop: () -> Unit) {
+    private class Target(val alwaysOn: () -> Boolean, val lockdown: () -> Boolean, val stop: () -> Unit)
+    private var target: Target? = Target(alwaysOn, lockdown, stop)
+
+    fun request(): Boolean {
+        val shown = target ?: return false
+        if (VpnProtection.policy(shown.alwaysOn, shown.lockdown) != VpnProtection.State.OFF ||
+            target !== shown) return false
+        close()
+        shown.stop()
+        return true
+    }
+
+    // Drop all service references when Android stops or revokes the VPN.
+    fun close() { target = null }
 }
 
 /** What Android currently lists for the default VPN. No traffic or resolver lookups. */
