@@ -1,6 +1,8 @@
 # Keystone for Android
 
-## One-button connection · 0.1.58-alpha-test (59)
+## One-button connection · 0.1.59-alpha-test (60)
+
+Code 60 checks the VPN interface on specific routes as well as both default routes. On Android 13 and later the routes must also be unicast. If recovery cannot confirm a matching profile, check VPN routes before resuming transfers. This display does not protect DNS after a forced stop.
 
 In code 59, pause sensitive transfers before disconnecting an internet exit. **Disconnect** opens a protected warning because ordinary apps and DNS queries may immediately return to the underlying network. **Cancel** leaves the session running. **Disconnect VPN** asks the current service to close that particular session. Switching away dismisses the warning. If Android has taken over the VPN, or its policy cannot be read, check Android VPN settings. A new connection needs a new decision. Personal peer sessions keep their single-tap disconnect.
 

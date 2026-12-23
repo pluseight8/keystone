@@ -275,7 +275,10 @@ def nearby_session(client, binary, work, device):
         stop = threading.Event()
         try:
             with participant_lab.inside(hosts[0]):
-                client.action.emit("clicked")
+                client.connect_on_open = True
+                client.connect_once()
+                client.connect_once()
+                assert not client.connect_on_open
             assert client.headline.get_text() == tr("Starting your node…", "Запуск узла…")
             host = client.nearby_stop
             wait_for_local_network(client, 0)

@@ -1,0 +1,549 @@
+[
+  {
+    "platform": "Linux Android native policy",
+    "kernel": "7.3.9-ogc1.1.fc45.x86_64",
+    "sha256": {
+      "client": "2c314436e80a34dbddf314548661cb4fe6865612e732647e1f8cda9b30e51f56",
+      "gateway": "2c314436e80a34dbddf314548661cb4fe6865612e732647e1f8cda9b30e51f56",
+      "driver": "7b0b257f04ca15d7e4c2de88ce7b874b1d45b5e653acd9b30f4c12406f8b5fc9",
+      "probe": "7852d49884500016b0f8a0790910f5995c35d4270d5ffed02edb855643b352e4",
+      "server": "5f3df4e96b52a73a6223332833d28e34b7c667ceb04112ecfc41571596441171"
+    },
+    "mode": "Economy",
+    "transport": 4,
+    "mbit": 12,
+    "qdisc": {
+      "bytes": 5677388,
+      "packets": 6044,
+      "drops": 0,
+      "requeues": 0
+    },
+    "app_tun": {
+      "rx_bytes": 4432884,
+      "rx_packets": 3584,
+      "rx_dropped": 0,
+      "rx_errors": 0,
+      "tx_bytes": 94290,
+      "tx_packets": 1383,
+      "tx_dropped": 0,
+      "tx_errors": 0
+    },
+    "service_tun": {
+      "rx_bytes": 94242,
+      "rx_packets": 1382,
+      "rx_dropped": 0,
+      "rx_errors": 0,
+      "tx_bytes": 4432884,
+      "tx_packets": 3584,
+      "tx_dropped": 0,
+      "tx_errors": 0
+    },
+    "direction": "download",
+    "measurements": [
+      {
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 0.221,
+          "p95_ms": 0.624,
+          "max_ms": 0.776
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 22.02,
+          "p95_ms": 34.298,
+          "max_ms": 39.994
+        },
+        "transfers": [
+          {
+            "body_ms": 1708.860594,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "family": "v6",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 0.234,
+          "p95_ms": 0.27,
+          "max_ms": 0.405
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 24.37,
+          "p95_ms": 60.856,
+          "max_ms": 99.539
+        },
+        "transfers": [
+          {
+            "body_ms": 1736.254544,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      }
+    ]
+  },
+  {
+    "platform": "Linux Android native policy",
+    "kernel": "7.3.9-ogc1.1.fc45.x86_64",
+    "sha256": {
+      "client": "2c314436e80a34dbddf314548661cb4fe6865612e732647e1f8cda9b30e51f56",
+      "gateway": "2c314436e80a34dbddf314548661cb4fe6865612e732647e1f8cda9b30e51f56",
+      "driver": "7b0b257f04ca15d7e4c2de88ce7b874b1d45b5e653acd9b30f4c12406f8b5fc9",
+      "probe": "7852d49884500016b0f8a0790910f5995c35d4270d5ffed02edb855643b352e4",
+      "server": "5f3df4e96b52a73a6223332833d28e34b7c667ceb04112ecfc41571596441171"
+    },
+    "mode": "Low Latency",
+    "transport": 4,
+    "mbit": 12,
+    "qdisc": {
+      "bytes": 5638594,
+      "packets": 5827,
+      "drops": 0,
+      "requeues": 0
+    },
+    "app_tun": {
+      "rx_bytes": 4432892,
+      "rx_packets": 3584,
+      "rx_dropped": 0,
+      "rx_errors": 0,
+      "tx_bytes": 87466,
+      "tx_packets": 1266,
+      "tx_dropped": 0,
+      "tx_errors": 0
+    },
+    "service_tun": {
+      "rx_bytes": 87418,
+      "rx_packets": 1265,
+      "rx_dropped": 0,
+      "rx_errors": 0,
+      "tx_bytes": 4432892,
+      "tx_packets": 3584,
+      "tx_dropped": 0,
+      "tx_errors": 0
+    },
+    "direction": "download",
+    "measurements": [
+      {
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 0.209,
+          "p95_ms": 0.521,
+          "max_ms": 0.644
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 24.084,
+          "p95_ms": 51.993,
+          "max_ms": 93.547
+        },
+        "transfers": [
+          {
+            "body_ms": 1706.535092,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "family": "v6",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 0.214,
+          "p95_ms": 0.415,
+          "max_ms": 0.608
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 15.735,
+          "p95_ms": 56.861,
+          "max_ms": 60.902
+        },
+        "transfers": [
+          {
+            "body_ms": 1731.3721,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      }
+    ]
+  },
+  {
+    "platform": "Linux Android native policy",
+    "kernel": "7.3.9-ogc1.1.fc45.x86_64",
+    "sha256": {
+      "client": "2c314436e80a34dbddf314548661cb4fe6865612e732647e1f8cda9b30e51f56",
+      "gateway": "2c314436e80a34dbddf314548661cb4fe6865612e732647e1f8cda9b30e51f56",
+      "driver": "7b0b257f04ca15d7e4c2de88ce7b874b1d45b5e653acd9b30f4c12406f8b5fc9",
+      "probe": "7852d49884500016b0f8a0790910f5995c35d4270d5ffed02edb855643b352e4",
+      "server": "5f3df4e96b52a73a6223332833d28e34b7c667ceb04112ecfc41571596441171"
+    },
+    "mode": "Normal",
+    "transport": 4,
+    "mbit": 12,
+    "qdisc": {
+      "bytes": 5658977,
+      "packets": 5879,
+      "drops": 0,
+      "requeues": 0
+    },
+    "app_tun": {
+      "rx_bytes": 4432884,
+      "rx_packets": 3584,
+      "rx_dropped": 0,
+      "rx_errors": 0,
+      "tx_bytes": 91918,
+      "tx_packets": 1352,
+      "tx_dropped": 0,
+      "tx_errors": 0
+    },
+    "service_tun": {
+      "rx_bytes": 91870,
+      "rx_packets": 1351,
+      "rx_dropped": 0,
+      "rx_errors": 0,
+      "tx_bytes": 4432932,
+      "tx_packets": 3585,
+      "tx_dropped": 0,
+      "tx_errors": 0
+    },
+    "direction": "download",
+    "measurements": [
+      {
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 0.213,
+          "p95_ms": 0.317,
+          "max_ms": 0.47
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 22.447,
+          "p95_ms": 50.417,
+          "max_ms": 82.674
+        },
+        "transfers": [
+          {
+            "body_ms": 1708.821914,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "family": "v6",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 0.232,
+          "p95_ms": 0.263,
+          "max_ms": 0.457
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 36.578,
+          "p95_ms": 81.005,
+          "max_ms": 82.194
+        },
+        "transfers": [
+          {
+            "body_ms": 1735.196531,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      }
+    ]
+  },
+  {
+    "platform": "Linux Android native policy",
+    "kernel": "7.3.9-ogc1.1.fc45.x86_64",
+    "sha256": {
+      "client": "2c314436e80a34dbddf314548661cb4fe6865612e732647e1f8cda9b30e51f56",
+      "gateway": "2c314436e80a34dbddf314548661cb4fe6865612e732647e1f8cda9b30e51f56",
+      "driver": "7b0b257f04ca15d7e4c2de88ce7b874b1d45b5e653acd9b30f4c12406f8b5fc9",
+      "probe": "7852d49884500016b0f8a0790910f5995c35d4270d5ffed02edb855643b352e4",
+      "server": "5f3df4e96b52a73a6223332833d28e34b7c667ceb04112ecfc41571596441171"
+    },
+    "mode": "Economy",
+    "transport": 6,
+    "mbit": 12,
+    "qdisc": {
+      "bytes": 8767873,
+      "packets": 9207,
+      "drops": 0,
+      "requeues": 0
+    },
+    "app_tun": {
+      "rx_bytes": 153370,
+      "rx_packets": 2177,
+      "rx_dropped": 0,
+      "rx_errors": 0,
+      "tx_bytes": 6682055,
+      "tx_packets": 5387,
+      "tx_dropped": 0,
+      "tx_errors": 0
+    },
+    "service_tun": {
+      "rx_bytes": 6682007,
+      "rx_packets": 5386,
+      "rx_dropped": 0,
+      "rx_errors": 0,
+      "tx_bytes": 153418,
+      "tx_packets": 2178,
+      "tx_dropped": 0,
+      "tx_errors": 0
+    },
+    "direction": "upload",
+    "measurements": [
+      {
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 0.225,
+          "p95_ms": 0.385,
+          "max_ms": 0.568
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 21.958,
+          "p95_ms": 96.235,
+          "max_ms": 165.979
+        },
+        "transfers": [
+          {
+            "write_ms": 958.251163,
+            "receipt_ms": 1765.142622,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "family": "v6",
+        "verified_mib": 4,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 0.248,
+          "p95_ms": 0.306,
+          "max_ms": 0.441
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 22.52,
+          "p95_ms": 169.368,
+          "max_ms": 181.66
+        },
+        "transfers": [
+          {
+            "write_ms": 923.460628,
+            "receipt_ms": 1789.315286,
+            "echoes": 23
+          },
+          {
+            "write_ms": 862.763869,
+            "receipt_ms": 1782.6638,
+            "echoes": 1
+          }
+        ],
+        "outside_window_ms": [
+          18.696
+        ]
+      }
+    ]
+  },
+  {
+    "platform": "Linux Android native policy",
+    "kernel": "7.3.9-ogc1.1.fc45.x86_64",
+    "sha256": {
+      "client": "2c314436e80a34dbddf314548661cb4fe6865612e732647e1f8cda9b30e51f56",
+      "gateway": "2c314436e80a34dbddf314548661cb4fe6865612e732647e1f8cda9b30e51f56",
+      "driver": "7b0b257f04ca15d7e4c2de88ce7b874b1d45b5e653acd9b30f4c12406f8b5fc9",
+      "probe": "7852d49884500016b0f8a0790910f5995c35d4270d5ffed02edb855643b352e4",
+      "server": "5f3df4e96b52a73a6223332833d28e34b7c667ceb04112ecfc41571596441171"
+    },
+    "mode": "Low Latency",
+    "transport": 6,
+    "mbit": 12,
+    "qdisc": {
+      "bytes": 5893592,
+      "packets": 6509,
+      "drops": 0,
+      "requeues": 0
+    },
+    "app_tun": {
+      "rx_bytes": 105290,
+      "rx_packets": 1526,
+      "rx_dropped": 0,
+      "rx_errors": 0,
+      "tx_bytes": 4448038,
+      "tx_packets": 3637,
+      "tx_dropped": 0,
+      "tx_errors": 0
+    },
+    "service_tun": {
+      "rx_bytes": 4448038,
+      "rx_packets": 3637,
+      "rx_dropped": 0,
+      "rx_errors": 0,
+      "tx_bytes": 105338,
+      "tx_packets": 1527,
+      "tx_dropped": 0,
+      "tx_errors": 0
+    },
+    "direction": "upload",
+    "measurements": [
+      {
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 0.224,
+          "p95_ms": 0.4,
+          "max_ms": 1.217
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 22.821,
+          "p95_ms": 111.757,
+          "max_ms": 170.369
+        },
+        "transfers": [
+          {
+            "write_ms": 1004.79871,
+            "receipt_ms": 1767.345448,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "family": "v6",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 0.245,
+          "p95_ms": 0.409,
+          "max_ms": 0.539
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 16.385,
+          "p95_ms": 110.225,
+          "max_ms": 112.238
+        },
+        "transfers": [
+          {
+            "write_ms": 1126.750412,
+            "receipt_ms": 1793.414742,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      }
+    ]
+  },
+  {
+    "platform": "Linux Android native policy",
+    "kernel": "7.3.9-ogc1.1.fc45.x86_64",
+    "sha256": {
+      "client": "2c314436e80a34dbddf314548661cb4fe6865612e732647e1f8cda9b30e51f56",
+      "gateway": "2c314436e80a34dbddf314548661cb4fe6865612e732647e1f8cda9b30e51f56",
+      "driver": "7b0b257f04ca15d7e4c2de88ce7b874b1d45b5e653acd9b30f4c12406f8b5fc9",
+      "probe": "7852d49884500016b0f8a0790910f5995c35d4270d5ffed02edb855643b352e4",
+      "server": "5f3df4e96b52a73a6223332833d28e34b7c667ceb04112ecfc41571596441171"
+    },
+    "mode": "Normal",
+    "transport": 6,
+    "mbit": 12,
+    "qdisc": {
+      "bytes": 5872822,
+      "packets": 6446,
+      "drops": 0,
+      "requeues": 0
+    },
+    "app_tun": {
+      "rx_bytes": 101774,
+      "rx_packets": 1473,
+      "rx_dropped": 0,
+      "rx_errors": 0,
+      "tx_bytes": 4446906,
+      "tx_packets": 3621,
+      "tx_dropped": 0,
+      "tx_errors": 0
+    },
+    "service_tun": {
+      "rx_bytes": 4446906,
+      "rx_packets": 3621,
+      "rx_dropped": 0,
+      "rx_errors": 0,
+      "tx_bytes": 101774,
+      "tx_packets": 1473,
+      "tx_dropped": 0,
+      "tx_errors": 0
+    },
+    "direction": "upload",
+    "measurements": [
+      {
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 0.224,
+          "p95_ms": 0.471,
+          "max_ms": 0.497
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 22.998,
+          "p95_ms": 153.131,
+          "max_ms": 166.102
+        },
+        "transfers": [
+          {
+            "write_ms": 945.370532,
+            "receipt_ms": 1762.493596,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "family": "v6",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 0.243,
+          "p95_ms": 1.616,
+          "max_ms": 5.041
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 20.28,
+          "p95_ms": 54.113,
+          "max_ms": 73.671
+        },
+        "transfers": [
+          {
+            "write_ms": 1187.682777,
+            "receipt_ms": 1793.653933,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      }
+    ]
+  }
+]

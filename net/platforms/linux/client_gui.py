@@ -106,7 +106,7 @@ def read_vpn(path):
     choice = _read_private(path)
     if choice is None:
         return {"required": False, "contact": None}
-    if set(choice) != {"required", "contact"} or type(choice["required"]) is not bool:
+    if not isinstance(choice, dict) or set(choice) != {"required", "contact"} or type(choice["required"]) is not bool:
         raise ValueError("invalid VPN preference")
     if choice["contact"] is not None:
         participant.parse_contacts(choice["contact"])
@@ -119,6 +119,8 @@ def read_provider(path):
     value = _read_private(path)
     if value is None or value == {}:
         return {}
+    if not isinstance(value, dict):
+        raise ValueError("invalid application selection")
     app = value.get("application")
     if (set(value) != {"application"} or not isinstance(app, str) or
             any(ord(c) < 32 for c in app) or (app != "gnome-web" and not Path(app).is_absolute())):
@@ -662,14 +664,17 @@ class VpnContact(Adw.AlertDialog):
 
 
 class Client(Adw.Application):
-    def __init__(self, binary, profile=None, command=""):
+    def __init__(self, binary, profile=None, command="", *, connect=False):
         super().__init__(application_id="org.keystone.Network.Scope", flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.connect_on_open = connect
+        self.selection_error = False
         self.binary = str(binary)
         self.choice_path = Path(GLib.get_user_config_dir()) / "keystone/launcher/last.json"
         try:
             self.choice = read_choice(self.choice_path)
         except (OSError, ValueError, RecursionError):
             self.choice = {}
+            self.selection_error = True
         self.prefer_nearby = self.choice.pop("nearby", False) and not profile
         self.initial_profile = str(profile or self.choice.get("profile", ""))
         self.provider_path = self.choice_path.with_name("application-vpn.json")
@@ -677,6 +682,7 @@ class Client(Adw.Application):
             self.provider_choice = read_provider(self.provider_path) if not (profile or command) else {}
         except (OSError, ValueError, RecursionError):
             self.provider_choice = {}
+            self.selection_error = True
         self.selected_app = (self.provider_choice or self.choice).get("application", "gnome-web" if has_web() else "")
         self.initial_command = command or self.selected_command()
         self.proc = None
@@ -1317,6 +1323,20 @@ class Client(Adw.Application):
         self.connection_mode.connect("notify::selected", self.switch_scope)
         self.switch_scope()
         self.window.present()
+        self.connect_once()
+
+    def connect_once(self):
+        # Consume the request before any dialog. Reactivation must never
+        # toggle off a live session or retry a cancelled approval.
+        if not self.connect_on_open:
+            return
+        self.connect_on_open = False
+        if self.selection_error:
+            self.settings.set_expanded(True)
+            self.show_error(tr("Check the saved connection before connecting.",
+                               "Проверьте сохранённое подключение в настройках."))
+        elif not self.closing and self.proc is None and not self.nearby_stop:
+            self.toggle(self.action)
 
     def choose_application(self, _button):
         dialog = Gtk.FileChooserNative.new(tr("Choose an executable", "Выберите исполняемый файл"), self.window,
@@ -1686,11 +1706,12 @@ class Client(Adw.Application):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--connect", action="store_true", help="Request Connect once after opening the window")
     parser.add_argument("--profile", type=Path)
     parser.add_argument("--binary", type=Path,
                         default=Path(shutil.which("keystone-node") or HERE.parents[1] / "target/release/keystone-node"))
     args = parser.parse_args()
-    client = Client(args.binary, args.profile)
+    client = Client(args.binary, args.profile, connect=args.connect)
     signal.signal(signal.SIGTERM, lambda *_: GLib.idle_add(client.window.close) if client.get_active_window() else None)
     return client.run([sys.argv[0]])
 

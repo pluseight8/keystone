@@ -14,6 +14,20 @@ import client_gui as gui
 
 
 class Modes(unittest.TestCase):
+    def test_explicit_launch_reuses_connect_once_and_never_disconnects(self):
+        for flag, error, busy in ((False, False, False), (True, False, False),
+                                  (True, True, False), (True, False, True)):
+            client = Mock(connect_on_open=flag, selection_error=error, closing=False,
+                          proc=None, nearby_stop=busy)
+            gui.Client.connect_once(client)
+            gui.Client.connect_once(client)
+            if flag and not error and not busy:
+                client.toggle.assert_called_once_with(client.action)
+            else:
+                client.toggle.assert_not_called()
+            self.assertEqual(client.show_error.call_count, int(error))
+
+
     def test_konsole_uses_a_new_terminal_and_private_session_for_the_shell(self):
         selection = Mock(selected_app="/usr/bin/konsole")
         expected = ("/usr/bin/konsole --separate --builtin-profile -e /usr/bin/dbus-run-session"

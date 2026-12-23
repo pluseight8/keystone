@@ -2,6 +2,10 @@
 
 Keystone remains a controlled alpha. This log continues the [reinstallation checkpoint](verification-stage-eight.md#14-december-2026--reinstallation-checkpoint). All network fixtures use isolated links and disposable identities. No test authorizes a public relay, exit or system-wide installation.
 
+## 23 December 2026 · Bazzite KDE and Android 60
+
+[Build, installation and live trial log](recovery-dec23.md) for [3d94f8c](https://github.com/pluseight8/keystone/commit/3d94f8c2ff1dc15a1a315dc6314e715688f16601). Keep the closed-test decision below. The previous workspace’s unfinished tests have no credit here.
+
 ## 17 December 2026 · Daily-use decision
 
 **Keep Android in closed testing.** On Android 10, 15 and 16 an independent app received direct A and AAAA answers after a forced stop even with system blocking enabled. Leave Android's protection enabled. Avoid sensitive traffic if Keystone stops. No physical handset has passed these gates in this workspace.
