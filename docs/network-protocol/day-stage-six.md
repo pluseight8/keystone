@@ -41,6 +41,8 @@ For sequential acceptance, run the same frozen source and worker with durations 
 
 ## Checking the stage-eight journals
 
+Each journal line must be one JSON object. The reader rejects duplicate keys, including nested duplicates, and nonfinite numbers. Outer loss, relay cost changes, relay failover and worker restart must each have complete start and end records matching the terminal counts. Different fault types can overlap. A failed cross-check invalidates the run for publication.
+
 Use the [evidence checker](../../net/platforms/linux/day_evidence.py) on one private directory at a time. It preserves the supervisor's live status and return code. For a completed workload it also rehashes the original worker and fixture files, matches the count and payload totals of application transactions, checks retry sequence numbers against both family counters and pairs the loss events. It emits only aggregate data and digests. The hashes identify what was measured. They require a separate trusted build record.
 
 ```sh

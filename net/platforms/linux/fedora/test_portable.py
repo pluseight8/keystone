@@ -6,6 +6,7 @@ import errno
 import hashlib
 import os
 from pathlib import Path
+import shlex
 import stat
 import subprocess
 import sys
@@ -140,6 +141,10 @@ def test(first, second, *, gtk):
         menu.unlink()
         portable.manage(data, "check")
         assert menu.is_file() and str(current) in menu.read_text()
+        commands = [shlex.split(line[5:]) for line in menu.read_text().splitlines()
+                    if line.startswith("Exec=")]
+        launcher = str(current / "usr/bin/keystone-scope")
+        assert commands == [[launcher, "--connect"], [launcher]]
         assert not list(current.rglob("*.service"))
         if gtk:
             subprocess.run([

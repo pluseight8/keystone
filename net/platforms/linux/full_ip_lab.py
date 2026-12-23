@@ -33,7 +33,7 @@ from internet_fixture import (
     certificate,
 )
 from ip_gateway import configure_gateway, worker_command
-from netns_lab import inside, make_namespace, read_exact, run
+from netns_lab import child_pids, inside, make_namespace, read_exact, run
 
 SCRIPT = Path(__file__).resolve()
 ASSIGNED = ("10.77.0.2", "fd42:77::2")
@@ -200,6 +200,22 @@ def path_mtu_test():
     return observed_mtu
 
 
+def fixture_https(curl, name, endpoint):
+    """Report the transfer that stopped the run without exposing the curl arguments."""
+    family = {NAME4: "ipv4", NAME6: "ipv6"}[name]
+    kind = {"/bulk": "bulk", "/": "page"}[endpoint]
+    begin = time.monotonic()
+    try:
+        return run(*curl, f"https://{name}{endpoint}", capture_output=True)
+    except subprocess.CalledProcessError as error:
+        elapsed = time.monotonic() - begin
+        received = len(error.stdout or b"")
+        raise RuntimeError(
+            f"HTTPS {family} {kind} failed with curl exit {error.returncode} "
+            f"after {elapsed:.3f} s and {received} response bytes"
+        ) from None
+
+
 def app_soak(directory, curl, soak):
     import hashlib
 
@@ -224,7 +240,7 @@ def app_soak(directory, curl, soak):
             burst = count % (30 if soak > 3600 else 6) == 1
             endpoint = "/bulk" if burst else "/"
             begin = time.monotonic()
-            result = run(*curl, f"https://{name}{endpoint}", capture_output=True)
+            result = fixture_https(curl, name, endpoint)
             payload = result.stdout
             assert (
                 hashlib.sha256(payload).hexdigest() == BULK_SHA256
@@ -295,7 +311,7 @@ def check_app(directory, http3, browser, soak, soak_only, udp_diagnose, dns_diag
         results = socket.getaddrinfo(name, 443, 0, socket.SOCK_STREAM)
         assert {info[-1][0] for info in results} == {host}
         start = time.monotonic()
-        result = run(*curl, f"https://{name}/bulk", capture_output=True)
+        result = fixture_https(curl, name, "/bulk")
         assert hashlib.sha256(result.stdout).hexdigest() == BULK_SHA256
         elapsed = time.monotonic() - start
         udp_roundtrip(host)
@@ -483,8 +499,7 @@ def routes(operation):
 
 
 def process_pid(launcher):
-    words = Path(f"/proc/{launcher}/task/{launcher}/children").read_text().split()
-    for pid in map(int, words):
+    for pid in child_pids(launcher):
         try:
             cmd = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
         except FileNotFoundError:

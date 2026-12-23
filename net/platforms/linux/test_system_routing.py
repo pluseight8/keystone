@@ -103,6 +103,32 @@ class GuardRouting(unittest.TestCase):
             guard.label_resolver_copy(guard.NSS, Path("/etc/nsswitch.conf"))
             command.assert_not_called()
 
+    def test_resolver_bind_identity_and_contents_are_both_required(self):
+        with TemporaryDirectory() as tmp:
+            resolver, nss, public, alias, other = (
+                Path(tmp, name) for name in ("resolver", "nss", "resolv.conf", "target", "other")
+            )
+            resolver.write_text("nameserver 192.0.2.3\n")
+            nss.write_text("hosts: files dns\n")
+            alias.hardlink_to(resolver)
+            public.symlink_to(alias)
+            other.write_bytes(resolver.read_bytes())
+            with patch.multiple(guard, RESOLVER=resolver, NSS=nss, SYSTEM_RESOLVER=public,
+                                SYSTEM_NSS=nss):
+                state = {"binds": [[resolver, alias], [nss, nss]]}
+                self.assertFalse(guard.matches_resolver(state))
+                state["resolver_files"] = guard.resolver_fingerprints()
+                self.assertTrue(guard.matches_resolver(state))
+                for path in (resolver, nss):
+                    expected = path.read_bytes()
+                    path.write_bytes(expected + b"# changed\n")
+                    self.assertFalse(guard.matches_resolver(state))
+                    path.write_bytes(expected)
+                    self.assertTrue(guard.matches_resolver(state))
+                public.unlink()
+                public.symlink_to(other)
+                self.assertFalse(guard.matches_resolver(state))
+
     def test_device_guard_uses_the_same_approved_traffic(self):
         profile = guard.Profile("under0", "b" * 64, (), (),
                                 ("a" * 64 + "@192.0.2.2:3001,[2001:db8::2]:3002",), self.uid)

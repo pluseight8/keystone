@@ -1,0 +1,663 @@
+{
+  "source": "https://github.com/pluseight8/keystone/actions/runs/49899052010/job/153780510449",
+  "attempt": 1,
+  "job_conclusion": "failure",
+  "failed_scenarios": [
+    "existing VPN",
+    "languages",
+    "radio",
+    "setup"
+  ],
+  "commit": "ca40420104df8c720a6359f67efee4d81d9d3409",
+  "version_code": 54,
+  "android_api": 35,
+  "abi": "x86_64",
+  "scope": "Hosted Android app measurements from successful scenarios only. Percentiles reported by the guest controller. No raw samples in the annotation. Preview used its own APK on API 36 and the optimized document worker. Additional setup checks are separate. Only API 36 returned an observation with verifiable APK and worker hashes. At forced stop the direct listener observed both typed queries and the independent app received answers. The separate host lookup was unresolved. No cause was identified in the guard annotation.",
+  "document": {
+    "scenario": "document",
+    "apk_sha256": "2094a8ebbb89cb3e610659a3e991235309fb0a2b24a630418d93b4cb8de207db",
+    "binary_sha256": "7a85488cc39a35a89b44e7bc7cf678060fb4782b64ea5b59261a8b3d14f66e2d",
+    "direct_paths": [
+      "before",
+      "active",
+      "gateway-down",
+      "recovered",
+      "after"
+    ],
+    "load": [
+      {
+        "run": 1,
+        "mode": "Normal",
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 2.837,
+          "p95_ms": 45.926,
+          "max_ms": 85.409
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 46.147,
+          "p95_ms": 85.737,
+          "max_ms": 147.637
+        },
+        "transfers": [
+          {
+            "body_ms": 1853.831656,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "run": 1,
+        "mode": "Normal",
+        "family": "v6",
+        "verified_mib": 4,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 1.624,
+          "p95_ms": 43.39,
+          "max_ms": 82.266
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 33.571,
+          "p95_ms": 52.786,
+          "max_ms": 57.29
+        },
+        "transfers": [
+          {
+            "body_ms": 818.980163,
+            "echoes": 20
+          },
+          {
+            "body_ms": 801.434914,
+            "echoes": 4
+          }
+        ],
+        "outside_window_ms": [
+          46.764
+        ]
+      },
+      {
+        "run": 2,
+        "mode": "Low Latency",
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 5.959,
+          "p95_ms": 49.218,
+          "max_ms": 93.223
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 48.907,
+          "p95_ms": 81.715,
+          "max_ms": 95.928
+        },
+        "transfers": [
+          {
+            "body_ms": 1903.280061,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "run": 2,
+        "mode": "Low Latency",
+        "family": "v6",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 1.622,
+          "p95_ms": 42.522,
+          "max_ms": 265.194
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 32.634,
+          "p95_ms": 50.8,
+          "max_ms": 54.785
+        },
+        "transfers": [
+          {
+            "body_ms": 1063.348449,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "run": 3,
+        "mode": "Economy",
+        "family": "v4",
+        "verified_mib": 4,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 2.479,
+          "p95_ms": 42.72,
+          "max_ms": 87.014
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 46.989,
+          "p95_ms": 134.645,
+          "max_ms": 142.921
+        },
+        "transfers": [
+          {
+            "body_ms": 1212.783458,
+            "echoes": 19
+          },
+          {
+            "body_ms": 1478.550538,
+            "echoes": 5
+          }
+        ],
+        "outside_window_ms": [
+          47.572
+        ]
+      },
+      {
+        "run": 3,
+        "mode": "Economy",
+        "family": "v6",
+        "verified_mib": 4,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 1.716,
+          "p95_ms": 42.005,
+          "max_ms": 42.146
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 32.691,
+          "p95_ms": 51.042,
+          "max_ms": 51.571
+        },
+        "transfers": [
+          {
+            "body_ms": 820.807797,
+            "echoes": 23
+          },
+          {
+            "body_ms": 949.867707,
+            "echoes": 1
+          }
+        ],
+        "outside_window_ms": [
+          41.974
+        ]
+      },
+      {
+        "run": 4,
+        "mode": "Normal",
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 6.273,
+          "p95_ms": 55.907,
+          "max_ms": 101.49
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 48.61,
+          "p95_ms": 274.367,
+          "max_ms": 404.06
+        },
+        "transfers": [
+          {
+            "body_ms": 1967.661054,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "run": 4,
+        "mode": "Normal",
+        "family": "v6",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 1.675,
+          "p95_ms": 44.262,
+          "max_ms": 100.925
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 36.072,
+          "p95_ms": 51.547,
+          "max_ms": 65.193
+        },
+        "transfers": [
+          {
+            "body_ms": 1630.038156,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      }
+    ]
+  },
+  "resources": {
+    "apk_sha256": "2094a8ebbb89cb3e610659a3e991235309fb0a2b24a630418d93b4cb8de207db",
+    "binary_sha256": "7a85488cc39a35a89b44e7bc7cf678060fb4782b64ea5b59261a8b3d14f66e2d",
+    "exit_suites": 6,
+    "resumed_file": {
+      "family": "v4",
+      "interruption": "timeout",
+      "saved_bytes": 524288,
+      "resumed_bytes": 1572864,
+      "verified_bytes": 2097152,
+      "fresh_process": true,
+      "same_vpn": true
+    },
+    "endurance": {
+      "duration_seconds": 360,
+      "probe_sha256": "435446d0f4af66087ebc3b4585fb6354bb5aa5a685009dcbef3c4b13149de26d",
+      "webview": "passed",
+      "interval_seconds": 120,
+      "suites": 4,
+      "verified_https_mib": 16,
+      "elapsed_ms": 374860,
+      "cpu_seconds": 1.53,
+      "peak_threads": 24,
+      "peak_rss_kib": 163084,
+      "window": 2,
+      "first_median_rss_kib": 162892.0,
+      "last_median_rss_kib": 161872.0
+    },
+    "dns_disclosure": [
+      "cancel",
+      "review"
+    ]
+  },
+  "idle": {
+    "apk_sha256": "2094a8ebbb89cb3e610659a3e991235309fb0a2b24a630418d93b4cb8de207db",
+    "binary_sha256": "83102fffd6fb048c7045056cd5357a8171c25e6c0a15bf9cbb17e03ca8da5b10",
+    "modes": [
+      {
+        "mode": "Economy",
+        "screen_off_seconds": 135.0009,
+        "ip_bytes": 3169,
+        "packets": 23,
+        "tcp_payload_bytes": 1973,
+        "rtt_samples": 1,
+        "ui_seconds": 142.78
+      },
+      {
+        "mode": "Normal",
+        "screen_off_seconds": 135.001,
+        "ip_bytes": 5117,
+        "packets": 37,
+        "tcp_payload_bytes": 3193,
+        "rtt_samples": 7,
+        "ui_seconds": 142.88
+      },
+      {
+        "mode": "Low Latency",
+        "screen_off_seconds": 135.0009,
+        "ip_bytes": 7831,
+        "packets": 54,
+        "tcp_payload_bytes": 5023,
+        "rtt_samples": 15,
+        "ui_seconds": 142.96
+      }
+    ]
+  },
+  "backup": {
+    "scenario": "backup",
+    "apk_sha256": "2094a8ebbb89cb3e610659a3e991235309fb0a2b24a630418d93b4cb8de207db",
+    "binary_sha256": "83102fffd6fb048c7045056cd5357a8171c25e6c0a15bf9cbb17e03ca8da5b10",
+    "probe_sha256": "1d2ddd19862959d6f39c9742dbb83e90ea5f8404f514504268ead5f69be5ff86",
+    "exit_suites": 4,
+    "handovers": [
+      {
+        "index": 1,
+        "radio": "Cellular",
+        "locked": false,
+        "verified_seconds": 0.9,
+        "fresh_tcp_seconds": 1.14,
+        "original_tcp": "finished",
+        "guest_timing": {
+          "index": 1,
+          "selected_ms": 240,
+          "first_dial_ms": 243,
+          "authenticated_ms": 742,
+          "fresh_echo_ms": 1027,
+          "original": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 3,
+            "last_reply_ms": 28275,
+            "terminal_ms": 28526,
+            "peak_echo_ms": 633,
+            "over_3500_ms": 0
+          },
+          "bound": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 4,
+            "last_reply_ms": 27768,
+            "terminal_ms": 28019,
+            "peak_echo_ms": 547,
+            "over_3500_ms": 0
+          }
+        }
+      },
+      {
+        "index": 2,
+        "radio": "Wifi",
+        "locked": false,
+        "verified_seconds": 6.76,
+        "fresh_tcp_seconds": 7.1,
+        "original_tcp": "closed",
+        "guest_timing": {
+          "index": 2,
+          "selected_ms": 4097,
+          "first_dial_ms": 4102,
+          "authenticated_ms": 6606,
+          "fresh_echo_ms": 6941,
+          "original": {
+            "outcome": "closed",
+            "operation": "write",
+            "reason": "socket",
+            "vpn_snapshot": "same",
+            "replies": 16,
+            "before_marker": 2,
+            "last_reply_ms": 3885,
+            "terminal_ms": 4137,
+            "peak_echo_ms": 65,
+            "over_3500_ms": 0
+          },
+          "bound": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 4,
+            "last_reply_ms": 31232,
+            "terminal_ms": 31482,
+            "peak_echo_ms": 3661,
+            "over_3500_ms": 1
+          }
+        }
+      },
+      {
+        "index": 3,
+        "radio": "Cellular",
+        "locked": true,
+        "verified_seconds": 1.04,
+        "fresh_tcp_seconds": 1.42,
+        "original_tcp": "finished",
+        "guest_timing": {
+          "index": 3,
+          "selected_ms": 352,
+          "first_dial_ms": 352,
+          "authenticated_ms": 850,
+          "fresh_echo_ms": 1244,
+          "original": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 3,
+            "last_reply_ms": 28347,
+            "terminal_ms": 28597,
+            "peak_echo_ms": 1061,
+            "over_3500_ms": 0
+          },
+          "bound": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 5,
+            "last_reply_ms": 27963,
+            "terminal_ms": 28213,
+            "peak_echo_ms": 1109,
+            "over_3500_ms": 0
+          }
+        }
+      }
+    ],
+    "backup_review": "verified",
+    "backup_contact": [
+      "backup-1",
+      "unconfirmed",
+      "backup-1"
+    ],
+    "direct_paths": [
+      "before",
+      "active",
+      "gateway-down",
+      "recovered",
+      "forced-stop",
+      "restarted",
+      "reboot",
+      "after"
+    ],
+    "backup_dns": [
+      "before",
+      "active",
+      "gateway-down",
+      "recovered",
+      "restarted",
+      "reboot",
+      "after"
+    ],
+    "host_lookup": {
+      "before": "direct46",
+      "active": "exit46",
+      "gateway-down": "unresolved",
+      "recovered": "exit46",
+      "restarted": "exit46",
+      "reboot": "exit46",
+      "after": "direct46"
+    }
+  },
+  "preview36": {
+    "scenario": "preview36",
+    "android_api": 36,
+    "apk_sha256": "885e5dec3b5464fdcefea13cbf5131e93f640aeeaddb513e0eb459419f3a1053",
+    "binary_sha256": "7a85488cc39a35a89b44e7bc7cf678060fb4782b64ea5b59261a8b3d14f66e2d",
+    "exit_suites": 4,
+    "direct_paths": [
+      "before",
+      "active",
+      "gateway-down",
+      "wake-offline",
+      "recovered",
+      "after"
+    ],
+    "upload": [
+      {
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 5.143,
+          "p95_ms": 49.393,
+          "max_ms": 112.981
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 50.804,
+          "p95_ms": 190.005,
+          "max_ms": 220.134
+        },
+        "transfers": [
+          {
+            "write_ms": 1707.92529,
+            "receipt_ms": 2073.279534,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "family": "v6",
+        "verified_mib": 4,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 1.677,
+          "p95_ms": 43.128,
+          "max_ms": 239.217
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 28.701,
+          "p95_ms": 63.03,
+          "max_ms": 253.789
+        },
+        "transfers": [
+          {
+            "write_ms": 831.152913,
+            "receipt_ms": 1058.023254,
+            "echoes": 18
+          },
+          {
+            "write_ms": 711.299709,
+            "receipt_ms": 1032.302975,
+            "echoes": 6
+          }
+        ],
+        "outside_window_ms": [
+          9.567
+        ]
+      }
+    ],
+    "doze_outage": {
+      "idle_ms": [
+        0,
+        30000,
+        60000,
+        90000,
+        120000
+      ],
+      "wake": "blocked",
+      "recovery": "same-session",
+      "ready_ms": 17750,
+      "dns_paths": [
+        "before",
+        "active",
+        "gateway-down",
+        "wake-offline",
+        "recovered",
+        "after"
+      ]
+    },
+    "resumed_file": {
+      "family": "v6",
+      "interruption": "timeout",
+      "saved_bytes": 524288,
+      "resumed_bytes": 1572864,
+      "verified_bytes": 2097152,
+      "fresh_process": true,
+      "same_vpn": true
+    },
+    "endurance": {
+      "duration_seconds": 120,
+      "probe_sha256": "66ed946b05afe1a5c0eca03444acc2676b2bffd83d7b368e541878a9a36a0487",
+      "webview": "passed",
+      "interval_seconds": 120,
+      "suites": 2,
+      "verified_https_mib": 8,
+      "elapsed_ms": 136515,
+      "cpu_seconds": 0.5,
+      "peak_threads": 30,
+      "peak_rss_kib": 166652,
+      "window": 1,
+      "first_median_rss_kib": 166652,
+      "last_median_rss_kib": 165804
+    },
+    "dns_disclosure": [
+      "cancel",
+      "review"
+    ]
+  },
+  "additional_setup": [
+    {
+      "scenario": "setup",
+      "android_api": 36,
+      "apk_sha256": "2094a8ebbb89cb3e610659a3e991235309fb0a2b24a630418d93b4cb8de207db",
+      "binary_sha256": "83102fffd6fb048c7045056cd5357a8171c25e6c0a15bf9cbb17e03ca8da5b10",
+      "passed": false,
+      "last_phase": "protection-blocked",
+      "exit_suites": 2,
+      "direct_paths": [
+        "before",
+        "active",
+        "gateway-down",
+        "recovered",
+        "forced-stop"
+      ],
+      "vpn_protection": null,
+      "host_lookup": null,
+      "dns_disclosure": null,
+      "stopped_dns_failure": {
+        "typed_queries": [
+          "A",
+          "AAAA"
+        ],
+        "host_queries": [],
+        "app_network": "none",
+        "typed_answers": {
+          "A": "direct",
+          "AAAA": "direct"
+        },
+        "host_result": "unresolved"
+      }
+    },
+    {
+      "android_api": 37,
+      "passed": false,
+      "scope": "The setup check failed. No structured API 37 observation was available in the job annotations."
+    }
+  ],
+  "failure_observations": {
+    "languages": {
+      "phase": "retry-guard",
+      "notice": "Incomplete Android VPN guard observation",
+      "location": "emulator_retry.py line 95 → emulator_retry.py line 19 → emulator_nearby.py line 29",
+      "completed_exit_suites": 0,
+      "echoes": 0
+    },
+    "setup": {
+      "phase": "protection-blocked",
+      "notice": "Unexpected direct Android DNS traffic at forced-stop (A+AAAA) · host queries=none · app network=none A=direct AAAA=direct host=unresolved",
+      "location": "emulator_dns.py line 178 → emulator_dns.py line 148 → emulator_nearby.py line 29",
+      "completed_exit_suites": 2,
+      "echoes": 0
+    },
+    "radio": {
+      "phase": "wifi-echo",
+      "notice": "Android TUN routes after disconnect (v4+v6, service=listed, action=disconnect)",
+      "location": "emulator_smoke.py line 786 → emulator_smoke.py line 337 → emulator_smoke.py line 50",
+      "completed_exit_suites": 0,
+      "echoes": 20
+    },
+    "existing VPN": {
+      "phase": null,
+      "notice": "CalledProcessError",
+      "location": "emulator_existing_vpn.py line 519 → emulator_existing_vpn.py line 275 → emulator_internet.py line 256 → emulator_internet.py line 251",
+      "completed_exit_suites": null,
+      "echoes": null
+    }
+  }
+}

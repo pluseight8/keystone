@@ -5,8 +5,11 @@ import hashlib
 from pathlib import Path
 import re
 import subprocess
+import sys
 import time
-import xml.etree.ElementTree as ET
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from emulator_nearby import check_layout_protection, fresh_nodes
 
 APP = "org.keystone.net"
 STOPPED = "Не подключено"
@@ -49,6 +52,8 @@ def check_layout(nodes, version, neighbors=None):
         if active:
             title = JOINED if neighbors else HOST
         summary = HOST_SCOPE.format(count=neighbors) if active else HOST_DISCLOSURE
+        if version >= 61 and not active:
+            summary = "В локальной сети видны IP и новый ID сеанса. Участники Keystone подключаются автоматически. Интернет не изменится."
     else:
         summary = SCOPE + ("\n" + FOREGROUND if active else "")
     expected = ["Keystone", "Настройки", title, summary, action]
@@ -77,7 +82,7 @@ def main():
     parser.add_argument("--adb-port", type=int, default=5037)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--apk", type=Path, required=True)
-    parser.add_argument("--layout-shot", type=Path, help="new PNG file for the clean pre-connect screen only")
+    parser.add_argument("--layout-shot", type=Path, help="new PNG files for a disposable guest running code 34 or older")
     args = parser.parse_args()
     require_isolation()
     require(re.fullmatch(r"emulator-[0-9]+", args.serial), "use a disposable emulator")
@@ -93,14 +98,13 @@ def main():
         xml = "/data/local/tmp/keystone-russian.xml"
         deadline = time.monotonic() + 12
         while True:
-            shell("uiautomator", "dump", xml)
-            tree = ET.fromstring(shell("cat", xml))
-            nodes = [n for n in tree.iter("node") if n.get("package") == APP]
+            nodes = [n for n in fresh_nodes(shell, xml) if n.get("package") == APP]
             if not (active and version >= 21 and time.monotonic() < deadline and
                     any(n.get("text") == "Запуск вашей сети…" for n in nodes)):
                 break
             time.sleep(.5)
         tap = check_layout(nodes, version, 0 if active else None)
+        check_layout_protection(shell, APP, version, args.layout_shot)
         print("Visible bounds:", [bounds(n) for n in nodes if n.get("text")], flush=True)
         if active and args.layout_shot:
             active_png = args.layout_shot.with_suffix(".search.png")

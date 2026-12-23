@@ -1,0 +1,1365 @@
+{
+  "environment": "Linux release test driver of the Android native crate with a separate JDK 17 application and controlled TLS endpoint",
+  "kernel": "6.18.64",
+  "fq_maxrate_mbit_per_flow": 12,
+  "input_sha256": {
+    "probe": "3ccda154817c1aec3313ba335b57288c472c66e8eb24a1bc74a040a841fdb7bf",
+    "driver": "8890b87d8673df924ba25d440bfa9b4ad142b604db203c51a58fc949342c2fba",
+    "server": "a31d75fa44fb8bd191da6e1ae545c609cf9f9406a40dcf4d42377f6108bb9fec"
+  },
+  "revision": "61c2eae85ae2afe7d84635acab3bd01c78c94655",
+  "reference_driver": "7476aa5c3cb54692edf2a842a4b6b302f90e6334dc83cf52626b1c7066f0f6c8",
+  "version_code": 40,
+  "transfer_mib": 2,
+  "echo_bytes": 64,
+  "idle_samples_per_family": 24,
+  "overlap_samples_per_family": 24,
+  "scope": "Optimized Android native Linux test executable with isolated app and service TUNs, one authenticated TLS dial and the same JDK 17 Java workload. The private Linux fq queue limits each outer loopback flow. A JVM hosts file supplies the names. No Android OS, physical radio, NAT, battery or Android DNS measurement.",
+  "sequence": "Separate sessions in recorded order. First pass measured loopback queue drops. The reverse pass also read both TUN counters. The mode and authorization were checked at both boundaries. Each p95 uses the 23rd of 24 ordered RTTs. Crossings of the final application read or flush are separate. Receipt time is excluded from upload overlap.",
+  "pass_1": {
+    "result_sha256": "d722a9a962b5a29f6ab3067234122d7c3c166bdae3a547f818ff69117f9b371d",
+    "coordinator_sha256": "f4380b17232c2d9eba1353727b606176eaa973183b513122ef7243e9384c8017",
+    "trials": [
+      {
+        "mode": "Normal",
+        "transfer": "upload",
+        "outer_tls_ip": 4,
+        "outer_bytes": 5531065,
+        "outer_packets": 5084,
+        "outer_drops": 0,
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.288,
+          "loaded_p95_ms": 41.828,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1543.553333,
+              "receipt_ms": 1768.744103,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.054,
+          "loaded_p95_ms": 105.282,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1380.289308,
+              "receipt_ms": 1843.517349,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Low Latency",
+        "transfer": "upload",
+        "outer_tls_ip": 4,
+        "outer_bytes": 8494326,
+        "outer_packets": 7828,
+        "outer_drops": 0,
+        "v4": {
+          "verified_mib": 4,
+          "idle_p95_ms": 5.259,
+          "loaded_p95_ms": 254.993,
+          "outside_window_ms": [
+            53.055
+          ],
+          "transfers": [
+            {
+              "write_ms": 1420.998866,
+              "receipt_ms": 1851.877902,
+              "echoes": 16
+            },
+            {
+              "write_ms": 1202.101748,
+              "receipt_ms": 1753.237768,
+              "echoes": 8
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 2.062,
+          "loaded_p95_ms": 52.954,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1632.414855,
+              "receipt_ms": 1829.317814,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Economy",
+        "transfer": "upload",
+        "outer_tls_ip": 4,
+        "outer_bytes": 8382447,
+        "outer_packets": 8388,
+        "outer_drops": 0,
+        "v4": {
+          "verified_mib": 4,
+          "idle_p95_ms": 0.318,
+          "loaded_p95_ms": 140.538,
+          "outside_window_ms": [
+            77.936
+          ],
+          "transfers": [
+            {
+              "write_ms": 988.421648,
+              "receipt_ms": 1750.583643,
+              "echoes": 23
+            },
+            {
+              "write_ms": 1603.096879,
+              "receipt_ms": 1750.882536,
+              "echoes": 1
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.827,
+          "loaded_p95_ms": 50.852,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1444.280592,
+              "receipt_ms": 1759.039424,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Normal",
+        "transfer": "upload",
+        "outer_tls_ip": 4,
+        "outer_bytes": 11346109,
+        "outer_packets": 11335,
+        "outer_drops": 0,
+        "v4": {
+          "verified_mib": 4,
+          "idle_p95_ms": 2.376,
+          "loaded_p95_ms": 125.141,
+          "outside_window_ms": [
+            28.672
+          ],
+          "transfers": [
+            {
+              "write_ms": 1065.768341,
+              "receipt_ms": 1733.889587,
+              "echoes": 18
+            },
+            {
+              "write_ms": 1223.00079,
+              "receipt_ms": 1735.371351,
+              "echoes": 6
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 4,
+          "idle_p95_ms": 1.228,
+          "loaded_p95_ms": 154.661,
+          "outside_window_ms": [
+            56.593
+          ],
+          "transfers": [
+            {
+              "write_ms": 858.88752,
+              "receipt_ms": 1773.442243,
+              "echoes": 14
+            },
+            {
+              "write_ms": 1126.86825,
+              "receipt_ms": 1760.423201,
+              "echoes": 10
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Normal",
+        "transfer": "upload",
+        "outer_tls_ip": 6,
+        "outer_bytes": 8487082,
+        "outer_packets": 8175,
+        "outer_drops": 0,
+        "v4": {
+          "verified_mib": 4,
+          "idle_p95_ms": 0.403,
+          "loaded_p95_ms": 165.478,
+          "outside_window_ms": [
+            22.493
+          ],
+          "transfers": [
+            {
+              "write_ms": 1064.076488,
+              "receipt_ms": 1765.160913,
+              "echoes": 17
+            },
+            {
+              "write_ms": 1571.812078,
+              "receipt_ms": 1773.533547,
+              "echoes": 7
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.804,
+          "loaded_p95_ms": 59.652,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1054.768568,
+              "receipt_ms": 1782.153961,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Low Latency",
+        "transfer": "upload",
+        "outer_tls_ip": 6,
+        "outer_bytes": 8480886,
+        "outer_packets": 8101,
+        "outer_drops": 0,
+        "v4": {
+          "verified_mib": 4,
+          "idle_p95_ms": 4.99,
+          "loaded_p95_ms": 154.164,
+          "outside_window_ms": [
+            45.178
+          ],
+          "transfers": [
+            {
+              "write_ms": 1196.764105,
+              "receipt_ms": 1772.968782,
+              "echoes": 15
+            },
+            {
+              "write_ms": 980.237419,
+              "receipt_ms": 1767.167544,
+              "echoes": 9
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 2.135,
+          "loaded_p95_ms": 36.56,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1666.85459,
+              "receipt_ms": 1828.49519,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Economy",
+        "transfer": "upload",
+        "outer_tls_ip": 6,
+        "outer_bytes": 5756374,
+        "outer_packets": 5895,
+        "outer_drops": 0,
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.854,
+          "loaded_p95_ms": 73.852,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1377.64705,
+              "receipt_ms": 1792.432629,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.442,
+          "loaded_p95_ms": 62.109,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1485.015031,
+              "receipt_ms": 1796.875758,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Normal",
+        "transfer": "upload",
+        "outer_tls_ip": 6,
+        "outer_bytes": 8790608,
+        "outer_packets": 8950,
+        "outer_drops": 0,
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.88,
+          "loaded_p95_ms": 41.373,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1637.950843,
+              "receipt_ms": 1797.171317,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 4,
+          "idle_p95_ms": 0.701,
+          "loaded_p95_ms": 165.603,
+          "outside_window_ms": [
+            26.249
+          ],
+          "transfers": [
+            {
+              "write_ms": 915.918974,
+              "receipt_ms": 1797.133941,
+              "echoes": 14
+            },
+            {
+              "write_ms": 943.832949,
+              "receipt_ms": 1787.066655,
+              "echoes": 10
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Normal",
+        "transfer": "download",
+        "outer_tls_ip": 4,
+        "outer_bytes": 5549453,
+        "outer_packets": 5357,
+        "outer_drops": 0,
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.456,
+          "loaded_p95_ms": 45.806,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1691.330539,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.308,
+          "loaded_p95_ms": 60.599,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1742.313414,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Low Latency",
+        "transfer": "download",
+        "outer_tls_ip": 4,
+        "outer_bytes": 5558811,
+        "outer_packets": 5402,
+        "outer_drops": 0,
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 3.416,
+          "loaded_p95_ms": 56.266,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1719.769857,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 4.182,
+          "loaded_p95_ms": 66.972,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1735.05189,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Economy",
+        "transfer": "download",
+        "outer_tls_ip": 4,
+        "outer_bytes": 5590353,
+        "outer_packets": 5563,
+        "outer_drops": 0,
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.949,
+          "loaded_p95_ms": 68.013,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1705.402023,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.63,
+          "loaded_p95_ms": 48.531,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1738.906273,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Normal",
+        "transfer": "download",
+        "outer_tls_ip": 4,
+        "outer_bytes": 5604864,
+        "outer_packets": 5650,
+        "outer_drops": 0,
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.746,
+          "loaded_p95_ms": 58.425,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1711.722186,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 2.376,
+          "loaded_p95_ms": 54.147,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1754.823042,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Normal",
+        "transfer": "download",
+        "outer_tls_ip": 6,
+        "outer_bytes": 5726580,
+        "outer_packets": 5825,
+        "outer_drops": 0,
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.478,
+          "loaded_p95_ms": 55.487,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1756.984945,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.907,
+          "loaded_p95_ms": 47.451,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1769.469486,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Low Latency",
+        "transfer": "download",
+        "outer_tls_ip": 6,
+        "outer_bytes": 5725768,
+        "outer_packets": 5898,
+        "outer_drops": 0,
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.39,
+          "loaded_p95_ms": 58.444,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1812.454007,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.61,
+          "loaded_p95_ms": 49.913,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1776.255756,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Economy",
+        "transfer": "download",
+        "outer_tls_ip": 6,
+        "outer_bytes": 5689130,
+        "outer_packets": 5631,
+        "outer_drops": 0,
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.453,
+          "loaded_p95_ms": 55.404,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1757.624398,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.186,
+          "loaded_p95_ms": 53.607,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1767.473386,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Normal",
+        "transfer": "download",
+        "outer_tls_ip": 6,
+        "outer_bytes": 5671808,
+        "outer_packets": 5562,
+        "outer_drops": 0,
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.508,
+          "loaded_p95_ms": 58.407,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1715.292193,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.839,
+          "loaded_p95_ms": 79.151,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1762.770443,
+              "echoes": 24
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "pass_2": {
+    "result_sha256": "edc1ed11b34e0f7d1abe856508bcd729b96a84d4a21f4d0181a7bb87ffc07a0c",
+    "coordinator_sha256": "1d7923e64f25195a5a8756d43e836fa7bc13a0bb1c38c00bbb0522fea31b1078",
+    "trials": [
+      {
+        "mode": "Normal",
+        "transfer": "download",
+        "outer_tls_ip": 6,
+        "outer_bytes": 5692122,
+        "outer_packets": 5663,
+        "outer_drops": 0,
+        "app_tun": {
+          "rx_bytes": 4432792,
+          "tx_bytes": 72502,
+          "drops": 0,
+          "errors": 0
+        },
+        "service_tun": {
+          "rx_bytes": 72454,
+          "tx_bytes": 4432840,
+          "drops": 0,
+          "errors": 0
+        },
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.899,
+          "loaded_p95_ms": 61.077,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1737.495716,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.354,
+          "loaded_p95_ms": 63.934,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1782.624272,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Economy",
+        "transfer": "download",
+        "outer_tls_ip": 6,
+        "outer_bytes": 5706227,
+        "outer_packets": 5626,
+        "outer_drops": 0,
+        "app_tun": {
+          "rx_bytes": 4432948,
+          "tx_bytes": 76680,
+          "drops": 0,
+          "errors": 0
+        },
+        "service_tun": {
+          "rx_bytes": 76632,
+          "tx_bytes": 4432996,
+          "drops": 0,
+          "errors": 0
+        },
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.135,
+          "loaded_p95_ms": 55.427,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1731.754563,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.485,
+          "loaded_p95_ms": 47.016,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1767.283134,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Low Latency",
+        "transfer": "download",
+        "outer_tls_ip": 6,
+        "outer_bytes": 5697370,
+        "outer_packets": 5602,
+        "outer_drops": 0,
+        "app_tun": {
+          "rx_bytes": 4432744,
+          "tx_bytes": 74294,
+          "drops": 0,
+          "errors": 0
+        },
+        "service_tun": {
+          "rx_bytes": 74246,
+          "tx_bytes": 4437912,
+          "drops": 0,
+          "errors": 0
+        },
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.387,
+          "loaded_p95_ms": 58.353,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1735.591309,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.211,
+          "loaded_p95_ms": 62.507,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1804.100864,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Normal",
+        "transfer": "download",
+        "outer_tls_ip": 6,
+        "outer_bytes": 5703256,
+        "outer_packets": 5762,
+        "outer_drops": 0,
+        "app_tun": {
+          "rx_bytes": 4432812,
+          "tx_bytes": 73918,
+          "drops": 0,
+          "errors": 0
+        },
+        "service_tun": {
+          "rx_bytes": 73870,
+          "tx_bytes": 4432860,
+          "drops": 0,
+          "errors": 0
+        },
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.776,
+          "loaded_p95_ms": 43.498,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1755.36012,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.004,
+          "loaded_p95_ms": 51.353,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1772.286092,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Normal",
+        "transfer": "download",
+        "outer_tls_ip": 4,
+        "outer_bytes": 5556281,
+        "outer_packets": 5341,
+        "outer_drops": 0,
+        "app_tun": {
+          "rx_bytes": 4432792,
+          "tx_bytes": 69818,
+          "drops": 0,
+          "errors": 0
+        },
+        "service_tun": {
+          "rx_bytes": 69770,
+          "tx_bytes": 4440520,
+          "drops": 0,
+          "errors": 0
+        },
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.237,
+          "loaded_p95_ms": 48.382,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1696.554653,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.876,
+          "loaded_p95_ms": 74.032,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1744.212314,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Economy",
+        "transfer": "download",
+        "outer_tls_ip": 4,
+        "outer_bytes": 5575761,
+        "outer_packets": 5517,
+        "outer_drops": 0,
+        "app_tun": {
+          "rx_bytes": 4432856,
+          "tx_bytes": 75170,
+          "drops": 0,
+          "errors": 0
+        },
+        "service_tun": {
+          "rx_bytes": 75122,
+          "tx_bytes": 4432904,
+          "drops": 0,
+          "errors": 0
+        },
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.841,
+          "loaded_p95_ms": 59.405,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1722.431008,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.425,
+          "loaded_p95_ms": 50.858,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1748.377538,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Low Latency",
+        "transfer": "download",
+        "outer_tls_ip": 4,
+        "outer_bytes": 5590719,
+        "outer_packets": 5617,
+        "outer_drops": 0,
+        "app_tun": {
+          "rx_bytes": 4432948,
+          "tx_bytes": 77220,
+          "drops": 0,
+          "errors": 0
+        },
+        "service_tun": {
+          "rx_bytes": 77172,
+          "tx_bytes": 4432996,
+          "drops": 0,
+          "errors": 0
+        },
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.052,
+          "loaded_p95_ms": 60.515,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1717.596854,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.041,
+          "loaded_p95_ms": 26.084,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1746.773839,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Normal",
+        "transfer": "download",
+        "outer_tls_ip": 4,
+        "outer_bytes": 5621100,
+        "outer_packets": 5732,
+        "outer_drops": 0,
+        "app_tun": {
+          "rx_bytes": 4432812,
+          "tx_bytes": 84094,
+          "drops": 0,
+          "errors": 0
+        },
+        "service_tun": {
+          "rx_bytes": 84046,
+          "tx_bytes": 4432860,
+          "drops": 0,
+          "errors": 0
+        },
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.915,
+          "loaded_p95_ms": 49.11,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1707.109231,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.715,
+          "loaded_p95_ms": 56.164,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "body_ms": 1736.459993,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Normal",
+        "transfer": "upload",
+        "outer_tls_ip": 6,
+        "outer_bytes": 5783496,
+        "outer_packets": 6038,
+        "outer_drops": 0,
+        "app_tun": {
+          "rx_bytes": 85646,
+          "tx_bytes": 4447034,
+          "drops": 0,
+          "errors": 0
+        },
+        "service_tun": {
+          "rx_bytes": 4446986,
+          "tx_bytes": 85694,
+          "drops": 0,
+          "errors": 0
+        },
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 2.319,
+          "loaded_p95_ms": 75.088,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1352.650564,
+              "receipt_ms": 1764.02941,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.524,
+          "loaded_p95_ms": 79.364,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1277.840996,
+              "receipt_ms": 1799.058767,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Economy",
+        "transfer": "upload",
+        "outer_tls_ip": 6,
+        "outer_bytes": 5780137,
+        "outer_packets": 5939,
+        "outer_drops": 0,
+        "app_tun": {
+          "rx_bytes": 86606,
+          "tx_bytes": 4447574,
+          "drops": 0,
+          "errors": 0
+        },
+        "service_tun": {
+          "rx_bytes": 4447526,
+          "tx_bytes": 86654,
+          "drops": 0,
+          "errors": 0
+        },
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.327,
+          "loaded_p95_ms": 112.464,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1199.676998,
+              "receipt_ms": 1775.211208,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.678,
+          "loaded_p95_ms": 60.542,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1440.013721,
+              "receipt_ms": 1825.96923,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Low Latency",
+        "transfer": "upload",
+        "outer_tls_ip": 6,
+        "outer_bytes": 8542012,
+        "outer_packets": 8383,
+        "outer_drops": 0,
+        "app_tun": {
+          "rx_bytes": 109124,
+          "tx_bytes": 6647417,
+          "drops": 0,
+          "errors": 0
+        },
+        "service_tun": {
+          "rx_bytes": 6647369,
+          "tx_bytes": 109172,
+          "drops": 0,
+          "errors": 0
+        },
+        "v4": {
+          "verified_mib": 4,
+          "idle_p95_ms": 4.244,
+          "loaded_p95_ms": 130.956,
+          "outside_window_ms": [
+            61.05
+          ],
+          "transfers": [
+            {
+              "write_ms": 1049.771078,
+              "receipt_ms": 1759.440192,
+              "echoes": 15
+            },
+            {
+              "write_ms": 943.497558,
+              "receipt_ms": 1761.781013,
+              "echoes": 9
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 2.664,
+          "loaded_p95_ms": 40.305,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1629.749552,
+              "receipt_ms": 1803.760514,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Normal",
+        "transfer": "upload",
+        "outer_tls_ip": 6,
+        "outer_bytes": 8573689,
+        "outer_packets": 8671,
+        "outer_drops": 0,
+        "app_tun": {
+          "rx_bytes": 113476,
+          "tx_bytes": 6645951,
+          "drops": 0,
+          "errors": 0
+        },
+        "service_tun": {
+          "rx_bytes": 6645903,
+          "tx_bytes": 113524,
+          "drops": 0,
+          "errors": 0
+        },
+        "v4": {
+          "verified_mib": 4,
+          "idle_p95_ms": 0.989,
+          "loaded_p95_ms": 99.982,
+          "outside_window_ms": [
+            50.593
+          ],
+          "transfers": [
+            {
+              "write_ms": 1237.93044,
+              "receipt_ms": 1750.807894,
+              "echoes": 22
+            },
+            {
+              "write_ms": 1708.641501,
+              "receipt_ms": 1925.141872,
+              "echoes": 2
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.937,
+          "loaded_p95_ms": 55.513,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 896.522697,
+              "receipt_ms": 1792.697854,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Normal",
+        "transfer": "upload",
+        "outer_tls_ip": 4,
+        "outer_bytes": 5562001,
+        "outer_packets": 5202,
+        "outer_drops": 0,
+        "app_tun": {
+          "rx_bytes": 71762,
+          "tx_bytes": 4446718,
+          "drops": 0,
+          "errors": 0
+        },
+        "service_tun": {
+          "rx_bytes": 4446670,
+          "tx_bytes": 71810,
+          "drops": 0,
+          "errors": 0
+        },
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.025,
+          "loaded_p95_ms": 81.196,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1353.627374,
+              "receipt_ms": 1748.259262,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 9.247,
+          "loaded_p95_ms": 51.717,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1472.958604,
+              "receipt_ms": 1758.316715,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Economy",
+        "transfer": "upload",
+        "outer_tls_ip": 4,
+        "outer_bytes": 8326488,
+        "outer_packets": 7721,
+        "outer_drops": 0,
+        "app_tun": {
+          "rx_bytes": 103894,
+          "tx_bytes": 6682585,
+          "drops": 0,
+          "errors": 0
+        },
+        "service_tun": {
+          "rx_bytes": 6682537,
+          "tx_bytes": 103942,
+          "drops": 0,
+          "errors": 0
+        },
+        "v4": {
+          "verified_mib": 2,
+          "idle_p95_ms": 1.065,
+          "loaded_p95_ms": 56.468,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1524.700233,
+              "receipt_ms": 1828.062653,
+              "echoes": 24
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 4,
+          "idle_p95_ms": 7.036,
+          "loaded_p95_ms": 149.859,
+          "outside_window_ms": [
+            49.141
+          ],
+          "transfers": [
+            {
+              "write_ms": 956.654043,
+              "receipt_ms": 1762.06364,
+              "echoes": 15
+            },
+            {
+              "write_ms": 768.717007,
+              "receipt_ms": 1756.419471,
+              "echoes": 9
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Low Latency",
+        "transfer": "upload",
+        "outer_tls_ip": 4,
+        "outer_bytes": 8297899,
+        "outer_packets": 7886,
+        "outer_drops": 0,
+        "app_tun": {
+          "rx_bytes": 100402,
+          "tx_bytes": 6645067,
+          "drops": 0,
+          "errors": 0
+        },
+        "service_tun": {
+          "rx_bytes": 6645019,
+          "tx_bytes": 100450,
+          "drops": 0,
+          "errors": 0
+        },
+        "v4": {
+          "verified_mib": 4,
+          "idle_p95_ms": 0.499,
+          "loaded_p95_ms": 147.235,
+          "outside_window_ms": [
+            84.743
+          ],
+          "transfers": [
+            {
+              "write_ms": 1122.418897,
+              "receipt_ms": 1900.481122,
+              "echoes": 11
+            },
+            {
+              "write_ms": 1525.774185,
+              "receipt_ms": 1738.571123,
+              "echoes": 13
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.306,
+          "loaded_p95_ms": 60.426,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1452.05627,
+              "receipt_ms": 1771.714287,
+              "echoes": 24
+            }
+          ]
+        }
+      },
+      {
+        "mode": "Normal",
+        "transfer": "upload",
+        "outer_tls_ip": 4,
+        "outer_bytes": 8297012,
+        "outer_packets": 7857,
+        "outer_drops": 0,
+        "app_tun": {
+          "rx_bytes": 98436,
+          "tx_bytes": 6645599,
+          "drops": 0,
+          "errors": 0
+        },
+        "service_tun": {
+          "rx_bytes": 6645551,
+          "tx_bytes": 98484,
+          "drops": 0,
+          "errors": 0
+        },
+        "v4": {
+          "verified_mib": 4,
+          "idle_p95_ms": 1.051,
+          "loaded_p95_ms": 113.897,
+          "outside_window_ms": [
+            49.611
+          ],
+          "transfers": [
+            {
+              "write_ms": 1150.449172,
+              "receipt_ms": 1737.155371,
+              "echoes": 21
+            },
+            {
+              "write_ms": 1145.657401,
+              "receipt_ms": 1745.976446,
+              "echoes": 3
+            }
+          ]
+        },
+        "v6": {
+          "verified_mib": 2,
+          "idle_p95_ms": 0.975,
+          "loaded_p95_ms": 42.107,
+          "outside_window_ms": [],
+          "transfers": [
+            {
+              "write_ms": 1500.841133,
+              "receipt_ms": 1761.458908,
+              "echoes": 24
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "verified_mib": 152,
+  "complete_loaded_samples": 1536
+}

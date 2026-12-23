@@ -11,9 +11,45 @@ import time
 from emulator_internet import APP, Emulator, ExitFixture
 
 
+PEER_DIAL_FAILURES = frozenset({
+    "socket-create-failed", "protect-or-bind-failed", "tcp-connect-failed",
+    "neighbor-verification-failed", "endpoint-verification-failed", "dial-cancelled-by-network-change",
+})
+PEER_STAGES = PEER_DIAL_FAILURES | {
+    "underlay-Wifi", "underlay-Ethernet", "underlay-Cellular", "underlay-Unknown",
+    "underlay-update-rejected", "dial", "authenticated", "authenticated-path-lost",
+    "retired-for-network-change", "retry-backoff", "retry-after-wake",
+}
+
+
+def peer_route_progress(events):
+    """Describe the current generation since its last authentication, without log lines or IDs."""
+    recent = [(generation, name) for generation, name, _ in events if name in PEER_STAGES]
+    if not recent:
+        return "unknown"
+    generation, stage = recent[-1]
+    failure = None
+    attempts = 0
+    for current, name in reversed(recent):
+        if current != generation or name == "authenticated":
+            break
+        if name in PEER_DIAL_FAILURES and failure is None:
+            failure = name
+        if name == "dial":
+            attempts += 1
+    if failure is None:
+        return stage
+    count = str(attempts) if attempts <= 999 else "many"
+    return f"{stage} last-failure={failure} dials={count}"
+
+
 def stage_events(guest):
+    return read_stage_events(guest.adb)
+
+
+def read_stage_events(adb):
     rows = subprocess.check_output(
-        guest.adb + ["logcat", "-d", "-v", "monotonic", "-s", "KeystonePath:I"],
+        adb + ["logcat", "-d", "-v", "monotonic", "-s", "KeystonePath:I"],
         stderr=subprocess.DEVNULL,
         text=True,
         timeout=8,
@@ -39,32 +75,38 @@ def select_radio(guest, radio):
         guest.shell("svc", "data", "disable")
 
 
+def active_generation(events, expected):
+    # The route may have changed during setup or while opening both sockets.
+    # A previous selection and authentication do not establish the current path.
+    state = {}
+    for generation, stage, _ in reversed(events):
+        if stage.startswith("underlay-"):
+            if stage == f"underlay-{expected}" and (expected == "Unknown" or state.get(generation)):
+                return generation
+            return None
+        if stage in ("authenticated", "authenticated-path-lost", "retired-for-network-change"):
+            state.setdefault(generation, stage == "authenticated")
+    return None
+
+
 def wait_radio(guest, expected, cursor):
     def matching():
-        after = stage_events(guest)[cursor:]
-        selected = [
-            (generation, stage)
-            for generation, stage, _ in after
-            if stage == f"underlay-{expected}"
-        ]
-        if not selected:
-            return None
-        generation = selected[-1][0]
-        if expected == "Unknown":
-            return generation
-        if any(
-            event_gen == generation and stage == "authenticated"
-            for event_gen, stage, _ in after
-        ):
-            return generation
-        return None
+        return active_generation(stage_events(guest)[cursor:], expected)
 
-    return ExitFixture.wait(matching, 40)
+    try:
+        return ExitFixture.wait(matching, 40)
+    except TimeoutError:
+        after = stage_events(guest)[cursor:]
+        if not any(stage == f"underlay-{expected}" for _, stage, _ in after):
+            raise RuntimeError("requested underlay was not selected") from None
+        if not any(stage == "dial" for _, stage, _ in after):
+            raise RuntimeError("no dial after underlay selection") from None
+        raise RuntimeError("new underlay did not retain an authenticated path") from None
 
 
 def blocked(guest, fixture, expected_decoys):
     guest.tunnel(True)
-    guest.probe("socket", "FAIL", fixture.direct_port)
+    guest.probe("socket", "NO CONNECTION", fixture.direct_port)
     # The host listener is independent of the client. A successful direct TCP
     # handshake is visible even if the application never sends its marker.
     assert (
@@ -74,6 +116,8 @@ def blocked(guest, fixture, expected_decoys):
 
 def paired_timing(log, index, radio, generation, fresh, sockets):
     """Use one guest clock. Keep only offsets, counts and fixed categories."""
+    if sockets.keys() != {"Original", "Bound"} or len({fresh, *sockets.values()}) != 3:
+        raise RuntimeError("distinct probe records required")
     rows = []
     for line in log.splitlines():
         match = re.match(r"^\s*(\d+)\.(\d{3})\s+.*?\s(KeystonePath|KeystoneProbe)\s*: (.*)$", line)
@@ -81,10 +125,14 @@ def paired_timing(log, index, radio, generation, fresh, sockets):
             rows.append((int(match[1]) * 1000 + int(match[2]), match[3], match[4]))
 
     def timestamp(tag, message):
-        for ms, source, value in rows:
-            if source == tag and value == message:
-                return ms
-        raise RuntimeError("paired handover marker missing")
+        times = [ms for ms, source, value in rows if source == tag and value == message]
+        if not times:
+            raise RuntimeError("paired handover marker missing")
+        # Multiple attempts on the same generation are possible. The trigger
+        # and fresh socket result, unlike a dial, each identify one event.
+        if tag == "KeystoneProbe" and len(times) != 1:
+            raise RuntimeError("ambiguous paired socket marker")
+        return times[0]
 
     start = timestamp("KeystoneProbe", f"KnpSwitch{index}")
     selected, dial, verified = [timestamp("KeystonePath", f"gen={generation} stage={stage}") - start
@@ -95,28 +143,43 @@ def paired_timing(log, index, radio, generation, fresh, sockets):
     flows = {}
     for kind in ("Original", "Bound"):
         prefix = sockets[kind] + " HOLD "
+        opened = timestamp("KeystoneProbe", prefix + "opened before transition")
         replies = []
         terminal = None
         for ms, tag, message in rows:
             if tag != "KeystoneProbe" or not message.startswith(prefix):
                 continue
             value = message[len(prefix):]
-            reply = re.fullmatch(r"exchange (\d+) peak_ms=(\d+) late=(\d+)", value)
+            reply = re.fullmatch(r"exchange ([1-9]\d?) peak_ms=(\d{1,6}) late=(\d{1,2})", value)
             if reply:
-                if int(reply[1]) != len(replies) + 1 or terminal:
+                number, peak, late = map(int, reply.groups())
+                previous, old_peak, old_late = replies[-1] if replies else (ms - start, 0, 0)
+                if (number != len(replies) + 1 or number > 96 or terminal or ms < opened
+                        or ms - start < previous or peak < old_peak or not old_late <= late <= old_late + 1
+                        or (peak > 3500) != (late > 0) or (peak > max(3500, old_peak) and late == old_late)):
                     raise RuntimeError("incomplete exchange log")
-                replies.append((ms - start, int(reply[2]), int(reply[3])))
-            end = re.fullmatch(r"(finished|closed|interrupted) .* op=(done|read|write) "
+                replies.append((ms - start, peak, late))
+                continue
+            if value == "opened before transition" and not replies and not terminal:
+                continue
+            end = re.fullmatch(r"(finished on original socket|closed after \d{1,2} \([A-Za-z0-9_$]+\)|"
+                               r"interrupted by read timeout after \d{1,2}) op=(done|read|write) "
                                r"cause=(ok|timeout|eof|aborted|reset|pipe|network|socket|io) "
                                r"vpn=(same|changed|absent)", value)
-            if end:
-                if terminal:
-                    raise RuntimeError("duplicate socket outcome")
-                terminal = (ms - start, *end.groups())
+            if not end or terminal:
+                raise RuntimeError("invalid or duplicate socket outcome")
+            outcome = end[1].split()[0]
+            if outcome != "finished":
+                if (int(re.search(r"after (\d+)", end[1])[1]) != len(replies) or len(replies) >= 96
+                        or end[2] == "done" or end[3] == "ok"
+                        or (outcome == "interrupted" and end[3] != "timeout")):
+                    raise RuntimeError("inconsistent socket outcome")
+            terminal = (ms - start, outcome, *end.groups()[1:])
         if not replies or not terminal or replies[0][0] > 0 or terminal[0] < max(0, replies[-1][0]):
             raise RuntimeError("missing paired socket observations")
         elapsed, outcome, op, cause, vpn = terminal
-        if outcome == "finished" and (len(replies) != 96 or op != "done" or cause != "ok"):
+        if outcome == "finished" and (len(replies) != 96 or op != "done" or cause != "ok"
+                                      or replies[-1][0] < verified):
             raise RuntimeError("incomplete held TCP exchange")
         flows[kind.lower()] = dict(outcome=outcome, operation=op, reason=cause, vpn_snapshot=vpn,
                                    replies=len(replies), before_marker=sum(t < 0 for t, _, _ in replies),
@@ -134,9 +197,9 @@ def verify_handover(guest, fixture, evidence, compare_bound=False):
     try:
         # Start on real guest Wi-Fi. This is separate from route reachability.
         events = stage_events(guest)
-        if not any(stage == "underlay-Wifi" for _, stage, _ in events):
+        if active_generation(events, "Wifi") is None:
             select_radio(guest, "Wifi")
-            wait_radio(guest, "Wifi", len(events))
+            wait_radio(guest, "Wifi", 0)
         for index, (radio, locked) in enumerate(
             [
                 ("Cellular", False),
@@ -152,10 +215,12 @@ def verify_handover(guest, fixture, evidence, compare_bound=False):
                     modes.reverse()
             sockets = {}
             for kind, mode in modes:
+                print(f"KNP:phase:switch-{index}-{mode}", flush=True)
                 record = guest.probe_start(mode, reset=not sockets)
                 guest.probe_result(record, "HOLD opened before transition", timeout=12)
                 sockets[kind] = record
             if locked:
+                print(f"KNP:phase:switch-{index}-sleep", flush=True)
                 guest.shell("input", "keyevent", "KEYCODE_SLEEP")
                 ExitFixture.wait(
                     lambda: any(
@@ -164,9 +229,13 @@ def verify_handover(guest, fixture, evidence, compare_bound=False):
                     ),
                     10,
                 )
-            cursor = len(stage_events(guest))
             before = {kind: sum(row.startswith("HOLD exchange ") for row in guest.probe_rows(rec))
                       for kind, rec in sockets.items()}
+            events = stage_events(guest)
+            if active_generation(events, "Wifi" if radio == "Cellular" else "Cellular") is None:
+                raise RuntimeError("radio changed before the recorded handover")
+            cursor = len(events)
+            print(f"KNP:phase:switch-{index}-select", flush=True)
             if compare_bound:
                 guest.shell("log", "-p", "i", "-t", "KeystoneProbe", f"KnpSwitch{index}")
             started = time.monotonic()
@@ -180,9 +249,11 @@ def verify_handover(guest, fixture, evidence, compare_bound=False):
                 guest.shell("wm", "dismiss-keyguard")
             # Leave the original Activity process running when verifying fresh
             # TCP, so a separate app start cannot cause its first connection to fail.
+            print(f"KNP:phase:switch-{index}-fresh", flush=True)
             fresh = guest.probe_start("ready", reset=False)
             guest.probe_result(fresh, "PASS exit ready", timeout=16)
             fresh_elapsed = time.monotonic() - started
+            print(f"KNP:phase:switch-{index}-outcome", flush=True)
             for kind, record in sockets.items():
                 try:
 
@@ -233,7 +304,7 @@ def verify_handover(guest, fixture, evidence, compare_bound=False):
         cursor = len(stage_events(guest))
         select_radio(guest, "Unknown")
         wait_radio(guest, "Unknown", cursor)
-        guest.probe("ready", "FAIL", timeout=12)
+        guest.probe("ready", "NO CONNECTION", timeout=12)
         blocked(guest, fixture, 1)
         print(
             "Both radios down: no new exit connection; both VPN defaults still installed",

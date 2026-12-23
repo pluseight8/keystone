@@ -1,0 +1,38 @@
+{
+  "source": "71785a777c69c2ef38f85b7b78b88f157b7a469b",
+  "scope": "Disposable Android 10 x86_64 API 29 software emulator on private loopback. Host-side waits and timing diagnostics adapted for TCG. No identity or network endpoint in this receipt.",
+  "build": "QSR1.210820.001",
+  "version_code": 38,
+  "previous_preview_code": 37,
+  "main_apk_sha256": "5a39fd5572ee7c966af10bebc21db95e51635362219a898628f6fd0b20405814",
+  "preview_apk_sha256": "8afea748311955d738c06e0b355448249749b08895996e7793476974271b57c8",
+  "previous_preview_apk_sha256": "c9f11f02cf8c4b8b05807bee548a188a19bef1378ef8641ad6311e8bf912680d",
+  "identity_test_apk_sha256": "bac05148d8437e83e95f42a4245f8b877b51b72d9c60e2d35d65f6a902948452",
+  "instrumentation_sources_sha256": {
+    "IdentityCheck.kt": "348eab3a041df3605d26f164b3ec80cc40941c5afd36d9f024f459af65eaf258",
+    "UnderlayCheck.kt": "4dc4cbbecb9fd8ab29d1b6fcb468c10c9e191157e41186ef54b9b765c10f3113",
+    "AndroidManifest.xml": "2799f192ff0896379d4bc01bf8510c8d79b7483ee63aa7e8e3d818509dbebdef"
+  },
+  "adapted_controller_sha256": {
+    "run.sh": "2f1240df060f434ce8b6a20f45e649c0834087af8b3a41e6e058209211001bc9",
+    "preview_check.py": "dada5935ca26608f9012425c34a781c576da5a60eeb77cf531edf83e5330c1fa"
+  },
+  "local_log_sha256": "96fbbf3e3bb859f58c61ca564f1b18f4edc2cf2b01bbab3ec26e576f58baec77",
+  "matching_zip_entries_with_disposable_ci_signers": {
+    "primary": 13,
+    "preview": 13
+  },
+  "verified_events": [
+    "INSTRUMENTATION_RESULT: identity=passed",
+    "INSTRUMENTATION_CODE: -1",
+    "Installation verified.",
+    "Verified org.keystone.net version code 38.",
+    "Unexpected signing certificate. Keep the installed app and its data.",
+    "Already installed. APK bytes match.",
+    "Verified the original device identity",
+    "Recreated the main screen twice with the same open Settings and identity.",
+    "In-place Preview upgrade preserved its UID and identity. Downgrade refused.",
+    "Independent Android UIDs and distinct device identities survived both restarts.",
+    "Already installed. APK bytes match."
+  ]
+}

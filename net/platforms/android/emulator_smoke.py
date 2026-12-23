@@ -9,9 +9,160 @@ from pathlib import Path
 import re
 import selectors
 import subprocess
+import sys
 import tempfile
 import time
-import xml.etree.ElementTree as ET
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from emulator_nearby import check_layout_protection, fresh_nodes
+from emulator_load import read_diagnostics
+from emulator_handover import active_generation, peer_route_progress, read_stage_events
+from install import ActiveVpn, Refused, check_vpn_stopped
+
+
+def disconnect_button(nodes, action_row, app):
+    """Wait for a stationary, unambiguous footer before the single tap."""
+    previous = None
+    for _ in range(5):
+        tree = nodes()
+        layout = action_row(tree, connected=True)
+        matches = [node for node in tree if node.get("text") == "Disconnect"]
+        if (len(matches) != 1 or matches[0].get("package") != app
+                or matches[0].get("class") != "android.widget.Button"
+                or matches[0].get("enabled") != "true" or matches[0].get("clickable") != "true"):
+            raise RuntimeError("Missing or ambiguous Android disconnect button")
+        if layout == previous:
+            return matches[0]
+        previous = layout
+        time.sleep(.15)
+    raise RuntimeError("Android disconnect button unstable")
+
+
+def wait_for_tun_removal(shell, nodes, app):
+    """Observe one disconnect. Never replay a tap on a changing action button."""
+    for _ in range(40):
+        remaining = [family for family in ("4", "6") if re.search(
+            r"(?:^|\s)dev\s+tun[0-9]+(?=\s|$)", shell("ip", "-" + family, "route", "show", "table", "all"))]
+        if not remaining:
+            return
+        time.sleep(.15)
+
+    # Only collect diagnostics after the original polling budget is spent.
+    # A later state change or an unavailable observation cannot turn this into a pass.
+    try:
+        check_vpn_stopped(shell, app)
+        service = "absent"
+    except ActiveVpn:
+        service = "listed"
+    except (Refused, OSError, subprocess.SubprocessError):
+        service = "unknown"
+    action = "unknown"
+    try:
+        buttons = [node for node in nodes() if node.get("package") == app
+                   and node.get("class") == "android.widget.Button"
+                   and node.get("text") in ("Connect", "Disconnect") and node.get("enabled") == "true"]
+        if len(buttons) == 1:
+            action = buttons[0].get("text").lower()
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        pass
+    families = "+".join("v" + family for family in remaining)
+    raise RuntimeError(f"Android TUN routes after disconnect ({families}, service={service}, action={action})")
+
+
+def wait_peer_route(nodes, app, scroll_back, bounds, events, timeout=50):
+    """Observe authentication on the status screen without replaying Connect."""
+    end = time.monotonic() + timeout
+    states = {"Stopped": "stopped", "Starting": "starting", "Recovering": "recovering",
+              "Interface stopped": "interface", "Session status unavailable": "unavailable"}
+    last = "hidden"
+    while time.monotonic() < end:
+        tree = nodes()
+        own = [n for n in tree if n.get("package") == app]
+        confirmed = [n for n in own if n.get("text") == "Authenticated peer route"]
+        if len(confirmed) == 1:
+            bounds(confirmed[0])
+            return
+        last = next((states[n.get("text")] for n in own if n.get("text") in states), "hidden")
+        # The signed invitation leaves the manual form scrolled down.
+        # Once the status is visible, poll it in place as the link settles.
+        if last == "hidden" and any(n.get("class") == "android.widget.ScrollView" for n in own):
+            scroll_back(tree)
+        time.sleep(.5)
+    stage = peer_route_progress(events())
+    raise RuntimeError(f"Peer route missing UI {last} path {stage}")
+
+
+def reconnect_echo(adb, radio):
+    """Only the read-only ready marker may be retried during handover."""
+    started = time.monotonic()
+    attempts = 0
+    while attempts < 12 and time.monotonic() - started < 42:
+        before = read_stage_events(adb)
+        generation = active_generation(before, radio)
+        if generation is not None:
+            attempts += 1
+            probe = subprocess.run(adb + ["shell", "printf ready | timeout 3 nc -w 2 192.0.2.2 9000"],
+                                   capture_output=True, timeout=6)
+            if probe.stdout == b"TCP peer: ready":
+                after = read_stage_events(adb)
+                # A lost path can be authenticated again in the same generation.
+                # logcat may reformat its monotonic timestamps on each read.
+                if ([row[:2] for row in after[:len(before)]] == [row[:2] for row in before]
+                        and active_generation(after, radio) == generation
+                        and not any(g == generation and stage in ("authenticated-path-lost", "retired-for-network-change")
+                                    for g, stage, _ in after[len(before):])):
+                    print(f"Fresh TCP echo after observing profile: {time.monotonic()-started:.1f}s, "
+                          f"{attempts} attempt(s)", flush=True)
+                    return generation
+        time.sleep(.5)
+    raise RuntimeError("no stable authenticated echo after underlay change")
+
+
+def check_data(adb, radio=None, generation=None):
+    verified = {}
+    for addr, family in (("192.0.2.2", "v4"), ("2001:db8:1::2", "v6")):
+        for proto, flags in (("TCP", ""), ("UDP", "-u")):
+            # Toybox nc may leave its datagram socket open after a correct reply.
+            cmd = f"printf ks-verify | timeout 3 nc {flags} -w 2 {addr} 9000"
+            try:
+                result = subprocess.run(adb + ["shell", cmd], capture_output=True, timeout=6)
+            except subprocess.TimeoutExpired:
+                error = "timeout"
+            else:
+                if result.stdout == f"{proto} peer: ks-verify".encode():
+                    verified[proto + "_" + family] = True
+                    print(f"{proto} to {addr}: authenticated peer returned test payload", flush=True)
+                    continue
+                if result.stdout:
+                    error = "payload"
+                elif result.returncode in (124, 137, 143):
+                    error = "timeout"
+                else:
+                    error = "command" if result.returncode else "empty"
+            binding = "unknown"
+            if radio is not None:
+                try:
+                    current = active_generation(read_stage_events(adb), radio)
+                    binding = "absent" if current is None else "same" if current == generation else "changed"
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            raise RuntimeError(f"peer echo {proto} {family} {error} binding {binding}")
+    return verified
+
+
+def check_asleep(shell, *, entering):
+    # AOSP goes through Dozing before Asleep. Wait only before the window.
+    # At the far boundary a single non-Asleep reading invalidates the sample.
+    deadline = time.monotonic() + 15
+    while True:
+        power = shell("dumpsys", "power")
+        if re.search(r"\bmWakefulness=Asleep\b", power):
+            return "Asleep"
+        if not entering:
+            raise RuntimeError("guest was not asleep at the end of the sample")
+        if time.monotonic() >= deadline:
+            raise RuntimeError("guest did not reach Asleep before the sample")
+        time.sleep(.25)
 
 
 def main():
@@ -36,7 +187,7 @@ def main():
     parser.add_argument("--compare-idle", type=Path, metavar="OUTPUT.json",
                         help="after smoke checks, measure each mode for 135 s asleep in an isolated namespace")
     parser.add_argument("--check-emulated-cellular", action="store_true")
-    parser.add_argument("--layout-shot", type=Path, help="save the pre-connect screen from the disposable emulator")
+    parser.add_argument("--layout-shot", type=Path, help="new PNG file for a disposable guest running code 34 or older")
     args = parser.parse_args()
     if not 0 <= args.cost_settle_seconds <= 120:
         parser.error("--cost-settle-seconds must be between 0 and 120")
@@ -59,8 +210,7 @@ def main():
         return run("shell", *cmd)
 
     def nodes():
-        shell("uiautomator", "dump", xml_path)
-        return list(ET.fromstring(shell("cat", xml_path)).iter("node"))
+        return fresh_nodes(shell, xml_path, app)
 
     def bounds(node):
         match = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", node.get("bounds", ""))
@@ -101,6 +251,9 @@ def main():
         raise RuntimeError(f"Android UI never showed {description}")
 
     def wait_text(label):
+        if label == "Authenticated peer route":
+            wait_peer_route(nodes, app, lambda tree: swipe(tree, False), bounds, lambda: read_stage_events(adb))
+            return
         find_visible(lambda n: n.get("text") == label, False, repr(label))
 
     def wait_profile(fragment):
@@ -118,7 +271,7 @@ def main():
                 if fragment in text:
                     bounds(node)
                     return
-                match = re.match(r"(Economy|Normal) · (Wifi|Cellular|Unknown|Ethernet) · (metered|unmetered)", text)
+                match = re.match(r"(Economy|Normal|Low Latency) · (Wifi|Cellular|Unknown|Ethernet) · (metered|unmetered)", text)
                 if match:
                     last = match.group()
                     time.sleep(.5)
@@ -179,23 +332,6 @@ def main():
         if keyboard_visible():
             shell("input", "keyevent", "KEYCODE_BACK")
 
-    def reconnect_echo():
-        started = time.monotonic()
-        for attempt in range(12):
-            probe = subprocess.run(adb+["shell", "printf ready | timeout 3 nc -w 2 192.0.2.2 9000"],
-                                   capture_output=True, text=True, timeout=6)
-            if probe.stdout == "TCP peer: ready":
-                print(f"Fresh TCP echo after observing profile: {time.monotonic()-started:.1f}s, {attempt+1} attempt(s)", flush=True)
-                return
-            time.sleep(.5)
-        raise RuntimeError("no own path after underlay change")
-
-    def binding_generation():
-        values = re.findall(r"gen=(\d+) stage=authenticated", run("logcat", "-d", "-s", "KeystonePath:I"))
-        if not values:
-            raise RuntimeError("no authenticated binding generation in the disposable emulator log")
-        return int(values[-1])
-
     def select_fixture_wifi(metered=False):
         # This isolated SSID has no public Internet. Android may require an explicit
         # association after leaving it, even when the Wi-Fi radio is enabled.
@@ -213,31 +349,12 @@ def main():
         if "AndroidWifi;" + expected not in records:
             raise RuntimeError(f"AndroidWifi policy update failed: {result.stdout} {result.stderr}")
 
-    def check_data():
-        verified = {}
-        for addr in ["192.0.2.2", "2001:db8:1::2"]:
-            for proto, flags in [("TCP", ""), ("UDP", "-u")]:
-                # Toybox nc can keep the receiving datagram socket open after delivering the reply.
-                cmd = f"printf ks-verify | timeout 3 nc {flags} -w 2 {addr} 9000"
-                result = subprocess.run(adb+["shell", cmd], capture_output=True, text=True, timeout=6)
-                if result.stdout != proto + " peer: ks-verify":
-                    raise RuntimeError(f"{proto} {addr}: {result.stdout!r} {result.stderr!r}")
-                verified[proto + ("_v6" if ":" in addr else "_v4")] = True
-                print(f"{proto} to {addr}: authenticated peer returned test payload", flush=True)
-        return verified
-
     def disconnect():
-        tree = nodes()
-        action_row(tree, connected=True)
-        tap(text_node(tree, "Disconnect"))
-        for _ in range(40):
-            if "dev tun0" not in shell("ip", "route", "show", "table", "all"):
-                wait_text("Stopped")
-                action_row(nodes(), connected=False)
-                print("Disconnect removed guest TUN routes and restored Connect", flush=True)
-                return
-            time.sleep(.15)
-        raise RuntimeError("guest TUN routes survived manual disconnect")
+        tap(disconnect_button(nodes, action_row, app))
+        wait_for_tun_removal(shell, nodes, app)
+        wait_text("Stopped")
+        action_row(nodes(), connected=False)
+        print("Disconnect removed guest TUN routes and restored Connect", flush=True)
 
     def mobile_data_setting():
         value = shell("settings", "get", "global", "mobile_data").strip()
@@ -249,8 +366,8 @@ def main():
         def ui_counters(mode):
             settings(True)
             text = find_visible(lambda n: "Peer RTT" in n.get("text", ""), True, "peer counters").get("text")
-            # Low Latency uses the Normal profile. Verify the spinner separately.
-            profile = "Economy" if mode == "Economy" else "Normal"
+            # Before code 22 the detail row only showed the base resource profile.
+            profile = "Normal" if initial_version < 22 and mode == "Low Latency" else mode
             if (profile + " · Wifi · unmetered" not in text or
                     'Wifi is connected to "AndroidWifi"' not in shell("cmd", "wifi", "status").splitlines()):
                 raise RuntimeError(f"{mode}: expected unmetered AndroidWifi and profile {profile}")
@@ -270,11 +387,6 @@ def main():
             log = run("logcat", "-v", "epoch", "-d", "-s", "KeystonePath:I")
             return re.findall(r"^(.+\bstage=)([\w-]+)\b", log, re.MULTILINE)
 
-        def asleep():
-            if not re.search(r"\bmWakefulness=Asleep\b", shell("dumpsys", "power")):
-                raise RuntimeError("expected Asleep at measurement boundary")
-            return "Asleep"
-
         def measure_mode(position, mode):
             settings(True)
             spinner = find_visible(lambda n: n.get("text") in idle_counters.MODES, True, "resource mode")
@@ -293,15 +405,17 @@ def main():
             shell("input", "keyevent", "KEYCODE_HOME")
             try:
                 shell("input", "keyevent", "KEYCODE_SLEEP")
-                time.sleep(1)
-                screen_start = asleep()
+                print("KNP:phase:sleep-entry", flush=True)
+                screen_start = check_asleep(shell, entering=True)
                 print(f"{mode}: sampling peer traffic for 135 s without ADB", flush=True)
+                print("KNP:phase:idle-measurement", flush=True)
                 row = idle_counters.measure(port)
-                screen_end = asleep()
+                screen_end = check_asleep(shell, entering=False)
             finally:
                 shell("input", "keyevent", "KEYCODE_WAKEUP")
                 shell("wm", "dismiss-keyguard")
                 shell("am", "start", "-W", "-n", app+"/.MainActivity")
+            print("KNP:phase:idle-wake", flush=True)
             time.sleep(2)
             after = ui_counters(mode)
             elapsed = time.monotonic() - start
@@ -309,14 +423,17 @@ def main():
             if baseline[-1] not in latest:
                 raise RuntimeError(f"{mode}: path log truncated")
             delta = [stage for _, stage in latest[latest.index(baseline[-1]) + 1:]]
-            if set(delta) - set(idle_counters.PATH_EVENTS):
-                raise RuntimeError(f"{mode}: unexpected path event during sampling")
+            unexpected = set(delta) - set(idle_counters.PATH_EVENTS)
+            if unexpected:
+                cost = {"cost-metered", "cost-unmetered"}
+                reason = "metering" if unexpected <= cost else "other"
+                raise RuntimeError(f"{mode}: unexpected path event during sampling ({reason})")
             row.update(position=position, mode=mode, android_underlay="Wi-Fi unmetered",
                        screen_start=screen_start, screen_end=screen_end,
                        ui_observation_window_s=round(elapsed, 2),
                        ui_deltas={k: after[k] - before[k] for k in before},
                        path_event_deltas={k: delta.count(k) for k in idle_counters.PATH_EVENTS})
-            row["fresh_transactions_after_wake"] = check_data()
+            row["fresh_transactions_after_wake"] = check_data(adb)
             disconnect()
             if "dev tun0" in shell("ip", "-6", "route", "show", "table", "all"):
                 raise RuntimeError("guest IPv6 TUN routes survived manual disconnect")
@@ -357,13 +474,16 @@ def main():
                   "192.0.2.2 and 2001:db8:1::2. DNS uses system routes.")
     exit_scope = "Profile scope when connected: IPv4, IPv6 and system DNS through the selected exit."
     mode_label = "Internet through a chosen exit"
+    check_layout_protection(shell, app, initial_version, args.layout_shot)
     if args.layout_shot:
-        with args.layout_shot.open("wb") as target:
+        with args.layout_shot.open("xb") as target:
             subprocess.run(adb + ["exec-out", "screencap", "-p"], check=True, stdout=target, timeout=8)
     if compact:
         home(tree)
         host_mode = initial_version >= 21
         disclosure = "People on this network can see your public ID. "
+        if initial_version >= 61:
+            disclosure = "Your IP and a fresh session ID are visible on this network. "
         if host_mode:
             disclosure += "Connect starts your network and links nearby Keystone hosts automatically. "
         text_node(tree, disclosure + "Internet routing stays unchanged.")
@@ -551,17 +671,22 @@ def main():
             tap(field(contact_hint))
             shell("input", "text", "10.0.2.2:" + cfg["tls"].split(":")[-1])
             hide_keyboard()
+        if args.check_metered_wifi:
+            select_fixture_wifi()
+        print("KNP:phase:peer-consent", flush=True)
         tap(text_node(nodes(), "Connect"))
         consent = nodes()
         if not any(n.get("package") == "com.android.vpndialogs" for n in consent):
             raise RuntimeError("expected the Android system VPN consent dialog")
         tap(text_node(consent, "OK"))
+        print("KNP:phase:peer-authentication", flush=True)
         wait_text("Authenticated peer route")
         action_row(nodes(), connected=True)
         if compact:
             home(nodes(), connected=True)
         print("System consent, pinned TLS connection and authenticated E2E probe succeeded", flush=True)
-        check_data()
+        print("KNP:phase:initial-echo", flush=True)
+        check_data(adb)
         if args.check_diagnostics:
             settings(True)
             location = "/sdcard/Download/keystone-diagnostics.json"
@@ -571,16 +696,10 @@ def main():
                              n.get("enabled") == "true", True, "export button"))
             tree = nodes()
             raw = next(n.get("text") for n in tree if n.get("resource-id") == "android:id/message")
-            data = json.loads(raw)
-            keys = {"client", "schema", "profile", "underlay", "metered", "clock_status", "rtt",
-                    "internet_profile", "neighbor_reachable", "exit_verified", "external_reply",
-                    "own_bytes", "transit_bytes", "overhead_bytes", "route_check_bytes"}
-            if (set(data) != keys or data["transit_bytes"] != 0 or data["schema"] != 1
-                    or data["internet_profile"] or data["clock_status"] != "ok"
+            data = read_diagnostics(raw)
+            if (data["internet_profile"] or data["clock_status"] != "ok"
                     or re.search(r"[0-9a-f]{32}|(?:[0-9]+[.]){3}[0-9]+", raw)):
                 raise RuntimeError("unexpected diagnostics fields or identifiers")
-            if data["rtt"] and set(data["rtt"]) != {"count", "p50_ms", "p95_ms", "p99_ms", "jitter_ms"}:
-                raise RuntimeError("unexpected path statistics")
             # Use the Android system document picker on a fresh disposable image.
             tap(next(n for n in tree if n.get("text", "").lower() == "save"))
             picker = nodes()
@@ -590,7 +709,7 @@ def main():
             wait_text("Diagnostics saved")
             tap(text_node(nodes(), "OK"))
             saved = shell("cat", location)
-            if json.loads(saved) != data:
+            if read_diagnostics(saved) != data or saved.rstrip("\r\n") != raw:
                 raise RuntimeError("saved file differs from preview")
             shell("rm", location)
             print("Diagnostics preview, field allowlist and saved JSON verified", flush=True)
@@ -608,8 +727,7 @@ def main():
                 wait_profile("Normal · Wifi · unmetered")
                 if args.cost_settle_seconds:
                     time.sleep(args.cost_settle_seconds)
-                reconnect_echo()
-                before = binding_generation()
+                before = reconnect_echo(adb, "Wifi")
                 set_metered("true")
                 try:
                     wait_profile("Economy · Wifi · metered")
@@ -621,9 +739,12 @@ def main():
                     wait_profile("Economy · Wifi · metered")
                 print("Same emulator Wi-Fi changed to metered: Economy active", flush=True)
                 # Reconnect checks use fresh, read-only echo transactions.
-                reconnect_echo()
-                check_data()
-                after = binding_generation()
+                print("KNP:phase:metered-echo", flush=True)
+                generation = reconnect_echo(adb, "Wifi")
+                check_data(adb, "Wifi", generation)
+                after = active_generation(read_stage_events(adb), "Wifi")
+                if after is None:
+                    raise RuntimeError("new underlay did not retain an authenticated path")
                 if after != before:
                     print("Wi-Fi billing override was followed by an authenticated rebind", flush=True)
                     if args.expect_cost_generation_stable:
@@ -651,7 +772,8 @@ def main():
                 shell("input", "keyevent", "KEYCODE_WAKEUP")
                 shell("wm", "dismiss-keyguard")
             wait_text("Authenticated peer route")
-            check_data()
+            print("KNP:phase:wake-echo", flush=True)
+            check_data(adb)
             print("Emulator screen sleep/wake: fresh TCP/UDP requests succeeded", flush=True)
         if args.check_emulated_cellular:
             data_setting = mobile_data_setting()
@@ -660,8 +782,9 @@ def main():
                 shell("svc", "wifi", "disable")
                 wait_profile("Economy · Cellular")
                 print("Android default underlay moved to emulated cellular", flush=True)
-                reconnect_echo()
-                check_data()
+                print("KNP:phase:cellular-echo", flush=True)
+                generation = reconnect_echo(adb, "Cellular")
+                check_data(adb, "Cellular", generation)
             finally:
                 try:
                     select_fixture_wifi()
@@ -669,8 +792,9 @@ def main():
                     if data_setting == "0":
                         shell("svc", "data", "disable")
             wait_profile("Normal · Wifi")
-            reconnect_echo()
-            check_data()
+            print("KNP:phase:wifi-echo", flush=True)
+            generation = reconnect_echo(adb, "Wifi")
+            check_data(adb, "Wifi", generation)
             print("Restored emulator Wi-Fi: new requests succeeded without manual Connect", flush=True)
         disconnect()
         shell("am", "force-stop", app)
@@ -698,7 +822,8 @@ def main():
             home(nodes())
         tap(text_node(nodes(), "Connect"))
         wait_text("Authenticated peer route")
-        check_data()
+        print("KNP:phase:restart-echo", flush=True)
+        check_data(adb)
         print("Same NodeId after process restart and second connection", flush=True)
         if args.check_reboot:
             boot = shell("cat", "/proc/sys/kernel/random/boot_id").strip()
@@ -724,7 +849,8 @@ def main():
             settings(False)
             tap(text_node(nodes(), "Connect"))
             wait_text("Authenticated peer route")
-            check_data()
+            print("KNP:phase:reboot-echo", flush=True)
+            check_data(adb)
             print("Emulator reboot: retained identity and pin, stopped until manual reconnect", flush=True)
         disconnect()
         if args.compare_idle:

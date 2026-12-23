@@ -784,6 +784,67 @@ mod tests {
     }
 
     #[test]
+    fn changing_latency_preference_rescores_measured_paths_without_bypassing_cooldown() {
+        let client = NodeIdentity::from_seed([1; 32]).unwrap();
+        let relay = NodeIdentity::from_seed([2; 32]).unwrap();
+        let exit = NodeIdentity::from_seed([3; 32]).unwrap();
+        let target = exit.node_id();
+        let mut router = RoutingEngine::new(client.node_id(), RouterConfig::default());
+        for ann in [
+            make_ann(&relay, 1, RoleFlags::RELAY_NODE, None, None),
+            make_ann(
+                &exit,
+                1,
+                RoleFlags::EXIT_NODE,
+                Some(ExitPolicySummary::default()),
+                None,
+            ),
+        ] {
+            router.ingest_announcement(ann, 1100).unwrap();
+        }
+        assert!(router.register_neighbor(target));
+        assert!(router.register_neighbor(relay.node_id()));
+        let direct = PathCandidate::direct(target, TransportKind::TlsTcp);
+        let stable = PathCandidate::relayed(vec![relay.node_id()], target, TransportKind::TlsTcp);
+        assert!(router.add_candidate(direct.clone()));
+        assert!(router.add_candidate(stable.clone()));
+
+        // Same measurements throughout: direct has a lower median but a
+        // higher p95. The alternate path leads to the very same exit.
+        for i in 0..20 {
+            let rtt = if i < 2 { 190.0 } else { 10.0 };
+            router.record_e2e_rtt(&direct, rtt, true, i * 100);
+            router.record_e2e_rtt(&stable, 100.0, true, i * 100);
+        }
+        let req = RouteRequirement {
+            require_exit: true,
+            require_tcp: true,
+            ..Default::default()
+        };
+        let pick = |engine: &mut RoutingEngine, ms| {
+            engine
+                .select_path(target, &req, 1100 + ms / 1000, ms)
+                .unwrap()
+        };
+        assert_eq!(pick(&mut router, 2_000).primary, direct);
+        router.set_low_latency_mode(true);
+        let held = pick(&mut router, 16_999);
+        assert_eq!(held.primary, direct);
+        assert!(!held.switched);
+        let selected = pick(&mut router, 17_000);
+        assert!(selected.switched);
+        assert_eq!(selected.primary, stable);
+        assert_eq!(selected.backups, vec![direct.clone()]);
+        assert_eq!(selected.flow_action, FlowChangeAction::KeepFlowsAlive);
+
+        router.set_low_latency_mode(false);
+        let restored = pick(&mut router, 32_000);
+        assert!(restored.switched);
+        assert_eq!(restored.primary, direct);
+        assert_eq!(restored.flow_action, FlowChangeAction::KeepFlowsAlive);
+    }
+
+    #[test]
     fn only_known_paths_can_accrue_state_and_failed_or_stale_paths_stop() {
         let local = NodeIdentity::from_seed([1; 32]).unwrap();
         let other = NodeIdentity::from_seed([2; 32]).unwrap();
@@ -806,7 +867,7 @@ mod tests {
         assert!(router.add_candidate(path.clone()));
         assert_eq!(
             router.eligible_candidates(other.node_id(), &req, 1100),
-            [path.clone()]
+            std::slice::from_ref(&path)
         );
         assert!(router.select_path(other.node_id(), &req, 1100, 1).is_none());
         router.record_e2e_rtt(&path, 8.0, false, 2);

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,110 @@ IMAGE = "system-images/android-35/default/x86_64/"
 def require(condition, reason):
     if not condition:
         raise RuntimeError(reason)
+
+
+def app_windows(report, package):
+    """Read each numbered window's own owner, layout type and public flags."""
+    # AOSP dumps the primary list first. It can then dump some of the same
+    # windows again under "Hiding System Alert Windows" and other headings.
+    # Never attach a secondary dump to the last numbered window.
+    header = re.compile(r"^([ \t]*)Window #\d+ Window\{")
+    owner = re.compile(r"^[ \t]*mOwnerUid=\d+.*\bpackage=" + re.escape(package) + r"(?=\s|$)")
+    lines = report.splitlines()
+    for index, line in enumerate(lines):
+        match = header.match(line)
+        if not match:
+            continue
+        indent = match[1]
+        owned = False
+        attrs = []
+        for i in range(index + 1, len(lines)):
+            row = lines[i]
+            if row and not row.startswith((indent + " ", indent + "\t")):
+                break
+            if owner.match(row):
+                owned = True
+            if row.lstrip().startswith("mAttrs="):
+                layout = re.search(r"\bty=(\w+)\b", row)
+                # Only the layout's fl= line applies. Ignore private flags,
+                # animator state and any later copy of this window.
+                following = lines[i + 1] if i + 1 < len(lines) else ""
+                public = re.match(re.escape(indent) + r"[ \t]+fl=(.*)", following)
+                attrs.append((layout[1] if layout else None, public[1] if public else ""))
+        if owned:
+            require(len(attrs) == 1 and attrs[0][0], "Missing or ambiguous Android window attributes")
+            kind, flags = attrs[0]
+            yield line, kind, bool(re.search(r"\bSECURE\b", flags))
+
+
+def check_secure_windows(report, package, *, dialog):
+    """Check the active app and exit-review dialog without exporting any window text."""
+    found = set()
+    failure = ("Expected secure Android activity and consent windows" if dialog
+               else "Expected secure Android activity window")
+    for title, kind, secure in app_windows(report, package):
+        if "MainActivity" not in title:
+            continue
+        if kind not in ("BASE_APPLICATION", "APPLICATION") or not secure:
+            raise RuntimeError(failure)
+        found.add(kind)
+    if "BASE_APPLICATION" not in found or (dialog and "APPLICATION" not in found):
+        raise RuntimeError(failure)
+
+
+def check_layout_protection(shell, package, version, layout_shot):
+    """Protected builds use layout bounds and window flags instead of screenshots."""
+    if version < 35:
+        return
+    if layout_shot is not None:
+        raise RuntimeError("Android code 35 and newer protects screenshots. Remove --layout-shot.")
+    check_secure_windows(shell("dumpsys", "window", "windows"), package, dialog=False)
+
+
+def fresh_nodes(shell, path, package=APP):
+    """Never replay a stale screen or tap while the device key is opening."""
+    end = time.monotonic() + 15
+    while True:
+        for _ in range(2):
+            shell("rm", "-f", path)
+            try:
+                status = shell("uiautomator", "dump", path)
+            except subprocess.CalledProcessError as error:
+                # Android killed the disposable reader. Discard its partial
+                # file and try only the observation again. Never retry a tap.
+                if error.returncode != 137:
+                    raise
+                print("KNP:ui-reader-killed", flush=True)
+                continue
+            if "dumped to: " + path in status:
+                nodes = list(ET.fromstring(shell("cat", path)).iter("node"))
+                break
+        else:
+            raise RuntimeError("fresh UI dump unavailable")
+        if not any(n.get("package") == package and n.get("class") == "android.widget.TextView"
+                   and n.get("text") in ("Opening device key…", "Чтение ключа устройства…") for n in nodes):
+            return nodes
+        require(time.monotonic() < end, "Android device key did not open")
+        time.sleep(.2)
+
+
+def nearby_failure(error):
+    """Limit public diagnostics to the source lines and fixed failure types."""
+    kind = "assertion"
+    if isinstance(error, (TimeoutError, subprocess.TimeoutExpired)):
+        kind = "timeout"
+    elif isinstance(error, subprocess.CalledProcessError):
+        kind = "command"
+    elif isinstance(error, KeyError):
+        kind = "missing-control"
+    lines = []
+    frame = error.__traceback__
+    while frame:
+        name = Path(frame.tb_frame.f_code.co_filename).name
+        if name in ("emulator_nearby.py", "emulator_russian.py"):
+            lines.append(f"{name} line {frame.tb_lineno}")
+        frame = frame.tb_next
+    return "Android nearby " + kind + " at " + " / ".join(lines[-4:])
 
 
 def command(*args, timeout=15):
@@ -101,17 +206,32 @@ def check_isolation():
         require(not command("ip", family, "route", "show", "default"), "unexpected default route")
 
 
-def make_avd(name=AVD):
+def system_target(api):
+    require(type(api) is int and api in (35, 36, 37), "Expected an API 35, 36 or 37 guest")
+    # Android 17 uses a dotted SDK package name and an integer ro.build.version.sdk.
+    return "android-37.0" if api == 37 else f"android-{api}"
+
+
+def system_image(api):
+    return f"system-images/{system_target(api)}/default/x86_64/"
+
+
+def guest_memory(api):
+    return {35: 1536, 36: 2560, 37: 3072}[api]
+
+
+def make_avd(name=AVD, *, api=35):
+    image = system_image(api)
     avds = Path(os.environ["ANDROID_AVD_HOME"])
     folder = avds / (name + ".avd")
     folder.mkdir(parents=True)
-    (avds / (name + ".ini")).write_text(f"avd.ini.encoding=UTF-8\npath={folder}\ntarget=android-35\n")
+    (avds / (name + ".ini")).write_text(f"avd.ini.encoding=UTF-8\npath={folder}\ntarget={system_target(api)}\n")
     (folder / "config.ini").write_text(f"""AvdId={name}
 avd.ini.displayname={name}
 abi.type=x86_64
 hw.cpu.arch=x86_64
 hw.cpu.ncore=2
-hw.ramSize=1536
+hw.ramSize={guest_memory(api)}
 hw.lcd.width=720
 hw.lcd.height=1280
 hw.lcd.density=320
@@ -121,7 +241,7 @@ hw.wifi=yes
 hw.camera.back=none
 hw.camera.front=none
 disk.dataPartition.size=2048M
-image.sysdir.1={IMAGE}
+image.sysdir.1={image}
 tag.id=default
 tag.display=Default
 """)
@@ -189,7 +309,8 @@ class Fixture:
 
     def start_linux(self, log):
         self.linux_log = self.args.evidence / log
-        self.spawn(log, self.args.binary, "join", "--state-dir", self.state)
+        options = ["--ephemeral"] if self.version >= 61 else []
+        self.spawn(log, self.args.binary, "join", "--state-dir", self.state, *options)
         self.participant = self.children[-1]
 
     def stop_linux(self):
@@ -203,9 +324,7 @@ class Fixture:
 
     def app_nodes(self):
         path = "/data/local/tmp/nearby.xml"
-        self.shell("uiautomator", "dump", path)
-        return [node for node in ET.fromstring(self.shell("cat", path)).iter("node")
-                if node.get("package") == APP]
+        return [node for node in fresh_nodes(self.shell, path) if node.get("package") == APP]
 
     def ui(self):
         return {node.get("text"): node for node in self.app_nodes() if node.get("text")}
@@ -256,6 +375,27 @@ class Fixture:
             self.no_vpn()
         require(self.counts()[-1] == 1, "Linux neighbor vanished during Android confirmation")
 
+    def session_keys(self):
+        # The disconnected TAP contains exactly our Linux and Android fixtures.
+        # Compare public announcements in memory. Persist no addresses or keys.
+        check_isolation()
+        observed = {}
+        deadline = time.monotonic() + 30
+        with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(3)) as tap:
+            tap.bind((TAP, 0))
+            tap.settimeout(1)
+            while time.monotonic() < deadline and len(observed) < 2:
+                try:
+                    data = tap.recv(256)
+                except socket.timeout:
+                    continue
+                if (len(data) == 140 and data[0] == 0x45 and data[9] == 17 and
+                        data[16:20] == socket.inet_aton(GROUP) and data[28:32] == b"KNL\x01"
+                        and data[12:16] == data[32:36]):
+                    observed[socket.inet_ntoa(data[12:16]) == HOST] = data[44:76]
+        require(len(observed) == 2, "missing LAN session announcements")
+        return observed[True], observed[False]
+
     def host_first(self):
         # One Android tap for the entire sequence. The second Linux process
         # reuses the same test state. Its observations start in a fresh log.
@@ -263,10 +403,15 @@ class Fixture:
         self.android_host(0)
         self.start_linux("linux-first.log")
         self.joined()
+        if self.version >= 61:
+            first, self.android_key = self.session_keys()
         self.stop_linux()
         self.android_host(0)
         self.start_linux("linux.log")
         self.joined()
+        if self.version >= 61:
+            second, same = self.session_keys()
+            require(first != second and same == self.android_key, "unexpected session key lifetime")
         self.click("Disconnect")
         wait(lambda: "Stopped" in self.ui(), "Android did not stop its own network", 15)
         self.no_vpn()
@@ -318,6 +463,10 @@ class Fixture:
     def trial(self, leave):
         self.click("Connect")
         self.joined()
+        if self.version >= 61:
+            _, current = self.session_keys()
+            require(current != self.android_key, "reused Android LAN key")
+            self.android_key = current
         if leave == "home":
             self.shell("input", "keyevent", "KEYCODE_HOME")
         else:
@@ -349,11 +498,12 @@ def run(args):
     try:
         lab.start()
         screen = lab.ui()
-        require("Stopped" in screen and "Connect" in screen and any("public ID" in s for s in screen),
+        disclosure = "fresh session ID" if lab.version >= 61 else "public ID"
+        require("Stopped" in screen and "Connect" in screen and any(disclosure in s for s in screen),
                 "expected an unconfigured, stopped nearby participant")
         lab.no_vpn()
         if lab.host_mode:
-            require(any("links nearby Keystone hosts automatically" in s and "public ID" in s for s in screen),
+            require(any("links nearby Keystone hosts automatically" in s and disclosure in s for s in screen),
                     "missing host disclosure before Connect")
             lab.host_first()
         else:
@@ -369,6 +519,8 @@ def run(args):
             result["host_first"] = dict(android_connect_taps=1, android_direct_neighbors=[0, 1, 0, 1],
                                         linux_peer_restart=True, android_stopped=True)
             result["russian_host"] = lab.russian_trial()
+            if lab.version >= 61:
+                result["session_key_rotations"] = dict(linux=1, android=2)
     finally:
         lab.close()
     (args.evidence / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -391,6 +543,10 @@ if __name__ == "__main__":
     if not args.apk.is_file() or not args.binary.is_file():
         parser.error("supply a local APK and Linux worker")
     if args.inside:
-        run(args)
+        try:
+            run(args)
+        except Exception as error:
+            print(nearby_failure(error), flush=True)
+            raise
     else:
         launch(args)

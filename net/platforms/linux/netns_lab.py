@@ -41,6 +41,31 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
+def child_pids(parent, proc=Path("/proc")):
+    """Direct children of all threads, including on kernels without PROC_CHILDREN."""
+    tasks = proc / str(parent) / "task"
+    if (tasks / str(parent) / "children").exists():
+        for task in tasks.iterdir():
+            try:
+                children = (task / "children").read_text().split()
+            except FileNotFoundError:  # Thread exited during enumeration.
+                continue
+            yield from map(int, children)
+        return
+
+    # /proc/PID/stat uses the thread group ID for PPID. The command field
+    # can contain spaces, closing parentheses, newlines and non-UTF-8 bytes.
+    for path in proc.iterdir():
+        if not path.name.isdecimal():
+            continue
+        try:
+            fields = (path / "stat").read_bytes().rsplit(b") ", 1)[1].split()
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        if int(fields[1]) == parent:
+            yield int(path.name)
+
+
 def current_ns():
     return os.open("/proc/self/ns/net", os.O_RDONLY)
 

@@ -4,6 +4,7 @@
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -26,35 +27,55 @@ def checked_totals(row):
     ip = row["isolated_loopback_ip"]
     tcp = row["encrypted_socket_payload_bytes"]
     require(row["same_tcp_socket_at_5s_checks"] is True, "peer connection changed")
-    require(abs(row["screen_off_window_s"] - 135) < 0.2, "wrong sample duration")
+    window = row["screen_off_window_s"]
+    require(type(window) in (int, float) and abs(window - 135) < 0.2, "wrong sample duration")
     for direction in DIRECTIONS:
         values = (ip[direction + "_packets"], ip[direction + "_bytes"], tcp[direction])
-        require(all(type(v) is int and v >= 0 for v in values), "invalid counter")
+        require(all(type(v) is int and v > 0 for v in values), "missing peer traffic")
+        require(values[1] >= values[2] + 40 * values[0], "IP bytes cannot carry this TCP payload")
     total = sum(ip[d + "_bytes"] for d in DIRECTIONS)
     packets = sum(ip[d + "_packets"] for d in DIRECTIONS)
     payload = sum(tcp[d] for d in DIRECTIONS)
-    require(total == row["total_ip_bytes"], "IP byte total differs")
-    require(payload == row["total_tcp_payload_bytes"], "TCP byte total differs")
+    require(type(row["total_ip_bytes"]) is int and total == row["total_ip_bytes"], "IP byte total differs")
+    require(type(row["total_tcp_payload_bytes"]) is int and payload == row["total_tcp_payload_bytes"],
+            "TCP byte total differs")
     return total, packets, payload
 
 
-def check(path):
-    check_rows(json.loads(path.read_text())["modes"])
+def unique_fields(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs), "duplicate JSON key")
+    return result
+
+
+def check(path, *, apk=None, worker=None):
+    data = json.loads(path.read_text(), object_pairs_hook=unique_fields)
+    for key, expected in (("apk_sha256", apk), ("worker_sha256", worker)):
+        require(re.fullmatch("[a-f0-9]{64}", data[key]), "invalid artifact digest")
+        require(expected is None or data[key] == expected, "artifact digest differs")
+    check_rows(data["modes"])
+    return data["modes"]
 
 
 def check_rows(rows):
     require(len(rows) == len(MODES), "expected three runs")
     for i, (mode, row) in enumerate(zip(MODES, rows), 1):
-        require((row["position"], row["mode"]) == (i, mode), "unexpected run order")
+        require(type(row["position"]) is int and (row["position"], row["mode"]) == (i, mode),
+                "unexpected run order")
         require(row["screen_start"] == row["screen_end"] == "Asleep", "screen state")
         require(row["android_underlay"] == "Wi-Fi unmetered", "unexpected underlay")
         events = row["path_event_deltas"]
+        require(set(events) == set(PATH_EVENTS), "unexpected path events")
         for event in PATH_EVENTS:
-            require(events[event] == 0, "path event during sample")
+            require(type(events[event]) is int and events[event] == 0, "path event during sample")
         ui = row["ui_deltas"]
+        for name in ("own", "transit", "overhead", "path_maintenance", "rtt_samples"):
+            require(type(ui[name]) is int and ui[name] >= 0, "invalid UI counter")
         require(ui["own"] == ui["transit"] == 0, "non-idle accounting")
-        require(type(ui["rtt_samples"]) is int and ui["rtt_samples"] > 0, "missing RTT samples")
-        require(row["ui_observation_window_s"] >= row["screen_off_window_s"], "short UI interval")
+        require(ui["rtt_samples"] > 0, "missing RTT samples")
+        interval = row["ui_observation_window_s"]
+        require(type(interval) in (int, float) and math.isfinite(interval) and interval >= row["screen_off_window_s"],
+                "invalid UI interval")
         for name in ("TCP_v4", "UDP_v4", "TCP_v6", "UDP_v6"):
             require(row["fresh_transactions_after_wake"][name] is True, "wake echo failed")
         require(row["tun_gone"] is True, "missing disconnect check")

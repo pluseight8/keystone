@@ -1,8 +1,9 @@
-//! Linux-only binding to the VPN device selected by the local supervisor.
+//! Linux and Android binding to the VPN device selected by the local supervisor.
 //! The name alone can be reused after a tunnel has gone away.
 
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io;
+#[cfg(target_os = "linux")]
 use std::net::SocketAddr;
 use std::num::NonZeroU32;
 use std::str::FromStr;
@@ -41,7 +42,7 @@ impl FromStr for VpnInterface {
 }
 
 impl VpnInterface {
-    fn bind(&self, socket: &Socket) -> io::Result<()> {
+    pub fn bind(&self, socket: &Socket) -> io::Result<()> {
         socket.bind_device(Some(self.name.as_bytes()))?;
         // On Linux both families use SOL_SOCKET/SO_BINDTOIFINDEX.
         if socket.device_index_v4()? != Some(self.index)
@@ -67,6 +68,7 @@ impl VpnInterface {
         )?)
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn tcp(&self, addr: SocketAddr) -> io::Result<tokio::net::TcpSocket> {
         let socket = Socket::new(Domain::for_address(addr), Type::STREAM, Some(Protocol::TCP))?;
         self.bind(&socket)?;
@@ -74,6 +76,7 @@ impl VpnInterface {
         Ok(tokio::net::TcpSocket::from_std_stream(socket.into()))
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn udp(&self, local: SocketAddr) -> io::Result<std::net::UdpSocket> {
         let socket = Socket::new(Domain::for_address(local), Type::DGRAM, Some(Protocol::UDP))?;
         self.bind(&socket)?;

@@ -4,14 +4,17 @@ import argparse
 import asyncio
 import base64
 import contextlib
+import functools
 import hashlib
 import http.server
 import json
+import re
 import socket
 import socketserver
 import ssl
 import struct
 import threading
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -23,6 +26,7 @@ NAME4, NAME6 = "v4.knp.test", "v6.knp.test"
 ECHO_PORT = 15000
 BULK = bytes(range(256)) * 8192
 BULK_SHA256 = hashlib.sha256(BULK).hexdigest()
+CHECKPOINT = 512 * 1024
 HTML = b"<!doctype html><title>KNP HTTPS</title><p>Verified HTTPS through KNP exit</p>"
 
 
@@ -55,6 +59,14 @@ def certificate(directory, workload_seconds=0):
         days,
         "-subj",
         "/CN=Keystone isolated test CA",
+        "-addext",
+        "basicConstraints=critical,CA:TRUE,pathlen:0",
+        "-addext",
+        "keyUsage=critical,keyCertSign,cRLSign",
+        # OpenSSL 4 no longer adds key identifiers implicitly. Strict
+        # clients must be able to match the leaf's issuer to this CA.
+        "-addext",
+        "subjectKeyIdentifier=hash",
         "-keyout",
         signing,
         "-out",
@@ -74,6 +86,8 @@ def certificate(directory, workload_seconds=0):
         csr,
     )
     ext.write_text(
+        "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n"
+        "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n"
         f"subjectAltName=DNS:{NAME4},DNS:{NAME6},IP:{SERVICE4},IP:{SERVICE6}\nextendedKeyUsage=serverAuth\n"
     )
     openssl(
@@ -105,6 +119,13 @@ def observed(kind, peer):
     print(json.dumps({"service": kind, "source": peer[0]}), flush=True)
 
 
+@functools.cache
+def mobile_file():
+    # Distinct bytes at each offset catch shifted or repeated segments.
+    data = hashlib.shake_256(b"keystone android interruption v1").digest(len(BULK))
+    return data, '"' + hashlib.sha256(data).hexdigest() + '"'
+
+
 def dns_answer(query):
     if len(query) < 17 or query[4:6] != b"\x00\x01":
         raise ValueError("fixture requires a single DNS question")
@@ -116,6 +137,14 @@ def dns_answer(query):
     rr_type = int.from_bytes(query[cursor + 1 : cursor + 3], "big")
     question = query[12 : cursor + 5]
     host = ".".join(labels)
+    # Each Android DNS path check uses a fresh label on a reserved test name.
+    # The ordinary services and their existing fixed test records are unchanged.
+    if len(labels) == 4 and re.fullmatch(r"ks-[0-9a-f]{12}", labels[0]):
+        host = ".".join(labels[1:])
+        # getAllByName chooses the question types for a single application
+        # name. Keep the unmarked name and the v4/v6 records unchanged.
+        if host == "app.knp.test" and rr_type in (1, 28):
+            host = NAME4 if rr_type == 1 else NAME6
     result = {
         (NAME4, 1): socket.inet_pton(socket.AF_INET, SERVICE4),
         (NAME6, 28): socket.inet_pton(socket.AF_INET6, SERVICE6),
@@ -141,7 +170,13 @@ class Https(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        # A socket timeout applies to an entire sendall(), even if the peer
+        # is making progress. Keep the same timeout for a stalled write,
+        # without imposing it on the complete 2 MiB Android download.
+        block = 64 * 1024
+        view = memoryview(body)
+        for start in range(0, len(body), block):
+            self.wfile.write(view[start:start + block])
 
     def doh(self, data):
         observed("doh", self.client_address)
@@ -149,7 +184,9 @@ class Https(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         target = urlsplit(self.path)
-        if target.path == "/dns-query":
+        if self.path == "/mobile-file":
+            self.mobile_download()
+        elif target.path == "/dns-query":
             param = parse_qs(target.query)["dns"][0]
             self.doh(base64.urlsafe_b64decode(param + "=" * (-len(param) % 4)))
         elif target.path == "/bulk":
@@ -159,8 +196,74 @@ class Https(http.server.BaseHTTPRequestHandler):
             observed("https", self.client_address)
             self.send_body(HTML, "text/html")
 
+    def mobile_download(self):
+        # The controller, outside the network service, releases the rest of
+        # the first response only once the exit process has actually stopped.
+        gate = self.server.download_gate
+        data, tag = mobile_file()
+        offset = self.headers.get_all("Range", [])
+        condition = self.headers.get_all("If-Match", [])
+        if offset and offset != [f"bytes={CHECKPOINT}-"]:
+            self.send_error(416)
+            return
+        if condition != ([tag] if offset else []):
+            self.send_error(412)
+            return
+        if bool(offset) != gate.exists():
+            self.send_error(409)
+            return
+        self.connection.settimeout(20)
+        self.send_response(206 if offset else 200)
+        self.send_header("ETag", tag)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Accept-Ranges", "bytes")
+        if offset:
+            self.send_header("Content-Range", f"bytes {CHECKPOINT}-{len(data)-1}/{len(data)}")
+        self.send_header("Content-Length", str(len(data) - (CHECKPOINT if offset else 0)))
+        self.end_headers()
+        if offset:
+            observed("https-resume", self.client_address)
+            self.wfile.write(data[CHECKPOINT:])
+            return
+        observed("https-initial", self.client_address)
+        self.wfile.write(data[:CHECKPOINT])
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            if gate.is_file():
+                observed("https-release", self.client_address)
+                # The first connection is expected to fail here.
+                with contextlib.suppress(OSError):
+                    self.wfile.write(data[CHECKPOINT:])
+                return
+            time.sleep(0.05)
+        raise TimeoutError("Interrupted download was never released")
+
     def do_POST(self):
-        length = int(self.headers.get("Content-Length", 0))
+        lengths = self.headers.get_all("Content-Length", [])
+        if (self.headers.get("Transfer-Encoding") is not None or len(lengths) != 1
+                or not 1 <= len(lengths[0]) <= 7 or not lengths[0].isascii() or not lengths[0].isdecimal()):
+            self.send_error(400)
+            return
+        length = int(lengths[0])
+        if self.path == "/upload":
+            if length != len(BULK) or self.headers.get("Content-Type") != "application/octet-stream":
+                self.send_error(400)
+                return
+            # A fresh prefix on every POST makes a cached digest unusable.
+            # Never persist uploaded bytes or echo a caller-controlled body.
+            digest = hashlib.sha256()
+            self.connection.settimeout(15)
+            while length:
+                block = self.rfile.read(min(16384, length))
+                if not block:
+                    self.send_error(400)
+                    return
+                digest.update(block)
+                length -= len(block)
+            observed("https-upload", self.client_address)
+            self.send_body(digest.digest(), "application/octet-stream")
+            return
         if self.path != "/dns-query" or not 1 <= length <= 4096:
             self.send_error(400)
             return
@@ -168,6 +271,43 @@ class Https(http.server.BaseHTTPRequestHandler):
 
 
 class FixtureHttps(http.server.ThreadingHTTPServer):
+    def __init__(self, address, tls):
+        self._slots = threading.BoundedSemaphore(16)
+        super().__init__(address, Https)
+        try:
+            # SSL on the listening socket normally blocks accept() until the
+            # client sends its handshake. An idle peer must not stall a new
+            # Android HTTPS transfer or DoH query on this address family.
+            self.socket = tls.wrap_socket(self.socket, server_side=True, do_handshake_on_connect=False)
+        except BaseException:
+            self.server_close()
+            raise
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+    def finish_request(self, request, client_address):
+        request.settimeout(12)
+        try:
+            request.do_handshake()
+        except OSError:
+            # A rejected test CA or abandoned TCP connection never reaches HTTP.
+            return
+        super().finish_request(request, client_address)
+
     def server_bind(self):
         # HTTPServer normally performs a reverse lookup on this isolated interface.
         # The resolver is part of this same fixture and starts after the listener.
@@ -254,8 +394,8 @@ def serve(directory, http3):
             server_cls = (
                 FixtureHttps if family == socket.AF_INET else V6Https
             )
-            https = stack.enter_context(server_cls((host, 443), Https))
-            https.socket = ctx.wrap_socket(https.socket, server_side=True)
+            https = stack.enter_context(server_cls((host, 443), ctx))
+            https.download_gate = directory / "exit-stopped"
             threading.Thread(target=https.serve_forever, daemon=True).start()
             for port, kind in [
                 (53, socket.SOCK_DGRAM),

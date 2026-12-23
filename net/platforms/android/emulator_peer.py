@@ -12,6 +12,69 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
+
+
+def serve_echoes(sel, handoff, *, sources=("192.0.2.1", "2001:db8:1::1"), lifetime=4):
+    """Keep both IP families and UDP available while an old TCP path drains."""
+    clients = {}
+    markers = (b"ready", b"ks-verify")
+
+    def drop(conn):
+        sel.unregister(conn)
+        clients.pop(conn)
+        conn.close()
+
+    try:
+        while True:
+            now = time.monotonic()
+            for conn, deadline in list(clients.items()):
+                if now >= deadline:
+                    drop(conn)
+            timeout = max(0, min(clients.values()) - now) if clients else None
+            for key, events in sel.select(timeout):
+                sock = key.fileobj
+                if sock is handoff:
+                    return
+                if key.data == socket.SOCK_STREAM:
+                    try:
+                        conn, address = sock.accept()
+                    except ConnectionAbortedError:
+                        continue
+                    if address[0] not in sources or len(clients) >= 16:
+                        conn.close()
+                        continue
+                    conn.setblocking(False)
+                    sel.register(conn, selectors.EVENT_READ, b"")
+                    clients[conn] = time.monotonic() + lifetime
+                elif key.data == socket.SOCK_DGRAM:
+                    data, address = sock.recvfrom(512)
+                    if address[0] in sources and data == b"ks-verify":
+                        sock.sendto(b"UDP peer: " + data, address)
+                else:
+                    try:
+                        if events & selectors.EVENT_WRITE:
+                            remaining = key.data[sock.send(key.data):]
+                            if remaining:
+                                sel.modify(sock, selectors.EVENT_WRITE, remaining)
+                            else:
+                                drop(sock)
+                            continue
+                        chunk = sock.recv(512)
+                        data = key.data + chunk
+                        if not chunk or not any(marker.startswith(data) for marker in markers):
+                            drop(sock)
+                        elif data in markers:
+                            sel.modify(sock, selectors.EVENT_WRITE, b"TCP peer: " + data)
+                        else:
+                            sel.modify(sock, selectors.EVENT_READ, data)
+                    except BlockingIOError:
+                        continue
+                    except ConnectionError:
+                        drop(sock)
+    finally:
+        for conn in list(clients):
+            drop(conn)
 
 
 def serve(sock_fd, host_ns):
@@ -34,26 +97,12 @@ def serve(sock_fd, host_ns):
                     fixture = stack.enter_context(socket.socket(family, kind))
                     fixture.bind((address, 9000))
                     if kind == socket.SOCK_STREAM:
-                        fixture.listen(2)
+                        fixture.listen(16)
                     sel.register(fixture, selectors.EVENT_READ, kind)
             sel.register(handoff, selectors.EVENT_READ)
             socket.send_fds(handoff, [b"T"], [tun])
             os.close(tun)
-            while True:
-                for key, _ in sel.select():
-                    if key.fileobj == handoff:
-                        return
-                    if key.data == socket.SOCK_STREAM:
-                        conn, address = key.fileobj.accept()
-                        with conn:
-                            conn.settimeout(4)
-                            data = conn.recv(512)
-                            if address[0] in ("192.0.2.1", "2001:db8:1::1"):
-                                conn.sendall(b"TCP peer: " + data)
-                    else:
-                        data, address = key.fileobj.recvfrom(512)
-                        if address[0] in ("192.0.2.1", "2001:db8:1::1"):
-                            key.fileobj.sendto(b"UDP peer: " + data, address)
+            serve_echoes(sel, handoff)
 
 
 def run_peer(binary, node_id, signed_invitation=False):

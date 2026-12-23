@@ -1,6 +1,12 @@
 # Cryptographic dependencies and post-quantum migration
 
-**Keystone Network Protocol 1.0 uses classical public-key cryptography.** This inventory covers the [4ea8b8e source tree](https://github.com/pluseight8/keystone/tree/4ea8b8ec58c8730f182618c041a891c3907388bc/net), including the Linux worker and Android code 14. The offline measurements below have no effect on a connection or a stored identity.
+## Linux and Android neighbor TLS
+
+The desktop and Android transport now prefer rustls X25519MLKEM768 through the AWS-LC key exchange implementation. The existing ring provider still supplies record protection and signatures. The test `negotiated_neighbor_group_prefers_hybrid_and_accepts_v1` completes a mutually authenticated TLS 1.3 handshake, checks both negotiated groups and repeats against an X25519 peer. A classical handshake remains possible. Other builds retain their original group list. No post-quantum claim applies to Ed25519 identities, application-level v1 sessions across relays or update signatures.
+
+## Historical v1 inventory
+
+**The original Keystone Network Protocol 1.0 used classical public-key cryptography.** This inventory covers the [4ea8b8e source tree](https://github.com/pluseight8/keystone/tree/4ea8b8ec58c8730f182618c041a891c3907388bc/net), including the Linux worker and Android code 14. The offline measurements below have no effect on a connection or a stored identity.
 
 The [5 December statement from OpenAI and Anthropic](https://openai.com/index/joint-statement-recent-advances-cryptography/) reports mathematical weaknesses in some cryptographic methods. The authors say the findings do not affect NIST's post-quantum standards and describe no immediate threat to the public. They do not identify specific affected algorithms in that statement. It provides no basis for concluding that a particular KNP connection or key has been compromised. The [NSA advisory for US national security systems](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/) recommends inventorying public-key dependencies and accounting for future resource needs. KNP makes no claim of compliance or certification.
 

@@ -1,0 +1,50 @@
+{
+  "source_revision": "88ae32436d261ee28a1e0e79334dd667afe41e25",
+  "host": "Debian 13 Linux x86-64, private directory, UID 1000",
+  "archive_sha256": {
+    "OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz": "0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4",
+    "build-tools_r35_linux.zip": "bd3a4966912eb8b30ed0d00b0cda6b6543b949d5ffe00bea54c04c81e1561d88",
+    "platform-tools_r37.0.3-linux.zip": "214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1"
+  },
+  "setup_script_sha256": "62d98c3db28b56342abe850842375fd270ee262e9cdbe9849c97abc725959406",
+  "bundle_sha256": "e67cc76d5abf028f7638ce2820311254a77ae59c5503284b21494296d41ebac6",
+  "tools_only_zip_sha256": "39b52b1c2e4f698998c3e016fc50dd188034414b89f8d6c160cb0eb7f504f057",
+  "direct_download": {
+    "jdk": "Temurin 17.0.21.1+2",
+    "build_tools": "35.0.0",
+    "platform_tools": "37.0.3",
+    "apk_checks": [
+      "primary 52",
+      "Preview 52"
+    ]
+  },
+  "bundle_offline": {
+    "matching_copies": 2,
+    "matched_catalog": true,
+    "changed_third_archive_rejected": true,
+    "cleaned_failed_destination": true,
+    "refused_reuse": true,
+    "private_tool_directory": true,
+    "owner_signature": {
+      "source_signer": "3253634da43eea81667a6b5c09f4f61d496de96333dc63c3517c3f19cd56d4b4",
+      "owner_signer": "b995840654cf742f30abd9d0ee25cdcd515d79512537a39777edba1afb68dc09",
+      "apps": {
+        "37": {
+          "source": "c9f11f02cf8c4b8b05807bee548a188a19bef1378ef8641ad6311e8bf912680d",
+          "owner_signed": "aa585c64d0420e4c0bbe029b87d6b4043c533aaddd2acabe7da70787582ccf1a"
+        },
+        "52": {
+          "source": "e9e6ffe645d553799ee5726156cf56338882ef714f4ed2c6e4f3758f4918133f",
+          "owner_signed": "7c06b0612543e979e3c5185385f90eff8c9e4d630315aebfb211089834567d3e"
+        }
+      }
+    },
+    "unchanged_payload_entries_per_apk": 13,
+    "standalone_tools_zip_checked": true
+  },
+  "scope": [
+    "Local Linux installer and signer, no ADB device actions.",
+    "Historical Preview 37 and test Preview 52 signed with one disposable key. No keystore or credentials retained.",
+    "The new tools were paired with an existing signed APK solely for this check. Its ZIP hash differs from the earlier Preview 52 kit."
+  ]
+}

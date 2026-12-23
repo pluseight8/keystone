@@ -14,10 +14,39 @@ import client_gui as gui
 
 
 class Modes(unittest.TestCase):
+    def test_explicit_launch_reuses_connect_once_and_never_disconnects(self):
+        for flag, error, busy in ((False, False, False), (True, False, False),
+                                  (True, True, False), (True, False, True)):
+            client = Mock(connect_on_open=flag, selection_error=error, closing=False,
+                          proc=None, nearby_stop=busy)
+            gui.Client.connect_once(client)
+            gui.Client.connect_once(client)
+            if flag and not error and not busy:
+                client.toggle.assert_called_once_with(client.action)
+            else:
+                client.toggle.assert_not_called()
+            self.assertEqual(client.show_error.call_count, int(error))
+
+
+    def test_konsole_uses_a_new_terminal_and_private_session_for_the_shell(self):
+        selection = Mock(selected_app="/usr/bin/konsole")
+        expected = ("/usr/bin/konsole --separate --builtin-profile -e /usr/bin/dbus-run-session"
+                    " -- /usr/bin/bash --noprofile --norc")
+        with patch.object(gui.shutil, "which", side_effect=lambda path: path):
+            self.assertEqual(gui.Client.selected_command(selection), expected)
+        for missing in ("/usr/bin/konsole", "/usr/bin/dbus-run-session", "/usr/bin/bash"):
+            with self.subTest(missing=missing), patch.object(
+                    gui.shutil, "which", side_effect=lambda path: None if path == missing else path):
+                self.assertEqual(gui.Client.selected_command(selection), "")
+                selection.command.get_text.return_value = expected
+                self.assertIsNone(gui.Client.application_command(selection))
+        selection.selected_app = "/opt/another/konsole"
+        self.assertEqual(gui.Client.selected_command(selection), selection.selected_app)
+
     def test_existing_vpn_never_remembers_a_manual_command(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "application-vpn.json"
-            for app in ("gnome-web", "/usr/bin/example app"):
+            for app in ("gnome-web", "/usr/bin/konsole", "/usr/bin/example app"):
                 choice = dict(application=app)
                 gui.remember_choice(path, choice, gui.read_provider)
                 self.assertEqual(gui.read_provider(path), choice)
@@ -54,6 +83,8 @@ class Modes(unittest.TestCase):
         for index, value in [(0, "KNP2"), (1, "aa" * 32), (1, device.upper()), (2, device),
                              (2, pin.upper()), (3, "example.test"), (3, "[2001:db8::1]"), (3, "fe80::1"),
                              (3, "::ffff:192.0.2.1"), (3, "127.0.0.1"), (3, "2001:db8::1%1"),
+                             (3, fields[5]), (3, "fd42:0:0:0::2"), (3, "255.255.255.255"),
+                             (5, "255.255.255.255"), (7, "255.255.255.255"),
                              (4, "0"), (4, "001"), (4, "65536"), (4, "۴۴۳"), (5, "::2"),
                              (5, "169.254.0.1"), (5, "0.0.0.0"), (6, "ff02::1"), (6, "fe80::2"),
                              (7, fields[5]), (7, "fd42:0:0:0::2"), (7, "169.254.0.53"), (7, "::1"),

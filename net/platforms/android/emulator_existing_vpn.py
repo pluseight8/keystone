@@ -34,9 +34,10 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emulator_nearby import AVD, IMAGE, command, make_avd, require, wait, wait_for_device
+from emulator_nearby import AVD, IMAGE, command, guest_memory, make_avd, require, wait, wait_for_device
 from emulator_internet import APP, Emulator
 from netns_lab import inside, make_namespace, tun
 
@@ -63,11 +64,37 @@ def isolated():
         require(not command("ip", family, "route", "show", "default"), "unexpected default route")
 
 
+def wait_for_android_services(shell):
+    # API 36 can restart system_server after reporting sys.boot_completed.
+    # Retry only read-only probes. Never repeat a potentially successful install.
+    previous = None
+
+    def ready():
+        nonlocal previous
+        before, previous = previous, None
+        try:
+            server = shell("pidof", "system_server").strip()
+            if (re.fullmatch(r"[1-9][0-9]*", server)
+                    and shell("getprop", "sys.boot_completed").strip() == "1"
+                    and shell("pm", "path", "android").startswith("package:/")
+                    and shell("sm", "list-volumes", "private").startswith("private mounted ")
+                    and shell("wm", "size").startswith("Physical size:")
+                    and shell("pidof", "system_server").strip() == server):
+                previous = server
+                return server == before
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            pass
+        return False
+
+    wait(ready, "boot incomplete", 160)
+
+
 @contextlib.contextmanager
-def guest_device(args, *, install_fixture=True, before_boot=None, avd=AVD):
-    make_avd(avd)
+def guest_device(args, *, install_fixture=True, before_boot=None, avd=AVD, api=35, preview=False, dns_control=False):
+    require(not install_fixture or (api == 35 and not preview), "Expected the regular API 35 VPN fixture")
+    make_avd(avd, api=api)
     adb = [str(args.sdk / "platform-tools/adb"), "-P", ADB_PORT]
-    guest = Emulator(adb + ["-s", SERIAL])
+    guest = Emulator(adb + ["-s", SERIAL], preview=preview)
     command(*adb, "--one-device", SERIAL, "start-server")
     if before_boot:
         before_boot()
@@ -75,24 +102,26 @@ def guest_device(args, *, install_fixture=True, before_boot=None, avd=AVD):
         proc = subprocess.Popen(["nice", "-n", "10", args.sdk / "emulator/emulator", "-avd", avd,
                                  "-port", SERIAL.split("-")[1], "-no-window", "-no-audio",
                                  "-no-snapshot", "-no-boot-anim", "-no-metrics", "-gpu", "off",
-                                 "-feature", "-Vulkan", "-no-skin", "-cores", "2", "-memory", "1536",
+                                 "-feature", "-Vulkan", "-no-skin", "-cores", "2",
+                                 "-memory", str(guest_memory(api)),
+                                 *(("-dns-server", "127.0.0.1") if dns_control else ()),
                                  "-accel", "on"], stdout=log, stderr=subprocess.STDOUT)
         try:
             wait_for_device(guest.run, proc)
-            wait(lambda: guest.shell("getprop", "sys.boot_completed").strip() == "1", "boot incomplete", 140)
-            for prop, expected in (("ro.kernel.qemu", "1"), ("ro.build.version.sdk", "35"),
+            if api >= 36:
+                wait_for_android_services(guest.shell)
+            else:
+                wait(lambda: guest.shell("getprop", "sys.boot_completed").strip() == "1", "boot incomplete", 140)
+            for prop, expected in (("ro.kernel.qemu", "1"), ("ro.build.version.sdk", str(api)),
                                    ("ro.product.cpu.abi", "x86_64"), ("ro.hardware", "ranchu")):
-                require(guest.shell("getprop", prop).strip() == expected, "expected API 35 x86_64 AVD")
+                require(guest.shell("getprop", prop).strip() == expected, f"expected API {api} x86_64 AVD")
             guest.shell("wm", "dismiss-keyguard")
             # The radio and exit tests require a clean AVD and install their
             # own APKs after checking that no client or probe is present.
             installs = ((args.apk, APP), (args.vpn_apk, VPN)) if install_fixture else ()
             for apk, package in installs:
                 guest.run("install", "-t", str(apk), timeout=55)
-                path = guest.shell("pm", "path", package).strip()
-                require(path.startswith("package:") and "\n" not in path, "expected one installed APK")
-                require(guest.shell("sha256sum", path.removeprefix("package:")).split()[0] == digest(apk),
-                        "installed APK differs from input")
+                guest.verify_apk(package, digest(apk))
             yield guest
         finally:
             if proc.poll() is None:
@@ -105,9 +134,16 @@ def guest_device(args, *, install_fixture=True, before_boot=None, avd=AVD):
             subprocess.run(adb + ["kill-server"], capture_output=True, timeout=8)
 
 
-def allowed(packet, outbound):
+def allowed(packet, outbound, discovery=False):
     source, dest = (CLIENT, PEER) if outbound else (PEER, CLIENT)
+    if discovery and len(packet) == 140 and packet[9] == 17:
+        return (packet[0] == 0x45 and packet[2:4] == b"\x00\x8c"
+                and not int.from_bytes(packet[6:8], "big") & 0x3fff
+                and packet[12:20] == socket.inet_aton(source) + socket.inet_aton("239.255.75.78")
+                and packet[20:24] == struct.pack("!HH", PORT, PORT) and packet[28:32] == b"KNL\x01")
     port = 22 if outbound else 20
+    if discovery and int.from_bytes(packet[42-port:44-port], "big") == PORT:
+        port = 42 - port
     return (40 <= len(packet) <= 1280 and packet[0] == 0x45 and packet[9] == 6
             and int.from_bytes(packet[2:4], "big") == len(packet)
             and not int.from_bytes(packet[6:8], "big") & 0x3fff
@@ -117,9 +153,11 @@ def allowed(packet, outbound):
 
 class Transport:
     """Only the fixed test tuple crosses from the AVD to the peer namespace."""
-    def __init__(self, namespace):
+    def __init__(self, namespace, discovery=False):
+        self.discovery = discovery
         self.namespace = namespace
         self.direct = self.controls = self.outbound = self.inbound = self.starts = 0
+        self.close_flags = 0
         self.stop = threading.Event()
         self.hold = threading.Event()
         self.dials = 0
@@ -145,7 +183,7 @@ class Transport:
                                 conn.sendall(b"direct-control\n")
                     elif key.fileobj == bridge:
                         packet, sender = bridge.recvfrom(1281)
-                        if sender[0] == "127.0.0.1" and allowed(packet, True):
+                        if sender[0] == "127.0.0.1" and allowed(packet, True, self.discovery):
                             remote = sender
                             if packet[33] & 0x12 == 0x02:  # TCP SYN without ACK
                                 self.starts += 1
@@ -157,9 +195,11 @@ class Transport:
                                 continue
                             os.write(link, packet)
                             self.outbound += 1
+                            if packet[33] & 0x05:  # FIN or RST forwarded to the isolated peer
+                                self.close_flags += 1
                     else:
                         packet = os.read(link, 1281)
-                        if remote and allowed(packet, False):
+                        if remote and allowed(packet, False, self.discovery):
                             bridge.sendto(packet, remote)
                             self.inbound += 1
 
@@ -173,7 +213,7 @@ class Transport:
 
 
 @contextlib.contextmanager
-def peer(binary, device):
+def peer(binary, device, discovery=False):
     with contextlib.ExitStack() as stack:
         # The same address is reachable directly in the outer namespace. Only
         # the separate inner namespace serves TLS. Neither has a default route.
@@ -191,7 +231,7 @@ def peer(binary, device):
         with inside(ns):
             link = tun()
             stack.callback(os.close, link)
-            command("ip", "addr", "add", PEER + "/32", "dev", "ks0")
+            command("ip", "addr", "add", PEER + ("/24" if discovery else "/32"), "dev", "ks0")
             command("ip", "route", "add", CLIENT + "/32", "dev", "ks0")
             # The worker's separate personal IP adapter is unused. It carries
             # no route to the VPN transport and has no external interfaces.
@@ -199,8 +239,15 @@ def peer(binary, device):
             stack.callback(os.close, adapter)
             fcntl.ioctl(adapter, 0x400454CA, struct.pack("16sH22x", b"private0", 0x1001))
             command("ip", "link", "set", "private0", "up")
-            proc = subprocess.Popen([binary, "peer", "--peer-id", device, "--state-dir", Path.home() / "peer",
-                                     "--pair", "192.0.2.2,192.0.2.1", "--bind-tls-tcp", ENDPOINT],
+            if discovery:
+                command("ip", "route", "add", "239.255.75.78/32", "dev", "ks0")
+                index = socket.if_nametoindex("ks0")
+                args = [binary, "join", "--state-dir", Path.home() / "peer", "--ephemeral",
+                        "--vpn-discovery", f"ks0@{index}"]
+            else:
+                args = [binary, "peer", "--peer-id", device, "--state-dir", Path.home() / "peer",
+                                     "--pair", "192.0.2.2,192.0.2.1", "--bind-tls-tcp", ENDPOINT]
+            proc = subprocess.Popen(args,
                                     stdin=adapter, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                     text=True, env={**os.environ, "TOKIO_WORKER_THREADS": "2"})
         try:
@@ -208,13 +255,16 @@ def peer(binary, device):
                 selector.register(proc.stdout, selectors.EVENT_READ)
                 require(selector.select(10), "peer startup timed out")
             info = json.loads(proc.stdout.readline())
-            require(info["tls"] == ENDPOINT and re.fullmatch("[a-f0-9]{64}", info["node_id"]),
+            if discovery:
+                require(info["neighbors"] == 0, "unexpected initial neighbor")
+            else:
+                require(info["tls"] == ENDPOINT and re.fullmatch("[a-f0-9]{64}", info["node_id"]),
                     "unexpected test peer")
-            transport = Transport(ns)
+            transport = Transport(ns, discovery)
             thread = threading.Thread(target=transport.pump, args=(bridge, link, listeners), daemon=True)
             thread.start()
             try:
-                yield transport, info["node_id"]
+                yield transport, proc if discovery else info["node_id"]
                 require(thread.is_alive() and proc.poll() is None, "test transport exited")
             finally:
                 transport.stop.set()
@@ -233,7 +283,7 @@ def labels(guest):
     return [n.get("text", "") for n in guest.nodes() if n.get("package") == APP]
 
 
-def vpn_route(guest):
+def vpn_route(guest, discovery=False):
     table = guest.shell("ip", "-4", "route", "show", "table", "all")
     route = re.search(rf"^{re.escape(PEER)}(?:/32)?\s+dev (tun\d+)\b", table, re.M)
     if not route:
@@ -241,7 +291,7 @@ def vpn_route(guest):
     iface = route[1]
     require(not re.search(r"^default\s+dev tun\d+", table, re.M), "unexpected VPN default")
     address = guest.shell("ip", "-4", "addr", "show", "dev", iface)
-    require(CLIENT + "/32" in address, "unexpected VPN address")
+    require(CLIENT + ("/24" if discovery else "/32") in address, "unexpected VPN address")
     require(VPN + "/.TestVpn" in guest.shell("dumpsys", "activity", "services", VPN),
             "test VPN is not running")
     number = address.split(":")[0]
@@ -256,16 +306,23 @@ def verify_no_own_vpn(guest):
             "unexpected Keystone VPN dial")
 
 
-def start_vpn(guest, *, previous=None):
-    guest.shell("am", "start", "-W", "-n", VPN + "/.Consent")
-    consent = next((n for n in guest.nodes() if n.get("package") == "com.android.vpndialogs"
-                    and n.get("resource-id") == "android:id/button1" and n.get("text", "").lower() == "ok"), None)
-    require(consent is not None or previous is not None, "expected Android consent for the fixture VPN")
+def start_vpn(guest, *, previous=None, discovery=False):
+    guest.shell("am", "start", "-W", "-n", VPN + "/.Consent", "--ez", "discovery", str(discovery).lower())
+    consent = None
+
+    def prompt_or_route():
+        nonlocal consent
+        consent = next((n for n in guest.nodes() if n.get("package") == "com.android.vpndialogs"
+                        and n.get("resource-id") == "android:id/button1" and n.get("enabled") == "true"
+                        and n.get("text", "").lower() == "ok"), None)
+        return consent is not None or (previous is not None and vpn_route(guest))
+
+    wait(prompt_or_route, "expected Android consent for the fixture VPN", 12)
     if consent is not None:
         guest.tap(consent)
-    wait(lambda: vpn_route(guest), "test VPN route missing", 10)
+    wait(lambda: vpn_route(guest, discovery), "test VPN route missing", 10)
     guest.start_app()
-    route = vpn_route(guest)
+    route = vpn_route(guest, discovery)
     require(route and route != previous, "expected a new independent VPN interface")
     return route
 
@@ -280,10 +337,10 @@ def check_entries(text, peers):
 
 
 def review_peers(guest, peers):
-    guest.click("Connect")
-    wait(lambda: "Connect through VPN" in labels(guest), "expected VPN-specific prompt", 12)
-    codes = [f"KNPPEER1|{pin}|{host}|{PORT}" for pin, host in peers]
-    guest.enter_codes("Peer code", codes)
+    if "Settings" in labels(guest):
+        guest.click("Settings")
+    guest.click("VPN server settings", scroll=True)
+    guest.enter_codes("Server addresses", [f"{pin}@{host}:{PORT}" for pin, host in peers])
     guest.click("Review")
     title = "Verify VPN peers" if len(peers) > 1 else "Verify VPN peer"
     wait(lambda: title in labels(guest), "missing peer review", 12)
@@ -385,10 +442,47 @@ def cancel_pending(guest, link, route, peers):
     return link.starts - stopped
 
 
+class StopTimeout(TimeoutError):
+    """Only these fixed categories can reach a public runner annotation."""
+    def __init__(self, stopped, forwarded):
+        super().__init__()
+        self.stopped = stopped
+        self.forwarded = forwarded
+
+    def category(self):
+        if not self.stopped:
+            return "Client stop unconfirmed"
+        if self.forwarded:
+            return "Peer still established after close signal"
+        return "Peer still established without close signal"
+
+
+def stop_client(guest, link):
+    before = link.close_flags
+    guest.shell("am", "force-stop", APP)
+    stopped = False
+
+    def closed():
+        nonlocal stopped
+        stopped = False
+        try:
+            guest.shell("pidof", APP)
+        except subprocess.CalledProcessError as error:
+            # Only pidof's no-match exit proves absence. Losing ADB does not.
+            if error.returncode != 1 or error.output != "":
+                raise
+            stopped = True
+        return stopped and link.connections() == 0
+
+    try:
+        wait(closed, "client connection did not close", 15)
+    except TimeoutError:
+        raise StopTimeout(stopped, link.close_flags > before) from None
+
+
 def restart_client(guest, link, route, *, saved=()):
     starts = link.starts
-    guest.shell("am", "force-stop", APP)
-    wait(lambda: link.connections() == 0, "client connection did not close", 15)
+    stop_client(guest, link)
     tx = link.outbound
     guest.start_app()
     state = labels(guest)
@@ -427,6 +521,17 @@ def check_locked(guest, expected):
     verify_no_own_vpn(guest)
 
 
+def fixture_routes_removed(guest):
+    # While Android tears down the fixture the interface can disappear
+    # between "ip route" and "ip addr show dev". Observe both tables
+    # directly. A command error must still fail the test.
+    for family in ("-4", "-6"):
+        table = guest.shell("ip", family, "route", "show", "table", "all")
+        if re.search(r"(?:^|\s)dev\s+tun[0-9]+(?=\s|$)", table):
+            return False
+    return True
+
+
 def reestablish_vpn(guest, link, previous):
     # Re-open the same test provider after losing its original interface.
     # Approval is retained, but a new VPN must never start KNP by itself.
@@ -440,7 +545,7 @@ def reestablish_vpn(guest, link, previous):
                 "unexpected connection on the new VPN")
         verify_no_own_vpn(guest)
     guest.shell("am", "force-stop", VPN)
-    wait(lambda: not vpn_route(guest), "replacement VPN did not stop", 10)
+    wait(lambda: fixture_routes_removed(guest), "replacement VPN did not stop", 10)
 
 
 def forget(guest, peers, device):
@@ -458,12 +563,37 @@ def forget(guest, peers, device):
     guest.shell("am", "force-stop", APP)
     guest.start_app()
     state = labels(guest)
-    require("Stopped" in state and any(text.startswith("People on this network") for text in state)
+    require("Stopped" in state and any(text.startswith("Your IP and a fresh session ID") for text in state)
             and any(node.get("package") == APP and node.get("text") == "Connect"
                     and node.get("enabled") == "true" for node in guest.nodes()),
             "expected original idle mode after forgetting")
     require(guest.device_id() == device, "forget changed the device identity")
     verify_no_own_vpn(guest)
+
+
+def discover(args, guest):
+    guest.start_app()
+    guest.await_fixture_wifi()
+    with peer(args.binary, None, discovery=True) as (link, proc):
+        link.check_direct_paths(guest)
+        route = start_vpn(guest, discovery=True)
+        guest.click("Connect")
+        wait(lambda: "Networks joined" in labels(guest), "automatic VPN discovery failed", 40)
+        require(vpn_route(guest, True) == route and link.inbound and link.outbound, "missing VPN traffic")
+        with selectors.DefaultSelector() as selector:
+            selector.register(proc.stdout, selectors.EVENT_READ)
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline and selector.select(5):
+                if json.loads(proc.stdout.readline())["neighbors"] == 1:
+                    break
+            else:
+                raise RuntimeError("Linux did not authenticate Android")
+        guest.shell("am", "force-stop", VPN)
+        wait(lambda: "VPN peer disconnected" in labels(guest), "missing VPN loss", 15)
+        verify_no_own_vpn(guest)
+        require(link.direct == link.controls, "direct dial")
+        return dict(discovery=True, taps=1, mutual_neighbors=1, stopped_on_loss=True,
+                    unexpected_direct_connections=link.direct - link.controls)
 
 
 def exercise(args, guest):
@@ -567,6 +697,7 @@ def main():
     parser.add_argument("--sdk", type=Path, default=os.environ.get("ANDROID_HOME"))
     parser.add_argument("--remember", action="store_true", help="check the v19 consent and forget workflow")
     parser.add_argument("--pool", action="store_true", help="also test a v20 approved list (requires --remember)")
+    parser.add_argument("--discovery", action="store_true")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.pool and not args.remember:
@@ -589,13 +720,29 @@ def main():
             subprocess.run(["unshare", "-Urnpf", "--kill-child", "--mount-proc", "--", sys.executable,
                             "-IB", Path(__file__).resolve(), "--inside", "--sdk", args.sdk, "--apk", args.apk,
                             "--vpn-apk", args.vpn_apk, "--binary", args.binary, "--evidence", args.evidence,
+                            *(["--discovery"] if args.discovery else []),
                             *(["--remember"] if args.remember else []), *(["--pool"] if args.pool else [])],
                            env=env, check=True, timeout=520)
         return
     isolated()
     command("ip", "link", "set", "lo", "up")
-    with guest_device(args) as guest:
-        result = exercise(args, guest)
+    try:
+        with guest_device(args) as guest:
+            result = discover(args, guest) if args.discovery else exercise(args, guest)
+    except Exception as error:
+        # Everything in the guest, including command arguments and exception
+        # messages, is private. Emit source locations from fixed modules only.
+        modules = {"emulator_existing_vpn.py", "emulator_internet.py", "emulator_nearby.py"}
+        frames = [(Path(f.filename).name, f.lineno) for f in traceback.extract_tb(error.__traceback__)
+                  if Path(f.filename).name in modules]
+        location = " → ".join(f"{name} line {line}" for name, line in frames[-4:])
+        kind = next((e.__name__ for e in (TimeoutError, subprocess.TimeoutExpired, subprocess.CalledProcessError,
+                                         AssertionError, RuntimeError, ValueError, OSError)
+                     if isinstance(error, e)), "other")
+        if isinstance(error, StopTimeout):
+            kind = error.category()
+        print(f"::notice title=Android VPN contact::{kind} at {location}", flush=True)
+        raise SystemExit(1) from None
     isolated()
     result.update(android_api=35, apk_sha256=digest(args.apk), vpn_apk_sha256=digest(args.vpn_apk),
                   binary_sha256=digest(args.binary))

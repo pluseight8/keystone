@@ -1,0 +1,11 @@
+{
+  "discovery": true,
+  "taps": 1,
+  "mutual_neighbors": 1,
+  "stopped_on_loss": true,
+  "unexpected_direct_connections": 0,
+  "android_api": 35,
+  "apk_sha256": "df3e3795f0ef302f06ddd69de9c4225096f1aa1a8f0cf33b16d2376223a2dd24",
+  "vpn_apk_sha256": "03a86624707560248987399c128f08e08ca55479f43f446cd8da409b982228c3",
+  "binary_sha256": "e76be4a84886cc13eb01c1688118537e14c98fbe812f7ea845dc5b2290807692"
+}

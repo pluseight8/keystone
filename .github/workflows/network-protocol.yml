@@ -5,14 +5,25 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      android_endurance:
+        description: Run a four-hour Android document workload on one fixed build
+        type: boolean
+        required: false
+        default: false
+      android_setup_matrix:
+        description: Also repeat the full VPN and DNS setup test on Android 16 and 17 in a separate run from endurance
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # Let verification of an already published main commit finish.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ github.workflow }}-${{ inputs.android_endurance && 'endurance-' || inputs.android_setup_matrix && 'setup-' || '' }}${{ github.ref }}
+  # Keep explicit device trials on their original commits.
+  cancel-in-progress: ${{ !inputs.android_endurance && !inputs.android_setup_matrix && github.ref != 'refs/heads/main' }}
 
 env:
   RUSTUP_TOOLCHAIN: '1.99.1'
@@ -24,13 +35,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
+        os: [ubuntu-24.04, macos-26, windows-2022]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify the native Apple Silicon test host
+        if: runner.os == 'macOS'
+        run: test "$(uname -m)" = arm64
       - name: Install Rust
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
         shell: bash
@@ -39,7 +53,7 @@ jobs:
         shell: bash
         run: |
           rustup component add rustfmt clippy
-          for manifest in net/Cargo.toml net/platforms/android/native/Cargo.toml net/fuzz/Cargo.toml; do
+          for manifest in net/Cargo.toml net/fuzz/Cargo.toml; do
             cargo fmt --manifest-path "$manifest" --all -- --check
           done
           cargo clippy --locked --manifest-path net/Cargo.toml --workspace --all-targets
@@ -48,10 +62,7 @@ jobs:
           cargo test --locked --manifest-path net/Cargo.toml -p keystone-policy --features transit-reservations
           cargo test --locked --manifest-path net/Cargo.toml -p keystone-node --features keystone-policy/transit-reservations \
             --test e2e_verification -- e2e_quota_exhaustion_persists_across_restart e2e_wifi_to_cellular_to_wifi_and_metered_transit_firewall --exact
-      - name: Check Android probe timing and handover
-        if: runner.os == 'Linux'
-        run: cargo test --locked --manifest-path net/platforms/android/native/Cargo.toml
-      - name: Run workspace tests
+      - name: Run workspace tests including Android session policy and handover
         run: cargo test --locked --manifest-path net/Cargo.toml --workspace
       - name: Exercise the Windows broker classifier and dynamic BFE session
         if: runner.os == 'Windows'
@@ -122,10 +133,10 @@ jobs:
       - name: Populate the crates.io index for offline yanked-version checks
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-          for manifest in net/Cargo.toml net/platforms/android/native/Cargo.toml net/fuzz/Cargo.toml; do
+          for manifest in net/Cargo.toml net/fuzz/Cargo.toml; do
             cargo fetch --locked --manifest-path "$manifest"
           done
-      - name: Audit the workspace, Android native and fuzz lockfiles
+      - name: Audit the shared Rust workspace including Android, and the fuzz lockfile
         shell: bash
         working-directory: ${{ runner.temp }}
         run: |
@@ -140,7 +151,7 @@ jobs:
           git clone --quiet --depth=1 https://github.com/RustSec/advisory-db.git advisory-db
           printf 'RustSec database revision %s\n' "$(git -C advisory-db rev-parse HEAD)"
           result=0
-          for lockfile in net/Cargo.lock net/platforms/android/native/Cargo.lock net/fuzz/Cargo.lock; do
+          for lockfile in net/Cargo.lock net/fuzz/Cargo.lock; do
             test -s "$GITHUB_WORKSPACE/$lockfile"
             "./$tool" audit --db "$PWD/advisory-db" --no-fetch --file "$GITHUB_WORKSPACE/$lockfile" || result=1
           done
@@ -210,6 +221,7 @@ jobs:
           test -c /dev/net/tun || sudo modprobe tun
           test -c /dev/net/tun
           source .github/scripts/isolated-network.sh
+          bash net/platforms/android/check_session.sh
           timeout --kill-after=10s 60s /usr/bin/python3 net/platforms/linux/test_day_run.py
           timeout --kill-after=5s 45s unshare --user --map-root-user --net \
             bash -ec 'ip link set lo up && exec net/target/debug/examples/relay_consent'
@@ -277,52 +289,85 @@ jobs:
   android:
     name: Android debug package (arm64-v8a and x86_64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 95
+    timeout-minutes: ${{ inputs.android_endurance && 357 || inputs.android_setup_matrix && 180 || 130 }}
     steps:
+      - name: Keep long device trials within the hosted six-hour job limit
+        if: ${{ inputs.android_endurance && inputs.android_setup_matrix }}
+        run: |
+          echo "::error::Select either the four-hour workload or the additional Android setup tests per run."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Check Android evidence parsing without an emulator
-        run: /usr/bin/python3 -B net/platforms/android/test_emulator_regression.py
-      - name: Install exact Android toolchain and Kotlin distribution
-        shell: bash
+      - name: Check Android evidence and installer decisions without an emulator
+        run: |
+          /usr/bin/python3 -B net/platforms/android/test_emulator_regression.py
+          /usr/bin/python3 -IB net/platforms/android/test_install.py
+          bash -n net/platforms/android/setup-linux.sh
+          /usr/bin/python3 -IB net/platforms/android/test_setup_linux.py
+          /usr/bin/python3 -IB net/platforms/android/test_preview_kit.py
+          kit_dir=$(mktemp -d)
+          /usr/bin/python3 -IB net/platforms/android/preview_kit.py --output-dir "$kit_dir"
+          /usr/bin/python3 -IB net/platforms/android/preview_kit.py --verify "$kit_dir"/Keystone-Preview-Linux-*.zip
+      - name: Exercise Android HTTPS downloads against a loopback TLS peer
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          "$sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-          rustup target add aarch64-linux-android x86_64-linux-android
-          archive="$RUNNER_TEMP/gradle-8.13-bin.zip"
-          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
-            --retry 3 --max-time 180 --output "$archive" \
-            https://services.gradle.org/distributions/gradle-8.13-bin.zip
-          printf '%s  %s\n' 20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78 "$archive" \
-            | sha256sum --check
-          unzip -q "$archive" -d "$RUNNER_TEMP"
-      - name: Build and verify the two-ABI APK
+          timeout --kill-after=5s 120s bash net/platforms/android/probe/check_download.sh
+      - name: Install exact Android toolchain and Kotlin distribution
+        shell: bash
+        run: bash .github/scripts/android-tools.sh build
+      - name: Build and verify the two-ABI main and Preview APKs
         shell: bash
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           export KOTLIN_LIB="$RUNNER_TEMP/gradle-8.13/lib"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/knp-android-rust"
           apk="$RUNNER_TEMP/keystone-debug.apk"
+          preview="$RUNNER_TEMP/keystone-preview.apk"
           net/platforms/android/build.sh "$apk"
+          net/platforms/android/build.sh --preview "$preview"
+          /usr/bin/python3 -IB net/platforms/android/test_native_build.py "$apk" "$preview"
+          bash net/platforms/android/probe/check_dns.sh
           unzip -Z1 "$apk" > "$RUNNER_TEMP/keystone-apk-entries.txt"
           for abi in arm64-v8a x86_64; do
             grep -Fx "lib/$abi/libkeystone_android.so" "$RUNNER_TEMP/keystone-apk-entries.txt"
           done
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+          # This job just built the APK with an ephemeral signer. Check the
+          # installer's SDK integration without contacting a device.
+          cert=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" |
+            awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}')
+          /usr/bin/python3 -IB net/platforms/android/install.py "$apk" \
+            --sha256 "$(sha256sum "$apk" | cut -d ' ' -f 1)" --signer-sha256 "$cert"
+          printf 'CLIENT_CERT=%s\nCLIENT_SHA=%s\n' "$cert" "$(sha256sum "$apk" | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
+          preview_cert=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$preview" |
+            awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}')
+          test "$preview_cert" != "$cert"
+          preview_sha=$(sha256sum "$preview" | cut -d ' ' -f 1)
+          /usr/bin/python3 -IB net/platforms/android/install.py "$preview" --preview \
+            --sha256 "$preview_sha" --signer-sha256 "$preview_cert"
+          /usr/bin/python3 -IB net/platforms/android/test_preview_key.py "$apk" "$preview"
+          bundle_dir=$(mktemp -d)
+          bundle=(/usr/bin/python3 -IB net/platforms/android/preview_kit.py --apk "$preview"
+                  --sha256 "$preview_sha" --signer-sha256 "$preview_cert")
+          "${bundle[@]}" --output-dir "$bundle_dir"
+          "${bundle[@]}" --verify "$bundle_dir"/Keystone-Preview-*-Linux-*.zip
+          net/platforms/android/setup-linux.sh --list > "$bundle_dir/expected"
+          /usr/bin/python3 -IB "$bundle_dir"/Keystone-Preview-*-Linux-*.zip sdk --list > "$bundle_dir/actual"
+          cmp "$bundle_dir/expected" "$bundle_dir/actual"
+          /usr/bin/python3 -IB "$bundle_dir"/Keystone-Preview-*-Linux-*.zip --help
+          printf 'PREVIEW_CERT=%s\nPREVIEW_SHA=%s\n' "$preview_cert" "$preview_sha" >> "$GITHUB_ENV"
       - name: Prepare an isolated AOSP guest and a Linux test peer
         timeout-minutes: 15
         shell: bash
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            'emulator' 'platform-tools' 'system-images;android-35;default;x86_64'
+          bash .github/scripts/android-tools.sh 35
           cargo build --locked --manifest-path net/Cargo.toml -p keystone-node --bin keystone-node
           test -c /dev/net/tun || sudo modprobe tun
           test -c /dev/kvm
@@ -332,9 +377,11 @@ jobs:
             sudo apt-get install -y --no-install-recommends acl
           fi
       - name: Verify Android VPN contacts and run fresh guest regressions for client changes
-        timeout-minutes: 73
+        timeout-minutes: ${{ inputs.android_endurance && 335 || inputs.android_setup_matrix && 158 || 108 }}
         env:
           PREVIOUS: ${{ github.event.before }}
+          EXTENDED_DOCUMENT: ${{ inputs.android_endurance && 'yes' || 'no' }}
+          EXTRA_SETUP: ${{ inputs.android_setup_matrix && 'yes' || 'no' }}
         shell: bash
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
@@ -343,8 +390,9 @@ jobs:
           # A multi-commit push or absent base defaults to the full suite.
           if [[ "$GITHUB_EVENT_NAME" == push && "$PREVIOUS" == "$(git rev-parse HEAD^)" ]] &&
              git diff --quiet "$PREVIOUS" HEAD -- net/platforms/android net/crates net/Cargo.toml net/Cargo.lock \
-               net/platforms/linux/internet_fixture.py net/platforms/linux/ip_gateway.py \
-               net/platforms/linux/netns_lab.py .github/scripts/isolated-network.sh .github/workflows/network-protocol.yml; then
+               net/platforms/linux/internet_fixture.py net/platforms/linux/ip_gateway.py net/platforms/linux/connection_code.py \
+               net/platforms/linux/netns_lab.py .github/scripts/isolated-network.sh .github/scripts/android-tools.sh \
+               .github/workflows/network-protocol.yml; then
             deep=0
           fi
           if [[ "$deep" == 1 ]] && { ! command -v nft >/dev/null || ! command -v dnsmasq >/dev/null; }; then
@@ -376,48 +424,162 @@ jobs:
             failed=1
           fi
           if [[ "$deep" == 1 ]]; then
+            export KOTLIN_LIB="$RUNNER_TEMP/gradle-8.13/lib"
+            check_android_identity() {
+              local api="$1" log="$RUNNER_TEMP/identity-$1.log"
+              echo "::group::API $api · identity recovery, exit consent and installation"
+              check_guest_acceleration
+              if ! KNP_TEST_API="$api" timeout --foreground --kill-after=20s 420s bash net/platforms/android/identity-test/run.sh \
+                "$RUNNER_TEMP/knp-identity-$api" "$RUNNER_TEMP/keystone-debug.apk" "$CLIENT_SHA" "$CLIENT_CERT" \
+                "$RUNNER_TEMP/keystone-preview.apk" "$PREVIEW_SHA" "$PREVIEW_CERT" 2>&1 | tee "$log"; then
+                echo "::error::Failed isolated API $api identity, consent or installer check"
+                # Only fixed test stages. Keep device and command output out of annotations.
+                grep -E '^(INSTRUMENTATION_RESULT: failed=[a-z0-9._-]{1,40}|Android identity check failed during [a-z-]{1,30})$' \
+                  "$log" | sed "s/^/::notice title=Android identity API $api::/" || true
+                failed=1
+              fi
+              echo "::endgroup::"
+            }
+            check_android_identity 35
             echo "::group::API 35 · local hosting and automatic joins"
             check_guest_acceleration
             if /usr/bin/python3 -IB net/platforms/android/emulator_nearby.py \
               --sdk "$ANDROID_HOME" --binary "$PWD/net/target/debug/keystone-node" \
-              --apk "$RUNNER_TEMP/keystone-debug.apk" --evidence "$RUNNER_TEMP/knp-nearby"; then
+              --apk "$RUNNER_TEMP/keystone-debug.apk" --evidence "$RUNNER_TEMP/knp-nearby" \
+              2>&1 | tee "$RUNNER_TEMP/nearby-run.log"; then
               cat "$RUNNER_TEMP/knp-nearby/summary.json"
             else
               echo "::error::Failed isolated Android nearby check"
+              grep -E '^Android nearby (assertion|timeout|command|missing-control) at (emulator_(nearby|russian)\.py line [0-9]{1,5}( / )?){1,4}$' \
+                "$RUNNER_TEMP/nearby-run.log" | sed 's/^/::notice title=Android nearby::/' || true
               failed=1
             fi
             echo "::endgroup::"
-            for scenario in radio setup backup; do
-              echo "::group::API 35 · $scenario"
+            setup_worker=$(sha256sum "$PWD/net/target/debug/keystone-node" | cut -d' ' -f1)
+            for scenario in radio setup backup languages idle document preview36; do
+              api=35
+              apk="$RUNNER_TEMP/keystone-debug.apk"
+              binary="$PWD/net/target/debug/keystone-node"
+              guest_limit=1150s
+              options=()
+              if [[ "$scenario" == document ]]; then
+                # Retain the original debug-worker measurement in setup.
+                # All four comparisons use the same optimized Linux exit.
+                cargo build --locked --release --manifest-path net/Cargo.toml -p keystone-node --bin keystone-node
+                binary="$PWD/net/target/release/keystone-node"
+                guest_limit=1510s
+                if [[ "$EXTENDED_DOCUMENT" == yes ]]; then
+                  options+=(--extended-document)
+                  guest_limit=15550s
+                fi
+              elif [[ "$scenario" == preview36 ]]; then
+                # All API 35 guests are shut down before installing the second
+                # image. Keep the signed Preview and optimized exit unchanged.
+                bash .github/scripts/android-tools.sh 36
+                check_android_identity 36
+                api=36
+                apk="$RUNNER_TEMP/keystone-preview.apk"
+                binary="$PWD/net/target/release/keystone-node"
+                guest_limit=1450s
+              fi
+              echo "::group::API $api · $scenario"
               check_guest_acceleration
               evidence="$RUNNER_TEMP/knp-$scenario"
-              if ! timeout --foreground --kill-after=20s 1150s /usr/bin/python3 -IB net/platforms/android/emulator_regression.py \
-                --scenario "$scenario" --sdk "$ANDROID_HOME" --binary "$PWD/net/target/debug/keystone-node" \
-                --apk "$RUNNER_TEMP/keystone-debug.apk" --evidence "$evidence"; then
+              if ! timeout --foreground --kill-after=20s "$guest_limit" /usr/bin/python3 -IB net/platforms/android/emulator_regression.py \
+                --scenario "$scenario" --sdk "$ANDROID_HOME" --binary "$binary" \
+                --apk "$apk" --evidence "$evidence" "${options[@]}"; then
                 echo "::error::Failed isolated Android $scenario check"
+                if [[ -s "$evidence/summary.json" ]]; then
+                  jq -r '"::notice title=Android \(.scenario)::\(.hint) · phase=\(.last_phase // "unknown") · suites=\(.exit_suites // 0) · step=\(.suite_step // "unknown") · error=\(.suite_error // "unknown") · handovers=\(.handovers | length) · echoes=\(.authenticated_echoes // 0)"' "$evidence/summary.json"
+                fi
                 failed=1
+              elif [[ "$scenario" == setup || "$scenario" == document ]]; then
+                # Keep the complete comparison within the per-step annotation limit.
+                jq -er '"::notice title=Android TCP load::\({scenario,apk_sha256,binary_sha256,direct_paths,load} | tojson)"' "$evidence/summary.json"
+                if [[ "$scenario" == setup ]]; then
+                  jq -er '"::notice title=Android VPN protection::\({scenario,apk_sha256,binary_sha256,exit_suites,direct_paths,vpn_protection,dns_disclosure,host_lookup} | tojson)"' "$evidence/summary.json"
+                fi
+                if [[ "$scenario" == document ]]; then
+                  jq -er '"::notice title=Android resources::\({apk_sha256,binary_sha256,exit_suites,resumed_file,endurance,dns_disclosure} | tojson)"' "$evidence/summary.json"
+                  if [[ "$EXTENDED_DOCUMENT" == yes ]]; then
+                    test -s "$evidence/android-endurance.json"
+                    echo "android_endurance_verified=true" >> "$GITHUB_ENV"
+                  fi
+                fi
+              elif [[ "$scenario" == backup ]]; then
+                jq -er '"::notice title=Android handovers::\({scenario,apk_sha256,binary_sha256,probe_sha256,exit_suites,handovers,backup_review,backup_contact,direct_paths,backup_dns,host_lookup} | tojson)"' "$evidence/summary.json"
+              elif [[ "$scenario" == languages ]]; then
+                jq -er '"::notice title=Android session::\({scenario,apk_sha256,binary_sha256,direct_paths,exit_suites,session_modes,exit_retry,profile_views,mode_tile,dns_disclosure,exit_approval,background_notifications} | tojson)"' "$evidence/summary.json"
+              elif [[ "$scenario" == preview36 ]]; then
+                test "$(jq -er .apk_sha256 "$evidence/summary.json")" = "$PREVIEW_SHA"
+                test "$(jq -er .binary_sha256 "$evidence/summary.json")" = "$(sha256sum "$binary" | cut -d' ' -f1)"
+                jq -er '"::notice title=Android Preview::\({scenario,android_api,apk_sha256,binary_sha256,exit_suites,direct_paths,upload,doze_outage,resumed_file,endurance,dns_disclosure} | tojson)"' "$evidence/summary.json"
+              elif [[ "$scenario" == idle ]]; then
+                jq -er '"::notice title=Android idle::\({apk_sha256,binary_sha256,modes} | tojson)"' "$evidence/summary.json"
               fi
               echo "::endgroup::"
             done
+            if [[ "$EXTRA_SETUP" == yes ]]; then
+              # The ordinary API 35 setup result is still mandatory. Reuse its debug pair
+              # and run independent guests even if the earlier lockdown check failed.
+              apk="$RUNNER_TEMP/keystone-debug.apk"
+              binary="$PWD/net/target/debug/keystone-node"
+              for api in 36 37; do
+                if [[ "$api" == 37 ]]; then bash .github/scripts/android-tools.sh 37; fi
+                echo "::group::API $api · setup"
+                check_guest_acceleration
+                evidence="$RUNNER_TEMP/knp-setup-$api"
+                test "$(sha256sum "$apk" | cut -d' ' -f1)" = "$CLIENT_SHA"
+                test "$(sha256sum "$binary" | cut -d' ' -f1)" = "$setup_worker"
+                passed=true
+                if ! timeout --foreground --kill-after=20s 1150s /usr/bin/python3 -IB net/platforms/android/emulator_regression.py \
+                  --scenario setup --setup-api "$api" --sdk "$ANDROID_HOME" --binary "$binary" \
+                  --apk "$apk" --evidence "$evidence"; then
+                  passed=false
+                  echo "::error::Failed isolated Android setup on API $api"
+                  failed=1
+                fi
+                if [[ -s "$evidence/summary.json" ]]; then
+                  jq -es --argjson api "$api" --argjson passed "$passed" --arg apk "$CLIENT_SHA" --arg worker "$setup_worker" \
+                    'length == 1 and (.[0] | .scenario == "setup" and .android_api == $api and .passed == $passed
+                      and .apk_sha256 == $apk and .binary_sha256 == $worker)' \
+                    "$evidence/summary.json" >/dev/null
+                  jq -er '"::notice title=Android DNS checks::\({scenario,android_api,apk_sha256,binary_sha256,passed,last_phase,exit_suites,direct_paths,vpn_protection,host_lookup,dns_disclosure,hint} | tojson)"' "$evidence/summary.json"
+                else
+                  echo "::error::Missing Android setup result on API $api"
+                  failed=1
+                fi
+                echo "::endgroup::"
+              done
+            fi
             if [[ "$failed" == 0 && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
-              # Only the compiled UI and manifest from the exact tested APK.
-              # No installable APK, signer, user settings or guest state.
-              mkdir "$RUNNER_TEMP/knp-ui"
-              cd "$RUNNER_TEMP/knp-ui"
-              unzip -q "$RUNNER_TEMP/keystone-debug.apk" AndroidManifest.xml classes.dex
-              sha256sum AndroidManifest.xml classes.dex
+              # The exporter requires the exact tested digest and a new directory.
+              # Include only compiled UI files from an unconfigured build.
+              /usr/bin/python3 -IB net/platforms/android/ui_payload.py \
+                "$RUNNER_TEMP/keystone-debug.apk" "$CLIENT_SHA" "$RUNNER_TEMP/knp-ui"
               echo "ui_verified=true" >> "$GITHUB_ENV"
             fi
           fi
           exit "$failed"
-      - name: Retain the tested Android bytecode and manifest for local packaging
+      - name: Retain only the validated Android endurance counters
+        if: ${{ !cancelled() && inputs.android_endurance && env.android_endurance_verified == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: keystone-android-counters-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/knp-document/android-endurance.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Record the four-hour Android measurements in the check
+        if: ${{ !cancelled() && inputs.android_endurance && env.android_endurance_verified == 'true' }}
+        run: |
+          /usr/bin/python3 -IB net/platforms/android/endurance_annotations.py \
+            "$RUNNER_TEMP/knp-document/android-endurance.json" --emit
+      - name: Retain the tested Android bytecode, resources and manifest for local packaging
         if: env.ui_verified == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: keystone-android-ui-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/knp-ui/AndroidManifest.xml
-            ${{ runner.temp }}/knp-ui/classes.dex
+          path: ${{ runner.temp }}/knp-ui/
           retention-days: 2
           if-no-files-found: error
 

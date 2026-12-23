@@ -176,6 +176,7 @@ def build(args):
                 "net/Cargo.toml",
                 "net/Cargo.lock",
                 "net/crates",
+                "net/platforms/android/native",
                 "net/LICENSE.md",
                 "net/licenses",
             ],

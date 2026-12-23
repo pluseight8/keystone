@@ -1,0 +1,68 @@
+{
+  "status": "incomplete",
+  "failed_stage": "Disposable host service timed out before recovery after 1800 seconds",
+  "missing": [
+    "gateway recovery",
+    "timed workload",
+    "manual disconnect"
+  ],
+  "android": "AOSP API 29 x86_64, software emulation",
+  "gateway": "Bazzite 45.20261207, SELinux enforcing, private network namespace in a disposable VM",
+  "worker_revision": "9592555e1735f635fd002f4aa0802b70601c28a8",
+  "worker_sha256": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+  "client_revision": "71dca63c8121184b223c7ed1dde83a8d80a023f6",
+  "version_code": 41,
+  "apk_sha256": "04e1440588087973045b60a8f415726618e3dd6ce9d15a0875901fa5da337eb6",
+  "probe_sha256": "ba87dbd0317968b27b02d9d5aaee93b2da4f0a72813af0118ba9cc872354e374",
+  "profile": "operator-created setup document",
+  "observed": [
+    "initial_direct",
+    "secure_windows",
+    "setup",
+    "gateway_loss"
+  ],
+  "direct_controls": [
+    "before",
+    "active",
+    "gateway-down"
+  ],
+  "completed_suites": 1,
+  "webview": "excluded",
+  "dns": [
+    {
+      "stage": "before",
+      "network": "wifi",
+      "A": "direct",
+      "AAAA": "direct"
+    },
+    {
+      "stage": "active",
+      "network": "vpn",
+      "A": "exit",
+      "AAAA": "exit"
+    },
+    {
+      "stage": "gateway-down",
+      "network": "vpn",
+      "A": "timeout",
+      "AAAA": "timeout"
+    }
+  ],
+  "portable_archive_sha256": "ec720bd947466f10cd5e45d65a57d85ff806951ddb56a148c05d4f252c366724",
+  "setup_writer_sha256": "5e9049b3611768c7e0170f8e02bd08cb40ee9e044f080ca13a6d9cfa7c68ae33",
+  "installer_revision": "d974fadff69fd1c08da5ac80ea92266e5c443427",
+  "installer_sha256": "34b8944276e6449c03e9e333893e64ab416dded3652ea295b9e21e92b5e11d80",
+  "active_preview_checks": [
+    "update guard refused",
+    "40 differs",
+    "41 matches",
+    "same original process start and TUN with fresh application echo"
+  ],
+  "failed_guest_units_at_start": [
+    "bazzite-hardware-setup.service",
+    "bootloader-update.service",
+    "greenboot-healthcheck.service"
+  ],
+  "scope": "Two software-emulated guests joined by a private test link, with no public route. Synthetic DNS, echo and HTTPS only. The 30-minute lab unit stopped the gateway VM during the outage. The active check compared the installed APK without replacing it. No phone power or carrier results.",
+  "integrated_client_revision": "d9d85ede291ad6397400c295854a9d1203c55162"
+}

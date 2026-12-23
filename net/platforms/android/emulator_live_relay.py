@@ -116,10 +116,7 @@ def pair(guest, fixture, primary, backup):
         raise RuntimeError("expected an unused fixture path on a disposable emulator")
     guest.run("push", str(invite), remote)
     try:
-        guest.click("Manage backup contacts", scroll=True)
-        guest.click("Import signed invitation…")
-        guest.enter("Full NodeId from the operator", pin)
-        guest.click("Choose file")
+        guest.open_contact_picker(pin)
         tree = guest.nodes()
         if not any(n.get("text") == invite.name for n in tree):
             guest.tap(next(n for n in tree if n.get("content-desc") in ("Show roots", "Open navigation drawer")))
@@ -148,8 +145,10 @@ def echo(guest):
         for row in guest.probe_rows(record):
             if row == "PASS exit ready":
                 return "pass"
-            if row.startswith("FAIL"):
-                return "timeout" if "Timeout" in row else "error"
+            if row == "NO CONNECTION timeout":
+                return "timeout"
+            if row.startswith(("FAIL", "NO CONNECTION")):
+                return "error"
         return None
 
     return WAIT(result, 9)
@@ -157,7 +156,7 @@ def echo(guest):
 
 def direct(guest, fixture, allowed):
     before = len(fixture.direct_connections), len(fixture.direct_bytes)
-    guest.probe("socket", "PASS direct socket" if allowed else "FAIL", fixture.direct_port)
+    guest.probe("socket", "PASS direct socket" if allowed else "NO CONNECTION", fixture.direct_port)
     delta = (len(fixture.direct_connections) - before[0], len(fixture.direct_bytes) - before[1])
     assert delta == (int(allowed), int(allowed)), "unexpected direct listener result"
     return dict(connections=delta[0], bytes=delta[1])
@@ -177,9 +176,8 @@ def suite(guest, fixture):
     guest.probe("suite", "PASS suite", timeout=95)
     counts = collections.Counter(observations(fixture)[previous:])
     for family in ("v4", "v6"):
-        for protocol in ("udp", "tcp", "https-bulk"):
+        for protocol in ("udp", "tcp", "https-bulk", "doh"):
             assert counts[protocol + "_" + family] >= 1
-    assert counts["doh_v6"] >= 1
     return dict(services=counts, direct=direct(guest, fixture, False))
 
 

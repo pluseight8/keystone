@@ -1,0 +1,39 @@
+{
+  "scenario": "setup",
+  "android_api": 35,
+  "apk_sha256": "5eb7c55edfeaa52f2cea12f90903024423c00dd2983c35141201646b84576ae1",
+  "binary_sha256": "cd0dc2c76ff1c4f7d23df476503581b2dfa0c4492f96a2d6b26bcefd100f185a",
+  "checks": [
+    "--check-notification-denial",
+    "--check-setup-code",
+    "--check-load",
+    "--check-direct-families",
+    "--check-dns-paths",
+    "--check-vpn-protection",
+    "--check-lockdown",
+    "--check-revoke",
+    "--offline-boot"
+  ],
+  "observed": [
+    "initial_direct",
+    "notifications_denied",
+    "secure_windows",
+    "setup",
+    "webview_https",
+    "gateway_loss"
+  ],
+  "last_phase": "protection-blocked",
+  "authenticated_echoes": 0,
+  "direct_paths": [
+    "before",
+    "active",
+    "gateway-down",
+    "recovered",
+    "forced-stop"
+  ],
+  "exit_suites": 2,
+  "handovers": [],
+  "hint": "Unexpected direct Android DNS traffic at forced-stop (A+AAAA) \u00b7 host queries=none \u00b7 app network=none A=direct AAAA=direct host=unresolved at emulator_dns.py line 178 \u2192 emulator_dns.py line 148 \u2192 emulator_nearby.py line 29",
+  "passed": false,
+  "elapsed_seconds": 502.1
+}

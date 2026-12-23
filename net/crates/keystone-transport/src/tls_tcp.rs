@@ -386,9 +386,16 @@ impl TlsTcpListener {
         bind_addr: SocketAddr,
         faults: Arc<FaultProfile>,
     ) -> Result<Self> {
+        Self::from_listener(identity, TcpListener::bind(bind_addr).await?, faults)
+    }
+
+    pub fn from_listener(
+        identity: &NodeIdentity,
+        listener: TcpListener,
+        faults: Arc<FaultProfile>,
+    ) -> Result<Self> {
         let material = NodeTlsMaterial::from_identity(identity)?;
         let server_cfg = Arc::new(build_server_tls_config(&material)?);
-        let listener = TcpListener::bind(bind_addr).await?;
         let local_addr = listener.local_addr()?;
         Ok(Self {
             listener,

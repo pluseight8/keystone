@@ -1,0 +1,148 @@
+{
+  "source": "https://github.com/pluseight8/keystone/actions/runs/49781032248/job/153364057011",
+  "attempt": 1,
+  "job_conclusion": "failure",
+  "failed_scenarios": [
+    "backup",
+    "document",
+    "idle",
+    "languages",
+    "setup"
+  ],
+  "commit": "a51b4f3e5fb6ac7f06c5a4a7a231a4ac7c48abc0",
+  "version_code": 46,
+  "android_api": 35,
+  "abi": "x86_64",
+  "scope": "API 35 stopped during the requested four-hour run. No completed endurance measurement, no inferred duration or cause. Separate successful Preview scenario on API 36 only.",
+  "document_failure": {
+    "phase": "endurance",
+    "completed_suites_before_failure": 26,
+    "step": "doh",
+    "error": "SocketTimeoutException",
+    "handovers": 0,
+    "authenticated_echoes": 0
+  },
+  "preview36": {
+    "scenario": "preview36",
+    "android_api": 36,
+    "apk_sha256": "7b5bf342d1079fc37483ab0f14fa940d43ac723ce64cf2acbcf8a4cde9c84f99",
+    "binary_sha256": "36364d475f848f1bba441be78c4c1293ea4faea2133291b1d510eb056486ee9b",
+    "exit_suites": 4,
+    "direct_paths": [
+      "before",
+      "active",
+      "gateway-down",
+      "wake-offline",
+      "recovered",
+      "after"
+    ],
+    "upload": [
+      {
+        "family": "v4",
+        "verified_mib": 4,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 7.816,
+          "p95_ms": 46.357,
+          "max_ms": 101.35
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 55.654,
+          "p95_ms": 191.959,
+          "max_ms": 194.806
+        },
+        "transfers": [
+          {
+            "write_ms": 1112.94633,
+            "receipt_ms": 1594.1474,
+            "echoes": 11
+          },
+          {
+            "write_ms": 960.239676,
+            "receipt_ms": 1267.636713,
+            "echoes": 13
+          }
+        ],
+        "outside_window_ms": [
+          53.502
+        ]
+      },
+      {
+        "family": "v6",
+        "verified_mib": 4,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 1.396,
+          "p95_ms": 4.449,
+          "max_ms": 82.016
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 33.606,
+          "p95_ms": 84.578,
+          "max_ms": 97.675
+        },
+        "transfers": [
+          {
+            "write_ms": 726.902136,
+            "receipt_ms": 1358.758949,
+            "echoes": 15
+          },
+          {
+            "write_ms": 776.024135,
+            "receipt_ms": 1043.473641,
+            "echoes": 9
+          }
+        ],
+        "outside_window_ms": [
+          19.643
+        ]
+      }
+    ],
+    "doze_outage": {
+      "idle_ms": [
+        0,
+        30000,
+        60000,
+        90000,
+        120000
+      ],
+      "wake": "blocked",
+      "recovery": "same-session",
+      "ready_ms": 18192,
+      "dns_paths": [
+        "before",
+        "active",
+        "gateway-down",
+        "wake-offline",
+        "recovered",
+        "after"
+      ]
+    },
+    "resumed_file": {
+      "family": "v6",
+      "interruption": "timeout",
+      "saved_bytes": 524288,
+      "resumed_bytes": 1572864,
+      "verified_bytes": 2097152,
+      "fresh_process": true,
+      "same_vpn": true
+    },
+    "endurance": {
+      "duration_seconds": 120,
+      "probe_sha256": "db2e238e1aff9fda3f6bb40f9fb7178eb07bec77e3c6141f808f9d21dd7fc85a",
+      "webview": "passed",
+      "interval_seconds": 120,
+      "suites": 2,
+      "verified_https_mib": 8,
+      "elapsed_ms": 136406,
+      "cpu_seconds": 0.54,
+      "peak_threads": 29,
+      "peak_rss_kib": 167360,
+      "window": 1,
+      "first_median_rss_kib": 167360,
+      "last_median_rss_kib": 166332
+    }
+  }
+}

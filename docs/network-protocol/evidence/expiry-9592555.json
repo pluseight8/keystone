@@ -1,0 +1,20 @@
+{
+  "source_commit": "9592555e1735f635fd002f4aa0802b70601c28a8",
+  "example": "idle_reconnect",
+  "sha256": "960b1a541ff208d70db5ac0b4f9a6dbd40ecf9e2d981f4015f06ce6b40cafc74",
+  "environment": "Linux private loopback, simultaneous trials",
+  "trials": [
+    {
+      "both_sessions_absent_ms": 902013,
+      "both_sessions_present_ms": 890005,
+      "reconnect_and_bidirectional_probes_us": 11916,
+      "transport": "TlsTcp"
+    },
+    {
+      "both_sessions_absent_ms": 902008,
+      "both_sessions_present_ms": 890004,
+      "reconnect_and_bidirectional_probes_us": 17460,
+      "transport": "QuicDatagram"
+    }
+  ]
+}

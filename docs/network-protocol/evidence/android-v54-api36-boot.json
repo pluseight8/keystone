@@ -1,0 +1,22 @@
+{
+  "status": "infrastructure-failure",
+  "scenario": "setup",
+  "guest": "AOSP x86_64 API 36 default r2",
+  "security_patch": "2025-07-05",
+  "emulator": "37.3.10.0",
+  "acceleration": "TCG",
+  "network": "isolated",
+  "controller_revision": "50eb579f06cb80094bc3e70241de04d85bd28edf",
+  "controller_adapter_sha256": "2c3a5ed3f23ae7845f168167ae09f3212cf120d5e9f492377bffa05520fd1737",
+  "candidate_before_install_sha256": "4d28ce1cf3bccbd8bfa7bd25548c3d992cbc6ade69743fb1c36134f6ed0ea10a",
+  "condition": "Android network services failed to settle within 2100 seconds following the initial framework checks.",
+  "framework_observations": {
+    "zygote_signal_9": 11,
+    "network_service_waits": 151,
+    "system_server_pid_changes_observed": 7,
+    "watchdog_on_main_thread": true
+  },
+  "client_installed": false,
+  "force_stop_test_started": false,
+  "dns_verdict": null
+}

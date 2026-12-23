@@ -59,6 +59,16 @@ Record `get deep`, `mState`, `mDeviceIdleMode`, and both routing tables again af
 
 This was a forced Android system state on one emulator. The two boundary readings cannot exclude intermediate state changes. Natural entry into Doze, prolonged maintenance cycles, physical battery drain and continued application streams remain unverified.
 
+## Android 16 Preview during gateway failure
+
+The [Preview regression](../../net/platforms/android/README.md#checking-direct-connections-outside-the-vpn) runs `--check-doze-outage` with `--check-direct-families` on a fresh disposable emulator. It leaves native Always-on and lockdown off. It uses two independent power services to check forced deep idle at five target times from 0 through 120 seconds. Each observation must start less than ten seconds late and finish before the next interval. The unchanged TUN index, client process and both VPN defaults are checked at every observation. No application transaction is initiated during sleep.
+
+Before restoring the gateway, the runner wakes Android and checks all four direct TCP and UDP paths. It also compares the host listener counts to the pre-VPN baseline. The separate A and AAAA checks run with the exit still down on wake and again after recovery. After recovery the same VPN must still serve new transactions.
+
+Starting with code 46, the test measures the first successful application echo from the return of the gateway start command. The `ready_ms` counter includes probe startup and retries. The result must be positive and below 40,000 ms. This test deadline does not predict recovery time on a phone. The job's Android Preview annotation contains the observation offsets, echo time, DNS checkpoints and confirmed wake and recovery outcomes. A failed restoration, missing observation or changed interface fails the run.
+
+In [the code 40 run](https://github.com/pluseight8/keystone/actions/runs/49759511647/job/153290626006), the first echo after restart timed out. At that revision a pending retry delay could grow to 120 seconds and survive a screen wake. The code 46 worker can interrupt a long retry after observing a return to interactive use. Healthy connections keep their existing binding. The two-second minimum between attempts still applies. The emulator protocol does not measure natural sleep, carrier behavior or energy consumption.
+
 ## Chosen internet exit under Always-on VPN and lockdown
 
 A separate run used a disposable copy of the peer AVD. The code 10 APK and worker hashes matched the peer run. The same client identity was visible before and after the exit test. AndroidWifi needed explicit selection on the isolated network. The direct socket worked before connecting to the temporary exit. The first readiness echo after turning on lockdown returned `EACCES`. The [existing wait loop](../../net/platforms/android/emulator_internet.py) succeeded on its next attempt before testing began.
@@ -79,7 +89,7 @@ The [separate probe app](../../net/platforms/android/probe/VpnProbe.java) resolv
 
 Use the [private emulator setup](android-idle-stage-eight.md#repeat-the-measurement) through guest boot in a fresh disposable AVD. Leave both APKs uninstalled for the [full internet runner](../../net/platforms/android/README.md#full-internet-acceptance). Disable guest mobile data with `"${guest[@]}" shell svc data disable` and explicitly select `AndroidWifi` with `"${guest[@]}" shell cmd wifi connect-network AndroidWifi open`. Use the default Normal mode. Confirm that the isolated namespace has no IPv4 or IPv6 default route.
 
-The full internet runner has no Doze flag. For this variation, use its `ExitFixture` and `Emulator` helpers through the first authenticated `guest.ready()` with the gateway running. Keep the fixture open and use these steps in place of its gateway restart and reboot cases.
+For this older Always-on and lockdown trial, use its `ExitFixture` and `Emulator` helpers through the first authenticated `guest.ready()` with the gateway running. Keep the fixture open and use these steps in place of its gateway restart and reboot cases.
 
 1. Check that the direct probe before connection recorded one connection and one received byte. Enable both VPN options with `guest.lockdown(True)`. Check the two defaults with `guest.tunnel(True)`. At each protected checkpoint, run `guest.shell("settings", "get", "secure", key)` for `always_on_vpn_app` and `always_on_vpn_lockdown`. Expect `org.keystone.net` and `1`.
 2. Run the calls below before sleep and again after wake. Record the service counters separately. The two listener counts must remain at one throughout both protected attempts.

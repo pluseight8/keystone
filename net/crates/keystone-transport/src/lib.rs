@@ -13,9 +13,9 @@ pub mod cert;
 mod queue;
 pub mod quic;
 pub mod tls_tcp;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod vpn;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub use vpn::VpnInterface;
 
 use std::net::SocketAddr;

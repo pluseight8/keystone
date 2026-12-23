@@ -1,0 +1,281 @@
+{
+  "platform": "Linux JVM 17.0.21.1",
+  "kernel": "6.12.117 UML",
+  "kernel_sha256": "ce657afbe3360d47a5ac43ea0dde27f0d4e0dbbda1bd558dd759aca37063f505",
+  "worker_revision": "9592555e1735f635fd002f4aa0802b70601c28a8",
+  "trial_input_sha256": {
+    "reader": "d98c0b97858a2cdba5baeb264858980a36dee077f403706a7496c697ec45dd48",
+    "probe": "3ccda154817c1aec3313ba335b57288c472c66e8eb24a1bc74a040a841fdb7bf",
+    "driver": "8890b87d8673df924ba25d440bfa9b4ad142b604db203c51a58fc949342c2fba",
+    "server": "a31d75fa44fb8bd191da6e1ae545c609cf9f9406a40dcf4d42377f6108bb9fec",
+    "runner": "f7f0fc047a1ec33c4e3be6487171405603a0aa73568567c2a5aacc53f4e616fa",
+    "bridge": "514e98e7e475547c85a1eba9f529c94e69589e00b9b9f268cce49056da615290"
+  },
+  "worker_sha256": {
+    "reference": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+    "scheduled": "d599b2e28c6f59e0888e1559825bbb6840de81c728a6eb7b9778db81c6bb93cc"
+  },
+  "gateway": "reference",
+  "lab_log_sha256": "5a05adcbb69e71afffb15365e0adce51c8f1956efc75b0b2c3104244cf18e70d",
+  "queue_packets": 500,
+  "bridge_nodelay": false,
+  "trials": [
+    {
+      "client": "reference",
+      "direction": "upload",
+      "ks0": {
+        "rx_bytes": 4446830,
+        "rx_packets": 3619,
+        "rx_dropped": 0,
+        "rx_errors": 0,
+        "tx_bytes": 121064,
+        "tx_packets": 1711,
+        "tx_dropped": 0,
+        "tx_errors": 0
+      },
+      "measurements": [
+        {
+          "family": "v4",
+          "verified_mib": 2,
+          "idle": {
+            "samples": 24,
+            "p50_ms": 3.481,
+            "p95_ms": 53.642,
+            "max_ms": 99.724
+          },
+          "loaded": {
+            "samples": 24,
+            "p50_ms": 83.604,
+            "p95_ms": 223.26,
+            "max_ms": 364.704
+          },
+          "transfers": [
+            {
+              "write_ms": 3478.7008,
+              "receipt_ms": 3779.712768,
+              "echoes": 24
+            }
+          ],
+          "outside_window_ms": []
+        },
+        {
+          "family": "v6",
+          "verified_mib": 2,
+          "idle": {
+            "samples": 24,
+            "p50_ms": 1.955,
+            "p95_ms": 50.642,
+            "max_ms": 100.779
+          },
+          "loaded": {
+            "samples": 24,
+            "p50_ms": 70.923,
+            "p95_ms": 128.405,
+            "max_ms": 167.06
+          },
+          "transfers": [
+            {
+              "write_ms": 2664.030208,
+              "receipt_ms": 4349.790208,
+              "echoes": 24
+            }
+          ],
+          "outside_window_ms": []
+        }
+      ]
+    },
+    {
+      "client": "scheduled",
+      "direction": "upload",
+      "ks0": {
+        "rx_bytes": 4448668,
+        "rx_packets": 3635,
+        "rx_dropped": 0,
+        "rx_errors": 0,
+        "tx_bytes": 122524,
+        "tx_packets": 1735,
+        "tx_dropped": 0,
+        "tx_errors": 0
+      },
+      "measurements": [
+        {
+          "family": "v4",
+          "verified_mib": 2,
+          "idle": {
+            "samples": 24,
+            "p50_ms": 3.084,
+            "p95_ms": 52.217,
+            "max_ms": 98.451
+          },
+          "loaded": {
+            "samples": 24,
+            "p50_ms": 166.06,
+            "p95_ms": 1009.464,
+            "max_ms": 1449.646
+          },
+          "transfers": [
+            {
+              "write_ms": 11507.456,
+              "receipt_ms": 12293.61792,
+              "echoes": 24
+            }
+          ],
+          "outside_window_ms": []
+        },
+        {
+          "family": "v6",
+          "verified_mib": 2,
+          "idle": {
+            "samples": 24,
+            "p50_ms": 3.111,
+            "p95_ms": 113.187,
+            "max_ms": 120.276
+          },
+          "loaded": {
+            "samples": 24,
+            "p50_ms": 88.528,
+            "p95_ms": 185.42,
+            "max_ms": 197.343
+          },
+          "transfers": [
+            {
+              "write_ms": 4465.448704,
+              "receipt_ms": 5266.050816,
+              "echoes": 24
+            }
+          ],
+          "outside_window_ms": []
+        }
+      ]
+    },
+    {
+      "client": "scheduled",
+      "direction": "upload",
+      "ks0": {
+        "rx_bytes": 4448122,
+        "rx_packets": 3635,
+        "rx_dropped": 0,
+        "rx_errors": 0,
+        "tx_bytes": 127065,
+        "tx_packets": 1812,
+        "tx_dropped": 0,
+        "tx_errors": 0
+      },
+      "measurements": [
+        {
+          "family": "v4",
+          "verified_mib": 2,
+          "idle": {
+            "samples": 24,
+            "p50_ms": 3.42,
+            "p95_ms": 66.493,
+            "max_ms": 100.484
+          },
+          "loaded": {
+            "samples": 24,
+            "p50_ms": 87.445,
+            "p95_ms": 525.619,
+            "max_ms": 577.492
+          },
+          "transfers": [
+            {
+              "write_ms": 5282.516224,
+              "receipt_ms": 5524.933376,
+              "echoes": 24
+            }
+          ],
+          "outside_window_ms": []
+        },
+        {
+          "family": "v6",
+          "verified_mib": 2,
+          "idle": {
+            "samples": 24,
+            "p50_ms": 2.409,
+            "p95_ms": 101.108,
+            "max_ms": 132.579
+          },
+          "loaded": {
+            "samples": 24,
+            "p50_ms": 134.076,
+            "p95_ms": 481.89,
+            "max_ms": 697.723
+          },
+          "transfers": [
+            {
+              "write_ms": 6158.878976,
+              "receipt_ms": 6291.056384,
+              "echoes": 24
+            }
+          ],
+          "outside_window_ms": []
+        }
+      ]
+    },
+    {
+      "client": "reference",
+      "direction": "upload",
+      "ks0": {
+        "rx_bytes": 4448406,
+        "rx_packets": 3635,
+        "rx_dropped": 0,
+        "rx_errors": 0,
+        "tx_bytes": 159946,
+        "tx_packets": 2178,
+        "tx_dropped": 0,
+        "tx_errors": 0
+      },
+      "measurements": [
+        {
+          "family": "v4",
+          "verified_mib": 2,
+          "idle": {
+            "samples": 24,
+            "p50_ms": 2.845,
+            "p95_ms": 65.147,
+            "max_ms": 136.348
+          },
+          "loaded": {
+            "samples": 24,
+            "p50_ms": 117.492,
+            "p95_ms": 467.513,
+            "max_ms": 1054.657
+          },
+          "transfers": [
+            {
+              "write_ms": 10311.051264,
+              "receipt_ms": 10843.388672,
+              "echoes": 24
+            }
+          ],
+          "outside_window_ms": []
+        },
+        {
+          "family": "v6",
+          "verified_mib": 2,
+          "idle": {
+            "samples": 24,
+            "p50_ms": 3.165,
+            "p95_ms": 44.259,
+            "max_ms": 74.946
+          },
+          "loaded": {
+            "samples": 24,
+            "p50_ms": 321.402,
+            "p95_ms": 732.705,
+            "max_ms": 940.515
+          },
+          "transfers": [
+            {
+              "write_ms": 11163.439616,
+              "receipt_ms": 11775.836928,
+              "echoes": 24
+            }
+          ],
+          "outside_window_ms": []
+        }
+      ]
+    }
+  ],
+  "client_patch_sha256": "eb551ab56d9913e51d67e5d3c87dc098969cf3e952dff2b832fd6d39ef205594"
+}

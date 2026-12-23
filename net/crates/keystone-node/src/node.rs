@@ -447,7 +447,7 @@ pub struct KeystoneNode {
 
 impl KeystoneNode {
     pub async fn start(identity: NodeIdentity, cfg: NodeConfig) -> Result<Self> {
-        Self::start_with_dialer(identity, cfg, NeighborDialer::System).await
+        Self::start_with_dialer(identity, cfg, NeighborDialer::System, None).await
     }
 
     /// Only outbound pinned participants and application-scoped Internet clients
@@ -470,13 +470,14 @@ impl KeystoneNode {
             bail!("VPN binding requires a pinned participant or an application-scoped client");
         }
         interface.check().context("bind selected VPN interface")?;
-        Self::start_with_dialer(identity, cfg, NeighborDialer::Vpn(interface)).await
+        Self::start_with_dialer(identity, cfg, NeighborDialer::Vpn(interface), None).await
     }
 
     async fn start_with_dialer(
         identity: NodeIdentity,
         mut cfg: NodeConfig,
         dialer: NeighborDialer,
+        nearby_listener: Option<tokio::net::TcpListener>,
     ) -> Result<Self> {
         if cfg.exit_denied_prefixes.len() > 64 {
             bail!("at most 64 local exit exclusions");
@@ -530,9 +531,11 @@ impl KeystoneNode {
             }
             Err(error) => return Err(error).context("bind QUIC neighbor transport"),
         };
-        let tls_listener = TlsTcpListener::bind(&identity, cfg.bind_tls_tcp, faults.clone())
-            .await
-            .context("bind TLS neighbor transport")?;
+        let tls_listener = match nearby_listener {
+            Some(listener) => TlsTcpListener::from_listener(&identity, listener, faults.clone()),
+            None => TlsTcpListener::bind(&identity, cfg.bind_tls_tcp, faults.clone()).await,
+        }
+        .context("bind TLS neighbor transport")?;
         let quic_addr = quic_listener.as_ref().map(QuicListener::local_addr);
         let tls_tcp_addr = tls_listener.local_addr();
 
@@ -920,7 +923,9 @@ impl KeystoneNode {
         let after = self.effective_policy().await;
         let assistance_changed = (before.exit_allowed, before.transit.allowed)
             != (after.exit_allowed, after.transit.allowed);
-        if assistance_changed && !changed {
+        // A device limit can change the active schedule and passive
+        // admission even for participants whose roles never allow transit.
+        if !changed && (assistance_changed || before.active_profile != after.active_profile) {
             self.passive_policy_changed();
         }
         drop(dispatch);
@@ -5818,6 +5823,39 @@ mod exit_flow_tests {
 #[cfg(test)]
 mod neighbor_lifetime_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn participant_passive_policy_tracks_device_limits_on_the_same_wifi() {
+        let mut cfg = NodeConfig::test_participant("device limits");
+        let mut wifi = UnderlayState::default();
+        cfg.initial_underlay = wifi.clone();
+        cfg.policy.preferred_profile = ResourceProfile::Normal;
+        let node = KeystoneNode::start(NodeIdentity::generate().unwrap(), cfg)
+            .await
+            .unwrap();
+        let mut revision = node.inner.passive_revision.subscribe();
+        for (saver, captive, changed) in [
+            (true, false, true),
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+            (false, true, true),
+            (false, false, true),
+        ] {
+            wifi.os_power_saver = saver;
+            wifi.captive_portal = captive;
+            node.set_underlay_state(wifi.clone()).await;
+            assert_eq!(revision.has_changed().unwrap(), changed);
+            revision.borrow_and_update();
+            let effective = node.effective_policy().await;
+            assert_eq!(
+                effective.active_profile == ResourceProfile::Economy,
+                saver || captive
+            );
+            assert!(!effective.transit.allowed && !effective.exit_allowed);
+        }
+        node.shutdown().await;
+    }
 
     #[tokio::test]
     async fn active_assigned_route_refreshes_before_its_measurement_expires() {

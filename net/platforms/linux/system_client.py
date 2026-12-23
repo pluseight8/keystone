@@ -29,6 +29,8 @@ STATE = RUN / "guard.json"
 RESOLVER = RUN / "resolv.conf"
 NSS = RUN / "nsswitch.conf"
 CACHE = RUN / "empty-nscd"
+SYSTEM_RESOLVER = Path("/etc/resolv.conf")
+SYSTEM_NSS = Path("/etc/nsswitch.conf")
 LOCKED = RUN.with_name("keystone-system-lockdown")
 LIFECYCLE_LOCK = RUN.with_suffix(".lock")
 
@@ -286,6 +288,21 @@ def filter_fingerprint(owner):
     return hashlib.sha256(owned_filter("inet", owner) + owned_filter("netdev", owner)).hexdigest()
 
 
+def resolver_fingerprints():
+    return [hashlib.sha256(path.read_bytes()).hexdigest() for path in (RESOLVER, NSS)]
+
+
+def matches_resolver(state):
+    # A bind can still point at the original inode after an in-place write.
+    # Also check the public paths in case the resolver symlink was retargeted.
+    return (
+        state.get("resolver_files") == resolver_fingerprints()
+        and SYSTEM_RESOLVER.samefile(RESOLVER)
+        and SYSTEM_NSS.samefile(NSS)
+        and all(os.path.samefile(source, target) for source, target in state["binds"])
+    )
+
+
 def matches_running_profile(profile):
     if not STATE.exists() or not table_exists() or not Path(f"/sys/class/net/{TUN}").exists():
         return False
@@ -297,7 +314,7 @@ def matches_running_profile(profile):
     for address in profile.assigned:
         if not owned_routing(family(address), profile.worker_uid, address):
             return False
-    return all(os.path.samefile(source, target) for source, target in state["binds"])
+    return matches_resolver(state)
 
 
 def label_resolver_copy(source, destination):
@@ -335,13 +352,13 @@ def up(profile):
         )
         if routes.returncode == 0 and json.loads(routes.stdout):
             raise ValueError("reserved routing table is already in use")
-    target = Path("/etc/resolv.conf").resolve(strict=True)
+    target = SYSTEM_RESOLVER.resolve(strict=True)
     if not target.is_file():
         raise ValueError("resolv.conf must resolve to an existing regular file")
     RUN.mkdir(mode=0o700)
     # Write recovery state before any kernel changes. Failure after installing
     # the filter deliberately leaves protection in place until explicit restore.
-    binds = [[str(RESOLVER), str(target)], [str(NSS), "/etc/nsswitch.conf"]]
+    binds = [[str(RESOLVER), str(target)], [str(NSS), str(SYSTEM_NSS)]]
     caches = sorted({Path("/run/nscd").resolve(), Path("/var/run/nscd").resolve()})
     if any(cache.is_dir() for cache in caches):
         CACHE.mkdir()
@@ -351,7 +368,7 @@ def up(profile):
              "profile": profile.fingerprint(), "ready": False}
     write_state(state)
     RESOLVER.write_text("".join(f"nameserver {addr}\n" for addr in profile.resolvers))
-    nss = Path("/etc/nsswitch.conf").read_text()
+    nss = SYSTEM_NSS.read_text()
     nss, count = re.subn(r"(?m)^hosts:[^\n]*", "hosts: files dns", nss)
     NSS.write_text(nss if count else nss + "\nhosts: files dns\n")
     # These are mounted over system-readable files. Keep the parent runtime
@@ -359,7 +376,8 @@ def up(profile):
     RESOLVER.chmod(0o644)
     NSS.chmod(0o644)
     label_resolver_copy(RESOLVER, target)
-    label_resolver_copy(NSS, Path("/etc/nsswitch.conf"))
+    label_resolver_copy(NSS, SYSTEM_NSS)
+    state["resolver_files"] = resolver_fingerprints()
     if CACHE.is_dir():
         CACHE.chmod(0o755)
     command("nft", "-f", "-", input=profile.filter(state["owner"]), text=True)
@@ -410,6 +428,8 @@ def up(profile):
         command("mount", "--bind", source, destination)
     if not all(owned_routing(family(address), profile.worker_uid, address) for address in profile.assigned):
         raise RuntimeError("installed routing state differs; lockdown is retained")
+    if not matches_resolver(state):
+        raise RuntimeError("installed resolver state differs; lockdown is retained")
     state["ready"] = True
     state["filter"] = filter_fingerprint(state["owner"])
     write_state(state)

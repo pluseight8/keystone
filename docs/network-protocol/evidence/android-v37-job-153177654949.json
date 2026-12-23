@@ -1,0 +1,299 @@
+{
+  "source": "https://github.com/pluseight8/keystone/actions/runs/49725112513/job/153177654949",
+  "attempt": 1,
+  "job_conclusion": "failure",
+  "failed_scenarios": [
+    "languages",
+    "setup"
+  ],
+  "commit": "82974f9a397f4ac56fe95b90d6684bfb7df5ecd7",
+  "version_code": 37,
+  "android_api": 35,
+  "abi": "x86_64",
+  "scope": "Hosted Android app measurements from successful scenarios only. Percentiles reported by the guest controller. No raw samples in the annotation.",
+  "document": {
+    "scenario": "document",
+    "apk_sha256": "bf80f8a9e9cb3eb07ddeb7742066916f4c34e5b8ec4df4c7e338562fad7331d1",
+    "binary_sha256": "b0565a45b19986545120678832f9ec826e07c76b9c5ed8ab7cdc511073f75198",
+    "direct_paths": [
+      "before",
+      "active",
+      "gateway-down",
+      "recovered",
+      "after"
+    ],
+    "load": [
+      {
+        "run": 1,
+        "mode": "Normal",
+        "family": "v4",
+        "verified_mib": 4,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 7.125,
+          "p95_ms": 52.97,
+          "max_ms": 55.506
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 35.665,
+          "p95_ms": 145.127,
+          "max_ms": 150.026
+        },
+        "transfers": [
+          {
+            "body_ms": 1109.327386,
+            "echoes": 20
+          },
+          {
+            "body_ms": 707.574269,
+            "echoes": 4
+          }
+        ],
+        "outside_window_ms": [
+          42.658
+        ]
+      },
+      {
+        "run": 1,
+        "mode": "Normal",
+        "family": "v6",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 1.612,
+          "p95_ms": 41.804,
+          "max_ms": 253.97
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 27.643,
+          "p95_ms": 49.965,
+          "max_ms": 50.058
+        },
+        "transfers": [
+          {
+            "body_ms": 983.330457,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "run": 2,
+        "mode": "Low Latency",
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 8.093,
+          "p95_ms": 24.036,
+          "max_ms": 111.847
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 45.628,
+          "p95_ms": 77.241,
+          "max_ms": 115.209
+        },
+        "transfers": [
+          {
+            "body_ms": 1762.808655,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "run": 2,
+        "mode": "Low Latency",
+        "family": "v6",
+        "verified_mib": 4,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 1.625,
+          "p95_ms": 42.67,
+          "max_ms": 83.008
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 31.181,
+          "p95_ms": 54.01,
+          "max_ms": 54.352
+        },
+        "transfers": [
+          {
+            "body_ms": 797.045814,
+            "echoes": 21
+          },
+          {
+            "body_ms": 813.618563,
+            "echoes": 3
+          }
+        ],
+        "outside_window_ms": [
+          45.692
+        ]
+      },
+      {
+        "run": 3,
+        "mode": "Economy",
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 5.925,
+          "p95_ms": 80.167,
+          "max_ms": 90.784
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 32.289,
+          "p95_ms": 94.912,
+          "max_ms": 106.133
+        },
+        "transfers": [
+          {
+            "body_ms": 1127.124226,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "run": 3,
+        "mode": "Economy",
+        "family": "v6",
+        "verified_mib": 4,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 1.612,
+          "p95_ms": 40.717,
+          "max_ms": 256.118
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 35.746,
+          "p95_ms": 55.222,
+          "max_ms": 75.693
+        },
+        "transfers": [
+          {
+            "body_ms": 858.925186,
+            "echoes": 22
+          },
+          {
+            "body_ms": 1361.650152,
+            "echoes": 2
+          }
+        ],
+        "outside_window_ms": [
+          44.541
+        ]
+      },
+      {
+        "run": 4,
+        "mode": "Normal",
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 11.789,
+          "p95_ms": 90.21,
+          "max_ms": 262.855
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 22.103,
+          "p95_ms": 50.379,
+          "max_ms": 54.718
+        },
+        "transfers": [
+          {
+            "body_ms": 821.289885,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "run": 4,
+        "mode": "Normal",
+        "family": "v6",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 1.556,
+          "p95_ms": 82.26,
+          "max_ms": 250.638
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 46.527,
+          "p95_ms": 52.312,
+          "max_ms": 53.069
+        },
+        "transfers": [
+          {
+            "body_ms": 2004.17399,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      }
+    ]
+  },
+  "resources": {
+    "apk_sha256": "bf80f8a9e9cb3eb07ddeb7742066916f4c34e5b8ec4df4c7e338562fad7331d1",
+    "binary_sha256": "b0565a45b19986545120678832f9ec826e07c76b9c5ed8ab7cdc511073f75198",
+    "exit_suites": 6,
+    "endurance": {
+      "duration_seconds": 360,
+      "probe_sha256": "f51a0dd186af1522953e4e2acc0396f71e567c4de8b72f21c9eea0292e6b5328",
+      "webview": "passed",
+      "interval_seconds": 120,
+      "suites": 4,
+      "verified_https_mib": 16,
+      "elapsed_ms": 374386,
+      "cpu_seconds": 1.38,
+      "peak_threads": 25,
+      "peak_rss_kib": 162036,
+      "window": 2,
+      "first_median_rss_kib": 160820.0,
+      "last_median_rss_kib": 161780.0
+    }
+  },
+  "idle": {
+    "apk_sha256": "bf80f8a9e9cb3eb07ddeb7742066916f4c34e5b8ec4df4c7e338562fad7331d1",
+    "binary_sha256": "5d501314cd672e7fe80cc563545aab0221e15424e05465769c67f546f688ccaa",
+    "modes": [
+      {
+        "mode": "Economy",
+        "screen_off_seconds": 135.0009,
+        "ip_bytes": 3169,
+        "packets": 23,
+        "tcp_payload_bytes": 1973,
+        "rtt_samples": 1,
+        "ui_seconds": 142.97
+      },
+      {
+        "mode": "Normal",
+        "screen_off_seconds": 135.0008,
+        "ip_bytes": 5578,
+        "packets": 40,
+        "tcp_payload_bytes": 3498,
+        "rtt_samples": 7,
+        "ui_seconds": 142.8
+      },
+      {
+        "mode": "Low Latency",
+        "screen_off_seconds": 135.0009,
+        "ip_bytes": 9185,
+        "packets": 64,
+        "tcp_payload_bytes": 5857,
+        "rtt_samples": 14,
+        "ui_seconds": 142.96
+      }
+    ]
+  }
+}

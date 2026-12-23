@@ -1,0 +1,94 @@
+{
+  "application_revision": "a0d0bc9ce22137f6a6defe14b527d299f23a7e80",
+  "kit_revision": "a0d0bc9ce22137f6a6defe14b527d299f23a7e80",
+  "bundle_source_revisions": {
+    "37": "22c938af7e0a5f3c8075a736500a37ac75c137a7",
+    "59": "a0d0bc9ce22137f6a6defe14b527d299f23a7e80"
+  },
+  "bundle_run": true,
+  "guest": "AOSP 29 QSR1.210820.001 x86_64, software CPU, loopback only",
+  "controller_sha256": "4a73eec08adffd7f7b5b65af98e4c44b85fd8c4afe9cff68d737d065cc1e3026",
+  "run_sh_sha256": "3a0bef85ac5657c3bc952c9d55669017e0fd4a75df5a79072faea64016a9a12f",
+  "log_sha256": "2316d61e406a147820f5f34da56337dd2e826b842c43a1b675649e68979a109e",
+  "identity_test_sha256": "a8de92ae69e21e3329648a071df7aaa4c62f466087fac7cd543b4b9c4b92bc9d",
+  "input_filter_checks": true,
+  "shutdown_pipe_checked": true,
+  "document_checks": [
+    "short-output",
+    "offset-slice",
+    "premature-end",
+    "cancel-pipe-input",
+    "cancel-pipe-output",
+    "fresh-reliable-pipe"
+  ],
+  "observation": {
+    "personal_signer": "fc7306c5d3660be108f9de9a6ecc2fe71c705a6cbaed3b9a7c47c85c00123c49",
+    "source_signer": "3253634da43eea81667a6b5c09f4f61d496de96333dc63c3517c3f19cd56d4b4",
+    "source_apks": {
+      "37": "c9f11f02cf8c4b8b05807bee548a188a19bef1378ef8641ad6311e8bf912680d",
+      "59": "ab109370a89b27011d49919f1420dc62c92c6a6275bb3d4020dd159c823f2408"
+    },
+    "bundles": {
+      "37": "3155114b7e1002bb713e1ad77da5d388b45cb807cb310491c748895e88484937",
+      "59": "7cc273821a12fa92141d7fc97c7c0f75cd4cc6f539493dc5f3f4dc8d423c744a"
+    },
+    "installed": {
+      "37": "c6d36be7ca1d270aa400a202ff731796131969cb5822436124714f148476369b",
+      "59": "b7c6913dfde3d42e5866fee00d4cc35735b6794aa6117ac0f58b4735ac1b7edf"
+    },
+    "events": [
+      [
+        37,
+        "check-device",
+        "verified"
+      ],
+      [
+        37,
+        "install",
+        "verified"
+      ],
+      [
+        37,
+        "check-installed",
+        "verified"
+      ],
+      [
+        59,
+        "check-installed",
+        "refused"
+      ],
+      [
+        59,
+        "check-device",
+        "verified"
+      ],
+      [
+        59,
+        "install",
+        "verified"
+      ],
+      [
+        59,
+        "check-installed",
+        "verified"
+      ],
+      [
+        59,
+        "check-device",
+        "verified"
+      ],
+      [
+        37,
+        "check-device",
+        "refused"
+      ]
+    ],
+    "uid_preserved": true
+  },
+  "limits": [
+    "Separate instrumentation APK tests document operations.",
+    "CLI re-signs on every invocation with one disposable key.",
+    "The phone UID was compared locally. Its value is omitted.",
+    "No VPN session, physical phone or launcher identity comparison."
+  ]
+}

@@ -39,6 +39,10 @@ pub struct UnderlayState {
     pub metered: bool,
     pub roaming: bool,
     pub os_data_saver: bool,
+    /// Device Battery Saver, independent of billing and the data saver.
+    /// Older platform reports omit this flag.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub os_power_saver: bool,
     pub captive_portal: bool,
     /// Opaque interface/network identifier (never assumed permanent for trust).
     pub interface_id: String,
@@ -56,6 +60,7 @@ impl Default for UnderlayState {
             metered: false,
             roaming: false,
             os_data_saver: false,
+            os_power_saver: false,
             captive_portal: false,
             interface_id: "wlan0".into(),
             battery_percent: 100,
@@ -89,12 +94,17 @@ impl UnderlayState {
             )
     }
 
+    pub fn is_power_limited(&self) -> bool {
+        self.os_power_saver || self.thermal >= ThermalState::Serious
+    }
+
     pub fn cellular_metered() -> Self {
         Self {
             link_type: LinkType::Cellular,
             metered: true,
             roaming: false,
             os_data_saver: false,
+            os_power_saver: false,
             captive_portal: false,
             interface_id: "rmnet0".into(),
             battery_percent: 75,
@@ -110,6 +120,7 @@ impl UnderlayState {
             metered: true,
             roaming: false,
             os_data_saver: false,
+            os_power_saver: false,
             captive_portal: false,
             interface_id: "wlan0".into(),
             battery_percent: 80,
@@ -202,6 +213,7 @@ pub enum AssistPauseReason {
     DailyQuotaReached,
     MonthlyQuotaReached,
     ClockRollback,
+    OsPowerSaverActive,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,7 +262,10 @@ impl NetworkPolicyConfig {
         daily_transit_used: u64,
         monthly_transit_used: u64,
     ) -> EffectivePolicy {
-        let active_profile = if underlay.is_cost_sensitive() || underlay.captive_portal {
+        let active_profile = if underlay.is_cost_sensitive()
+            || underlay.captive_portal
+            || underlay.is_power_limited()
+        {
             ResourceProfile::Economy
         } else {
             self.preferred_profile
@@ -346,6 +361,9 @@ impl NetworkPolicyConfig {
         }
         if underlay.thermal >= ThermalState::Serious {
             return TransitDecision::blocked(AssistPauseReason::ThermalThrottling);
+        }
+        if underlay.os_power_saver {
+            return TransitDecision::blocked(AssistPauseReason::OsPowerSaverActive);
         }
         if self.assist_only_while_charging && !underlay.charging {
             return TransitDecision::blocked(AssistPauseReason::NotCharging);
@@ -464,6 +482,79 @@ pub fn validate_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn battery_saver_reports_are_optional_strict_and_independent_of_cost() {
+        let mut link = UnderlayState::default();
+        let mut legacy = serde_json::to_value(&link).unwrap();
+        assert!(legacy.get("os_power_saver").is_none());
+        assert_eq!(
+            serde_json::from_value::<UnderlayState>(legacy.clone()).unwrap(),
+            link
+        );
+        link.os_power_saver = true;
+        legacy["os_power_saver"] = true.into();
+        assert_eq!(
+            serde_json::from_value::<UnderlayState>(legacy.clone()).unwrap(),
+            link
+        );
+        assert_eq!(serde_json::to_value(&link).unwrap(), legacy);
+        assert!(!link.is_cost_sensitive());
+        for invalid in [serde_json::Value::Null, 1.into(), "false".into()] {
+            legacy["os_power_saver"] = invalid;
+            assert!(serde_json::from_value::<UnderlayState>(legacy.clone()).is_err());
+        }
+    }
+
+    #[test]
+    fn device_limits_reduce_probes_and_suspend_both_assistance_roles() {
+        let cfg = NetworkPolicyConfig {
+            roles: RoleFlags::RELAY_AND_EXIT,
+            exit_policy: Some(ExitPolicySummary::default()),
+            preferred_profile: ResourceProfile::MaxAssist,
+            low_latency_mode: true,
+            allow_transit_on_metered: true,
+            ..Default::default()
+        };
+        let mut link = UnderlayState::default();
+        let before = cfg.evaluate(&link, 0, 0);
+        assert!(before.transit.allowed && before.exit_allowed);
+        assert_eq!(before.probe_interval_secs, 10);
+        for (saver, thermal, reason) in [
+            (
+                true,
+                ThermalState::Nominal,
+                AssistPauseReason::OsPowerSaverActive,
+            ),
+            (
+                true,
+                ThermalState::Serious,
+                AssistPauseReason::ThermalThrottling,
+            ),
+            (
+                false,
+                ThermalState::Critical,
+                AssistPauseReason::ThermalThrottling,
+            ),
+        ] {
+            link.os_power_saver = saver;
+            link.thermal = thermal;
+            let active = cfg.evaluate(&link, 0, 0);
+            assert_eq!(active.active_profile, ResourceProfile::Economy);
+            assert_eq!(active.probe_interval_secs, 120);
+            assert_eq!(active.transit.pause_reason, Some(reason));
+            assert!(active.transit.tear_down_existing_transit);
+            assert!(!active.transit.allowed && !active.exit_allowed);
+            assert_eq!(active.exit_rate_bytes_per_sec, 0);
+        }
+        link.thermal = ThermalState::Fair;
+        assert_eq!(
+            cfg.evaluate(&link, 0, 0).active_profile,
+            ResourceProfile::MaxAssist
+        );
+        link.thermal = ThermalState::Nominal;
+        assert_eq!(cfg.evaluate(&link, 0, 0), before);
+    }
 
     #[test]
     fn wifi_to_cellular_immediately_tears_down_transit_and_switches_to_economy() {

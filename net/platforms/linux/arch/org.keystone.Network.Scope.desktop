@@ -1,12 +1,19 @@
 [Desktop Entry]
 Type=Application
-Name=Keystone
+Name=Keystone — Connect
+Name[ru]=Keystone — Подключиться
 GenericName=Keystone network participant
 GenericName[ru]=Участник сети Keystone
 Comment=Connect to nearby participants or launch a protected application
 Comment[ru]=Подключиться к участникам рядом или запустить защищённое приложение
-Exec=/usr/bin/keystone-scope
+Exec=/usr/bin/keystone-scope --connect
 TryExec=/usr/bin/keystone-scope
 Icon=network-workgroup
 Terminal=false
 Categories=Network;
+Actions=Open;
+
+[Desktop Action Open]
+Name=Open without connecting
+Name[ru]=Открыть без подключения
+Exec=/usr/bin/keystone-scope

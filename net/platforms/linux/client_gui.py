@@ -37,6 +37,11 @@ except (ValueError, ImportError):
 HERE = Path(__file__).resolve().parent
 RU = (locale.getlocale()[0] or "").startswith("ru")
 GNOME_WEB = "dbus-run-session -- /usr/bin/epiphany --private-instance"
+KONSOLE_PATH = "/usr/bin/konsole"
+# Keep Konsole itself as the supervised process. Give its shell a fresh
+# session bus so KDE apps do not reuse instances on the desktop bus.
+KONSOLE = (KONSOLE_PATH + " --separate --builtin-profile -e /usr/bin/dbus-run-session"
+           " -- /usr/bin/bash --noprofile --norc")
 
 
 def tr(en, ru):
@@ -56,6 +61,10 @@ def parse_connection_code(code, device_id):
 
 def has_web():
     return bool(shutil.which("/usr/bin/epiphany") and shutil.which("dbus-run-session"))
+
+
+def has_konsole():
+    return all(shutil.which(path) for path in (KONSOLE_PATH, "/usr/bin/dbus-run-session", "/usr/bin/bash"))
 
 
 def nearby_state():
@@ -97,7 +106,7 @@ def read_vpn(path):
     choice = _read_private(path)
     if choice is None:
         return {"required": False, "contact": None}
-    if set(choice) != {"required", "contact"} or type(choice["required"]) is not bool:
+    if not isinstance(choice, dict) or set(choice) != {"required", "contact"} or type(choice["required"]) is not bool:
         raise ValueError("invalid VPN preference")
     if choice["contact"] is not None:
         participant.parse_contacts(choice["contact"])
@@ -110,6 +119,8 @@ def read_provider(path):
     value = _read_private(path)
     if value is None or value == {}:
         return {}
+    if not isinstance(value, dict):
+        raise ValueError("invalid application selection")
     app = value.get("application")
     if (set(value) != {"application"} or not isinstance(app, str) or
             any(ord(c) < 32 for c in app) or (app != "gnome-web" and not Path(app).is_absolute())):
@@ -611,11 +622,14 @@ class VpnContact(Adw.AlertDialog):
         editor = Gtk.TextView(wrap_mode=Gtk.WrapMode.CHAR, accepts_tab=False, top_margin=6, bottom_margin=6,
                               left_margin=8, right_margin=8)
         self.remote = editor.get_buffer()
-        self.remote.set_text(contact or "")
+        if contact:
+            self.remote.set_text("\n".join(
+                f"{pin}@{('[' + host + ']') if ':' in host else host}:{port}"
+                for pin, host, port in participant.parse_contacts(contact)))
         scroll = Gtk.ScrolledWindow(child=editor, min_content_height=62)
         scroll.add_css_class("card")
-        label = Gtk.Label(xalign=0, label=tr("KNPPEER1 · one _code per line, up to 8",
-                                             "KNPPEER1 · до 8 _кодов, по одному в строке"), use_underline=True)
+        label = Gtk.Label(xalign=0, label=tr("_Servers · NodeId@IP:port",
+                                             "_Серверы · NodeId@IP:порт"), use_underline=True)
         label.set_mnemonic_widget(editor)
         self.preview = Gtk.Label(wrap=True, xalign=0, wrap_mode=Pango.WrapMode.CHAR,
                                  selectable=True, accessible_role=Gtk.AccessibleRole.STATUS)
@@ -640,27 +654,32 @@ class VpnContact(Adw.AlertDialog):
             return None
         text = self.remote.get_text(*self.remote.get_bounds(), False).strip()
         try:
+            if "|" in text:
+                raise ValueError()
             entries = []
             for pin, host, port in participant.parse_contacts(text):
                 addr = f"[{host}]" if ":" in host else host
                 entries.append(pin[:32] + "\n" + pin[32:] + f"\n{addr}:{port}")
             self.preview.set_text("\n\n".join(entries))
         except ValueError:
-            self.preview.set_text(tr("Check the KNPPEER1 code.", "Проверьте код KNPPEER1.") if text else "")
+            self.preview.set_text(tr("Check server addresses.", "Проверьте адреса серверов.") if text else "")
             text = None
         self.set_response_enabled("approve", bool(text))
         return text
 
 
 class Client(Adw.Application):
-    def __init__(self, binary, profile=None, command=""):
+    def __init__(self, binary, profile=None, command="", *, connect=False):
         super().__init__(application_id="org.keystone.Network.Scope", flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.connect_on_open = connect
+        self.selection_error = False
         self.binary = str(binary)
         self.choice_path = Path(GLib.get_user_config_dir()) / "keystone/launcher/last.json"
         try:
             self.choice = read_choice(self.choice_path)
         except (OSError, ValueError, RecursionError):
             self.choice = {}
+            self.selection_error = True
         self.prefer_nearby = self.choice.pop("nearby", False) and not profile
         self.initial_profile = str(profile or self.choice.get("profile", ""))
         self.provider_path = self.choice_path.with_name("application-vpn.json")
@@ -668,6 +687,7 @@ class Client(Adw.Application):
             self.provider_choice = read_provider(self.provider_path) if not (profile or command) else {}
         except (OSError, ValueError, RecursionError):
             self.provider_choice = {}
+            self.selection_error = True
         self.selected_app = (self.provider_choice or self.choice).get("application", "gnome-web" if has_web() else "")
         self.initial_command = command or self.selected_command()
         self.proc = None
@@ -693,6 +713,8 @@ class Client(Adw.Application):
     def selected_command(self):
         if self.selected_app == "gnome-web":
             return GNOME_WEB if has_web() else ""
+        if self.selected_app == KONSOLE_PATH:
+            return KONSOLE if has_konsole() else ""
         return shlex.quote(self.selected_app) if self.selected_app else ""
 
     def select_application(self, path):
@@ -719,6 +741,8 @@ class Client(Adw.Application):
             return
         if command == GNOME_WEB:
             app = "GNOME Web"
+        elif command == KONSOLE:
+            app = "Konsole"
         elif not command:
             app = tr("Choose an application", "Выберите приложение")
         elif command == self.selected_command():
@@ -764,17 +788,17 @@ class Client(Adw.Application):
             self.summary_changed()
             return
         if self.vpn_required:
-            self.scope.set_label(tr("VPN required. Local discovery stays off.",
-                                    "Для подключения нужен VPN. Поиск в локальной сети выключен.")
+            self.scope.set_label(tr("VPN required. Local discovery stays off. Peers on the VPN can see your VPN IP and session ID.",
+                                    "Для подключения нужен VPN. Поиск в локальной сети выключен. В VPN видны IP и временный ID.")
                                  if nearby else tr("Only the new app uses Keystone through your VPN.",
                                                    "Только новое приложение использует Keystone через ваш VPN."))
             self.summary_changed()
             return
         self.scope.set_label(tr(
             "This device hosts a network. Nearby Keystone hosts on this LAN join automatically. "
-            "Participants can see your public device ID. No transit or changes to internet access.",
+            "Your IP and session ID are visible. A private link uses your device ID. No transit or changes to internet access.",
             "Вы станете хостом. Сети Keystone в этой локальной сети объединяются автоматически. "
-            "Участники видят публичный ID устройства. Транзит выключен. Доступ в интернет не меняется.")
+            "Видны IP и новый ID сеанса. Для частной связи виден ID устройства. Транзит выключен. Доступ в интернет не меняется.")
             if nearby else tr(
                 "Only the new application uses Keystone. Other apps keep their usual connection.",
                 "Через Keystone работает только новое приложение. Остальные используют обычное подключение."))
@@ -961,10 +985,6 @@ class Client(Adw.Application):
         contact = (self.vpn_draft or self.vpn_contact) if vpn else None
         replace = self.vpn_replace if vpn else None
         contacts = tuple(participant.parse_contacts(contact)) if contact else None
-        if vpn and not contact:
-            self.nearby_stop = None
-            self.edit_vpn(connect=True)
-            return
         link, local = (None, None) if vpn else (self.link_peer, self.link_local)
         self.begin_connection()
         self.show_state(tr("Connecting via VPN…", "Подключение через VPN…") if vpn
@@ -978,10 +998,10 @@ class Client(Adw.Application):
             try:
                 participant.run(binary, state, contact, stop, deliver, existing_device=device,
                                 link_peer=link, expected_link=local, vpn=vpn, replace_peer=replace,
-                                approved_contacts=contacts)
+                                approved_contacts=contacts, ephemeral=contact is None and link is None)
             except vpn_underlay.Unavailable:
-                error = tr("Check your VPN and its route to the contact, then press Connect.",
-                           "Проверьте VPN и маршрут к контакту, затем нажмите «Подключиться».")
+                error = tr("VPN route unavailable. Discovery outside the VPN stays off.",
+                           "Маршрут через VPN недоступен. Поиск вне VPN выключен.")
             except participant.IdentityError:
                 error = tr("Check your original key folder and its permissions.",
                            "Проверьте исходный каталог ключа и права доступа к нему.")
@@ -989,7 +1009,9 @@ class Client(Adw.Application):
                 error = tr("Review your local address and linked contact before reconnecting.",
                            "Перед подключением проверьте локальный адрес и контакт в настройках.")
             except Exception:
-                error = tr("Check your VPN and contact.", "Проверьте VPN и контакт.") if vpn else tr(
+                error = tr("VPN discovery requires a shared private subnet with multicast.",
+                           "Для поиска через VPN нужна общая частная подсеть с поддержкой multicast.") if vpn and not contact else tr(
+                           "Check your VPN and contact.", "Проверьте VPN и контакт.") if vpn else tr(
                            "Your node stopped. Check Keystone and your local network.",
                            "Узел остановлен. Проверьте установку Keystone и локальную сеть.")
             finally:
@@ -1004,7 +1026,7 @@ class Client(Adw.Application):
             self.save_provider({})
         if self.choice and not self.prefer_nearby and (not self.vpn_key or count > 0):
             self.persist_selection(self.choice, nearby=True)
-        if not self.vpn_key:
+        if not self.vpn_key or not (self.vpn_draft or self.vpn_contact):
             # Local reports begin only after the listener is ready. Losing the
             # last authenticated neighbor leaves that same node running.
             self.show_state(tr("Networks joined", "Сети объединены") if count
@@ -1203,7 +1225,7 @@ class Client(Adw.Application):
         self.link_button = Gtk.Button(label=tr("Link two networks…", "Связать две сети…"))
         self.link_button.connect("clicked", self.edit_link)
         self.local_options.append(self.link_button)
-        self.vpn_button = Gtk.Button(label=tr("VPN contacts…", "Контакты через VPN…"))
+        self.vpn_button = Gtk.Button(label=tr("VPN server settings…", "Настройки сервера VPN…"))
         self.vpn_button.connect("clicked", self.edit_vpn)
         self.local_options.append(self.vpn_button)
         options.append(self.local_options)
@@ -1229,6 +1251,12 @@ class Client(Adw.Application):
         self.web_button.set_visible(has_web())
         self.web_button.connect("clicked", lambda *_: self.select_application("gnome-web"))
         command_row.append(self.web_button)
+        self.konsole_button = Gtk.Button(label="Konsole", tooltip_text=tr(
+            "Open a separate terminal with Bash and a private session bus",
+            "Открыть отдельный терминал с Bash и собственной шиной сеанса"))
+        self.konsole_button.set_visible(has_konsole())
+        self.konsole_button.connect("clicked", lambda *_: self.select_application(KONSOLE_PATH))
+        command_row.append(self.konsole_button)
         chooser = Gtk.Button(label=tr("Choose…", "Выбрать…"))
         chooser.connect("clicked", self.choose)
         self.choose_button = chooser
@@ -1298,6 +1326,20 @@ class Client(Adw.Application):
         self.connection_mode.connect("notify::selected", self.switch_scope)
         self.switch_scope()
         self.window.present()
+        self.connect_once()
+
+    def connect_once(self):
+        # Consume the request before any dialog. Reactivation must never
+        # toggle off a live session or retry a cancelled approval.
+        if not self.connect_on_open:
+            return
+        self.connect_on_open = False
+        if self.selection_error:
+            self.settings.set_expanded(True)
+            self.show_error(tr("Check the saved connection before connecting.",
+                               "Проверьте сохранённое подключение в настройках."))
+        elif not self.closing and self.proc is None and not self.nearby_stop:
+            self.toggle(self.action)
 
     def choose_application(self, _button):
         dialog = Gtk.FileChooserNative.new(tr("Choose an executable", "Выберите исполняемый файл"), self.window,
@@ -1357,7 +1399,8 @@ class Client(Adw.Application):
         command = self.command.get_text()
         try:
             cmd = shlex.split(command)
-            if not cmd or not shutil.which(cmd[0]) or (command == GNOME_WEB and not has_web()):
+            if (not cmd or not shutil.which(cmd[0]) or (command == GNOME_WEB and not has_web())
+                    or (command == KONSOLE and not has_konsole())):
                 raise ValueError()
             return cmd
         except ValueError:
@@ -1440,10 +1483,14 @@ class Client(Adw.Application):
                     self.show_error(tr("Restore your device registration.", "Восстановите регистрацию устройства."))
                     return
                 selected = self.vpn_draft or self.vpn_contact
+                if selected is None and current is None:
+                    self.start_nearby(None)
+                    return
                 if selected and current in {pin for pin, _, _ in participant.parse_contacts(selected)}:
                     self.vpn_replace = None
                 elif not self.vpn_draft or current != self.vpn_replace:
-                    self.edit_vpn(connect=True)
+                    self.show_error(tr("No trusted Keystone server available. Your VPN stays active.",
+                               "Нет доверенного сервера Keystone. Ваш VPN остаётся включённым."))
                     return
             self.first_connection()
             return
@@ -1561,7 +1608,7 @@ class Client(Adw.Application):
             self.window.destroy()
 
     def set_editable(self, editable):
-        for widget in (self.profile, self.command, self.web_button, self.app_button, self.code_button,
+        for widget in (self.profile, self.command, self.web_button, self.konsole_button, self.app_button, self.code_button,
                        self.choose_button, self.new_profile, self.rate, self.connection_mode, self.local_options,
                        self.require_vpn, self.vpn_picker):
             widget.set_sensitive(editable)
@@ -1666,11 +1713,12 @@ class Client(Adw.Application):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--connect", action="store_true", help="Request Connect once after opening the window")
     parser.add_argument("--profile", type=Path)
     parser.add_argument("--binary", type=Path,
                         default=Path(shutil.which("keystone-node") or HERE.parents[1] / "target/release/keystone-node"))
     args = parser.parse_args()
-    client = Client(args.binary, args.profile)
+    client = Client(args.binary, args.profile, connect=args.connect)
     signal.signal(signal.SIGTERM, lambda *_: GLib.idle_add(client.window.close) if client.get_active_window() else None)
     return client.run([sys.argv[0]])
 

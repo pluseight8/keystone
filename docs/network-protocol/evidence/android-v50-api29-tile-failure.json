@@ -1,0 +1,67 @@
+{
+  "outcome": "failed",
+  "failed_assertion": "Android tile dialog after reading (missing)",
+  "client_revision": "3cb0accb9f78c127968ee6a17435aed98b68c0d2",
+  "version_code": 50,
+  "preview_sha256": "7c56f1493a48671ae1c3986c8a2902447a7bf26f94d67b25883fda393fce9167",
+  "android": "AOSP API 29 x86_64 software emulator, private loopback, adapted host timeouts.",
+  "controller": "3cb0accb9f78c127968ee6a17435aed98b68c0d2",
+  "probe_sha256": "0bfbefa70988a8fd0f8bfc71235674b12d8c48eeabb8c5885d49dd6aaa0c3e58",
+  "worker_revision": "9592555e1735f635fd002f4aa0802b70601c28a8",
+  "worker_sha256": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+  "log_sha256": "735bf2428be91905b7ddf47cc0cc65d8321742cc4c40ffe7a11cbe02d404147f",
+  "controller_files": {
+    "emulator_internet.py": "9a98a454db9453b07e5b0393c3c279688f8492e19ebe45d685d06c3ab63c5c12",
+    "emulator_profile.py": "9af03b7cb246cb2ec53cd0da88cb1fa997955d1f1b61d6bcf9e5a97b6a6a8c6e",
+    "emulator_tile.py": "2626a7e16347a850788bfa177c4affff9b61c069e690310ed539b7979212f600",
+    "probe/VpnProbe.java": "df98e0dd718d42cb2dd583de9af174be218f002c977bd88c3ae0d909e11d43bc"
+  },
+  "completed": [
+    "initial direct TCP and UDP on IPv4 and IPv6",
+    "initial direct A and AAAA",
+    "stopped-app DNS warning at cancellation and approval",
+    "protected setup consent",
+    "exit readiness",
+    "protected English session profile",
+    "first protected Quick Settings dialog with Normal selected"
+  ],
+  "failed_after_minimum_read_seconds": 6,
+  "observations_ms_since_click": [
+    [
+      "click",
+      0
+    ],
+    [
+      "picker-present",
+      16371
+    ],
+    [
+      "window-secure",
+      17516
+    ],
+    [
+      "picker-present",
+      26109
+    ],
+    [
+      "picker-absent",
+      48550
+    ],
+    [
+      "window-missing",
+      50592
+    ],
+    [
+      "reading-failed",
+      50592
+    ]
+  ],
+  "awake_at_followup": true,
+  "tile_service_listed_at_followup": false,
+  "vpn_service_listed_at_followup": true,
+  "guest_script_sha256": "90b7809443ff394baf0f856fd885715392d4e2725130e95bba7dfb8ddf9251b8",
+  "limits": [
+    "The second observation found no picker or Quick Settings window. Service and screen state were queried afterwards. Neither the exact removal time nor the cause is measured.",
+    "No selection, VPN continuity through a mode switch, or subsequent app workload was validated. No hardware phone was used."
+  ]
+}

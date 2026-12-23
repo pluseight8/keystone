@@ -61,10 +61,17 @@ def parse_contact(text):
     if not isinstance(text, str) or len(text) > 129 or not text.isascii():
         raise ValueError("invalid contact")
     text = text.removesuffix("\n")
-    fields = text.split("|")
-    if len(text) > 128 or len(fields) != 4 or fields[0] != "KNPPEER1":
+    if len(text) > 128:
         raise ValueError("invalid contact")
-    _, peer, host, port = fields
+    if text.startswith("KNPPEER1|"):  # Previously saved contacts
+        _, peer, host, port = text.split("|")
+    else:
+        peer, endpoint = text.split("@")
+        host, port = endpoint.rsplit(":", 1)
+        if ":" in host:
+            if not (host.startswith("[") and host.endswith("]")):
+                raise ValueError("IPv6 requires brackets")
+            host = host[1:-1]
     if not _PIN.fullmatch(peer) or not re.fullmatch("[1-9][0-9]{0,4}", port) or int(port) > 65535:
         raise ValueError("invalid peer or port")
     if "%" in host:
@@ -77,7 +84,7 @@ def parse_contact(text):
 
 
 def parse_contacts(text):
-    """Parse an ordered set of one to eight numeric KNPPEER1 contacts."""
+    """Parse an ordered set of one to eight numeric pinned contacts."""
     if not isinstance(text, str) or len(text) > 129 * _MAX_CONTACTS:
         raise ValueError("invalid contact list")
     lines = text.removesuffix("\n").split("\n")
@@ -355,7 +362,7 @@ def _run_vpn(binary, state, contacts, stop, deliver, vpn, replace_peer, existing
 
 
 def run(binary, state_dir, contact, stop, deliver, *, replace_peer=None, existing_device=None,
-        link_peer=None, expected_link=None, vpn=None, approved_contacts=None):
+        link_peer=None, expected_link=None, vpn=None, approved_contacts=None, ephemeral=False):
     """Run on a background thread until stop.set(). Deliver (state, count) changes.
 
     Pass the old peer as replace_peer only after confirming a new pin. Local
@@ -371,6 +378,19 @@ def run(binary, state_dir, contact, stop, deliver, *, replace_peer=None, existin
     state = Path(state_dir)
     if not binary.is_absolute() or not binary.is_file() or not os.access(binary, os.X_OK):
         raise WorkerError("missing participant worker")
+    if ephemeral and vpn is not None:
+        import vpn_underlay
+        if any(value is not None for value in (contact, link_peer, expected_link, approved_contacts, replace_peer)):
+            raise ValueError("VPN discovery cannot replace an approved peer")
+        if registered_peer(state) is not None:
+            raise IdentityError()
+        key = vpn_underlay.detect(vpn, required=True)
+        vpn_underlay.require_route(key, "239.255.75.78")
+        if not stop.is_set():
+            _join(binary, state, ["--ephemeral", "--vpn-discovery", key], stop, deliver, key)
+        return
+    if ephemeral and (contact or link_peer is not None):
+        raise ValueError("session keys require unpinned LAN discovery")
     if vpn is not None:
         if link_peer is not None or expected_link is not None:
             raise ValueError("VPN participation requires personal contacts")
@@ -401,4 +421,4 @@ def run(binary, state_dir, contact, stop, deliver, *, replace_peer=None, existin
     elif expected_link is not None:
         raise ValueError("missing private link")
     source = _prepare(binary, state, peer, replace_peer, existing_device)
-    _join(binary, source, args, stop, deliver)
+    _join(binary, source, ["--ephemeral"] if ephemeral else args, stop, deliver)

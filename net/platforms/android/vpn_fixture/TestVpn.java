@@ -24,12 +24,18 @@ public final class TestVpn extends VpnService {
         return ((p[i] & 255) << 8) | (p[i + 1] & 255);
     }
 
-    private static boolean allowed(byte[] p, int size, boolean outbound) {
+    private boolean discovery;
+
+    private boolean allowed(byte[] p, int size, boolean outbound) {
+        if (discovery && size == 140 && p[0] == 0x45 && p[9] == 17 && u16(p, 2) == size
+                && (u16(p, 6) & 0x3fff) == 0 && p[12] == 10 && p[13] == 77 && p[14] == 42
+                && p[15] == (outbound ? 1 : 2) && u16(p, 16) == 0xefff && u16(p, 18) == 0x4b4e
+                && u16(p, 20) == 45718 && u16(p, 22) == 45718) return true;
         return size >= 40 && size <= MTU && p[0] == 0x45 && u16(p, 2) == size
                 && (u16(p, 6) & 0x3fff) == 0 && p[9] == 6
                 && p[12] == 10 && p[13] == 77 && p[14] == 42 && p[15] == (outbound ? 1 : 2)
                 && p[16] == 10 && p[17] == 77 && p[18] == 42 && p[19] == (outbound ? 2 : 1)
-                && u16(p, outbound ? 22 : 20) == 45718;
+                && (u16(p, outbound ? 22 : 20) == 45718 || (discovery && u16(p, outbound ? 20 : 22) == 45718));
     }
 
     private void pump(boolean outbound) {
@@ -86,9 +92,12 @@ public final class TestVpn extends VpnService {
                 .setSmallIcon(android.R.drawable.stat_sys_warning)
                 .setContentTitle("Isolated VPN test").build());
         try {
-            tun = new Builder().setSession("KNP test fixture").setMtu(MTU).setBlocking(true)
+            discovery = intent.getBooleanExtra("discovery", false);
+            Builder builder = new Builder().setSession("KNP test fixture").setMtu(MTU).setBlocking(true)
                     .addAllowedApplication("org.keystone.net")
-                    .addAddress("10.77.42.1", 32).addRoute("10.77.42.2", 32).establish();
+                    .addAddress("10.77.42.1", discovery ? 24 : 32).addRoute("10.77.42.2", 32);
+            if (discovery) builder.addRoute("239.255.75.78", 32);
+            tun = builder.establish();
             if (tun == null) throw new IOException("VPN permission required");
             Log.i("KNPTestVPN", "established");
             new Thread(this::connect).start();

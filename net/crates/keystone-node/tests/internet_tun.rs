@@ -230,6 +230,102 @@ async fn internet_profiles_enforce_dual_stack_round_trip_and_recover_to_pinned_e
     restarted.shutdown().await;
 }
 
+async fn direct_exit() -> (
+    KeystoneNode,
+    KeystoneNode,
+    mpsc::Receiver<Vec<u8>>,
+    mpsc::Receiver<Vec<u8>>,
+) {
+    let client_ip = CLIENT_IPS[0];
+    let service_ip = SERVICE_IPS[0];
+    let client_id = NodeIdentity::generate().unwrap();
+    let exit_id = NodeIdentity::generate().unwrap();
+    let addresses = vec![client_ip.parse().unwrap()];
+    let (client_link, client_events) =
+        IpLink::internet_client(exit_id.node_id(), addresses.clone()).unwrap();
+    let (exit_link, exit_events) =
+        IpLink::internet_gateway(client_id.node_id(), addresses).unwrap();
+    let mut client_cfg = NodeConfig::test_participant("IP client");
+    client_cfg.ip_link = Some(client_link);
+    let mut exit_cfg = NodeConfig::test_participant("four-flow exit");
+    exit_cfg.ip_link = Some(exit_link);
+    exit_cfg.policy.roles = RoleFlags::EXIT_NODE;
+    exit_cfg.policy.exit_policy = Some(ExitPolicySummary {
+        max_concurrent_flows: 4,
+        allowed_ports: vec![53, 443],
+        ..Default::default()
+    });
+    exit_cfg.exit_testbed_allowlist = [53, 443]
+        .map(|port| format!("{service_ip}:{port}").parse().unwrap())
+        .into();
+    let client = KeystoneNode::start(client_id, client_cfg).await.unwrap();
+    let exit = KeystoneNode::start(exit_id, exit_cfg).await.unwrap();
+    link(&client, &exit).await;
+    client.prepare_ip_exit().await.unwrap();
+
+    (client, exit, client_events, exit_events)
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn blocked_tun_write_does_not_stall_outbound_packets() {
+    use keystone_node::ip_link::drive_linux_tun;
+    use std::{io::ErrorKind, os::fd::OwnedFd, os::unix::net::UnixDatagram};
+    use tokio::time::timeout;
+
+    let (client, exit, mut received, mut requests) = direct_exit().await;
+    let first = udp(CLIENT_IPS[0], SERVICE_IPS[0], 43120, 443);
+    client.send_ip_packet(first.clone()).await.unwrap();
+    assert_eq!(await_packet(&mut requests).await, first);
+    let reply = udp(SERVICE_IPS[0], CLIENT_IPS[0], 443, 43120);
+    exit.send_ip_packet(reply.clone()).await.unwrap();
+
+    // A connected datagram pair preserves packet boundaries. Fill just the
+    // kernel-bound direction before presenting the authenticated reply.
+    let (tun, app) = UnixDatagram::pair().unwrap();
+    tun.set_nonblocking(true).unwrap();
+    let filler = [0u8; 28];
+    let mut queued = 0;
+    loop {
+        match tun.send(&filler) {
+            Ok(_) => queued += 1,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+            Err(e) => panic!("{e}"),
+        }
+    }
+    app.set_nonblocking(true).unwrap();
+    let app = tokio::net::UnixDatagram::from_std(app).unwrap();
+    let (tx, rx) = mpsc::channel(1);
+    tx.send(await_packet(&mut received).await).await.unwrap();
+    let pump = tokio::spawn(drive_linux_tun(
+        client.clone(),
+        OwnedFd::from(tun).into(),
+        rx,
+    ));
+    // Capacity returns when the pump takes the reply, before the blocked write.
+    let limit = Duration::from_secs(3);
+    drop(timeout(limit, tx.reserve()).await.unwrap().unwrap());
+    let next = udp(CLIENT_IPS[0], SERVICE_IPS[0], 43121, 443);
+    app.send(&next).await.unwrap();
+    assert_eq!(await_packet(&mut requests).await, next);
+
+    let mut buf = [0; 64];
+    timeout(limit, async {
+        for _ in 0..queued {
+            let n = app.recv(&mut buf).await.unwrap();
+            assert_eq!(&buf[..n], filler);
+        }
+        let n = app.recv(&mut buf).await.unwrap();
+        assert_eq!(&buf[..n], reply);
+    })
+    .await
+    .expect("pending reply did not drain");
+    drop(tx);
+    timeout(limit, pump).await.unwrap().unwrap().unwrap();
+    client.shutdown().await;
+    exit.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn internet_exit_reuses_one_answered_dns_slot_for_a_new_udp_flow() {
     let client_ip = CLIENT_IPS[0];
@@ -254,30 +350,7 @@ async fn internet_exit_reuses_one_answered_dns_slot_for_a_new_udp_flow() {
         packet
     };
 
-    let client_id = NodeIdentity::generate().unwrap();
-    let exit_id = NodeIdentity::generate().unwrap();
-    let addresses = vec![client_ip.parse().unwrap()];
-    let (client_link, mut client_events) =
-        IpLink::internet_client(exit_id.node_id(), addresses.clone()).unwrap();
-    let (exit_link, mut exit_events) =
-        IpLink::internet_gateway(client_id.node_id(), addresses).unwrap();
-    let mut client_cfg = NodeConfig::test_participant("IP client");
-    client_cfg.ip_link = Some(client_link);
-    let mut exit_cfg = NodeConfig::test_participant("four-flow exit");
-    exit_cfg.ip_link = Some(exit_link);
-    exit_cfg.policy.roles = RoleFlags::EXIT_NODE;
-    exit_cfg.policy.exit_policy = Some(ExitPolicySummary {
-        max_concurrent_flows: 4,
-        allowed_ports: vec![53, 443],
-        ..Default::default()
-    });
-    exit_cfg.exit_testbed_allowlist = [53, 443]
-        .map(|port| format!("{service_ip}:{port}").parse().unwrap())
-        .into();
-    let client = KeystoneNode::start(client_id, client_cfg).await.unwrap();
-    let exit = KeystoneNode::start(exit_id, exit_cfg).await.unwrap();
-    link(&client, &exit).await;
-    client.prepare_ip_exit().await.unwrap();
+    let (client, exit, mut client_events, mut exit_events) = direct_exit().await;
 
     let pending = 43001;
     let answered = [43002, 43003];

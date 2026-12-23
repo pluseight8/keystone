@@ -1,0 +1,59 @@
+{
+  "source_commit": "9592555e1735f635fd002f4aa0802b70601c28a8",
+  "linux_worker_sha256": "ffdad81e9f3e9bfc84eebd579ecedb520a2aa47c9707a4a14a91e9da776f71ca",
+  "date_utc": "2026-12-15",
+  "example": "flow_latency",
+  "example_sha256": "bf09a1bde41bdf52149bf053d890eeef51bed504d1f2aa0f9c362f6ab006a5a7",
+  "topology": "Fresh Linux network namespace per direct connection, loopback only, tmpfs ledger, two Tokio workers. Other workloads shared the host.",
+  "upload_bytes": 1048576,
+  "during_threshold_bytes": 262144,
+  "method": "40 rounds, alternating which transport goes first. Percentile by nearest rank. Digest per transport over ordered newline-terminated JSON rows.",
+  "tls": {
+    "samples": 40,
+    "uploads_verified": 40,
+    "during_before_upload_end": 40,
+    "idle_us": {
+      "replies": 40,
+      "median": 145.0,
+      "p95": 695,
+      "maximum": 2555
+    },
+    "during_us": {
+      "replies": 40,
+      "median": 3102.0,
+      "p95": 6538,
+      "maximum": 12091
+    },
+    "after_us": {
+      "replies": 40,
+      "median": 228.0,
+      "p95": 919,
+      "maximum": 3972
+    },
+    "rows_sha256": "5dd539f43bc127a402afcb2da0659151317e96157db1d50e721643337e6999a4"
+  },
+  "quic": {
+    "samples": 40,
+    "uploads_verified": 40,
+    "during_before_upload_end": 40,
+    "idle_us": {
+      "replies": 40,
+      "median": 228.5,
+      "p95": 753,
+      "maximum": 1117
+    },
+    "during_us": {
+      "replies": 40,
+      "median": 1139.0,
+      "p95": 3305,
+      "maximum": 4691
+    },
+    "after_us": {
+      "replies": 40,
+      "median": 388.5,
+      "p95": 816,
+      "maximum": 2782
+    },
+    "rows_sha256": "28778967462eb2a0f1c966d9f5e9cc6224d0a1c0abbf016b55e21406e006cad1"
+  }
+}

@@ -1,0 +1,509 @@
+{
+  "source": "https://github.com/pluseight8/keystone/actions/runs/49745099095/job/153242711076",
+  "attempt": 1,
+  "job_conclusion": "failure",
+  "failed_scenarios": [
+    "languages"
+  ],
+  "commit": "28df522b0bc90dd2032e86767668224762fd8984",
+  "version_code": 39,
+  "android_api": 35,
+  "abi": "x86_64",
+  "scope": "Hosted Android app measurements from successful scenarios only. Percentiles reported by the guest controller. No raw samples in the annotation. Preview used its own APK on API 36 and the optimized document worker.",
+  "document": {
+    "scenario": "document",
+    "apk_sha256": "4f1c0a32dbc2dbcb14515c325762c2b1ceb91802ffe2024e9b2bf41b88cd5052",
+    "binary_sha256": "36364d475f848f1bba441be78c4c1293ea4faea2133291b1d510eb056486ee9b",
+    "direct_paths": [
+      "before",
+      "active",
+      "gateway-down",
+      "recovered",
+      "after"
+    ],
+    "load": [
+      {
+        "run": 1,
+        "mode": "Normal",
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 13.208,
+          "p95_ms": 59.904,
+          "max_ms": 100.88
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 34.939,
+          "p95_ms": 65.336,
+          "max_ms": 94.192
+        },
+        "transfers": [
+          {
+            "body_ms": 947.369012,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "run": 1,
+        "mode": "Normal",
+        "family": "v6",
+        "verified_mib": 4,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 1.688,
+          "p95_ms": 42.972,
+          "max_ms": 247.992
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 29.483,
+          "p95_ms": 49.731,
+          "max_ms": 62.34
+        },
+        "transfers": [
+          {
+            "body_ms": 725.793572,
+            "echoes": 22
+          },
+          {
+            "body_ms": 667.189874,
+            "echoes": 2
+          }
+        ],
+        "outside_window_ms": [
+          43.814
+        ]
+      },
+      {
+        "run": 2,
+        "mode": "Low Latency",
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 9.475,
+          "p95_ms": 21.763,
+          "max_ms": 92.994
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 29.901,
+          "p95_ms": 96.101,
+          "max_ms": 108.317
+        },
+        "transfers": [
+          {
+            "body_ms": 1375.050343,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "run": 2,
+        "mode": "Low Latency",
+        "family": "v6",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 1.623,
+          "p95_ms": 2.325,
+          "max_ms": 84.706
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 27.11,
+          "p95_ms": 53.7,
+          "max_ms": 57.496
+        },
+        "transfers": [
+          {
+            "body_ms": 1449.49973,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "run": 3,
+        "mode": "Economy",
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 8.018,
+          "p95_ms": 55.027,
+          "max_ms": 89.766
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 48.176,
+          "p95_ms": 100.544,
+          "max_ms": 339.569
+        },
+        "transfers": [
+          {
+            "body_ms": 2142.801556,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "run": 3,
+        "mode": "Economy",
+        "family": "v6",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 1.624,
+          "p95_ms": 2.585,
+          "max_ms": 84.066
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 46.653,
+          "p95_ms": 51.992,
+          "max_ms": 62.085
+        },
+        "transfers": [
+          {
+            "body_ms": 1916.645953,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "run": 4,
+        "mode": "Normal",
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 8.022,
+          "p95_ms": 60.074,
+          "max_ms": 116.208
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 40.224,
+          "p95_ms": 105.933,
+          "max_ms": 173.679
+        },
+        "transfers": [
+          {
+            "body_ms": 1238.48389,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "run": 4,
+        "mode": "Normal",
+        "family": "v6",
+        "verified_mib": 4,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 1.571,
+          "p95_ms": 42.933,
+          "max_ms": 83.608
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 26.333,
+          "p95_ms": 49.657,
+          "max_ms": 62.497
+        },
+        "transfers": [
+          {
+            "body_ms": 671.640057,
+            "echoes": 19
+          },
+          {
+            "body_ms": 1957.538645,
+            "echoes": 5
+          }
+        ],
+        "outside_window_ms": [
+          22.146
+        ]
+      }
+    ]
+  },
+  "setup": {
+    "scenario": "setup",
+    "apk_sha256": "4f1c0a32dbc2dbcb14515c325762c2b1ceb91802ffe2024e9b2bf41b88cd5052",
+    "binary_sha256": "83102fffd6fb048c7045056cd5357a8171c25e6c0a15bf9cbb17e03ca8da5b10",
+    "direct_paths": [
+      "before",
+      "active",
+      "gateway-down",
+      "recovered",
+      "forced-stop",
+      "reboot",
+      "after"
+    ],
+    "load": [
+      {
+        "family": "v4",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 5.692,
+          "p95_ms": 58.222,
+          "max_ms": 85.632
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 48.121,
+          "p95_ms": 144.207,
+          "max_ms": 184.986
+        },
+        "transfers": [
+          {
+            "body_ms": 1909.300069,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      },
+      {
+        "family": "v6",
+        "verified_mib": 2,
+        "idle": {
+          "samples": 24,
+          "p50_ms": 2.664,
+          "p95_ms": 141.427,
+          "max_ms": 188.588
+        },
+        "loaded": {
+          "samples": 24,
+          "p50_ms": 47.001,
+          "p95_ms": 61.423,
+          "max_ms": 279.645
+        },
+        "transfers": [
+          {
+            "body_ms": 1983.423754,
+            "echoes": 24
+          }
+        ],
+        "outside_window_ms": []
+      }
+    ]
+  },
+  "resources": {
+    "apk_sha256": "4f1c0a32dbc2dbcb14515c325762c2b1ceb91802ffe2024e9b2bf41b88cd5052",
+    "binary_sha256": "36364d475f848f1bba441be78c4c1293ea4faea2133291b1d510eb056486ee9b",
+    "exit_suites": 6,
+    "endurance": {
+      "duration_seconds": 360,
+      "probe_sha256": "cca61a80e753b5f49ca247c47fc1fde8c904ad6dd86985c6e799f27fcadc2e2a",
+      "webview": "passed",
+      "interval_seconds": 120,
+      "suites": 4,
+      "verified_https_mib": 16,
+      "elapsed_ms": 375054,
+      "cpu_seconds": 1.53,
+      "peak_threads": 24,
+      "peak_rss_kib": 162284,
+      "window": 2,
+      "first_median_rss_kib": 161132.0,
+      "last_median_rss_kib": 162092.0
+    }
+  },
+  "idle": {
+    "apk_sha256": "4f1c0a32dbc2dbcb14515c325762c2b1ceb91802ffe2024e9b2bf41b88cd5052",
+    "binary_sha256": "83102fffd6fb048c7045056cd5357a8171c25e6c0a15bf9cbb17e03ca8da5b10",
+    "modes": [
+      {
+        "mode": "Economy",
+        "screen_off_seconds": 135.0008,
+        "ip_bytes": 3169,
+        "packets": 23,
+        "tcp_payload_bytes": 1973,
+        "rtt_samples": 1,
+        "ui_seconds": 143.18
+      },
+      {
+        "mode": "Normal",
+        "screen_off_seconds": 135.0012,
+        "ip_bytes": 5578,
+        "packets": 40,
+        "tcp_payload_bytes": 3498,
+        "rtt_samples": 7,
+        "ui_seconds": 142.85
+      },
+      {
+        "mode": "Low Latency",
+        "screen_off_seconds": 135.0009,
+        "ip_bytes": 8344,
+        "packets": 58,
+        "tcp_payload_bytes": 5328,
+        "rtt_samples": 14,
+        "ui_seconds": 142.92
+      }
+    ]
+  },
+  "backup": {
+    "scenario": "backup",
+    "apk_sha256": "4f1c0a32dbc2dbcb14515c325762c2b1ceb91802ffe2024e9b2bf41b88cd5052",
+    "binary_sha256": "83102fffd6fb048c7045056cd5357a8171c25e6c0a15bf9cbb17e03ca8da5b10",
+    "probe_sha256": "c9304948b0630ceefeabd2905e09648dce2f2180b812200f96c81e9da878c236",
+    "exit_suites": 4,
+    "handovers": [
+      {
+        "index": 1,
+        "radio": "Cellular",
+        "locked": false,
+        "verified_seconds": 1.07,
+        "fresh_tcp_seconds": 1.33,
+        "original_tcp": "finished",
+        "guest_timing": {
+          "index": 1,
+          "selected_ms": 424,
+          "first_dial_ms": 425,
+          "authenticated_ms": 926,
+          "fresh_echo_ms": 1239,
+          "original": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 2,
+            "last_reply_ms": 28335,
+            "terminal_ms": 28585,
+            "peak_echo_ms": 550,
+            "over_3500_ms": 0
+          },
+          "bound": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 5,
+            "last_reply_ms": 27650,
+            "terminal_ms": 27901,
+            "peak_echo_ms": 574,
+            "over_3500_ms": 0
+          }
+        }
+      },
+      {
+        "index": 2,
+        "radio": "Wifi",
+        "locked": false,
+        "verified_seconds": 5.36,
+        "fresh_tcp_seconds": 5.62,
+        "original_tcp": "closed",
+        "guest_timing": {
+          "index": 2,
+          "selected_ms": 4215,
+          "first_dial_ms": 4250,
+          "authenticated_ms": 5259,
+          "fresh_echo_ms": 5542,
+          "original": {
+            "outcome": "closed",
+            "operation": "write",
+            "reason": "socket",
+            "vpn_snapshot": "same",
+            "replies": 17,
+            "before_marker": 3,
+            "last_reply_ms": 4096,
+            "terminal_ms": 4354,
+            "peak_echo_ms": 137,
+            "over_3500_ms": 0
+          },
+          "bound": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 4,
+            "last_reply_ms": 29223,
+            "terminal_ms": 29474,
+            "peak_echo_ms": 1839,
+            "over_3500_ms": 0
+          }
+        }
+      },
+      {
+        "index": 3,
+        "radio": "Cellular",
+        "locked": true,
+        "verified_seconds": 1.05,
+        "fresh_tcp_seconds": 1.41,
+        "original_tcp": "finished",
+        "guest_timing": {
+          "index": 3,
+          "selected_ms": 332,
+          "first_dial_ms": 333,
+          "authenticated_ms": 831,
+          "fresh_echo_ms": 1334,
+          "original": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 5,
+            "last_reply_ms": 28091,
+            "terminal_ms": 28342,
+            "peak_echo_ms": 957,
+            "over_3500_ms": 0
+          },
+          "bound": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 6,
+            "last_reply_ms": 28004,
+            "terminal_ms": 28255,
+            "peak_echo_ms": 1412,
+            "over_3500_ms": 0
+          }
+        }
+      }
+    ]
+  },
+  "preview36": {
+    "scenario": "preview36",
+    "android_api": 36,
+    "apk_sha256": "2bc121ce6d8c314c3f0b70532048b8a73f6678d75872846aa621d46041103303",
+    "binary_sha256": "36364d475f848f1bba441be78c4c1293ea4faea2133291b1d510eb056486ee9b",
+    "exit_suites": 4,
+    "direct_paths": [
+      "before",
+      "active",
+      "gateway-down",
+      "recovered",
+      "after"
+    ],
+    "endurance": {
+      "duration_seconds": 120,
+      "probe_sha256": "c3122c663c49f9348214dca0ce288a762534d22da8d3785ad53c6fa19f1cfb8e",
+      "webview": "passed",
+      "interval_seconds": 120,
+      "suites": 2,
+      "verified_https_mib": 8,
+      "elapsed_ms": 134551,
+      "cpu_seconds": 0.82,
+      "peak_threads": 31,
+      "peak_rss_kib": 165284,
+      "window": 1,
+      "first_median_rss_kib": 165284,
+      "last_median_rss_kib": 165176
+    }
+  }
+}

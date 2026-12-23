@@ -1,23 +1,18 @@
-use std::fs::File;
-use std::net::{IpAddr, SocketAddr};
-use std::os::fd::{AsRawFd, FromRawFd};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+//! Portable session policy and health checks shared by the Android JNI bridge
+//! and host tests. Only Linux and Android expose the required TUN descriptor.
 
-use anyhow::{ensure, Result};
-use jni::objects::{GlobalRef, JByteArray, JObject, JString, JValue};
-use jni::sys::{jint, jlong, jstring};
-use jni::{JNIEnv, JavaVM};
-use keystone_node::ip_link::{drive_linux_tun, IpLink, IpPair};
-use keystone_node::{KeystoneNode, NodeConfig, ProtectionScope, Reachability};
-use keystone_policy::{SocketClass, UnderlayState};
-use keystone_proto::identity::{NodeId, NodeIdentity};
-use keystone_router::{PathCandidate, PathMetrics};
-use tokio::net::TcpSocket;
-use tokio::runtime::Runtime;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime};
+
+use anyhow::Result;
+use keystone_node::NodeConfig;
+use keystone_policy::{NetworkPolicyConfig, ResourceProfile, UnderlayState};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use zeroize::Zeroizing;
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod bridge;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Binding {
@@ -25,311 +20,161 @@ struct Binding {
     ready: bool,
 }
 
+#[derive(Clone)]
 struct Screen {
     status: &'static str,
     details: String,
 }
 
-struct Client {
-    runtime: Runtime,
-    node: KeystoneNode,
-    tasks: Vec<JoinHandle<()>>,
-    screen: Arc<Mutex<Screen>>,
-    binding: watch::Sender<Binding>,
-    policy: watch::Sender<UnderlayState>,
-    internet: bool,
+// The Activity asks for details every 1.5 s while visible. The service polls
+// status even with the screen off. Keep checking the authenticated path then,
+// but avoid walking the router, copying its history and building JSON for it.
+const DETAILS_WINDOW: Duration = Duration::from_secs(4);
+// A status is sampled once a second. A suspended phone can advance its
+// wall clock without advancing Android's monotonic clock. A clock step
+// also requires a new sample before displaying a positive indication.
+const STATUS_WINDOW: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy)]
+struct SampleTime {
+    monotonic: Instant,
+    wall: SystemTime,
 }
 
-// Lifecycle entry points run on the service worker. No Java-visible native pointer.
-static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
-
-// One foreground participant at a time. An Android Always-on start takes
-// precedence over either kind of foreground participation.
-struct Local {
-    runtime: Runtime,
-    host: Foreground,
-}
-
-enum Foreground {
-    Lan(keystone_node::node::nearby::Nearby),
-    VpnPeer {
-        node: KeystoneNode,
-        pin: NodeId,
-        dial: Option<JoinHandle<Result<()>>>,
-    },
-}
-
-impl Local {
-    fn neighbors(&mut self) -> Result<usize> {
-        match &mut self.host {
-            Foreground::Lan(lan) => self.runtime.block_on(lan.neighbors()),
-            Foreground::VpnPeer { node, pin, dial } => {
-                if dial.as_ref().is_some_and(|task| !task.is_finished()) {
-                    return Ok(0);
-                }
-                if let Some(task) = dial.take() {
-                    self.runtime.block_on(task)??;
-                }
-                ensure!(self.runtime.block_on(node.has_neighbor(*pin)), "peer lost");
-                Ok(1)
-            }
+impl SampleTime {
+    fn now() -> Self {
+        Self {
+            monotonic: Instant::now(),
+            wall: SystemTime::now(),
         }
     }
-}
 
-static LOCAL: Mutex<Option<Local>> = Mutex::new(None);
-
-fn leave(slot: &mut Option<Local>) {
-    if let Some(local) = slot.take() {
-        local.runtime.block_on(async {
-            match local.host {
-                Foreground::Lan(lan) => lan.shutdown().await,
-                Foreground::VpnPeer { node, dial, .. } => {
-                    if let Some(task) = dial {
-                        task.abort();
-                        let _ = task.await;
-                    }
-                    node.shutdown().await;
-                }
-            }
-        });
-        local.runtime.shutdown_timeout(Duration::from_secs(1));
+    fn fresh_at(self, now: Self) -> bool {
+        now.monotonic
+            .checked_duration_since(self.monotonic)
+            .is_some_and(|d| d < STATUS_WINDOW)
+            && now
+                .wall
+                .duration_since(self.wall)
+                .is_ok_and(|d| d < STATUS_WINDOW)
     }
 }
 
-#[no_mangle]
-pub extern "system" fn Java_org_keystone_net_Bridge_joinLocal(
-    mut env: JNIEnv,
-    _: JObject,
-    seed: JByteArray,
-    network: JString,
-) -> jint {
-    let result = (|| -> Result<()> {
-        let address: String = env.get_string(&network)?.into();
-        let id = identity(&env, seed)?;
-        let mut slot = LOCAL.lock().unwrap();
-        ensure!(
-            slot.is_none() && CLIENT.lock().unwrap().is_none(),
-            "already started"
-        );
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()?;
-        let host = runtime.block_on(keystone_node::node::nearby::Nearby::start(id, &address))?;
-        *slot = Some(Local {
-            runtime,
-            host: Foreground::Lan(host),
-        });
-        Ok(())
-    })();
-    if result.is_ok() {
-        0
-    } else {
-        -1
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct PathState {
+    binding: Binding,
+    // Ordered TLS contact that completed both the pinned handshake and
+    // endpoint preparation. Zero denotes the primary contact.
+    authenticated_contact: Option<usize>,
+    // A backup can replace a failed connection on the very same radio.
+    revision: u64,
+}
+
+impl PathState {
+    fn verified_contact(self, internet: bool, exit_verified: bool) -> Option<usize> {
+        self.authenticated_contact
+            .filter(|_| !internet || exit_verified)
     }
 }
 
-// One attempt on the Android-selected VPN. No discovery, alternate sockets,
-// TUN, IP forwarding or reconnect. Rust keeps ownership of the socket.
-#[no_mangle]
-pub extern "system" fn Java_org_keystone_net_Bridge_joinVpnPeer(
-    mut env: JNIEnv,
-    _: JObject,
-    seed: JByteArray,
-    pin: JString,
-    endpoint: JString,
-    session: JObject,
-) -> jint {
-    let result = (|| -> Result<()> {
-        let id = identity(&env, seed)?;
-        let pin: String = env.get_string(&pin)?.into();
-        let pin = NodeId::from_hex(&pin)?;
-        let endpoint: String = env.get_string(&endpoint)?.into();
-        let endpoint: SocketAddr = endpoint.parse()?;
-        ensure!(pin != id.node_id() && endpoint.port() != 0, "invalid peer");
-        let vm = env.get_java_vm()?;
-        let session = env.new_global_ref(session)?;
-        let mut slot = LOCAL.lock().unwrap();
-        ensure!(
-            slot.is_none() && CLIENT.lock().unwrap().is_none(),
-            "already started"
-        );
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()?;
-        let mut cfg = NodeConfig::test_participant("Android");
-        cfg.initial_underlay = UnderlayState::unknown();
-        cfg.router.max_neighbors = 1;
-        let node = runtime.block_on(KeystoneNode::start(id, cfg))?;
-        let peer = node.clone();
-        let dial = runtime.spawn(async move {
-            let socket = if endpoint.is_ipv4() {
-                TcpSocket::new_v4()?
-            } else {
-                TcpSocket::new_v6()?
-            };
-            {
-                let mut env = vm.attach_current_thread()?;
-                let bound = env.call_method(
-                    session.as_obj(),
-                    "bindVpnSocket",
-                    "(I)Z",
-                    &[JValue::Int(socket.as_raw_fd())],
-                );
-                if env.exception_check()? {
-                    env.exception_clear()?;
-                }
-                ensure!(bound?.z()?, "VPN binding failed");
-            }
-            tokio::time::timeout(Duration::from_secs(12), async {
-                let stream = socket.connect(endpoint).await?;
-                peer.connect_neighbor_tls_stream(pin, stream, endpoint, SocketClass::Own)
-                    .await?;
-                Ok::<_, anyhow::Error>(())
-            })
-            .await?
-        });
-        *slot = Some(Local {
-            runtime,
-            host: Foreground::VpnPeer {
-                node,
-                pin,
-                dial: Some(dial),
+struct ScreenCache {
+    value: Screen,
+    path: PathState,
+    sampled: Option<SampleTime>,
+    details_until: Instant,
+}
+
+impl ScreenCache {
+    fn new(status: &'static str, now: SampleTime) -> Self {
+        Self {
+            value: Screen {
+                status,
+                details: String::new(),
             },
-        });
-        Ok(())
-    })();
-    if result.is_ok() {
-        0
-    } else {
-        -1
-    }
-}
-
-#[no_mangle]
-pub extern "system" fn Java_org_keystone_net_Bridge_localNeighbors(_: JNIEnv, _: JObject) -> jint {
-    LOCAL
-        .lock()
-        .unwrap()
-        .as_mut()
-        .and_then(|local| local.neighbors().ok())
-        .map_or(-1, |count| count as jint)
-}
-
-#[no_mangle]
-pub extern "system" fn Java_org_keystone_net_Bridge_leaveLocal(_: JNIEnv, _: JObject) {
-    leave(&mut LOCAL.lock().unwrap());
-}
-
-fn identity(env: &JNIEnv, bytes: JByteArray) -> Result<NodeIdentity> {
-    ensure!(env.get_array_length(&bytes)? == 32, "invalid seed");
-    let seed = Zeroizing::new(env.convert_byte_array(bytes)?);
-    Ok(NodeIdentity::from_seed(seed.as_slice().try_into()?)?)
-}
-
-#[no_mangle]
-pub extern "system" fn Java_org_keystone_net_Bridge_identity(
-    env: JNIEnv,
-    _: JObject,
-    seed: JByteArray,
-) -> jstring {
-    identity(&env, seed)
-        .ok()
-        .and_then(|id| env.new_string(id.node_id().to_hex()).ok())
-        .map_or(std::ptr::null_mut(), |s| s.into_raw())
-}
-
-#[no_mangle]
-pub extern "system" fn Java_org_keystone_net_Bridge_invitation(
-    mut env: JNIEnv,
-    _: JObject,
-    bytes: JByteArray,
-    expected: JString,
-) -> jstring {
-    let parse = |env: &mut JNIEnv| -> Result<String> {
-        ensure!(
-            env.get_array_length(&bytes)? as usize
-                <= keystone_node::invitation::MAX_INVITATION_BYTES
-        );
-        let pin: String = env.get_string(&expected)?.into();
-        let contact = keystone_node::invitation::verify_invitation(
-            &env.convert_byte_array(&bytes)?,
-            NodeId::from_hex(&pin)?,
-            SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
-        )?;
-        Ok(contact
-            .tls_tcp_addr
-            .ok_or_else(|| anyhow::anyhow!("TLS endpoint required"))?
-            .to_string())
-    };
-    parse(&mut env)
-        .ok()
-        .and_then(|endpoint| env.new_string(endpoint).ok())
-        .map_or(std::ptr::null_mut(), |s| s.into_raw())
-}
-
-#[derive(serde::Deserialize)]
-struct Contact {
-    pin: String,
-    endpoint: SocketAddr,
-}
-
-#[derive(serde::Deserialize)]
-struct Profile {
-    target: String,
-    first_hop: String,
-    endpoint: SocketAddr,
-    internet: bool,
-    assigned: Vec<IpAddr>,
-    #[serde(default)]
-    backups: Vec<Contact>,
-    #[serde(default)]
-    mode: String,
-}
-
-struct ProtectedTransport {
-    vm: JavaVM,
-    service: GlobalRef,
-}
-
-impl ProtectedTransport {
-    fn protect(&self, socket: &TcpSocket, generation: i64, contact_index: usize) -> Result<()> {
-        let mut env = self.vm.attach_current_thread()?;
-        let result = env.call_method(
-            self.service.as_obj(),
-            "protectTransport",
-            "(IJI)Z",
-            &[
-                JValue::Int(socket.as_raw_fd()),
-                JValue::Long(generation),
-                JValue::Int(contact_index as jint),
-            ],
-        );
-        // A platform exception fails this particular dial; do not leave it pending on
-        // a JVM thread attached to the long-lived Rust runtime.
-        if env.exception_check()? {
-            env.exception_clear()?;
+            path: PathState::default(),
+            sampled: Some(now),
+            details_until: now.monotonic + DETAILS_WINDOW,
         }
-        ensure!(result?.z()?, "no protected Android network socket");
-        Ok(())
     }
-    fn event(&self, generation: i64, stage: &'static str) {
-        let Ok(mut env) = self.vm.attach_current_thread() else {
-            return;
-        };
-        let Ok(name) = env.new_string(stage) else {
-            return;
-        };
-        let _ = env.call_method(
-            self.service.as_obj(),
-            "pathEvent",
-            "(JLjava/lang/String;)V",
-            &[JValue::Long(generation), JValue::Object(name.as_ref())],
-        );
-        let _ = env.exception_clear();
+
+    fn invalidate(&mut self) {
+        self.path.revision = self.path.revision.wrapping_add(1);
+        self.sampled = None;
+        self.value.details.clear();
     }
+
+    fn bind(&mut self, next: Binding) {
+        if next != self.path.binding {
+            self.path.binding = next;
+            self.path.authenticated_contact = None;
+            self.invalidate();
+        }
+    }
+
+    fn set_authenticated(&mut self, opened: Binding, contact: Option<usize>) {
+        if opened == self.path.binding && opened.ready && self.path.authenticated_contact != contact
+        {
+            self.path.authenticated_contact = contact;
+            self.invalidate();
+        }
+    }
+
+    fn publish(&mut self, path: PathState, started: SampleTime, value: Screen) {
+        // The node snapshot may have awaited locks while the path changed.
+        if path == self.path {
+            self.value = value;
+            self.sampled = Some(started);
+        }
+    }
+
+    fn needs_details(&self, now: Instant) -> bool {
+        now < self.details_until
+    }
+
+    fn read(&mut self, generation: i64, details: bool, now: SampleTime) -> Screen {
+        if details {
+            // Do not export counters from a previous display interval.
+            if !self.needs_details(now.monotonic) {
+                self.value.details.clear();
+            }
+            self.details_until = now.monotonic + DETAILS_WINDOW;
+        }
+        if self.sampled.is_some_and(|time| !time.fresh_at(now)) {
+            // Never resurrect a stale frame after a subsequent clock correction.
+            self.invalidate();
+        }
+        if self.path.binding.generation != generation || self.sampled.is_none() {
+            return Screen {
+                status: "Session status unavailable",
+                details: String::new(),
+            };
+        }
+        if !details {
+            return Screen {
+                status: self.value.status,
+                details: String::new(),
+            };
+        }
+        self.value.clone()
+    }
+}
+
+// Match VpnProfile before using an address on an Android network. Link-local
+// endpoints require interface scope which these portable profiles lack.
+fn usable_address(ip: IpAddr) -> bool {
+    if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
+        return false;
+    }
+    match ip {
+        IpAddr::V4(v4) => !v4.is_broadcast() && !v4.is_link_local(),
+        IpAddr::V6(v6) => !v6.is_unicast_link_local() && v6.to_ipv4_mapped().is_none(),
+    }
+}
+
+fn usable_contact(addr: SocketAddr) -> bool {
+    addr.port() != 0
+        && usable_address(addr.ip())
+        && !matches!(addr, SocketAddr::V6(v6) if v6.scope_id() != 0)
 }
 
 // A cost-only update does not retire the own socket. Its separate policy
@@ -392,462 +237,107 @@ async fn wait_for_peer_probe(interval: &mut watch::Receiver<u64>) -> bool {
     }
 }
 
-fn start(
-    fd: File,
-    id: NodeIdentity,
-    profile: Profile,
-    ledger: String,
-    transport: ProtectedTransport,
-) -> Result<Client> {
-    let target = NodeId::from_hex(&profile.target)?;
-    let first_hop = NodeId::from_hex(&profile.first_hop)?;
-    let endpoint = profile.endpoint;
-    ensure!(
-        endpoint.port() != 0 && !endpoint.ip().is_unspecified() && !endpoint.ip().is_multicast()
-    );
-    let internet = profile.internet;
-    ensure!(profile.backups.len() <= 3, "too many backup contacts");
-    let mut contacts = vec![(first_hop, endpoint)];
-    for backup in &profile.backups {
-        let pin = NodeId::from_hex(&backup.pin)?;
-        let addr = backup.endpoint;
-        ensure!(
-            internet || pin == target,
-            "personal routes require the selected peer"
-        );
-        ensure!(addr.port() != 0 && !addr.ip().is_unspecified() && !addr.ip().is_multicast());
-        ensure!(!contacts.contains(&(pin, addr)), "duplicate contact");
-        contacts.push((pin, addr));
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(try_from = "String")]
+enum SessionMode {
+    #[default]
+    Normal,
+    Economy,
+    LowLatency,
+}
+
+impl TryFrom<String> for SessionMode {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> std::result::Result<Self, Self::Error> {
+        match value.as_str() {
+            "" | "Normal" => Ok(Self::Normal),
+            "Economy" => Ok(Self::Economy),
+            "Low Latency" => Ok(Self::LowLatency),
+            _ => Err("unknown profile mode"),
+        }
     }
-    let (link, inbound) = if internet {
-        ensure!(
-            contacts
-                .iter()
-                .all(|(_, endpoint)| !profile.assigned.contains(&endpoint.ip())),
-            "underlay overlaps tunnel"
-        );
-        IpLink::internet_client(target, profile.assigned)?
-    } else {
-        ensure!(
-            target == first_hop,
-            "personal peer must be the configured contact"
-        );
-        let pairs = vec![
-            IpPair {
-                local: "192.0.2.1".parse()?,
-                remote: "192.0.2.2".parse()?,
-            },
-            IpPair {
-                local: "2001:db8:1::1".parse()?,
-                remote: "2001:db8:1::2".parse()?,
-            },
-        ];
-        ensure!(
-            pairs.iter().all(|p| contacts
-                .iter()
-                .all(|(_, ep)| ep.ip() != p.remote && ep.ip() != p.local)),
-            "underlay overlaps tunnel"
-        );
-        IpLink::new(target, pairs)?
-    };
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()?;
+}
+
+impl SessionMode {
+    fn apply(self, policy: &mut NetworkPolicyConfig) {
+        // A preference can only change participant scheduling. Leave the
+        // current network, system cost limits, roles and trust policy alone.
+        policy.preferred_profile = if self == Self::Economy {
+            ResourceProfile::Economy
+        } else {
+            ResourceProfile::Normal
+        };
+        policy.low_latency_mode = self == Self::LowLatency;
+    }
+}
+
+fn participant_config(mode: SessionMode) -> NodeConfig {
     let mut cfg = NodeConfig::test_participant("Android");
-    match profile.mode.as_str() {
-        "" | "Normal" => {}
-        "Economy" => cfg.policy.preferred_profile = keystone_policy::ResourceProfile::Economy,
-        "Low Latency" => cfg.policy.low_latency_mode = true,
-        _ => anyhow::bail!("unknown profile mode"),
-    }
+    mode.apply(&mut cfg.policy);
     cfg.router.low_latency_mode = cfg.policy.low_latency_mode;
     cfg.initial_underlay = UnderlayState::unknown();
-    cfg.ip_link = Some(link);
-    if internet {
-        cfg.protection_scope = ProtectionScope::AndroidSystem;
+    cfg
+}
+
+// Low Latency shares the Normal resource profile. Only show it while
+// the link actually permits that profile, even when the preference persists.
+fn active_mode(profile: ResourceProfile, low_latency: bool) -> &'static str {
+    match profile {
+        ResourceProfile::Economy => "Economy",
+        ResourceProfile::Normal if low_latency => "Low Latency",
+        ResourceProfile::Normal => "Normal",
+        ResourceProfile::MaxAssist => "MaxAssist",
     }
-    cfg.ledger_path = Some(ledger.into());
-    let node = runtime.block_on(KeystoneNode::start(id, cfg))?;
-    let recovering = if internet {
-        "Recovering · internet traffic blocked"
+}
+
+// Local display only. A limit does not change the saved preference or
+// imply a different billing status on the underlying network.
+fn economy_reason(link: &UnderlayState) -> Option<&'static str> {
+    if link.thermal >= keystone_policy::ThermalState::Serious {
+        Some("heat")
+    } else if link.os_power_saver {
+        Some("battery_saver")
+    } else if link.os_data_saver {
+        Some("data_saver")
+    } else if link.captive_portal {
+        Some("portal")
+    } else if link.roaming {
+        Some("roaming")
+    } else if link.metered {
+        Some("metered")
+    } else if link.is_cost_sensitive() {
+        Some("network")
     } else {
-        "Recovering"
-    };
-    let status = Arc::new(Mutex::new(recovering));
-    let pump_node = node.clone();
-    let pump = runtime.spawn(async move {
-        let _ = drive_linux_tun(pump_node, fd, inbound).await;
-    });
-    let metrics = Arc::new(Mutex::new(PathMetrics::default()));
-    let observed = metrics.clone();
-    let (binding, mut changes) = watch::channel(Binding::default());
-    let (policy, mut policy_changes) = watch::channel(UnderlayState::unknown());
-    let (interval, mut probe_period) = watch::channel(
-        runtime
-            .block_on(node.effective_policy())
-            .probe_interval_secs,
-    );
-    let policy_node = node.clone();
-    let apply_policy = runtime.spawn(async move {
-        while policy_changes.changed().await.is_ok() {
-            let state = policy_changes.borrow_and_update().clone();
-            policy_node.set_underlay_state(state).await;
-            let seconds = policy_node.effective_policy().await.probe_interval_secs;
-            if *interval.borrow() != seconds {
-                interval.send_replace(seconds);
-            }
-        }
-    });
-    let worker = node.clone();
-    let path_status = status.clone();
-    let connect = runtime.spawn(async move {
-        let mut backoff = 2;
-        let mut next_dial = tokio::time::Instant::now();
-        let mut contact_index = 0;
-        loop {
-            let opened = *changes.borrow_and_update();
-            if !opened.ready {
-                if !changed_binding(&mut changes, opened).await {
-                    return;
-                }
-                backoff = 2;
-                continue;
-            }
-
-            // Flapping OS callbacks can cancel an attempt immediately, but
-            // opening sockets has a fixed shared rate cap across generations.
-            tokio::select! {
-                biased;
-                open = changed_binding(&mut changes, opened) => {
-                    if !open { return; }
-                    continue;
-                }
-                _ = tokio::time::sleep_until(next_dial) => {},
-            }
-            next_dial = tokio::time::Instant::now() + Duration::from_secs(2);
-            // Every stage is cancellable on a binding change, even if a stale
-            // socket is still connecting or waiting for the old peer to reply.
-            let (first_hop, endpoint) = contacts[contact_index];
-            let mut failed_stage = "socket-create-failed";
-            transport.event(opened.generation, "dial");
-            let dial = async {
-                let sock = if endpoint.is_ipv4() {
-                    TcpSocket::new_v4()?
-                } else {
-                    TcpSocket::new_v6()?
-                };
-                failed_stage = "protect-or-bind-failed";
-                transport.protect(&sock, opened.generation, contact_index)?;
-                failed_stage = "tcp-connect-failed";
-                let stream = sock.connect(endpoint).await?;
-                failed_stage = "neighbor-verification-failed";
-                let (_, kind) = worker
-                    .connect_neighbor_tls_stream(first_hop, stream, endpoint, SocketClass::Own)
-                    .await?;
-                failed_stage = "endpoint-verification-failed";
-                if internet {
-                    worker.prepare_ip_exit().await?;
-                    return Ok::<_, anyhow::Error>(None);
-                }
-                let path = PathCandidate::direct(target, kind);
-                worker.establish_e2e_session(target, &path).await?;
-                ensure!(
-                    worker.has_ip_session(target).await,
-                    "peer lacks the raw IP capability"
-                );
-                let ms = worker.probe_path(target, &path).await?;
-                observed.lock().unwrap().record_rtt(ms, false, 0);
-                Ok(Some(path))
-            };
-            let result = tokio::select! {
-                biased;
-                open = changed_binding(&mut changes, opened) => {
-                    if !open { return; }
-                    None
-                }
-                result = tokio::time::timeout(Duration::from_secs(8), dial) => Some(result)
-            };
-            match result {
-                Some(Ok(Ok(path))) => {
-                    backoff = 2;
-                    transport.event(opened.generation, "authenticated");
-                    *path_status.lock().unwrap() = if internet {
-                        "Authenticated internet exit"
-                    } else {
-                        "Authenticated peer route"
-                    };
-                    let mut exit_health = ExitHealth::default();
-                    loop {
-                        let health = async {
-                            if let Some(path) = path.as_ref() {
-                                if !wait_for_peer_probe(&mut probe_period).await {
-                                    return false;
-                                }
-                                match worker.probe_path(target, path).await {
-                                    Ok(ms) => observed.lock().unwrap().record_rtt(ms, false, 0),
-                                    Err(_) => {
-                                        observed.lock().unwrap().record_failure(0);
-                                        return false;
-                                    }
-                                }
-                            } else {
-                                tokio::time::sleep(Duration::from_secs(3)).await;
-                                if !worker.has_neighbor(first_hop).await {
-                                    return false;
-                                }
-                                let active = worker.ip_exit_active().await;
-                                match exit_health.observe(active, contacts.len() > 1) {
-                                    ExitAction::Wait => {}
-                                    ExitAction::Repair => {
-                                        let _ = worker.prepare_ip_exit().await;
-                                    }
-                                    ExitAction::NextContact => return false,
-                                }
-                            }
-                            true
-                        };
-                        tokio::select! {
-                            biased;
-                            open = changed_binding(&mut changes, opened) => {
-                                if !open { return; }
-                                transport.event(opened.generation, "retired-for-network-change");
-                                break;
-                            }
-                            healthy = health => if !healthy {
-                                transport.event(opened.generation, "authenticated-path-lost");
-                                break;
-                            }
-                        }
-                    }
-                }
-                Some(_) => transport.event(opened.generation, failed_stage),
-                None => transport.event(opened.generation, "dial-cancelled-by-network-change"),
-            }
-            *path_status.lock().unwrap() = recovering;
-            worker.disconnect_neighbor(first_hop).await;
-            if *changes.borrow() != opened {
-                // Moving to a new radio invalidates the socket. Retry this
-                // authorized contact first, including a working backup.
-                // A failed dial on the new radio resumes ordinary rotation.
-                backoff = 2;
-                continue;
-            }
-            contact_index = (contact_index + 1) % contacts.len();
-            let retry_delay = if contact_index == 0 { backoff } else { 2 };
-            transport.event(opened.generation, "retry-backoff");
-            let woke = tokio::select! {
-                open = changed_binding(&mut changes, opened) => {
-                    if !open { return; }
-                    true
-                }
-                _ = tokio::time::sleep(Duration::from_secs(retry_delay)) => false,
-            };
-            if woke {
-                backoff = 2;
-            } else if contact_index == 0 {
-                backoff = (backoff * 2).min(120);
-            }
-        }
-    });
-
-    // Android's service/Activity threads read cached presentation state only.
-    // They never wait for the Tokio scheduler, a path lock, or a disk reservation.
-    let screen = Arc::new(Mutex::new(Screen {
-        status: recovering,
-        details: String::new(),
-    }));
-    let presentation = screen.clone();
-    let presentation_node = node.clone();
-    let update_screen = runtime.spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(1));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            tick.tick().await;
-            let mut shown = *status.lock().unwrap();
-            let snapshot = presentation_node.snapshot().await;
-            if internet
-                && shown == "Authenticated internet exit"
-                && !presentation_node.ip_exit_active().await
-            {
-                shown = recovering;
-            }
-            let ledger = snapshot.accounting;
-            let path_metric = if internet {
-                snapshot.active_exit_rtt
-            } else {
-                metrics.lock().unwrap().percentiles()
-            };
-            let exit = snapshot.exit_connectivity;
-            let (observed, last) = match exit.external {
-                Reachability::Observed {
-                    last_success_unix_ms,
-                } => (true, Some(last_success_unix_ms)),
-                Reachability::Unconfirmed {
-                    last_success_unix_ms,
-                    ..
-                } => (false, last_success_unix_ms),
-            };
-            let age = last.and_then(|last| {
-                let wall_ms = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .ok()?
-                    .as_millis();
-                wall_ms.checked_sub(last.into()).map(|delta| delta / 1000)
-            });
-            // A deliberately small export surface. Never serialize NodeSnapshot or a
-            // diagnostic string from a peer into the shareable part of this record.
-            let rtt = path_metric.map(|p| {
-                serde_json::json!({
-                    "count": p.count, "p50_ms": p.p50_ms, "p95_ms": p.p95_ms,
-                    "p99_ms": p.p99_ms, "jitter_ms": p.jitter_ms,
-                })
-            });
-            let details = serde_json::json!({
-                "metrics": {
-                    "schema": 1,
-                    "profile": format!("{:?}", snapshot.active_profile),
-                    "underlay": format!("{:?}", snapshot.underlay.link_type),
-                    "metered": snapshot.underlay.metered,
-                    "clock_status": snapshot.clock_status,
-                    "internet_profile": internet,
-                    "neighbor_reachable": exit.network_reachable,
-                    "exit_verified": internet && exit.identity_verified,
-                    "external_reply": internet && observed,
-                    "rtt": rtt,
-                    "own_bytes": ledger.daily_own_app.total(),
-                    "transit_bytes": ledger.daily_transit.total(),
-                    "overhead_bytes": ledger.daily_overhead.total(),
-                    "route_check_bytes": ledger.daily_path_maintenance.total(),
-                },
-                "reply_age_s": age,
-                "last_change": exit.last_change.map(|event| event.kind),
-            })
-            .to_string();
-            *presentation.lock().unwrap() = Screen {
-                status: shown,
-                details,
-            };
-        }
-    });
-    Ok(Client {
-        runtime,
-        node,
-        tasks: vec![pump, connect, apply_policy, update_screen],
-        screen,
-        binding,
-        policy,
-        internet,
-    })
-}
-
-#[no_mangle]
-pub extern "system" fn Java_org_keystone_net_Bridge_start(
-    mut env: JNIEnv,
-    _: JObject,
-    tun_fd: jint,
-    seed: JByteArray,
-    profile: JString,
-    ledger: JString,
-    service: JObject,
-) -> jint {
-    if tun_fd < 0 {
-        return -1;
-    }
-    // SAFETY: Android transfers exactly one ParcelFileDescriptor via detachFd().
-    let tun = unsafe { File::from_raw_fd(tun_fd) };
-    let result = (|| -> Result<()> {
-        let profile = serde_json::from_slice::<Profile>(env.get_string(&profile)?.to_bytes())?;
-        let ledger: String = env.get_string(&ledger)?.into();
-        let transport = ProtectedTransport {
-            vm: env.get_java_vm()?,
-            service: env.new_global_ref(service)?,
-        };
-        let mut local = LOCAL.lock().unwrap();
-        leave(&mut local);
-        ensure!(CLIENT.lock().unwrap().is_none(), "already started");
-        let client = start(tun, identity(&env, seed)?, profile, ledger, transport)?;
-        let mut slot = CLIENT.lock().unwrap();
-        ensure!(slot.is_none(), "already started");
-        *slot = Some(client);
-        Ok(())
-    })();
-    if result.is_ok() {
-        0
-    } else {
-        -1
+        None
     }
 }
 
-#[no_mangle]
-pub extern "system" fn Java_org_keystone_net_Bridge_underlay(
-    mut env: JNIEnv,
-    _: JObject,
-    json: JString,
-    generation: jlong,
-) {
-    let Ok(value) = env.get_string(&json) else {
-        return;
-    };
-    let Ok(state) = serde_json::from_slice::<UnderlayState>(value.to_bytes()) else {
-        return;
-    };
-    if let Some(client) = CLIENT.lock().unwrap().as_ref() {
-        let next = Binding {
-            generation,
-            ready: !state.interface_id.is_empty(),
-        };
-        client.binding.send_if_modified(|previous| {
-            if next == *previous {
-                return false;
-            }
-            *previous = next;
-            true
-        });
-        client.policy.send_replace(state);
-    }
-}
-
-#[no_mangle]
-pub extern "system" fn Java_org_keystone_net_Bridge_status(env: JNIEnv, _: JObject) -> jstring {
-    let slot = CLIENT.lock().unwrap();
-    let value = slot.as_ref().map_or("Stopped", |c| {
-        if c.tasks[0].is_finished() {
-            if c.internet {
-                "Tunnel unavailable · internet traffic blocked"
-            } else {
-                "Interface stopped"
-            }
+// All four tasks must stay alive for cached verification and counters to be current.
+// Only the packet pump stopping implies that the retained internet TUN blocks traffic.
+fn current_screen(
+    tasks: &[JoinHandle<()>; 4],
+    cache: &Mutex<ScreenCache>,
+    internet: bool,
+    generation: i64,
+    details: bool,
+) -> Screen {
+    let status = if tasks[0].is_finished() {
+        if internet {
+            "Tunnel unavailable · internet traffic blocked"
         } else {
-            c.screen.lock().unwrap().status
+            "Interface stopped"
         }
-    });
-    env.new_string(value)
-        .map_or(std::ptr::null_mut(), |s| s.into_raw())
-}
-
-#[no_mangle]
-pub extern "system" fn Java_org_keystone_net_Bridge_details(env: JNIEnv, _: JObject) -> jstring {
-    let slot = CLIENT.lock().unwrap();
-    let value = slot
-        .as_ref()
-        .map_or_else(String::new, |c| c.screen.lock().unwrap().details.clone());
-    env.new_string(value)
-        .map_or(std::ptr::null_mut(), |s| s.into_raw())
-}
-
-#[no_mangle]
-pub extern "system" fn Java_org_keystone_net_Bridge_stop(_: JNIEnv, _: JObject) {
-    let client = CLIENT.lock().unwrap().take();
-    if let Some(client) = client {
-        client.runtime.block_on(async {
-            for task in client.tasks {
-                task.abort();
-                let _ = task.await;
-            }
-            client.node.shutdown().await;
-        });
-        client.runtime.shutdown_timeout(Duration::from_secs(1));
+    } else if tasks[1..].iter().any(JoinHandle::is_finished) {
+        "Session status unavailable"
+    } else if let Ok(mut screen) = cache.lock() {
+        return screen.read(generation, details, SampleTime::now());
+    } else {
+        "Session status unavailable"
+    };
+    Screen {
+        status,
+        details: String::new(),
     }
 }
 
@@ -855,6 +345,327 @@ pub extern "system" fn Java_org_keystone_net_Bridge_stop(_: JNIEnv, _: JObject) 
 mod tests {
     use super::*;
     use tokio::time::{timeout, Instant};
+
+    #[test]
+    fn portable_addresses_must_identify_unscoped_unicast_destinations() {
+        for text in [
+            "127.0.0.2",
+            "::1",
+            "0.0.0.0",
+            "::",
+            "255.255.255.255",
+            "224.0.0.1",
+            "ff02::1",
+            "169.254.31.9",
+            "fe80::3",
+            "febf::a",
+            "::ffff:10.0.2.2",
+        ] {
+            let ip = text.parse().unwrap();
+            assert!(!usable_address(ip), "{text}");
+            assert!(!usable_contact(SocketAddr::new(ip, 443)), "{text}");
+        }
+        for text in ["10.0.2.2", "192.0.2.3", "fd01::5", "2001:db8::1"] {
+            let ip = text.parse().unwrap();
+            assert!(usable_address(ip), "{text}");
+            assert!(usable_contact(SocketAddr::new(ip, 443)), "{text}");
+            assert!(!usable_contact(SocketAddr::new(ip, 0)), "{text}");
+        }
+        assert!(!usable_contact("[fd01::5%7]:443".parse().unwrap()));
+    }
+
+    fn later(start: SampleTime, after: Duration) -> SampleTime {
+        SampleTime {
+            monotonic: start.monotonic + after,
+            wall: start.wall + after,
+        }
+    }
+
+    fn verified_frame() -> Screen {
+        Screen {
+            status: "Authenticated internet exit",
+            details: "verified metrics".to_owned(),
+        }
+    }
+
+    fn assert_unavailable(cache: &mut ScreenCache, generation: i64, now: SampleTime) {
+        for details in [false, true] {
+            let screen = cache.read(generation, details, now);
+            assert_eq!(screen.status, "Session status unavailable");
+            assert!(screen.details.is_empty());
+        }
+    }
+
+    #[test]
+    fn tls_contact_follows_the_authenticated_dial_and_exit_verification() {
+        let now = SampleTime::now();
+        let mut cache = ScreenCache::new("Recovering", now);
+        let link = Binding {
+            generation: 4,
+            ready: true,
+        };
+        cache.bind(link);
+        assert_eq!(cache.path.verified_contact(true, true), None);
+        cache.set_authenticated(link, Some(0));
+        let primary = cache.path;
+        assert_eq!(primary.verified_contact(true, false), None);
+        assert_eq!(primary.verified_contact(true, true), Some(0));
+        assert_eq!(primary.verified_contact(false, false), Some(0));
+        cache.publish(primary, now, verified_frame());
+        cache.set_authenticated(link, Some(3));
+        cache.publish(primary, now, verified_frame());
+        assert_unavailable(&mut cache, 4, now);
+        let backup = cache.path;
+        assert_eq!(backup.verified_contact(true, true), Some(3));
+        assert_eq!(backup.verified_contact(true, false), None);
+        cache.set_authenticated(link, None);
+        assert_eq!(cache.path.verified_contact(false, false), None);
+        cache.set_authenticated(link, Some(3));
+        cache.publish(backup, now, verified_frame());
+        assert_unavailable(&mut cache, 4, now);
+    }
+
+    #[test]
+    fn network_changes_reject_queued_screens_and_stale_authentication() {
+        let now = SampleTime::now();
+        let mut cache = ScreenCache::new("Recovering", now);
+        let wifi = Binding {
+            generation: 1,
+            ready: true,
+        };
+        let mobile = Binding {
+            generation: 2,
+            ready: true,
+        };
+        cache.bind(wifi);
+        cache.set_authenticated(wifi, Some(0));
+        let first = cache.path;
+        cache.publish(first, now, verified_frame());
+        // Metering changed without a rebind.
+        cache.bind(wifi);
+        assert_eq!(cache.read(1, true, now).details, "verified metrics");
+        // Android observed the switch before its worker delivered the update.
+        assert_unavailable(&mut cache, 2, now);
+        cache.bind(mobile);
+        cache.set_authenticated(wifi, Some(0));
+        cache.publish(first, now, verified_frame());
+        assert!(cache.path.authenticated_contact.is_none());
+        assert_unavailable(&mut cache, 2, now);
+        cache.set_authenticated(mobile, Some(0));
+        let second = cache.path;
+        cache.publish(second, now, verified_frame());
+        cache.set_authenticated(wifi, None);
+        assert_eq!(cache.read(2, true, now).details, "verified metrics");
+        // The backup dial succeeds on the same radio during snapshot collection.
+        cache.set_authenticated(mobile, None);
+        cache.set_authenticated(mobile, Some(1));
+        cache.publish(second, now, verified_frame());
+        assert_unavailable(&mut cache, 2, now);
+        cache.publish(cache.path, now, verified_frame());
+        assert_eq!(
+            cache.read(2, false, now).status,
+            "Authenticated internet exit"
+        );
+        let lost = Binding {
+            generation: 3,
+            ready: false,
+        };
+        cache.bind(lost);
+        cache.set_authenticated(lost, Some(0));
+        assert!(cache.path.authenticated_contact.is_none());
+        assert_unavailable(&mut cache, 3, now);
+    }
+
+    #[test]
+    fn delayed_or_suspended_sampler_cannot_keep_a_verified_session() {
+        let start = SampleTime::now();
+        let binding = Binding {
+            generation: 8,
+            ready: true,
+        };
+        let delayed = later(start, STATUS_WINDOW);
+        let before = later(start, STATUS_WINDOW - Duration::from_millis(1));
+        for stale in [
+            delayed,
+            SampleTime {
+                wall: delayed.wall,
+                ..start
+            },
+            SampleTime {
+                monotonic: delayed.monotonic,
+                ..start
+            },
+            SampleTime {
+                wall: start.wall - Duration::from_secs(1),
+                ..start
+            },
+        ] {
+            let mut cache = ScreenCache::new("Recovering", start);
+            cache.bind(binding);
+            cache.set_authenticated(binding, Some(0));
+            let pending = cache.path;
+            cache.publish(pending, start, verified_frame());
+            assert_eq!(
+                cache.read(8, false, before).status,
+                "Authenticated internet exit"
+            );
+            assert_unavailable(&mut cache, 8, stale);
+            cache.publish(pending, start, verified_frame());
+            assert_unavailable(&mut cache, 8, before);
+            cache.publish(cache.path, delayed, verified_frame());
+            assert_eq!(cache.read(8, true, delayed).details, "verified metrics");
+        }
+    }
+
+    #[test]
+    fn notification_reads_do_not_extend_the_activity_refresh_window() {
+        let start = SampleTime::now();
+        let mut cached = ScreenCache::new("Authenticated internet exit", start);
+        cached.value.details = "old metrics".to_owned();
+        for second in 0..=3600 {
+            let now = later(start, Duration::from_secs(second));
+            assert_eq!(cached.needs_details(now.monotonic), second < 4);
+            cached.publish(cached.path, now, verified_frame());
+            if second % 2 == 0 {
+                let notification = cached.read(0, false, now);
+                assert_eq!(notification.status, "Authenticated internet exit");
+                assert!(notification.details.is_empty());
+            }
+        }
+        let resume = later(start, Duration::from_secs(3601));
+        assert!(cached.read(0, true, resume).details.is_empty());
+        assert!(cached.read(0, true, resume).details.is_empty());
+        for frame in 1..=100 {
+            let now = later(resume, Duration::from_millis(1500 * frame));
+            assert!(cached.needs_details(now.monotonic));
+            cached.publish(cached.path, now, verified_frame());
+            assert_eq!(cached.read(0, true, now).details, "verified metrics");
+        }
+        let expired = later(resume, Duration::from_secs(150) + DETAILS_WINDOW);
+        assert!(!cached.needs_details(expired.monotonic));
+        assert!(cached.read(0, true, expired).details.is_empty());
+    }
+
+    #[tokio::test]
+    async fn stopped_tasks_cannot_keep_a_verified_screen_or_export_stale_metrics() {
+        let cached = Mutex::new(ScreenCache::new(
+            "Authenticated internet exit",
+            SampleTime::now(),
+        ));
+        cached.lock().unwrap().value.details = "previous metrics".to_owned();
+        for index in 0..4 {
+            let mut tasks = std::array::from_fn(|_| tokio::spawn(std::future::pending::<()>()));
+            let live = current_screen(&tasks, &cached, true, 0, true);
+            assert_eq!(live.status, "Authenticated internet exit");
+            assert_eq!(live.details, "previous metrics");
+            tasks[index].abort();
+            assert!((&mut tasks[index]).await.unwrap_err().is_cancelled());
+            for internet in [true, false] {
+                let expected = match (index, internet) {
+                    (0, true) => "Tunnel unavailable · internet traffic blocked",
+                    (0, false) => "Interface stopped",
+                    _ => "Session status unavailable",
+                };
+                let inactive = current_screen(&tasks, &cached, internet, 0, true);
+                assert_eq!(inactive.status, expected);
+                assert!(inactive.details.is_empty());
+            }
+            for task in tasks {
+                task.abort();
+            }
+        }
+    }
+
+    #[test]
+    fn modes_follow_actual_policy_and_restore_after_device_or_network_limits() {
+        for (requested, interval) in [("Normal", 20), ("Low Latency", 10), ("Economy", 120)] {
+            let config = participant_config(SessionMode::try_from(requested.to_owned()).unwrap());
+            let check = |link: &UnderlayState, expected, seconds| {
+                let effective = config.policy.evaluate(link, 0, 0);
+                assert_eq!(
+                    active_mode(effective.active_profile, config.policy.low_latency_mode),
+                    expected
+                );
+                assert_eq!(effective.probe_interval_secs, seconds);
+                assert!(!effective.exit_allowed && !effective.transit.allowed);
+            };
+            check(&config.initial_underlay, "Economy", 120);
+            check(&UnderlayState::default(), requested, interval);
+            for link in [
+                UnderlayState::cellular_metered(),
+                UnderlayState {
+                    metered: true,
+                    ..Default::default()
+                },
+                UnderlayState {
+                    roaming: true,
+                    ..Default::default()
+                },
+                UnderlayState {
+                    os_data_saver: true,
+                    ..Default::default()
+                },
+                UnderlayState {
+                    os_power_saver: true,
+                    ..Default::default()
+                },
+                UnderlayState {
+                    thermal: keystone_policy::ThermalState::Serious,
+                    ..Default::default()
+                },
+                UnderlayState {
+                    captive_portal: true,
+                    ..Default::default()
+                },
+            ] {
+                check(&link, "Economy", 120);
+                assert!(economy_reason(&link).is_some());
+            }
+            check(&UnderlayState::default(), requested, interval);
+        }
+        assert!(SessionMode::try_from("MaxAssist".to_owned()).is_err());
+    }
+
+    #[test]
+    fn accounting_and_display_keep_battery_saver_separate_from_network_cost() {
+        let mut link = UnderlayState::default();
+        assert_eq!(economy_reason(&link), None);
+        link.os_power_saver = true;
+        assert_eq!(economy_reason(&link), Some("battery_saver"));
+        assert!(!link.is_cost_sensitive());
+        link.os_data_saver = true;
+        link.thermal = keystone_policy::ThermalState::Critical;
+        assert_eq!(economy_reason(&link), Some("heat"));
+        link.thermal = keystone_policy::ThermalState::Fair;
+        assert_eq!(economy_reason(&link), Some("battery_saver"));
+        link.os_power_saver = false;
+        assert_eq!(economy_reason(&link), Some("data_saver"));
+        link.os_data_saver = false;
+        assert_eq!(economy_reason(&link), None);
+    }
+
+    #[test]
+    fn session_choices_change_only_the_two_scheduling_preferences() {
+        let mut policy = participant_config(SessionMode::Normal).policy;
+        let original = policy.clone();
+        for (mode, base, low) in [
+            (SessionMode::LowLatency, ResourceProfile::Normal, true),
+            (SessionMode::Economy, ResourceProfile::Economy, false),
+            (SessionMode::Normal, ResourceProfile::Normal, false),
+            (SessionMode::Economy, ResourceProfile::Economy, false),
+            (SessionMode::LowLatency, ResourceProfile::Normal, true),
+        ] {
+            mode.apply(&mut policy);
+            let mut expected = original.clone();
+            expected.preferred_profile = base;
+            expected.low_latency_mode = low;
+            assert_eq!(policy, expected);
+            let limited = policy.evaluate(&UnderlayState::cellular_metered(), 0, 0);
+            assert_eq!(limited.active_profile, ResourceProfile::Economy);
+            assert_eq!(limited.probe_interval_secs, 120);
+            assert!(!limited.transit.allowed && !limited.exit_allowed);
+        }
+    }
 
     #[test]
     fn a_live_neighbor_without_a_route_retires_only_after_three_inactive_checks() {

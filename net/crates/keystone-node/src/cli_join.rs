@@ -1,4 +1,4 @@
-//! Local participation never installs routes, starts an exit or creates a key.
+//! Local participation never installs routes, starts an exit or writes a key.
 use anyhow::{ensure, Context, Result};
 use keystone_node::{
     node::nearby::{LinkPeer, Nearby, GROUP},
@@ -10,9 +10,12 @@ use std::path::Path;
 use std::time::Duration;
 use tokio::io::AsyncBufReadExt;
 
-fn selected_address() -> Result<Ipv4Addr> {
+fn selected_address(scope: Option<&keystone_transport::VpnInterface>) -> Result<Ipv4Addr> {
     // UDP connect selects a route without sending a datagram.
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+    if let Some(vpn) = scope {
+        vpn.bind(&socket2::SockRef::from(&socket))?;
+    }
     socket.connect((GROUP, 1))?;
     let std::net::IpAddr::V4(ip) = socket.local_addr()?.ip() else {
         anyhow::bail!("IPv4 required")
@@ -21,8 +24,8 @@ fn selected_address() -> Result<Ipv4Addr> {
     Ok(ip)
 }
 
-async fn primary_network() -> Result<String> {
-    let source = selected_address()?;
+async fn primary_network(scope: Option<&keystone_transport::VpnInterface>) -> Result<String> {
+    let source = selected_address(scope)?;
     let result = tokio::process::Command::new("ip")
         .args(["-j", "address", "show", "up"])
         .kill_on_drop(true)
@@ -31,10 +34,12 @@ async fn primary_network() -> Result<String> {
     ensure!(result.status.success(), "cannot read local address");
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&result.stdout)?;
     for item in rows {
-        if item["link_type"] != "ether"
-            || !item["flags"]
-                .as_array()
-                .is_some_and(|flags| flags.iter().any(|f| f == "MULTICAST"))
+        if scope.map_or_else(
+            || item["link_type"] != "ether",
+            |vpn| item["ifname"] != vpn.name(),
+        ) || !item["flags"]
+            .as_array()
+            .is_some_and(|flags| flags.iter().any(|f| f == "MULTICAST"))
         {
             continue;
         }
@@ -58,12 +63,24 @@ pub async fn run(
     contact: Option<StaticContact>,
     link_peer: Option<LinkPeer>,
     vpn_interface: Option<keystone_transport::VpnInterface>,
+    ephemeral: bool,
+    vpn_discovery: Option<keystone_transport::VpnInterface>,
 ) -> Result<()> {
+    let scope = vpn_discovery.as_ref();
+    ensure!(
+        scope.is_none() || ephemeral,
+        "VPN discovery requires a session key"
+    );
     ensure!(
         vpn_interface.is_none() || (contact.is_some() && link_peer.is_none()),
         "VPN binding requires a pinned contact without LAN discovery"
     );
-    let identity = crate::cli_state::existing_identity(state_dir)?;
+    let identity = if ephemeral {
+        ensure!(contact.is_none() && link_peer.is_none(), "LAN only");
+        keystone_proto::identity::NodeIdentity::generate()?
+    } else {
+        crate::cli_state::existing_identity(state_dir)?
+    };
     // Subscribe before reading the initial state. No periodic ip subprocess.
     let mut observer = if contact.is_none() {
         Some(
@@ -94,9 +111,13 @@ pub async fn run(
             pin,
         )
     } else {
-        let network = primary_network().await?;
+        let network = primary_network(scope).await?;
         Host::Local(
-            Nearby::start_with_link(identity, &network, link_peer).await?,
+            if let Some(vpn) = scope {
+                Nearby::start_vpn(identity, &network, vpn.clone()).await?
+            } else {
+                Nearby::start_with_link(identity, &network, link_peer).await?
+            },
             network,
         )
     };
@@ -122,7 +143,7 @@ pub async fn run(
                 Host::Local(session, address) => {
                     if changed {
                         ensure!(
-                            primary_network().await? == *address,
+                            primary_network(scope).await? == *address,
                             "local network changed"
                         );
                         continue;
@@ -130,7 +151,7 @@ pub async fn run(
                     ensure!(
                         address
                             .split_once('/')
-                            .is_some_and(|(addr, _)| selected_address()
+                            .is_some_and(|(addr, _)| selected_address(scope)
                                 .is_ok_and(|ip| ip.to_string() == addr)),
                         "local address changed"
                     );

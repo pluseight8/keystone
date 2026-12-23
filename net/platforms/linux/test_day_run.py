@@ -15,6 +15,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import day_run as d
+import full_ip_lab as lab
+from netns_lab import child_pids
 
 HERE = Path(__file__).resolve().parent
 
@@ -68,7 +70,76 @@ def sample(seconds=1):
     }
 
 
+class HttpsObservations(unittest.TestCase):
+    def test_partial_response_is_counted_once_and_kept_out_of_diagnostics(self):
+        curl = ["curl", "--max-time", "22", "--cacert", "/private/fixture.pem"]
+        failure = subprocess.CalledProcessError(28, curl, output=b"payload", stderr=b"details")
+        with (
+            patch.object(lab, "run", side_effect=failure) as transfer,
+            patch.object(lab.time, "monotonic", side_effect=[2.0, 24.019]),
+            self.assertRaises(RuntimeError) as caught,
+        ):
+            lab.fixture_https(curl, lab.NAME4, "/bulk")
+        transfer.assert_called_once_with(*curl, f"https://{lab.NAME4}/bulk", capture_output=True)
+        self.assertEqual(
+            str(caught.exception),
+            "HTTPS ipv4 bulk failed with curl exit 28 after 22.019 s and 7 response bytes",
+        )
+        self.assertTrue(caught.exception.__suppress_context__)
+
+    def test_no_body_and_successful_ipv6_page(self):
+        failure = subprocess.CalledProcessError(6, ["curl"])
+        success = subprocess.CompletedProcess(["curl"], 0, stdout=lab.HTML)
+        with patch.object(lab, "run", side_effect=[failure, success]) as transfer:
+            with self.assertRaisesRegex(RuntimeError, "ipv6 page.*exit 6 .* 0 response bytes"):
+                lab.fixture_https(["curl"], lab.NAME6, "/")
+            self.assertIs(success, lab.fixture_https(["curl"], lab.NAME6, "/"))
+        self.assertEqual(2, transfer.call_count)
+
+
+class ProcessTests(unittest.TestCase):
+    def test_children_from_every_thread(self):
+        with tempfile.TemporaryDirectory() as work:
+            proc = Path(work)
+            for tid, children in [(7, "9 "), (8, "10 11 "), (12, "")]:
+                task = proc / "7/task" / str(tid)
+                task.mkdir(parents=True)
+                (task / "children").write_text(children)
+            self.assertCountEqual(child_pids(7, proc), [9, 10, 11])
+
+    def test_without_proc_children(self):
+        with tempfile.TemporaryDirectory() as work:
+            proc = Path(work)
+            (proc / "self").mkdir()
+            (proc / "8").mkdir()  # Disappeared before reading stat.
+            for pid, ppid in [(7, 1), (9, 7), (10, 9), (11, 7), (12, 17)]:
+                path = proc / str(pid)
+                path.mkdir()
+                (path / "stat").write_bytes(
+                    b"%d (nested) S 7 \xff\n) R %d 1 2 3\n" % (pid, ppid)
+                )
+            self.assertCountEqual(child_pids(7, proc), [9, 11])
+
+    def test_real_child(self):
+        with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
+                              stdin=subprocess.PIPE) as child:
+            self.assertIn(child.pid, child_pids(os.getpid()))
+
+
 class RunTests(unittest.TestCase):
+    def test_loss_trial_requires_tc_before_creating_output(self):
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work) / "trial"
+            result = subprocess.run(
+                [sys.executable, "-B", d.__file__, "--binary", sys.executable,
+                 "--seconds", "300", "--output", output],
+                env={**os.environ, "PATH": work}, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("requires tc", result.stderr)
+            self.assertFalse(output.exists())
+
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

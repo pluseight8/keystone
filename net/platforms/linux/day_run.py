@@ -55,16 +55,29 @@ def read_json(path):
         data = f.read(1024 * 1024 + 1)
     if len(data) > 1024 * 1024:
         raise ValueError(f"{path.name} exceeds receipt size bound")
+    return decode_record(data)
 
+
+def decode_record(data):
+    """Apply the same unambiguous JSON rules to receipts and journal records."""
     def unique(pairs):
         obj = dict(pairs)
         if len(obj) != len(pairs):
             raise ValueError("duplicate receipt key")
         return obj
 
-    obj = json.loads(data, object_pairs_hook=unique, parse_constant=reject_constant)
+    def finite(text):
+        value = float(text)
+        if not math.isfinite(value):
+            raise ValueError("nonfinite JSON value")
+        return value
+
+    try:
+        obj = json.loads(data, object_pairs_hook=unique, parse_float=finite, parse_constant=reject_constant)
+    except RecursionError:
+        raise ValueError("receipt nesting exceeds decoder limit") from None
     if not isinstance(obj, dict):
-        raise TypeError(f"{path.name} must contain an object")
+        raise TypeError("expected a JSON object")
     return obj
 
 
@@ -504,6 +517,10 @@ def main():
             return code
         if args.binary is None:
             parser.error("--binary is required to run the fixture")
+        # A long run requires actual loss injection. A service can have a
+        # different PATH from the interactive shell that started it.
+        if args.seconds >= 300 and not shutil.which("tc"):
+            parser.error("loss recovery requires tc on the supervisor PATH")
         return supervise(args.binary, out, args.seconds)
     except (
         OSError,

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0 OR MIT
-"""Install a verified local scoped build in the current user's GNOME session."""
+"""Install a verified local scoped build in the current user's desktop session."""
 
 import argparse
 import fcntl
@@ -101,6 +101,7 @@ def prepare(stage, current, archive, expected):
     template = (stage / "usr/share/applications" / DESKTOP).read_text()
     desktop = stage / DESKTOP
     desktop.write_text(template.replace("TryExec=/usr/bin/keystone-scope\n", "")
+                       .replace("Exec=/usr/bin/keystone-scope --connect\n", f"Exec={executable} --connect\n")
                        .replace("Exec=/usr/bin/keystone-scope\n", f"Exec={executable}\n"))
     subprocess.run(["desktop-file-validate", desktop], check=True)
     smoke(stage)

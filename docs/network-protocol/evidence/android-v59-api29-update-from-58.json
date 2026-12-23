@@ -1,0 +1,141 @@
+{
+  "client_revision": "a0d0bc9ce22137f6a6defe14b527d299f23a7e80",
+  "version_code": 59,
+  "apk_sha256": "ab109370a89b27011d49919f1420dc62c92c6a6275bb3d4020dd159c823f2408",
+  "probe_sha256": "41c9d8f525c1f04bd5a05c73e1eb18119bd66079d5e32e19178c57aed8c04ff1",
+  "controller": "a0d0bc9ce22137f6a6defe14b527d299f23a7e80",
+  "linux_worker_revision": "6307ae4e02a1cefde93e1bc00e84fe6526a1ad46",
+  "worker_sha256": "e0608aa25fd6cbc27a15e71bb4549f0b653a754e28026b7729094cc554a5d481",
+  "gateway_image_sha256": "1342ed712f8e53222d98ff791a4ff1dcc362e3a17ce7c7c478f76ef5068fc33e",
+  "gateway": "Linux UML 6.12.117, private test exit",
+  "android": "AOSP 29 x86_64 software emulator. Host timeouts and startup sequencing adjusted for TCG.",
+  "observed": [
+    "initial_direct",
+    "secure_windows",
+    "setup",
+    "webview_https",
+    "gateway_loss",
+    "manual_disconnect"
+  ],
+  "exit_suites": 3,
+  "direct_controls": {
+    "original-before": {
+      "TCP v4": "echo",
+      "UDP v4": "echo",
+      "TCP v6": "echo",
+      "UDP v6": "echo"
+    },
+    "original-active": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "original-after": {
+      "TCP v4": "echo",
+      "UDP v4": "echo",
+      "TCP v6": "echo",
+      "UDP v6": "echo"
+    },
+    "before": {
+      "TCP v4": "echo",
+      "UDP v4": "echo",
+      "TCP v6": "echo",
+      "UDP v6": "echo"
+    },
+    "active": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "gateway-down": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "recovered": {
+      "TCP v4": "timeout",
+      "UDP v4": "timeout",
+      "TCP v6": "timeout",
+      "UDP v6": "timeout"
+    },
+    "after": {
+      "TCP v4": "echo",
+      "UDP v4": "echo",
+      "TCP v6": "echo",
+      "UDP v6": "echo"
+    }
+  },
+  "dns": {
+    "original-before": {
+      "A": "direct",
+      "AAAA": "direct"
+    },
+    "original-active": {
+      "A": "exit",
+      "AAAA": "exit"
+    },
+    "original-after": {
+      "A": "direct",
+      "AAAA": "direct"
+    },
+    "before": {
+      "A": "direct",
+      "AAAA": "direct"
+    },
+    "active": {
+      "A": "exit",
+      "AAAA": "exit"
+    },
+    "gateway-down": {
+      "A": "timeout",
+      "AAAA": "timeout"
+    },
+    "recovered": {
+      "A": "exit",
+      "AAAA": "exit"
+    },
+    "after": {
+      "A": "direct",
+      "AAAA": "direct"
+    }
+  },
+  "profile_views": [
+    "en",
+    "stopped"
+  ],
+  "exit_approval": [
+    "cancelled",
+    "revoked",
+    "reopened",
+    "review-required"
+  ],
+  "disconnect_review": [
+    "cancelled",
+    "confirmed"
+  ],
+  "dns_disclosure": [
+    "cancel",
+    "review"
+  ],
+  "controller_script_sha256": "053c7feb4f94653dbb1a7fe7e09e4514c47bdb864e0ec7dc8c8771874732fa94",
+  "scope": "Software guest with isolated gateway, fixture-only traffic and a disposable profile. Physical handset and carrier behavior remain unverified.",
+  "upgrade": {
+    "original_code": 58,
+    "original_sha256": "a90a6c08e887e35cd081ac10f23a7eb19f498922a4c1b7f515285f06d686fd5e",
+    "original_revision": "64164d38adc6a02c027105a4f714879770d3950b",
+    "signer_sha256": "3253634da43eea81667a6b5c09f4f61d496de96333dc63c3517c3f19cd56d4b4",
+    "steps": [
+      "active preflight refused",
+      "active update refused and same VPN intact",
+      "stopped update verified",
+      "UID and device identity preserved",
+      "reconnected without new setup",
+      "profile fields verified"
+    ],
+    "original_exit_suites": 1,
+    "updated_exit_suites": 2
+  }
+}

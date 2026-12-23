@@ -1,0 +1,62 @@
+{
+  "source_commit": "4793328c4ccb7fccc34c8cca56298ef63a2efc42",
+  "worker_sha256": "49e829f111283602a805e39fefc9d9cfb63226c841b668f4050f3ce09357a1fc",
+  "system": "Debian 13.8 x86-64, private QEMU TCG guest, no external NIC",
+  "built_on": "Debian 13 x86-64, Rust 1.99.1, setup.py install --offline",
+  "archives_sha256": {
+    "keystone-scope-0.1.0.r175.g4793328c4ccb-1.portable.tar": "a8d0e7772a9f22127da94818e7ad377792d220a4af5c3fb60e24ba8e997b0731",
+    "keystone-scope-0.1.0.r175.g4793328c4ccb-2.portable.tar": "d73370203e2af0df4d1757df409c3e54b7db166b2149aa65f89d0c0049ffbc65"
+  },
+  "doctor_host_unchanged": true,
+  "installation_without_enrollment": true,
+  "installed_modules_match_source": true,
+  "installed_gtk_paced": true,
+  "full_ip_saved_profile": {
+    "traffic": {
+      "v4.knp.test": {
+        "https_bytes": 2097152,
+        "seconds": 13.297781
+      },
+      "v6.knp.test": {
+        "https_bytes": 2097152,
+        "seconds": 11.167816
+      }
+    },
+    "recovery_seconds": {
+      "same-tcp": 0.953,
+      "destination-failed": 0.828,
+      "destination-recovered": 0.099,
+      "egress-failed": 3.047,
+      "egress-recovered": 0.283,
+      "partition-failed": 2.937,
+      "partition-recovered": 5.987,
+      "worker-recovered": 3.116,
+      "exit-failed": 3.017,
+      "exit-recovered": 7.855,
+      "pmtu": 0.181,
+      "tun-failed": 0.108
+    },
+    "status": {
+      "initial": "Connected",
+      "initial_external": "observed",
+      "egress_lost": "Connected",
+      "egress_lost_external": "observed",
+      "partition": "ProtectedTrafficStopped"
+    },
+    "saved_profile": true,
+    "held_tcp_seconds": 6.513,
+    "alternate_relay_verified": true,
+    "observed_ipv4_pmtu": 1100,
+    "service_observations": {
+      "dns": 10,
+      "doh": 2,
+      "https": 1,
+      "https-bulk": 2,
+      "tcp": 9,
+      "udp": 5
+    },
+    "plain_outer_service_packets": 0,
+    "underlay_capture_packets": 8870,
+    "capture_dropped_packets": 0
+  }
+}

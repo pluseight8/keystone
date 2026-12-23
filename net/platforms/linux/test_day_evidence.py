@@ -43,6 +43,38 @@ class InterruptedTests(unittest.TestCase):
                 self.assertNotIn("interruption", result)
 
 
+class JournalTests(unittest.TestCase):
+    def test_receipt_and_journal_reject_ambiguous_values(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work, "mixed.samples.jsonl")
+            for record in ('{"sets":1,"sets":2}', '{"worker":{"fds":9,"fds":10}}',
+                           '{"lag":1e9999}', '{"lag":NaN}', '[1,2]', '{"partial":'):
+                with self.subTest(prefix=record[:20]):
+                    path.write_text(record + "\n")
+                    with self.assertRaises((TypeError, ValueError)):
+                        day_run.read_json(path)
+                    hashes = {}
+                    with self.assertRaises((TypeError, ValueError)):
+                        list(evidence.journal(path.parent, "samples", hashes))
+                    self.assertFalse(hashes)
+
+    def test_fault_counts_and_pairs_must_agree_even_when_overlapping(self):
+        receipt = dict(induced_loss_periods=1, transit_policy_cycles=1, relay_failovers=1, worker_restarts=1)
+        names = ["relay_failovers_started", "outer_loss_started", "outer_loss_cleared",
+                 "relay_failovers_verified", "relay_metered", "relay_unmetered",
+                 "worker_restarts_started", "worker_restarts_verified"]
+        events = [dict(monotonic_ns=i, event=v) for i, v in enumerate(names, 1)]
+        self.assertEqual(evidence.loss_windows(events, receipt), [(2, 3)])
+        for i in range(len(events)):
+            with self.subTest(missing=names[i]), self.assertRaises(ValueError):
+                evidence.loss_windows(events[:i] + events[i+1:], receipt)
+        for invalid in (events[:-2], events[:1] + events, [*events, dict(monotonic_ns=9, event="unknown")]):
+            with self.assertRaises(ValueError):
+                evidence.loss_windows(invalid, receipt)
+        with self.assertRaises(ValueError):
+            evidence.loss_windows(events, dict(receipt, transit_policy_cycles=0))
+
+
 class TimingTests(unittest.TestCase):
     def setUp(self):
         self.rows = [
@@ -89,7 +121,7 @@ class TimingTests(unittest.TestCase):
 
     def test_incomplete_loss_window(self):
         with self.assertRaises(ValueError):
-            evidence.loss_windows([{"monotonic_ns": 100, "event": "outer_loss_started"}], 1)
+            evidence.loss_windows([{"monotonic_ns": 100, "event": "outer_loss_started"}], {})
 
     def samples(self):
         fixed = dict(peak_worker_fds=15, peak_worker_threads=17, peak_worker_sockets=8,

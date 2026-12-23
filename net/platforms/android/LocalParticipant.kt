@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.system.OsConstants
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.Executors
@@ -21,18 +22,18 @@ internal fun ConnectivityManager.activeVpn(): Network? = activeNetwork?.takeIf {
     getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
 }
 
-private fun LinkProperties.covers(destination: InetAddress): Boolean {
-    if (interfaceName.isNullOrBlank() || destination.isLoopbackAddress || destination.isLinkLocalAddress ||
-        destination.isAnyLocalAddress || destination.isMulticastAddress ||
-        linkAddresses.any { it.address == destination } ||
-        linkAddresses.none { it.address.javaClass == destination.javaClass && !it.address.isLinkLocalAddress }) return false
-    // A broad default route must not override a more specific exclusion.
-    val matches = routes.filter { it.matches(destination) }
-    val prefix = matches.maxOfOrNull { it.destination.prefixLength } ?: return false
-    return matches.filter { it.destination.prefixLength == prefix }.all {
-        it.`interface` == interfaceName &&
-            (Build.VERSION.SDK_INT < 33 || it.type == RouteInfo.RTN_UNICAST)
+internal fun LinkAddress.sourceAddress() = SourceAddress(address, prefixLength,
+    flags and (OsConstants.IFA_F_TENTATIVE or OsConstants.IFA_F_DADFAILED) == 0)
+
+internal fun LinkProperties.covers(destination: InetAddress,
+                                   sources: List<SourceAddress> = linkAddresses.map { it.sourceAddress() }): Boolean {
+    val name = interfaceName?.takeIf { it.isNotBlank() } ?: return false
+    val matches = routes.mapNotNull { route ->
+        if (!route.matches(destination)) return@mapNotNull null
+        MatchingRoute(route.destination.prefixLength, route.`interface` == name &&
+            (Build.VERSION.SDK_INT < 33 || route.type == RouteInfo.RTN_UNICAST))
     }
+    return coversContact(destination, sources, matches)
 }
 
 private fun VpnProfile.vpnHost(): InetAddress =
@@ -66,6 +67,7 @@ internal class LocalParticipant(context: Context, private val changed: () -> Uni
         val worker = Executors.newSingleThreadExecutor()
 
         fun subnet(entry: LinkAddress): String? {
+            if (!entry.sourceAddress().ready) return null
             val address = entry.address as? Inet4Address ?: return null
             val bytes = address.address.map { it.toInt() and 255 }
             val prefix = entry.prefixLength
@@ -105,6 +107,19 @@ internal class LocalParticipant(context: Context, private val changed: () -> Uni
         return Link(network, address, wifi)
     }
 
+    // A provider with a point-to-point /32 cannot advertise an on-link peer network.
+    private fun discoveryInterface(link: Link): String? {
+        val properties = link.vpn ?: return null
+        val name = properties.interfaceName ?: return null
+        val address = properties.linkAddresses.mapNotNull(::subnet).singleOrNull() ?: return null
+        val group = InetAddresses.parseNumericAddress("239.255.75.78")
+        val route = properties.routes.filter { it.matches(group) }.maxByOrNull { it.destination.prefixLength }
+            ?: return null
+        if (route.`interface` != name || (Build.VERSION.SDK_INT >= 33 && route.type != RouteInfo.RTN_UNICAST)) return null
+        val index = java.net.NetworkInterface.getByName(name)?.index ?: return null
+        return "$address@$name@$index"
+    }
+
     private inner class Session(val link: Link, private val peers: List<VpnProfile>,
                                 val onVerified: (() -> Unit)?) : ConnectivityManager.NetworkCallback() {
         // Keep the user's order and original indices. No dial for a destination
@@ -118,7 +133,7 @@ internal class LocalParticipant(context: Context, private val changed: () -> Uni
         fun current(): Boolean {
             if (session !== this) return false
             val now = currentLink(link.vpn != null) ?: return false
-            return now == link && (now.vpn == null || peer?.let { now.vpn.covers(it.vpnHost()) } == true)
+            return now == link && (now.vpn == null || peers.isEmpty() || peer?.let { now.vpn.covers(it.vpnHost()) } == true)
         }
 
         fun advance(): Boolean {
@@ -139,17 +154,17 @@ internal class LocalParticipant(context: Context, private val changed: () -> Uni
             if (session === this && network != link.network) stop(true)
         }
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-            val allowed = if (peer != null) caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            val allowed = if (link.vpn != null) caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                 else transport(caps) == link.wifi
             if (session === this && (network != link.network || !allowed)) stop(true)
         }
         override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
-            val same = if (peer != null) properties == link.vpn
+            val same = if (link.vpn != null) properties == link.vpn
                 else properties.linkAddresses.mapNotNull(::subnet).singleOrNull() == link.address
             if (session === this && (network != link.network || !same)) stop(true)
         }
         override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
-            if (session === this && peer != null && network == link.network && blocked) stop(true)
+            if (session === this && link.vpn != null && network == link.network && blocked) stop(true)
         }
         override fun onLost(network: Network) {
             if (session === this && network == link.network) stop(true)
@@ -157,12 +172,12 @@ internal class LocalParticipant(context: Context, private val changed: () -> Uni
     }
 
     fun start(vpn: Network? = null, peers: List<VpnProfile> = emptyList(), onVerified: (() -> Unit)? = null): Boolean {
-        if (active || (vpn == null) != peers.isEmpty() || peers.size > VpnPeerChoice.MAX_PEERS ||
+        if (active || (vpn == null && peers.isNotEmpty()) || peers.size > VpnPeerChoice.MAX_PEERS ||
             peers.any { it.internet || it.target != it.firstHop }) return false
         val link = currentLink(vpn != null) ?: return false
         if (vpn != null && link.network != vpn) return false
         val next = Session(link, peers, onVerified)
-        if (vpn != null && next.peer == null) return false
+        if (vpn != null && peers.isNotEmpty() && next.peer == null) return false
         session = next
         count = -1
         interrupted = false
@@ -189,11 +204,16 @@ internal class LocalParticipant(context: Context, private val changed: () -> Uni
             val ok = runCatching {
                 if (replacing) Bridge.leaveLocal()
                 if (!next.current()) return@runCatching false
-                val seed = DeviceKey.load(app)
+                val seed = if (peer == null) ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+                    else DeviceKey.load(app)
                 try {
                     next.current() && if (peer != null) {
                         Bridge.joinVpnPeer(seed, peer.target, peer.endpoint, next) == 0
-                    } else next.link.vpn == null && Bridge.joinLocal(seed, next.link.address) == 0
+                    } else {
+                        val address = if (next.link.vpn == null) next.link.address
+                            else discoveryInterface(next.link) ?: return@runCatching false
+                        next.current() && Bridge.joinLocal(seed, address) == 0
+                    }
                 } finally { seed.fill(0) }
             }.getOrDefault(false)
             main.post {
@@ -245,8 +265,8 @@ internal class LocalParticipant(context: Context, private val changed: () -> Uni
         multicast?.let { if (it.isHeld) it.release() }
         multicast = null
         count = 0
-        interrupted = unexpected && current.peer == null
-        vpnInterrupted = unexpected && current.peer != null
+        interrupted = unexpected && current.link.vpn == null
+        vpnInterrupted = unexpected && current.link.vpn != null
         changed()
     }
 }

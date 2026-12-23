@@ -6,13 +6,15 @@ Keystone (KNP) is an open protocol for a shared, distributed network. A device k
 
 ## Connect
 
-Open Keystone and press **Connect**. On a fresh Linux or Android installation without a VPN, your device starts its own part of the shared network. The first host is active even with zero neighbors. Every other host starts the same way. On the same private LAN, they discover each other, authenticate and join automatically. If the first host leaves, the others keep running. The counter shows direct authenticated neighbors only.
+On KDE or GNOME choose **Keystone — Connect** in the application menu. To review the device identity first, use **Open without connecting** from its context menu. On Android open Keystone and tap **Connect**. On a fresh Linux or Android installation without a VPN, your device starts its own part of the shared network. The first host is active even with zero neighbors. Every other host starts the same way. On the same private LAN, they discover each other, authenticate and join automatically. If the first host leaves, the others keep running. The counter shows direct authenticated neighbors only.
 
-**Already using a VPN?** Leave it on. [Connect through your VPN](docs/network-protocol/existing-vpn-stage-eight.md) with up to eight approved contacts. Keystone tries them in order and stops at the first verified peer. Linux can also launch a new app through your VPN alone or through a separately approved Keystone exit. Android keeps the current VPN and connects in the foreground.
+**Already using a VPN?** Leave it on. [Connect through your VPN](docs/network-protocol/existing-vpn-stage-eight.md) starts a peer host on a shared private IPv4 subnet when the VPN carries multicast and allows peer traffic. No central host or enrollment code is needed. A point-to-point VPN or an isolated provider network cannot provide this automatically. If you have approved contacts, they take precedence. Keystone tries them in order and stops at the first verified peer. Linux can also launch a new app through your VPN alone or through a separately approved Keystone exit. Android keeps the current VPN and connects in the foreground.
 
-[Nearby participation](docs/network-protocol/nearby-stage-eight.md) requires multicast and a shared private IPv4 subnet. Other devices on that network can see the public device ID. This mode leaves application routing and DNS unchanged. Two Linux participants can [join private routed networks](docs/network-protocol/nearby-stage-eight.md#joining-two-private-networks) by approving each other. Separate networks still need a reachable path. Relaying traffic and offering an internet exit require separate permission.
+[Nearby participation](docs/network-protocol/nearby-stage-eight.md) requires multicast and a shared private IPv4 subnet. Ordinary desktop and Android sessions advertise a fresh public key and local IP. Private links still use the enrolled identity. This mode leaves application routing and DNS unchanged. Two Linux participants can [join private routed networks](docs/network-protocol/nearby-stage-eight.md#joining-two-private-networks) by approving each other. Separate networks still need a reachable path. Relaying traffic and offering an internet exit require separate permission.
 
 For internet access through an operator, import a [device-specific setup code](docs/network-protocol/nearby-stage-eight.md#optional-direct-internet-exit) in **Settings**. Verify the complete exit ID independently and approve the profile. Subsequent launches use the saved selection.
+
+Linux and Android prefer hybrid X25519 + ML-KEM-768 for neighbor TLS 1.3. Classical peers remain compatible. Device signatures and the end-to-end v1 handshake remain classical. See [cryptographic scope](docs/network-protocol/cryptography-stage-eight.md).
 
 ## How participants reach one another
 
@@ -22,13 +24,15 @@ Each device maintains a small set of direct connections. In a [six-host test](do
 
 | Client | Current scope |
 | --- | --- |
-| [Linux](net/platforms/linux/README.md) | Launch a protected application on [Bazzite GNOME or Fedora](docs/network-protocol/bazzite-stage-eight.md). An [Arch package](docs/network-protocol/linux-stage-seven.md) is also available. The [system guard](docs/network-protocol/linux-vm-stage-eight.md) is restricted to dedicated VMs. |
+| [Linux](net/platforms/linux/README.md) | Launch a protected application on [Bazzite KDE, GNOME or Fedora](docs/network-protocol/bazzite-stage-eight.md). An [Arch package](docs/network-protocol/linux-stage-seven.md) is also available. The [system guard](docs/network-protocol/linux-vm-stage-eight.md) is restricted to dedicated VMs. |
 | [Android](net/platforms/android/README.md) | Reach a paired participant or explicitly route IPv4, IPv6 and DNS through an approved exit. [Device and update guide in Russian](docs/network-protocol/phone-stage-eight.ru.md). |
 | [Windows](net/platforms/windows/README.md) and [Apple](net/platforms/apple/README.md) | Native code, build checks and platform test procedures. Driver and signed extension acceptance remains open. |
 
+**Android DNS warning.** On Android 10 and 15, forced stops allowed DNS requests outside the VPN in isolated tests with system blocking enabled. [Check the limits before using an internet exit](net/platforms/android/README.md).
+
 **Controlled alpha.** The current evidence covers isolated networks and an Android emulator. Field reliability, battery use on phones and independent operator interoperability still need testing. Voluntary transit can impair local UDP delivery under load.
 
-[Stage eight journal](docs/network-protocol/verification-stage-eight.md) · [Long tests](docs/network-protocol/endurance-stage-eight.md) · [Transport measurements](docs/network-protocol/transport-stage-eight.md) · [UDP recovery](docs/network-protocol/udp-recovery-stage-eight.md) · [Threat model](docs/network-protocol/threat-model.md) · [Review materials](docs/network-protocol/audit-stage-eight.md)
+[Bazzite KDE and Android 60](docs/network-protocol/recovery-dec23.md) · [Daily-use verification](docs/network-protocol/daily-readiness.md) · [Stage eight journal](docs/network-protocol/verification-stage-eight.md) · [Long tests](docs/network-protocol/endurance-stage-eight.md) · [Transport measurements](docs/network-protocol/transport-stage-eight.md) · [UDP recovery](docs/network-protocol/udp-recovery-stage-eight.md) · [Threat model](docs/network-protocol/threat-model.md) · [Review materials](docs/network-protocol/audit-stage-eight.md)
 
 ## Implement and test KNP
 

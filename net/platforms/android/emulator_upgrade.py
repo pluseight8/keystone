@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 """Check an in-place signer-preserving upgrade on an empty disposable Android emulator."""
 import argparse
+import hashlib
 import re
 import subprocess
 import time
@@ -25,10 +26,16 @@ def main():
     def command(*words, check=True):
         return subprocess.run([*adb, *words], capture_output=True, text=True, timeout=60, check=check)
 
-    def verify_version(code):
+    def verify_version(code, apk):
         info = command("shell", "dumpsys", "package", PACKAGE).stdout
         if not re.search(r"\bversionCode=" + str(code) + r"\b", info):
             raise RuntimeError("installed version differs from the requested fixture")
+        path = command("shell", "pm", "path", PACKAGE).stdout.strip()
+        if not re.fullmatch(r"package:/data/app/[-=~a-zA-Z0-9_./]+/base\.apk", path):
+            raise RuntimeError("expected one installed APK")
+        digest = command("shell", "sha256sum", path.removeprefix("package:")).stdout.split()
+        if not digest or digest[0] != hashlib.sha256(apk.read_bytes()).hexdigest():
+            raise RuntimeError("installed bytes differ from the requested fixture")
 
     def identity():
         command("shell", "wm", "dismiss-keyguard")
@@ -58,17 +65,17 @@ def main():
         parser.error("requires a disposable emulator")
     if args.to_version <= args.from_version or command("shell", "pm", "path", PACKAGE, check=False).stdout.strip():
         parser.error("requires an empty install and an increasing version code")
-    command("install", args.baseline)
-    verify_version(args.from_version)
+    command("install", "--no-incremental", args.baseline)
+    verify_version(args.from_version, args.baseline)
     pin = identity()
-    foreign = command("install", "-r", args.foreign, check=False)
+    foreign = command("install", "--no-incremental", "-r", args.foreign, check=False)
     if foreign.returncode == 0 or "INSTALL_FAILED_UPDATE_INCOMPATIBLE" not in foreign.stdout + foreign.stderr:
         raise RuntimeError("Android did not reject the foreign signer for the expected reason")
-    verify_version(args.from_version)
+    verify_version(args.from_version, args.baseline)
     if pin != identity():
         raise RuntimeError("identity changed after rejected update")
-    command("install", "-r", args.upgrade)
-    verify_version(args.to_version)
+    command("install", "--no-incremental", "-r", args.upgrade)
+    verify_version(args.to_version, args.upgrade)
     if pin != identity():
         raise RuntimeError("identity changed across trusted update")
     print("Different signer rejected; trusted higher version installed; device identity preserved.")
