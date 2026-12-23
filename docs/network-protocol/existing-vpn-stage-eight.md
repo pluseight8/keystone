@@ -1,6 +1,12 @@
 # Using an existing VPN with Keystone
 
-Open your usual VPN first. Then open Keystone and press **Connect**. Automatic connection requires a previously approved server or a trusted peer bundled with the Android build. Without one, the client leaves the VPN active. Administrators can select VPN server settings. Check each full public ID and address through a separate trusted channel. On subsequent launches press **Connect** to use the saved selection.
+Open your usual VPN first. Then open Keystone and press **Connect**. With no saved contact, each participant starts an equal peer host. Discovery requires a shared private IPv4 subnet, a multicast route to 239.255.75.78 and peer UDP and TCP traffic on port 45718. Each session advertises a fresh public key. The VPN interface and index bind discovery, the listener and outgoing streams. No fallback to ordinary LAN discovery occurs during this session. A /32 address, provider isolation, missing multicast support or an unsupported socket binding can prevent automatic joining. Zero neighbors means no authenticated peer yet.
+
+[Android 62 and Linux](evidence/android-62-vpn-discovery.json) joined with one tap through an isolated emulator VPN. The test stopped the tunnel and observed the session end. No direct control connection was used by Keystone. This result applies only to the fixture.
+
+## Previously approved peers
+
+Personal contacts take precedence over discovery. Check each full public ID and address through a separate trusted channel. On subsequent launches press **Connect** to use the saved selection.
 
 Keystone skips destinations without a route through the selected VPN. It tries the remaining contacts in order until one authenticates. Only this contact joins the session. A disconnect, cancellation or loss of the selected VPN ends the attempt. Starting a new search requires another tap. For a list, Linux allows 12 seconds per candidate for the initial authenticated status, plus process setup and shutdown. A single Linux contact keeps its previous waiting behavior.
 

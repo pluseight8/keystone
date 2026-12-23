@@ -8,11 +8,13 @@ Keystone (KNP) is an open protocol for a shared, distributed network. A device k
 
 On KDE or GNOME choose **Keystone — Connect** in the application menu. To review the device identity first, use **Open without connecting** from its context menu. On Android open Keystone and tap **Connect**. On a fresh Linux or Android installation without a VPN, your device starts its own part of the shared network. The first host is active even with zero neighbors. Every other host starts the same way. On the same private LAN, they discover each other, authenticate and join automatically. If the first host leaves, the others keep running. The counter shows direct authenticated neighbors only.
 
-**Already using a VPN?** Leave it on. [Connect through your VPN](docs/network-protocol/existing-vpn-stage-eight.md) with up to eight approved contacts. Keystone tries them in order and stops at the first verified peer. Linux can also launch a new app through your VPN alone or through a separately approved Keystone exit. Android keeps the current VPN and connects in the foreground.
+**Already using a VPN?** Leave it on. [Connect through your VPN](docs/network-protocol/existing-vpn-stage-eight.md) starts a peer host on a shared private IPv4 subnet when the VPN carries multicast and allows peer traffic. No central host or enrollment code is needed. A point-to-point VPN or an isolated provider network cannot provide this automatically. If you have approved contacts, they take precedence. Keystone tries them in order and stops at the first verified peer. Linux can also launch a new app through your VPN alone or through a separately approved Keystone exit. Android keeps the current VPN and connects in the foreground.
 
 [Nearby participation](docs/network-protocol/nearby-stage-eight.md) requires multicast and a shared private IPv4 subnet. Ordinary desktop and Android sessions advertise a fresh public key and local IP. Private links still use the enrolled identity. This mode leaves application routing and DNS unchanged. Two Linux participants can [join private routed networks](docs/network-protocol/nearby-stage-eight.md#joining-two-private-networks) by approving each other. Separate networks still need a reachable path. Relaying traffic and offering an internet exit require separate permission.
 
 For internet access through an operator, import a [device-specific setup code](docs/network-protocol/nearby-stage-eight.md#optional-direct-internet-exit) in **Settings**. Verify the complete exit ID independently and approve the profile. Subsequent launches use the saved selection.
+
+Linux and Android prefer hybrid X25519 + ML-KEM-768 for neighbor TLS 1.3. Classical peers remain compatible. Device signatures and the end-to-end v1 handshake remain classical. See [cryptographic scope](docs/network-protocol/cryptography-stage-eight.md).
 
 ## How participants reach one another
 

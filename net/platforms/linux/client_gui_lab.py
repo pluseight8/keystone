@@ -729,7 +729,8 @@ def drive_vpn(binary, work, device, node_id):
         remote = vpn.details["node_id"] + "@" + vpn.details["tls_tcp_addr"]
         contacts = "ac" * 32 + "@[2001:db8::8]:443\n" + remote
         client.action.emit("clicked")
-        assert client.notice.get_visible() and not client.nearby_stop and not client.window.get_visible_dialog()
+        wait_for(lambda: client.notice.get_visible() and not client.nearby_stop)
+        assert not client.window.get_visible_dialog()
         assert tr("Local discovery stays off", "Поиск в локальной сети выключен") in client.scope.get_text()
         for response in ("cancel", "approve"):
             client.vpn_button.emit("clicked")

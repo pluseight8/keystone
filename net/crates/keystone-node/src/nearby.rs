@@ -14,6 +14,8 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::net::{TcpSocket, UdpSocket};
+
+type Binding = std::sync::Arc<dyn Fn(&Socket) -> std::io::Result<()> + Send + Sync>;
 use tokio::task::JoinHandle;
 
 pub const GROUP: Ipv4Addr = Ipv4Addr::new(239, 255, 75, 78);
@@ -150,26 +152,65 @@ impl Nearby {
         address: &str,
         link: Option<LinkPeer>,
     ) -> Result<Self> {
+        Self::start_scoped(identity, address, link, None).await
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub async fn start_vpn(
+        identity: NodeIdentity,
+        address: &str,
+        vpn: keystone_transport::VpnInterface,
+    ) -> Result<Self> {
+        Self::start_scoped(
+            identity,
+            address,
+            None,
+            Some(std::sync::Arc::new(move |s| vpn.bind(s))),
+        )
+        .await
+    }
+
+    async fn start_scoped(
+        identity: NodeIdentity,
+        address: &str,
+        link: Option<LinkPeer>,
+        binding: Option<Binding>,
+    ) -> Result<Self> {
         let net = interface(address)?;
         if let Some(peer) = link {
             peer.validate(net, identity.node_id())?;
         }
         let sender = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
+        if let Some(bind) = &binding {
+            bind(&sender)?;
+        }
         sender.bind(&SocketAddrV4::new(net.addr(), PORT).into())?;
         sender.set_multicast_if_v4(&net.addr())?;
         sender.set_multicast_ttl_v4(1)?;
         sender.set_multicast_loop_v4(false)?;
         sender.set_nonblocking(true)?;
         let sender = UdpSocket::from_std(sender.into())?;
-        let receiver = UdpSocket::bind((GROUP, PORT)).await?;
+        let receiver = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
+        if let Some(bind) = &binding {
+            bind(&receiver)?;
+        }
+        receiver.bind(&SocketAddrV4::new(GROUP, PORT).into())?;
+        receiver.set_nonblocking(true)?;
+        let receiver = UdpSocket::from_std(receiver.into())?;
         receiver.join_multicast_v4(GROUP, net.addr())?;
         let mut cfg = NodeConfig::test_participant("Keystone");
         cfg.initial_underlay = UnderlayState::unknown();
         cfg.bind_tls_tcp = SocketAddr::from((net.addr(), PORT));
         cfg.router.max_neighbors = 6 + usize::from(link.is_some());
-        let node = KeystoneNode::start(identity, cfg).await?;
+        let socket = peer_socket(binding.as_ref())?;
+        socket.set_reuseaddr(true)?;
+        socket.bind(cfg.bind_tls_tcp)?;
+        let listener = Some(socket.listen(64)?);
+        let node =
+            KeystoneNode::start_with_dialer(identity, cfg, super::NeighborDialer::System, listener)
+                .await?;
         node.inner.nearby.get_or_init(Admission::default);
-        let worker = tokio::spawn(discover(node.clone(), net, sender, receiver, link));
+        let worker = tokio::spawn(discover(node.clone(), net, sender, receiver, link, binding));
         Ok(Self { node, worker })
     }
 
@@ -185,12 +226,26 @@ impl Nearby {
     }
 }
 
+fn peer_socket(binding: Option<&Binding>) -> Result<TcpSocket> {
+    let socket = TcpSocket::new_v4()?;
+    let raw = socket2::SockRef::from(&socket);
+    if let Some(bind) = binding {
+        bind(&raw)?;
+    }
+    // Hybrid TLS flights span multiple segments. Leave headroom for
+    // encapsulation on links that silently drop full-size IPv4 packets.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    raw.set_tcp_mss(1200)?;
+    Ok(socket)
+}
+
 async fn discover(
     node: KeystoneNode,
     net: Ipv4Net,
     sender: UdpSocket,
     receiver: UdpSocket,
     link: Option<LinkPeer>,
+    binding: Option<Binding>,
 ) -> Result<()> {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -254,9 +309,10 @@ async fn discover(
                     let remote=SocketAddr::from((permitted[&peer].ip,PORT));
                     let participant=node.clone();
                     pending.insert(peer,Instant::now());
+                    let binding = binding.clone();
                     attempts.spawn(async move {
                         let dial=async {
-                            let socket=TcpSocket::new_v4()?;
+                            let socket=peer_socket(binding.as_ref())?;
                             socket.bind((net.addr(),0).into())?;
                             let stream=socket.connect(remote).await?;
                             participant.connect_neighbor_tls_stream(peer,stream,remote,SocketClass::Own).await?;

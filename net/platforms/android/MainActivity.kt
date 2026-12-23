@@ -492,8 +492,8 @@ class MainActivity : Activity() {
                 "Verify one personal peer through your active VPN. Keystone won’t change your internet connection.",
                 "Проверка одного личного контакта через ваш VPN. Интернет продолжит работать как прежде.")
             stopped && displayedVpn != null -> words(
-                "Your VPN is active. No trusted Keystone server available. No new VPN or internet exit.",
-                "VPN уже работает. Нет доступного доверенного сервера Keystone. Второй VPN и интернет-выход не включатся.")
+                "Your VPN is active. Connect looks for hosts only inside the VPN. Your VPN IP and session ID are visible.",
+                "Поиск участников только внутри VPN. Участники увидят IP в VPN и временный ID сеанса.")
             stopped && nearby.isChecked -> words(
                 "Your IP and a fresh session ID are visible on this network. Connect starts your network and links nearby Keystone hosts automatically. Internet routing stays unchanged.",
                 "В локальной сети видны IP и новый ID сеанса. Участники Keystone подключаются автоматически. Интернет не изменится.")
@@ -1559,8 +1559,9 @@ class MainActivity : Activity() {
                     val approved = vpnPeers?.takeIf { vpnDraft == peerDraft() }
                     if (approved != null) verifyVpnPeers(vpn, approved)
                     else if (nearby.isChecked || mode.isChecked || (peer.text.isBlank() && endpoint.text.isBlank())) {
-                        message(words("No trusted Keystone server available. Your VPN stays active.",
-                            "Нет доверенного сервера Keystone. Ваш VPN остаётся включённым."))
+                        if (local.start(vpn)) showSettings(false)
+                        else message(words("VPN discovery unavailable. No LAN fallback.",
+                            "Поиск через VPN недоступен. Поиск вне VPN выключен."))
                     } else {
                         val selected = runCatching {
                             VpnProfile.parse(false, requireNotNull(VpnProfile.fieldValue(peer.text)), "",

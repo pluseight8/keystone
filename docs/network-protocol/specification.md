@@ -39,7 +39,7 @@ A signed announcement is the body immediately followed by `signature:bytes`. The
 
 ## Identities, signatures and compatibility
 
-KNP v1 uses classical public-key algorithms. The [post-quantum migration inventory](cryptography-stage-eight.md) is informational and defines no wire changes or additional capability bits.
+KNP v1 device authentication and end-to-end sessions use classical public-key algorithms. Neighbor TLS 1.3 can negotiate a hybrid group independently of the wire format. See the [cryptographic inventory](cryptography-stage-eight.md).
 
 Generate a 32-byte Ed25519 seed on the device. `NodeId = SHA256(ASCII("keystone:node-id:v1") || public_key_32)`. Use all 32 bytes for comparison and pinning. For all KNP application signatures, let `D(domain, body) = SHA256(u32be(len(domain)) || domain || u64be(len(body)) || body)` with byte counts. Ed25519 signs the 32-byte digest using ordinary Ed25519. The unsigned Hello fields in wire order use `keystone:neighbor-hello:v1`. The announcement body uses `keystone:announce:v1`. [Identity and signing](../../net/crates/keystone-proto/src/identity.rs)
 

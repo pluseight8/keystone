@@ -378,7 +378,18 @@ def run(binary, state_dir, contact, stop, deliver, *, replace_peer=None, existin
     state = Path(state_dir)
     if not binary.is_absolute() or not binary.is_file() or not os.access(binary, os.X_OK):
         raise WorkerError("missing participant worker")
-    if ephemeral and (vpn is not None or contact or link_peer is not None):
+    if ephemeral and vpn is not None:
+        import vpn_underlay
+        if any(value is not None for value in (contact, link_peer, expected_link, approved_contacts, replace_peer)):
+            raise ValueError("VPN discovery cannot replace an approved peer")
+        if registered_peer(state) is not None:
+            raise IdentityError()
+        key = vpn_underlay.detect(vpn, required=True)
+        vpn_underlay.require_route(key, "239.255.75.78")
+        if not stop.is_set():
+            _join(binary, state, ["--ephemeral", "--vpn-discovery", key], stop, deliver, key)
+        return
+    if ephemeral and (contact or link_peer is not None):
         raise ValueError("session keys require unpinned LAN discovery")
     if vpn is not None:
         if link_peer is not None or expected_link is not None:

@@ -26,3 +26,6 @@ socket2 = { workspace = true, features = ["all"] }
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+rustls = { workspace = true, features = ["aws_lc_rs"] }

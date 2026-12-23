@@ -1,6 +1,6 @@
 # Keystone for Android
 
-## One-button connection · 0.1.60-alpha-test (61)
+## One-button connection · 0.1.61-alpha-test (62)
 
 Code 60 checks the VPN interface on specific routes as well as both default routes. On Android 13 and later the routes must also be unicast. If recovery cannot confirm a matching profile, check VPN routes before resuming transfers. This display does not protect DNS after a forced stop.
 
@@ -466,7 +466,7 @@ Open **Settings** for this device's public ID, setup codes, manual profiles, net
 
 ### Keep the current VPN
 
-With an existing VPN visible to this app, tap **Connect** for a remembered or bundled trusted peer. Without one, no automatic destination exists. Administrators can review pinned servers in Settings. Choose **Connect once** or **Connect and remember**. The second choice saves the full reviewed list when one contact authenticates. Addresses outside the selected VPN are skipped. The first verified contact ends selection. Losing it requires a fresh tap. On the next launch, tap **Connect** with your VPN active. **Settings → Forget VPN peer** removes the selection.
+With an existing VPN visible to this app, tap **Connect** for a remembered or bundled trusted peer. Otherwise a shared private IPv4 VPN with multicast can discover peers automatically without an enrollment code. Administrators can review pinned servers in Settings. Choose **Connect once** or **Connect and remember**. The second choice saves the full reviewed list when one contact authenticates. Addresses outside the selected VPN are skipped. The first verified contact ends selection. Losing it requires a fresh tap. On the next launch, tap **Connect** with your VPN active. **Settings → Forget VPN peer** removes the selection.
 
 This is a foreground peer connection. Android keeps the existing VPN and other apps keep their current routes. See [routing, limitations and the independent VPN fixture](../../../docs/network-protocol/existing-vpn-stage-eight.md#android).
 

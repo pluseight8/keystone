@@ -134,9 +134,16 @@ def guest_device(args, *, install_fixture=True, before_boot=None, avd=AVD, api=3
             subprocess.run(adb + ["kill-server"], capture_output=True, timeout=8)
 
 
-def allowed(packet, outbound):
+def allowed(packet, outbound, discovery=False):
     source, dest = (CLIENT, PEER) if outbound else (PEER, CLIENT)
+    if discovery and len(packet) == 140 and packet[9] == 17:
+        return (packet[0] == 0x45 and packet[2:4] == b"\x00\x8c"
+                and not int.from_bytes(packet[6:8], "big") & 0x3fff
+                and packet[12:20] == socket.inet_aton(source) + socket.inet_aton("239.255.75.78")
+                and packet[20:24] == struct.pack("!HH", PORT, PORT) and packet[28:32] == b"KNL\x01")
     port = 22 if outbound else 20
+    if discovery and int.from_bytes(packet[42-port:44-port], "big") == PORT:
+        port = 42 - port
     return (40 <= len(packet) <= 1280 and packet[0] == 0x45 and packet[9] == 6
             and int.from_bytes(packet[2:4], "big") == len(packet)
             and not int.from_bytes(packet[6:8], "big") & 0x3fff
@@ -146,7 +153,8 @@ def allowed(packet, outbound):
 
 class Transport:
     """Only the fixed test tuple crosses from the AVD to the peer namespace."""
-    def __init__(self, namespace):
+    def __init__(self, namespace, discovery=False):
+        self.discovery = discovery
         self.namespace = namespace
         self.direct = self.controls = self.outbound = self.inbound = self.starts = 0
         self.close_flags = 0
@@ -175,7 +183,7 @@ class Transport:
                                 conn.sendall(b"direct-control\n")
                     elif key.fileobj == bridge:
                         packet, sender = bridge.recvfrom(1281)
-                        if sender[0] == "127.0.0.1" and allowed(packet, True):
+                        if sender[0] == "127.0.0.1" and allowed(packet, True, self.discovery):
                             remote = sender
                             if packet[33] & 0x12 == 0x02:  # TCP SYN without ACK
                                 self.starts += 1
@@ -191,7 +199,7 @@ class Transport:
                                 self.close_flags += 1
                     else:
                         packet = os.read(link, 1281)
-                        if remote and allowed(packet, False):
+                        if remote and allowed(packet, False, self.discovery):
                             bridge.sendto(packet, remote)
                             self.inbound += 1
 
@@ -205,7 +213,7 @@ class Transport:
 
 
 @contextlib.contextmanager
-def peer(binary, device):
+def peer(binary, device, discovery=False):
     with contextlib.ExitStack() as stack:
         # The same address is reachable directly in the outer namespace. Only
         # the separate inner namespace serves TLS. Neither has a default route.
@@ -223,7 +231,7 @@ def peer(binary, device):
         with inside(ns):
             link = tun()
             stack.callback(os.close, link)
-            command("ip", "addr", "add", PEER + "/32", "dev", "ks0")
+            command("ip", "addr", "add", PEER + ("/24" if discovery else "/32"), "dev", "ks0")
             command("ip", "route", "add", CLIENT + "/32", "dev", "ks0")
             # The worker's separate personal IP adapter is unused. It carries
             # no route to the VPN transport and has no external interfaces.
@@ -231,8 +239,15 @@ def peer(binary, device):
             stack.callback(os.close, adapter)
             fcntl.ioctl(adapter, 0x400454CA, struct.pack("16sH22x", b"private0", 0x1001))
             command("ip", "link", "set", "private0", "up")
-            proc = subprocess.Popen([binary, "peer", "--peer-id", device, "--state-dir", Path.home() / "peer",
-                                     "--pair", "192.0.2.2,192.0.2.1", "--bind-tls-tcp", ENDPOINT],
+            if discovery:
+                command("ip", "route", "add", "239.255.75.78/32", "dev", "ks0")
+                index = socket.if_nametoindex("ks0")
+                args = [binary, "join", "--state-dir", Path.home() / "peer", "--ephemeral",
+                        "--vpn-discovery", f"ks0@{index}"]
+            else:
+                args = [binary, "peer", "--peer-id", device, "--state-dir", Path.home() / "peer",
+                                     "--pair", "192.0.2.2,192.0.2.1", "--bind-tls-tcp", ENDPOINT]
+            proc = subprocess.Popen(args,
                                     stdin=adapter, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                     text=True, env={**os.environ, "TOKIO_WORKER_THREADS": "2"})
         try:
@@ -240,13 +255,16 @@ def peer(binary, device):
                 selector.register(proc.stdout, selectors.EVENT_READ)
                 require(selector.select(10), "peer startup timed out")
             info = json.loads(proc.stdout.readline())
-            require(info["tls"] == ENDPOINT and re.fullmatch("[a-f0-9]{64}", info["node_id"]),
+            if discovery:
+                require(info["neighbors"] == 0, "unexpected initial neighbor")
+            else:
+                require(info["tls"] == ENDPOINT and re.fullmatch("[a-f0-9]{64}", info["node_id"]),
                     "unexpected test peer")
-            transport = Transport(ns)
+            transport = Transport(ns, discovery)
             thread = threading.Thread(target=transport.pump, args=(bridge, link, listeners), daemon=True)
             thread.start()
             try:
-                yield transport, info["node_id"]
+                yield transport, proc if discovery else info["node_id"]
                 require(thread.is_alive() and proc.poll() is None, "test transport exited")
             finally:
                 transport.stop.set()
@@ -265,7 +283,7 @@ def labels(guest):
     return [n.get("text", "") for n in guest.nodes() if n.get("package") == APP]
 
 
-def vpn_route(guest):
+def vpn_route(guest, discovery=False):
     table = guest.shell("ip", "-4", "route", "show", "table", "all")
     route = re.search(rf"^{re.escape(PEER)}(?:/32)?\s+dev (tun\d+)\b", table, re.M)
     if not route:
@@ -273,7 +291,7 @@ def vpn_route(guest):
     iface = route[1]
     require(not re.search(r"^default\s+dev tun\d+", table, re.M), "unexpected VPN default")
     address = guest.shell("ip", "-4", "addr", "show", "dev", iface)
-    require(CLIENT + "/32" in address, "unexpected VPN address")
+    require(CLIENT + ("/24" if discovery else "/32") in address, "unexpected VPN address")
     require(VPN + "/.TestVpn" in guest.shell("dumpsys", "activity", "services", VPN),
             "test VPN is not running")
     number = address.split(":")[0]
@@ -288,8 +306,8 @@ def verify_no_own_vpn(guest):
             "unexpected Keystone VPN dial")
 
 
-def start_vpn(guest, *, previous=None):
-    guest.shell("am", "start", "-W", "-n", VPN + "/.Consent")
+def start_vpn(guest, *, previous=None, discovery=False):
+    guest.shell("am", "start", "-W", "-n", VPN + "/.Consent", "--ez", "discovery", str(discovery).lower())
     consent = None
 
     def prompt_or_route():
@@ -302,9 +320,9 @@ def start_vpn(guest, *, previous=None):
     wait(prompt_or_route, "expected Android consent for the fixture VPN", 12)
     if consent is not None:
         guest.tap(consent)
-    wait(lambda: vpn_route(guest), "test VPN route missing", 10)
+    wait(lambda: vpn_route(guest, discovery), "test VPN route missing", 10)
     guest.start_app()
-    route = vpn_route(guest)
+    route = vpn_route(guest, discovery)
     require(route and route != previous, "expected a new independent VPN interface")
     return route
 
@@ -545,12 +563,37 @@ def forget(guest, peers, device):
     guest.shell("am", "force-stop", APP)
     guest.start_app()
     state = labels(guest)
-    require("Stopped" in state and any(text.startswith("People on this network") for text in state)
+    require("Stopped" in state and any(text.startswith("Your IP and a fresh session ID") for text in state)
             and any(node.get("package") == APP and node.get("text") == "Connect"
                     and node.get("enabled") == "true" for node in guest.nodes()),
             "expected original idle mode after forgetting")
     require(guest.device_id() == device, "forget changed the device identity")
     verify_no_own_vpn(guest)
+
+
+def discover(args, guest):
+    guest.start_app()
+    guest.await_fixture_wifi()
+    with peer(args.binary, None, discovery=True) as (link, proc):
+        link.check_direct_paths(guest)
+        route = start_vpn(guest, discovery=True)
+        guest.click("Connect")
+        wait(lambda: "Networks joined" in labels(guest), "automatic VPN discovery failed", 40)
+        require(vpn_route(guest, True) == route and link.inbound and link.outbound, "missing VPN traffic")
+        with selectors.DefaultSelector() as selector:
+            selector.register(proc.stdout, selectors.EVENT_READ)
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline and selector.select(5):
+                if json.loads(proc.stdout.readline())["neighbors"] == 1:
+                    break
+            else:
+                raise RuntimeError("Linux did not authenticate Android")
+        guest.shell("am", "force-stop", VPN)
+        wait(lambda: "VPN peer disconnected" in labels(guest), "missing VPN loss", 15)
+        verify_no_own_vpn(guest)
+        require(link.direct == link.controls, "direct dial")
+        return dict(discovery=True, taps=1, mutual_neighbors=1, stopped_on_loss=True,
+                    unexpected_direct_connections=link.direct - link.controls)
 
 
 def exercise(args, guest):
@@ -654,6 +697,7 @@ def main():
     parser.add_argument("--sdk", type=Path, default=os.environ.get("ANDROID_HOME"))
     parser.add_argument("--remember", action="store_true", help="check the v19 consent and forget workflow")
     parser.add_argument("--pool", action="store_true", help="also test a v20 approved list (requires --remember)")
+    parser.add_argument("--discovery", action="store_true")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.pool and not args.remember:
@@ -676,6 +720,7 @@ def main():
             subprocess.run(["unshare", "-Urnpf", "--kill-child", "--mount-proc", "--", sys.executable,
                             "-IB", Path(__file__).resolve(), "--inside", "--sdk", args.sdk, "--apk", args.apk,
                             "--vpn-apk", args.vpn_apk, "--binary", args.binary, "--evidence", args.evidence,
+                            *(["--discovery"] if args.discovery else []),
                             *(["--remember"] if args.remember else []), *(["--pool"] if args.pool else [])],
                            env=env, check=True, timeout=520)
         return
@@ -683,7 +728,7 @@ def main():
     command("ip", "link", "set", "lo", "up")
     try:
         with guest_device(args) as guest:
-            result = exercise(args, guest)
+            result = discover(args, guest) if args.discovery else exercise(args, guest)
     except Exception as error:
         # Everything in the guest, including command arguments and exception
         # messages, is private. Emit source locations from fixed modules only.

@@ -322,12 +322,23 @@ fn verify_ed25519_handshake_sig(
     Ok(HandshakeSignatureValid::assertion())
 }
 
-fn ring_provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+fn neighbor_provider() -> Arc<CryptoProvider> {
+    let provider = rustls::crypto::ring::default_provider();
+    // Prefer the standard hybrid TLS group on the two primary clients.
+    // Keep the existing provider for certificate signatures and record protection.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let provider = {
+        let mut provider = provider;
+        provider
+            .kx_groups
+            .insert(0, rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768);
+        provider
+    };
+    Arc::new(provider)
 }
 
 pub fn build_server_tls_config(material: &NodeTlsMaterial) -> Result<rustls::ServerConfig> {
-    let mut cfg = rustls::ServerConfig::builder_with_provider(ring_provider())
+    let mut cfg = rustls::ServerConfig::builder_with_provider(neighbor_provider())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| TransportError::Tls(e.to_string()))?
         .with_client_cert_verifier(Arc::new(KeystoneClientCertVerifier))
@@ -343,7 +354,7 @@ pub fn build_client_tls_config(
     material: &NodeTlsMaterial,
     expected_peer: Option<NodeId>,
 ) -> Result<rustls::ClientConfig> {
-    let mut cfg = rustls::ClientConfig::builder_with_provider(ring_provider())
+    let mut cfg = rustls::ClientConfig::builder_with_provider(neighbor_provider())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| TransportError::Tls(e.to_string()))?
         .dangerous()
@@ -358,6 +369,58 @@ pub fn build_client_tls_config(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn negotiated_neighbor_group_prefers_hybrid_and_accepts_v1() {
+        let a = NodeIdentity::generate().unwrap();
+        let b = NodeIdentity::generate().unwrap();
+        let client = NodeTlsMaterial::from_identity(&a).unwrap();
+        let server = NodeTlsMaterial::from_identity(&b).unwrap();
+        for legacy in [false, true] {
+            let client_cfg = build_client_tls_config(&client, Some(b.node_id())).unwrap();
+            let mut server_cfg = build_server_tls_config(&server).unwrap();
+            if legacy {
+                let v1 = rustls::ServerConfig::builder_with_provider(Arc::new(
+                    rustls::crypto::ring::default_provider(),
+                ))
+                .with_protocol_versions(&[&rustls::version::TLS13])
+                .unwrap()
+                .with_client_cert_verifier(Arc::new(KeystoneClientCertVerifier))
+                .with_single_cert(vec![server.cert_der.clone()], server.private_key_der())
+                .unwrap();
+                server_cfg = v1;
+                server_cfg.alpn_protocols = vec![KNP_ALPN.to_vec()];
+            }
+            let mut c = rustls::ClientConnection::new(
+                Arc::new(client_cfg),
+                "localhost".try_into().unwrap(),
+            )
+            .unwrap();
+            let mut s = rustls::ServerConnection::new(Arc::new(server_cfg)).unwrap();
+            for _ in 0..8 {
+                let mut wire = Vec::new();
+                c.write_tls(&mut wire).unwrap();
+                s.read_tls(&mut wire.as_slice()).unwrap();
+                s.process_new_packets().unwrap();
+                if !c.is_handshaking() && !s.is_handshaking() {
+                    break;
+                }
+                wire.clear();
+                s.write_tls(&mut wire).unwrap();
+                c.read_tls(&mut wire.as_slice()).unwrap();
+                c.process_new_packets().unwrap();
+            }
+            assert!(!c.is_handshaking() && !s.is_handshaking());
+            let expected = if legacy {
+                rustls::NamedGroup::X25519
+            } else {
+                rustls::NamedGroup::X25519MLKEM768
+            };
+            assert_eq!(c.negotiated_key_exchange_group().unwrap().name(), expected);
+            assert_eq!(s.negotiated_key_exchange_group().unwrap().name(), expected);
+        }
+    }
 
     #[test]
     fn both_tls_roles_enforce_certificate_dates() {

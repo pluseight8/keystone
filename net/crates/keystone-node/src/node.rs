@@ -447,7 +447,7 @@ pub struct KeystoneNode {
 
 impl KeystoneNode {
     pub async fn start(identity: NodeIdentity, cfg: NodeConfig) -> Result<Self> {
-        Self::start_with_dialer(identity, cfg, NeighborDialer::System).await
+        Self::start_with_dialer(identity, cfg, NeighborDialer::System, None).await
     }
 
     /// Only outbound pinned participants and application-scoped Internet clients
@@ -470,13 +470,14 @@ impl KeystoneNode {
             bail!("VPN binding requires a pinned participant or an application-scoped client");
         }
         interface.check().context("bind selected VPN interface")?;
-        Self::start_with_dialer(identity, cfg, NeighborDialer::Vpn(interface)).await
+        Self::start_with_dialer(identity, cfg, NeighborDialer::Vpn(interface), None).await
     }
 
     async fn start_with_dialer(
         identity: NodeIdentity,
         mut cfg: NodeConfig,
         dialer: NeighborDialer,
+        nearby_listener: Option<tokio::net::TcpListener>,
     ) -> Result<Self> {
         if cfg.exit_denied_prefixes.len() > 64 {
             bail!("at most 64 local exit exclusions");
@@ -530,9 +531,11 @@ impl KeystoneNode {
             }
             Err(error) => return Err(error).context("bind QUIC neighbor transport"),
         };
-        let tls_listener = TlsTcpListener::bind(&identity, cfg.bind_tls_tcp, faults.clone())
-            .await
-            .context("bind TLS neighbor transport")?;
+        let tls_listener = match nearby_listener {
+            Some(listener) => TlsTcpListener::from_listener(&identity, listener, faults.clone()),
+            None => TlsTcpListener::bind(&identity, cfg.bind_tls_tcp, faults.clone()).await,
+        }
+        .context("bind TLS neighbor transport")?;
         let quic_addr = quic_listener.as_ref().map(QuicListener::local_addr);
         let tls_tcp_addr = tls_listener.local_addr();
 

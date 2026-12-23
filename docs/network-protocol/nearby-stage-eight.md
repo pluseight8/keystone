@@ -4,11 +4,11 @@ Open Keystone on a private Wi-Fi or Ethernet segment and choose **Connect**. On 
 
 The Linux, Android (from version code 21) and Windows clients distinguish three stages. Startup ends when the worker reports a running participant. **Your network is active** means the host is listening with no neighbors. **Networks joined** means there is at least one authenticated direct connection. A host returns to the first active state if its last neighbor leaves. No new key, manual invitation or second press is needed while staying on the same LAN. A positive count cannot establish the size or connectivity of the whole graph.
 
-**Others on the segment can see your IP address and link your public device ID across visits.** Choose **Disconnect** to stop. Android also stops this mode when its activity leaves the foreground or the selected network changes. Restore an existing device key before registering a newly installed Linux system. Back up the Linux enrollment record with the key folder. [Linux client](../../net/platforms/linux/README.md#participants-nearby) · [Android client](../../net/platforms/android/README.md#nearby-participants)
+**Others can see your IP and public session key. Ordinary desktop and Android connections rotate the key. Private links and default CLI sessions use a persistent identity.** Choose **Disconnect** to stop. Android also stops this mode when its activity leaves the foreground or the selected network changes. Restore an existing device key before registering a newly installed Linux system. Back up the Linux enrollment record with the key folder. [Linux client](../../net/platforms/linux/README.md#participants-nearby) · [Android client](../../net/platforms/android/README.md#nearby-participants)
 
 This mode leaves application routing and DNS alone. It grants no access to the user's files, personal peer channel, internet connection or transit budget. A participant can see neighbors without being able to deliver data to every other member. A permitted path and endpoint authorization still apply. The protected application, Android personal route, relay and internet exit have separate controls.
 
-When a supported [existing VPN](existing-vpn-stage-eight.md) is active, the clients use a pinned personal contact instead of broadcasting the ID on the LAN.
+When a supported [existing VPN](existing-vpn-stage-eight.md) is active, clients with no approved peer attempt discovery only inside the VPN. A saved peer uses a pinned connection.
 
 ## Scope of discovery
 

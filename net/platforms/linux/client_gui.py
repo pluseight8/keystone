@@ -788,8 +788,8 @@ class Client(Adw.Application):
             self.summary_changed()
             return
         if self.vpn_required:
-            self.scope.set_label(tr("VPN required. Local discovery stays off.",
-                                    "Для подключения нужен VPN. Поиск в локальной сети выключен.")
+            self.scope.set_label(tr("VPN required. Local discovery stays off. Peers on the VPN can see your VPN IP and session ID.",
+                                    "Для подключения нужен VPN. Поиск в локальной сети выключен. В VPN видны IP и временный ID.")
                                  if nearby else tr("Only the new app uses Keystone through your VPN.",
                                                    "Только новое приложение использует Keystone через ваш VPN."))
             self.summary_changed()
@@ -985,11 +985,6 @@ class Client(Adw.Application):
         contact = (self.vpn_draft or self.vpn_contact) if vpn else None
         replace = self.vpn_replace if vpn else None
         contacts = tuple(participant.parse_contacts(contact)) if contact else None
-        if vpn and not contact:
-            self.nearby_stop = None
-            self.show_error(tr("No trusted Keystone server available. Your VPN stays active.",
-                               "Нет доверенного сервера Keystone. Ваш VPN остаётся включённым."))
-            return
         link, local = (None, None) if vpn else (self.link_peer, self.link_local)
         self.begin_connection()
         self.show_state(tr("Connecting via VPN…", "Подключение через VPN…") if vpn
@@ -1003,10 +998,10 @@ class Client(Adw.Application):
             try:
                 participant.run(binary, state, contact, stop, deliver, existing_device=device,
                                 link_peer=link, expected_link=local, vpn=vpn, replace_peer=replace,
-                                approved_contacts=contacts, ephemeral=vpn is None and link is None)
+                                approved_contacts=contacts, ephemeral=contact is None and link is None)
             except vpn_underlay.Unavailable:
-                error = tr("Check your VPN and its route to the contact, then press Connect.",
-                           "Проверьте VPN и маршрут к контакту, затем нажмите «Подключиться».")
+                error = tr("VPN route unavailable. Discovery outside the VPN stays off.",
+                           "Маршрут через VPN недоступен. Поиск вне VPN выключен.")
             except participant.IdentityError:
                 error = tr("Check your original key folder and its permissions.",
                            "Проверьте исходный каталог ключа и права доступа к нему.")
@@ -1014,7 +1009,9 @@ class Client(Adw.Application):
                 error = tr("Review your local address and linked contact before reconnecting.",
                            "Перед подключением проверьте локальный адрес и контакт в настройках.")
             except Exception:
-                error = tr("Check your VPN and contact.", "Проверьте VPN и контакт.") if vpn else tr(
+                error = tr("VPN discovery requires a shared private subnet with multicast.",
+                           "Для поиска через VPN нужна общая частная подсеть с поддержкой multicast.") if vpn and not contact else tr(
+                           "Check your VPN and contact.", "Проверьте VPN и контакт.") if vpn else tr(
                            "Your node stopped. Check Keystone and your local network.",
                            "Узел остановлен. Проверьте установку Keystone и локальную сеть.")
             finally:
@@ -1029,7 +1026,7 @@ class Client(Adw.Application):
             self.save_provider({})
         if self.choice and not self.prefer_nearby and (not self.vpn_key or count > 0):
             self.persist_selection(self.choice, nearby=True)
-        if not self.vpn_key:
+        if not self.vpn_key or not (self.vpn_draft or self.vpn_contact):
             # Local reports begin only after the listener is ready. Losing the
             # last authenticated neighbor leaves that same node running.
             self.show_state(tr("Networks joined", "Сети объединены") if count
@@ -1486,6 +1483,9 @@ class Client(Adw.Application):
                     self.show_error(tr("Restore your device registration.", "Восстановите регистрацию устройства."))
                     return
                 selected = self.vpn_draft or self.vpn_contact
+                if selected is None and current is None:
+                    self.start_nearby(None)
+                    return
                 if selected and current in {pin for pin, _, _ in participant.parse_contacts(selected)}:
                     self.vpn_replace = None
                 elif not self.vpn_draft or current != self.vpn_replace:

@@ -106,7 +106,13 @@ pub extern "system" fn Java_org_keystone_net_Bridge_joinLocal(
             .worker_threads(2)
             .enable_all()
             .build()?;
-        let host = runtime.block_on(keystone_node::node::nearby::Nearby::start(id, &address))?;
+        use keystone_node::node::nearby::Nearby;
+        let host = if let Some((subnet, interface)) = address.split_once('@') {
+            let vpn = interface.parse().map_err(anyhow::Error::msg)?;
+            runtime.block_on(Nearby::start_vpn(id, subnet, vpn))?
+        } else {
+            runtime.block_on(Nearby::start(id, &address))?
+        };
         *slot = Some(Local {
             runtime,
             host: Foreground::Lan(host),
