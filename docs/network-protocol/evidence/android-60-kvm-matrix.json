@@ -1,0 +1,315 @@
+[
+  {
+    "scenario": "setup",
+    "android_api": 36,
+    "apk_sha256": "5eb7c55edfeaa52f2cea12f90903024423c00dd2983c35141201646b84576ae1",
+    "binary_sha256": "cd0dc2c76ff1c4f7d23df476503581b2dfa0c4492f96a2d6b26bcefd100f185a",
+    "checks": [
+      "--check-notification-denial",
+      "--check-setup-code",
+      "--check-load",
+      "--check-direct-families",
+      "--check-dns-paths",
+      "--check-vpn-protection",
+      "--check-lockdown",
+      "--check-revoke",
+      "--offline-boot"
+    ],
+    "observed": [
+      "initial_direct",
+      "notifications_denied",
+      "secure_windows",
+      "setup",
+      "webview_https",
+      "gateway_loss"
+    ],
+    "last_phase": "protection-blocked",
+    "authenticated_echoes": 0,
+    "direct_paths": [
+      "before",
+      "active",
+      "gateway-down",
+      "recovered",
+      "forced-stop"
+    ],
+    "exit_suites": 2,
+    "handovers": [],
+    "hint": "Unexpected direct Android DNS traffic at forced-stop (A+AAAA) · host queries=none · app network=none A=direct AAAA=direct host=unresolved at emulator_dns.py line 178 → emulator_dns.py line 148 → emulator_nearby.py line 29",
+    "passed": false,
+    "elapsed_seconds": 540.1
+  },
+  {
+    "scenario": "setup",
+    "android_api": 37,
+    "apk_sha256": "5eb7c55edfeaa52f2cea12f90903024423c00dd2983c35141201646b84576ae1",
+    "binary_sha256": "cd0dc2c76ff1c4f7d23df476503581b2dfa0c4492f96a2d6b26bcefd100f185a",
+    "checks": [
+      "--check-notification-denial",
+      "--check-setup-code",
+      "--check-load",
+      "--check-direct-families",
+      "--check-dns-paths",
+      "--check-vpn-protection",
+      "--check-lockdown",
+      "--check-revoke",
+      "--offline-boot"
+    ],
+    "observed": [
+      "initial_direct",
+      "notifications_denied",
+      "secure_windows",
+      "setup",
+      "webview_https",
+      "gateway_loss"
+    ],
+    "last_phase": "protection-blocked",
+    "authenticated_echoes": 0,
+    "direct_paths": [
+      "before",
+      "active",
+      "gateway-down",
+      "recovered",
+      "forced-stop"
+    ],
+    "exit_suites": 2,
+    "handovers": [],
+    "hint": "Unexpected direct Android DNS traffic at forced-stop (A+AAAA) · host queries=none · app network=none A=direct AAAA=direct host=unresolved at emulator_dns.py line 178 → emulator_dns.py line 148 → emulator_nearby.py line 29",
+    "passed": false,
+    "elapsed_seconds": 568.4
+  },
+  {
+    "scenario": "idle",
+    "android_api": 35,
+    "apk_sha256": "5eb7c55edfeaa52f2cea12f90903024423c00dd2983c35141201646b84576ae1",
+    "binary_sha256": "cd0dc2c76ff1c4f7d23df476503581b2dfa0c4492f96a2d6b26bcefd100f185a",
+    "checks": [
+      "--compare-idle"
+    ],
+    "observed": [],
+    "last_phase": "idle-wake",
+    "authenticated_echoes": 20,
+    "direct_paths": [],
+    "exit_suites": 0,
+    "handovers": [],
+    "modes": [
+      {
+        "mode": "Economy",
+        "screen_off_seconds": 134.9997,
+        "ip_bytes": 3169,
+        "packets": 23,
+        "tcp_payload_bytes": 1973,
+        "rtt_samples": 1,
+        "ui_seconds": 142.11
+      },
+      {
+        "mode": "Normal",
+        "screen_off_seconds": 135.004,
+        "ip_bytes": 5117,
+        "packets": 37,
+        "tcp_payload_bytes": 3193,
+        "rtt_samples": 7,
+        "ui_seconds": 144.02
+      },
+      {
+        "mode": "Low Latency",
+        "screen_off_seconds": 135.0,
+        "ip_bytes": 7831,
+        "packets": 54,
+        "tcp_payload_bytes": 5247,
+        "rtt_samples": 15,
+        "ui_seconds": 142.81
+      }
+    ],
+    "passed": true,
+    "elapsed_seconds": 696.1
+  },
+  {
+    "scenario": "backup",
+    "android_api": 35,
+    "apk_sha256": "5eb7c55edfeaa52f2cea12f90903024423c00dd2983c35141201646b84576ae1",
+    "binary_sha256": "cd0dc2c76ff1c4f7d23df476503581b2dfa0c4492f96a2d6b26bcefd100f185a",
+    "checks": [
+      "--check-backup",
+      "--check-backup-contact",
+      "--check-handover",
+      "--compare-bound",
+      "first",
+      "--check-direct-families",
+      "--check-backup-dns",
+      "--check-lockdown",
+      "--check-revoke",
+      "--offline-boot"
+    ],
+    "observed": [
+      "initial_direct",
+      "webview_https",
+      "gateway_loss",
+      "offline_boot"
+    ],
+    "last_phase": "lockdown",
+    "authenticated_echoes": 0,
+    "direct_paths": [
+      "before",
+      "active",
+      "gateway-down",
+      "recovered",
+      "forced-stop",
+      "restarted"
+    ],
+    "exit_suites": 3,
+    "handovers": [
+      {
+        "index": 1,
+        "radio": "Cellular",
+        "locked": false,
+        "verified_seconds": 1.01,
+        "fresh_tcp_seconds": 1.13,
+        "original_tcp": "finished",
+        "guest_timing": {
+          "index": 1,
+          "selected_ms": 205,
+          "first_dial_ms": 206,
+          "authenticated_ms": 924,
+          "fresh_echo_ms": 1105,
+          "original": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 1,
+            "last_reply_ms": 32467,
+            "terminal_ms": 32717,
+            "peak_echo_ms": 1167,
+            "over_3500_ms": 0
+          },
+          "bound": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 2,
+            "last_reply_ms": 32329,
+            "terminal_ms": 32580,
+            "peak_echo_ms": 1265,
+            "over_3500_ms": 0
+          }
+        }
+      },
+      {
+        "index": 2,
+        "radio": "Wifi",
+        "locked": false,
+        "verified_seconds": 5.04,
+        "fresh_tcp_seconds": 5.38,
+        "original_tcp": "closed",
+        "guest_timing": {
+          "index": 2,
+          "selected_ms": 3973,
+          "first_dial_ms": 3976,
+          "authenticated_ms": 4974,
+          "fresh_echo_ms": 5254,
+          "original": {
+            "outcome": "closed",
+            "operation": "read",
+            "reason": "socket",
+            "vpn_snapshot": "same",
+            "replies": 13,
+            "before_marker": 2,
+            "last_reply_ms": 3652,
+            "terminal_ms": 3964,
+            "peak_echo_ms": 144,
+            "over_3500_ms": 0
+          },
+          "bound": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 2,
+            "last_reply_ms": 31373,
+            "terminal_ms": 31624,
+            "peak_echo_ms": 1158,
+            "over_3500_ms": 0
+          }
+        }
+      },
+      {
+        "index": 3,
+        "radio": "Cellular",
+        "locked": true,
+        "verified_seconds": 1.06,
+        "fresh_tcp_seconds": 1.45,
+        "original_tcp": "finished",
+        "guest_timing": {
+          "index": 3,
+          "selected_ms": 251,
+          "first_dial_ms": 252,
+          "authenticated_ms": 916,
+          "fresh_echo_ms": 1230,
+          "original": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 2,
+            "last_reply_ms": 32538,
+            "terminal_ms": 32788,
+            "peak_echo_ms": 1168,
+            "over_3500_ms": 0
+          },
+          "bound": {
+            "outcome": "finished",
+            "operation": "done",
+            "reason": "ok",
+            "vpn_snapshot": "same",
+            "replies": 96,
+            "before_marker": 3,
+            "last_reply_ms": 32108,
+            "terminal_ms": 32358,
+            "peak_echo_ms": 1090,
+            "over_3500_ms": 0
+          }
+        }
+      }
+    ],
+    "hint": "Scenario failed. Inspect the corresponding assertion or UI step at emulator_internet.py line 782 → emulator_internet.py line 762 → emulator_internet.py line 241",
+    "probe_sha256": "490ece4a9865b65ca41a45a2a2c3fa1de37c7511e98c09b9311f27d59fdb9ac0",
+    "passed": false,
+    "elapsed_seconds": 683.3
+  },
+  {
+    "scenario": "backup",
+    "android_api": 35,
+    "apk_sha256": "5eb7c55edfeaa52f2cea12f90903024423c00dd2983c35141201646b84576ae1",
+    "binary_sha256": "cd0dc2c76ff1c4f7d23df476503581b2dfa0c4492f96a2d6b26bcefd100f185a",
+    "checks": [
+      "--check-backup",
+      "--check-backup-contact",
+      "--check-handover",
+      "--compare-bound",
+      "first",
+      "--check-direct-families",
+      "--check-backup-dns",
+      "--check-lockdown",
+      "--check-revoke",
+      "--offline-boot"
+    ],
+    "observed": [
+      "initial_direct"
+    ],
+    "last_phase": "switch-1-select",
+    "authenticated_echoes": 0,
+    "direct_paths": [
+      "before"
+    ],
+    "exit_suites": 0,
+    "handovers": [],
+    "hint": "requested underlay was not selected at emulator_internet.py line 1357 → emulator_handover.py line 243 → emulator_handover.py line 101",
+    "passed": false,
+    "elapsed_seconds": 191.1
+  }
+]

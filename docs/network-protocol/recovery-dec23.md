@@ -37,3 +37,23 @@ Without pacing, the tail latency increased in these samples. Pacing both endpoin
 The [Android native policy measurements](evidence/bazzite-modes-dec23.json) cover Economy, Normal and Low Latency with an IPv4 download underlay and IPv6 upload underlay at 12 Mbit/s. Each inner family returned 24 loaded echoes per mode and direction. Linux TUN and a JVM generated the traffic. The Android 60 test APK has digest `5eb7c55edfeaa52f2cea12f90903024423c00dd2983c35141201646b84576ae1`, a disposable v3 signer and verified 16 KiB ZIP alignment. A separate four-hour document trial uses the unit `keystone-android60-document` and the private subdirectory `android/trial`. Check its terminal summary before crediting any duration.
 
 [Hosted checks on the shared worker](https://github.com/pluseight8/keystone/actions/runs/51334344238) include the Android protection gate. Do not mark the product stable until that gate and the device checks pass.
+
+## One-click build 8acd3d4
+
+**Hold the stable release.** [The mandatory Android 15 setup trial](evidence/android-60-kvm-dns.json) failed after forced stop. The independent app had no default network. Its ordinary hostname lookup failed, yet the typed A and AAAA queries received answers directly. Android blocking was enabled. The two completed exit suites and gateway recovery do not compensate for this failure. Recheck on an updated OS and physical device. Keep the protection test mandatory.
+
+[The same Android APK and Linux worker](evidence/android-60-kvm-nearby.json) joined with a single tap in English and Russian. Android observed 0 → 1 → 0 → 1 neighbors through a Linux restart and ended its session on Disconnect. This is LAN participation. The fixture observed no VPN route or VPN dial.
+
+The r538 build from [8acd3d4](https://github.com/pluseight8/keystone/commit/8acd3d4debf18c18c7d23a3e0264d806287fc723) was installed for the desktop user. The release 1 archive digest is `f206f3a250d5f0cefcbe5bd3783f493c2a95108db6eeab755399ea18a7d80576`. Both desktop commands resolved to the portable launcher in a path containing spaces. All eight installer checks passed. The actual desktop entry started a new participant in a fresh private network with GIO, without touching the owner's enrollment. The offline action omits --connect. The [candidate workflow](https://github.com/pluseight8/keystone/actions/runs/51335475893) and long-run receipts must be evaluated separately.
+
+[Saved profile, DNS and UDP checks](evidence/bazzite-recovery-dec23.json) verified the alternate relay and both 2 MiB HTTPS downloads. Recovery took 3.691 s after partition, 3.007 s after worker restart and 7.389 s after exit restart. During a separate IPv6 route removal, all 40 IPv4 controls succeeded. The same IPv6 socket and a new one worked after restoration. During a 2.002 s blackout the short resolver budget expired, the normal one completed in 3.119 s and a fresh short lookup succeeded after recovery. All three captures reported zero plain service packets and zero capture drops.
+
+[Android API 35–37 guest results](evidence/android-60-kvm-matrix.json) reproduced the direct A and AAAA answers on both Android 16 and Android 17 after force-stop. Each setup trial reached two complete suites. On API 35 a separate idle trial passed with 20 authenticated echoes. Screen-off windows of about 135 seconds counted 23 packets in Economy, 37 in Normal and 54 in Low Latency. They do not measure physical battery consumption.
+
+The first backup trial completed three radio changes and three suites before a probe timed out during the lockdown stage after offline boot. The original TCP socket closed on return to Wi-Fi while its VPN-bound counterpart completed 96 replies. A separate repeat failed to select cellular on the first change. These partial observations cannot establish reliable handover.
+
+## Session privacy checkpoint
+
+The [9,000-second Linux trial](evidence/bazzite-9000-dec23.json) reproduced its receipt byte for byte. The [four-hour Android 60 run](evidence/android-60-endurance-dec23.json) passed 121 suites and verified 484 MiB over HTTPS. Both used the previous worker. The 24-hour runs also target that worker.
+
+Android 61 and desktop LAN sessions now generate fresh in-memory keys. Signed multicast announcements remain readable. TLS protects the connection. A private link or a pinned VPN server still uses the enrolled device identity. No public server or directory was deployed. The standard builds cannot locate an unknown peer on an arbitrary VPN. Connect never opens a contact file picker. Server provisioning remains separate in settings. Stable release remains blocked by forced-stop DNS and missing physical-device evidence.

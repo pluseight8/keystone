@@ -52,6 +52,8 @@ def check_layout(nodes, version, neighbors=None):
         if active:
             title = JOINED if neighbors else HOST
         summary = HOST_SCOPE.format(count=neighbors) if active else HOST_DISCLOSURE
+        if version >= 61 and not active:
+            summary = "В локальной сети видны IP и новый ID сеанса. Участники Keystone подключаются автоматически. Интернет не изменится."
     else:
         summary = SCOPE + ("\n" + FOREGROUND if active else "")
     expected = ["Keystone", "Настройки", title, summary, action]

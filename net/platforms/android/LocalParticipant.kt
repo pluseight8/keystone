@@ -191,7 +191,8 @@ internal class LocalParticipant(context: Context, private val changed: () -> Uni
             val ok = runCatching {
                 if (replacing) Bridge.leaveLocal()
                 if (!next.current()) return@runCatching false
-                val seed = DeviceKey.load(app)
+                val seed = if (peer == null) ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+                    else DeviceKey.load(app)
                 try {
                     next.current() && if (peer != null) {
                         Bridge.joinVpnPeer(seed, peer.target, peer.endpoint, next) == 0

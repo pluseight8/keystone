@@ -258,7 +258,7 @@ def nearby_session(client, binary, work, device):
     state = nearby_state()
     assert client.nearby() and not state.exists() and client.nearby_stop is None
     assert client.action.get_label() == tr("Connect", "Подключиться")
-    assert tr("public device ID", "публичный ID") in client.scope.get_text()
+    assert tr("session ID", "ID сеанса") in client.scope.get_text()
     assert tr("join automatically", "объединяются автоматически") in client.scope.get_text()
     assert tr("No transit", "Транзит выключен") in client.scope.get_text()
     client.action.emit("clicked")
@@ -726,19 +726,22 @@ def drive_vpn(binary, work, device, node_id):
             client.connection_mode.set_selected(0)
             print("GTK verified app-only launch via provider, saved selection and isolation on loss")
         client.local_folder.set_text(str(device))
-        contacts = "KNPPEER1|" + "ac" * 32 + "|2001:db8::8|443\n" + vpn.contact
+        remote = vpn.details["node_id"] + "@" + vpn.details["tls_tcp_addr"]
+        contacts = "ac" * 32 + "@[2001:db8::8]:443\n" + remote
+        client.action.emit("clicked")
+        assert client.notice.get_visible() and not client.nearby_stop and not client.window.get_visible_dialog()
         assert tr("Local discovery stays off", "Поиск в локальной сети выключен") in client.scope.get_text()
         for response in ("cancel", "approve"):
-            client.action.emit("clicked")
+            client.vpn_button.emit("clicked")
             dialog = client.window.get_visible_dialog()
             assert isinstance(dialog, VpnContact)
             assert dialog.get_default_response() == dialog.get_close_response() == "cancel"
-            dialog.remote.set_text(vpn.contact.replace("KNPPEER1", "KNP1"))
+            dialog.remote.set_text(remote + "\n" + "x" * 1032)
             assert not dialog.get_response_enabled("approve")
-            dialog.remote.set_text(vpn.contact)
+            dialog.remote.set_text(remote)
             assert dialog.get_response_enabled("approve")
             assert dialog.preview.get_text().replace("\n", "").startswith(vpn.details["node_id"])
-            dialog.remote.set_text(vpn.contact + "\n" + vpn.contact)
+            dialog.remote.set_text(remote + "\n" + remote)
             assert not dialog.get_response_enabled("approve")
             dialog.remote.set_text(contacts)
             assert dialog.get_response_enabled("approve")
@@ -747,6 +750,7 @@ def drive_vpn(binary, work, device, node_id):
             answer_dialog(client.window, dialog, response)
             if response == "cancel":
                 assert not client.nearby_stop and not client.vpn_path.exists()
+        client.action.emit("clicked")
         connected = tr("Verified participant via VPN", "Участник подтверждён через VPN")
         wait_for(lambda: client.summary.get_text() == connected)
         assert client.headline.get_text() == tr("Connected", "Подключено")

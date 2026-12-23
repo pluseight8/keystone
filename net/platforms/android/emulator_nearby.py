@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -308,7 +309,8 @@ class Fixture:
 
     def start_linux(self, log):
         self.linux_log = self.args.evidence / log
-        self.spawn(log, self.args.binary, "join", "--state-dir", self.state)
+        options = ["--ephemeral"] if self.version >= 61 else []
+        self.spawn(log, self.args.binary, "join", "--state-dir", self.state, *options)
         self.participant = self.children[-1]
 
     def stop_linux(self):
@@ -373,6 +375,27 @@ class Fixture:
             self.no_vpn()
         require(self.counts()[-1] == 1, "Linux neighbor vanished during Android confirmation")
 
+    def session_keys(self):
+        # The disconnected TAP contains exactly our Linux and Android fixtures.
+        # Compare public announcements in memory. Persist no addresses or keys.
+        check_isolation()
+        observed = {}
+        deadline = time.monotonic() + 30
+        with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(3)) as tap:
+            tap.bind((TAP, 0))
+            tap.settimeout(1)
+            while time.monotonic() < deadline and len(observed) < 2:
+                try:
+                    data = tap.recv(256)
+                except socket.timeout:
+                    continue
+                if (len(data) == 140 and data[0] == 0x45 and data[9] == 17 and
+                        data[16:20] == socket.inet_aton(GROUP) and data[28:32] == b"KNL\x01"
+                        and data[12:16] == data[32:36]):
+                    observed[socket.inet_ntoa(data[12:16]) == HOST] = data[44:76]
+        require(len(observed) == 2, "missing LAN session announcements")
+        return observed[True], observed[False]
+
     def host_first(self):
         # One Android tap for the entire sequence. The second Linux process
         # reuses the same test state. Its observations start in a fresh log.
@@ -380,10 +403,15 @@ class Fixture:
         self.android_host(0)
         self.start_linux("linux-first.log")
         self.joined()
+        if self.version >= 61:
+            first, self.android_key = self.session_keys()
         self.stop_linux()
         self.android_host(0)
         self.start_linux("linux.log")
         self.joined()
+        if self.version >= 61:
+            second, same = self.session_keys()
+            require(first != second and same == self.android_key, "unexpected session key lifetime")
         self.click("Disconnect")
         wait(lambda: "Stopped" in self.ui(), "Android did not stop its own network", 15)
         self.no_vpn()
@@ -435,6 +463,10 @@ class Fixture:
     def trial(self, leave):
         self.click("Connect")
         self.joined()
+        if self.version >= 61:
+            _, current = self.session_keys()
+            require(current != self.android_key, "reused Android LAN key")
+            self.android_key = current
         if leave == "home":
             self.shell("input", "keyevent", "KEYCODE_HOME")
         else:
@@ -466,11 +498,12 @@ def run(args):
     try:
         lab.start()
         screen = lab.ui()
-        require("Stopped" in screen and "Connect" in screen and any("public ID" in s for s in screen),
+        disclosure = "fresh session ID" if lab.version >= 61 else "public ID"
+        require("Stopped" in screen and "Connect" in screen and any(disclosure in s for s in screen),
                 "expected an unconfigured, stopped nearby participant")
         lab.no_vpn()
         if lab.host_mode:
-            require(any("links nearby Keystone hosts automatically" in s and "public ID" in s for s in screen),
+            require(any("links nearby Keystone hosts automatically" in s and disclosure in s for s in screen),
                     "missing host disclosure before Connect")
             lab.host_first()
         else:
@@ -486,6 +519,8 @@ def run(args):
             result["host_first"] = dict(android_connect_taps=1, android_direct_neighbors=[0, 1, 0, 1],
                                         linux_peer_restart=True, android_stopped=True)
             result["russian_host"] = lab.russian_trial()
+            if lab.version >= 61:
+                result["session_key_rotations"] = dict(linux=1, android=2)
     finally:
         lab.close()
     (args.evidence / "summary.json").write_text(json.dumps(result, indent=2) + "\n")

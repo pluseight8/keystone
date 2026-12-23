@@ -319,10 +319,10 @@ def check_entries(text, peers):
 
 
 def review_peers(guest, peers):
-    guest.click("Connect")
-    wait(lambda: "Connect through VPN" in labels(guest), "expected VPN-specific prompt", 12)
-    codes = [f"KNPPEER1|{pin}|{host}|{PORT}" for pin, host in peers]
-    guest.enter_codes("Peer code", codes)
+    if "Settings" in labels(guest):
+        guest.click("Settings")
+    guest.click("VPN server settings", scroll=True)
+    guest.enter_codes("Server addresses", [f"{pin}@{host}:{PORT}" for pin, host in peers])
     guest.click("Review")
     title = "Verify VPN peers" if len(peers) > 1 else "Verify VPN peer"
     wait(lambda: title in labels(guest), "missing peer review", 12)

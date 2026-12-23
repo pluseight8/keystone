@@ -482,6 +482,8 @@ def main():
         home(tree)
         host_mode = initial_version >= 21
         disclosure = "People on this network can see your public ID. "
+        if initial_version >= 61:
+            disclosure = "Your IP and a fresh session ID are visible on this network. "
         if host_mode:
             disclosure += "Connect starts your network and links nearby Keystone hosts automatically. "
         text_node(tree, disclosure + "Internet routing stays unchanged.")

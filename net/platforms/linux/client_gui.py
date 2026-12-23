@@ -622,11 +622,14 @@ class VpnContact(Adw.AlertDialog):
         editor = Gtk.TextView(wrap_mode=Gtk.WrapMode.CHAR, accepts_tab=False, top_margin=6, bottom_margin=6,
                               left_margin=8, right_margin=8)
         self.remote = editor.get_buffer()
-        self.remote.set_text(contact or "")
+        if contact:
+            self.remote.set_text("\n".join(
+                f"{pin}@{('[' + host + ']') if ':' in host else host}:{port}"
+                for pin, host, port in participant.parse_contacts(contact)))
         scroll = Gtk.ScrolledWindow(child=editor, min_content_height=62)
         scroll.add_css_class("card")
-        label = Gtk.Label(xalign=0, label=tr("KNPPEER1 · one _code per line, up to 8",
-                                             "KNPPEER1 · до 8 _кодов, по одному в строке"), use_underline=True)
+        label = Gtk.Label(xalign=0, label=tr("_Servers · NodeId@IP:port",
+                                             "_Серверы · NodeId@IP:порт"), use_underline=True)
         label.set_mnemonic_widget(editor)
         self.preview = Gtk.Label(wrap=True, xalign=0, wrap_mode=Pango.WrapMode.CHAR,
                                  selectable=True, accessible_role=Gtk.AccessibleRole.STATUS)
@@ -651,13 +654,15 @@ class VpnContact(Adw.AlertDialog):
             return None
         text = self.remote.get_text(*self.remote.get_bounds(), False).strip()
         try:
+            if "|" in text:
+                raise ValueError()
             entries = []
             for pin, host, port in participant.parse_contacts(text):
                 addr = f"[{host}]" if ":" in host else host
                 entries.append(pin[:32] + "\n" + pin[32:] + f"\n{addr}:{port}")
             self.preview.set_text("\n\n".join(entries))
         except ValueError:
-            self.preview.set_text(tr("Check the KNPPEER1 code.", "Проверьте код KNPPEER1.") if text else "")
+            self.preview.set_text(tr("Check server addresses.", "Проверьте адреса серверов.") if text else "")
             text = None
         self.set_response_enabled("approve", bool(text))
         return text
@@ -791,9 +796,9 @@ class Client(Adw.Application):
             return
         self.scope.set_label(tr(
             "This device hosts a network. Nearby Keystone hosts on this LAN join automatically. "
-            "Participants can see your public device ID. No transit or changes to internet access.",
+            "Your IP and session ID are visible. A private link uses your device ID. No transit or changes to internet access.",
             "Вы станете хостом. Сети Keystone в этой локальной сети объединяются автоматически. "
-            "Участники видят публичный ID устройства. Транзит выключен. Доступ в интернет не меняется.")
+            "Видны IP и новый ID сеанса. Для частной связи виден ID устройства. Транзит выключен. Доступ в интернет не меняется.")
             if nearby else tr(
                 "Only the new application uses Keystone. Other apps keep their usual connection.",
                 "Через Keystone работает только новое приложение. Остальные используют обычное подключение."))
@@ -982,7 +987,8 @@ class Client(Adw.Application):
         contacts = tuple(participant.parse_contacts(contact)) if contact else None
         if vpn and not contact:
             self.nearby_stop = None
-            self.edit_vpn(connect=True)
+            self.show_error(tr("No trusted Keystone server available. Your VPN stays active.",
+                               "Нет доверенного сервера Keystone. Ваш VPN остаётся включённым."))
             return
         link, local = (None, None) if vpn else (self.link_peer, self.link_local)
         self.begin_connection()
@@ -997,7 +1003,7 @@ class Client(Adw.Application):
             try:
                 participant.run(binary, state, contact, stop, deliver, existing_device=device,
                                 link_peer=link, expected_link=local, vpn=vpn, replace_peer=replace,
-                                approved_contacts=contacts)
+                                approved_contacts=contacts, ephemeral=vpn is None and link is None)
             except vpn_underlay.Unavailable:
                 error = tr("Check your VPN and its route to the contact, then press Connect.",
                            "Проверьте VPN и маршрут к контакту, затем нажмите «Подключиться».")
@@ -1222,7 +1228,7 @@ class Client(Adw.Application):
         self.link_button = Gtk.Button(label=tr("Link two networks…", "Связать две сети…"))
         self.link_button.connect("clicked", self.edit_link)
         self.local_options.append(self.link_button)
-        self.vpn_button = Gtk.Button(label=tr("VPN contacts…", "Контакты через VPN…"))
+        self.vpn_button = Gtk.Button(label=tr("VPN server settings…", "Настройки сервера VPN…"))
         self.vpn_button.connect("clicked", self.edit_vpn)
         self.local_options.append(self.vpn_button)
         options.append(self.local_options)
@@ -1483,7 +1489,8 @@ class Client(Adw.Application):
                 if selected and current in {pin for pin, _, _ in participant.parse_contacts(selected)}:
                     self.vpn_replace = None
                 elif not self.vpn_draft or current != self.vpn_replace:
-                    self.edit_vpn(connect=True)
+                    self.show_error(tr("No trusted Keystone server available. Your VPN stays active.",
+                               "Нет доверенного сервера Keystone. Ваш VPN остаётся включённым."))
                     return
             self.first_connection()
             return

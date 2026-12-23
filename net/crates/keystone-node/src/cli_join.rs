@@ -1,4 +1,4 @@
-//! Local participation never installs routes, starts an exit or creates a key.
+//! Local participation never installs routes, starts an exit or writes a key.
 use anyhow::{ensure, Context, Result};
 use keystone_node::{
     node::nearby::{LinkPeer, Nearby, GROUP},
@@ -58,12 +58,18 @@ pub async fn run(
     contact: Option<StaticContact>,
     link_peer: Option<LinkPeer>,
     vpn_interface: Option<keystone_transport::VpnInterface>,
+    ephemeral: bool,
 ) -> Result<()> {
     ensure!(
         vpn_interface.is_none() || (contact.is_some() && link_peer.is_none()),
         "VPN binding requires a pinned contact without LAN discovery"
     );
-    let identity = crate::cli_state::existing_identity(state_dir)?;
+    let identity = if ephemeral {
+        ensure!(contact.is_none() && link_peer.is_none(), "LAN only");
+        keystone_proto::identity::NodeIdentity::generate()?
+    } else {
+        crate::cli_state::existing_identity(state_dir)?
+    };
     // Subscribe before reading the initial state. No periodic ip subprocess.
     let mut observer = if contact.is_none() {
         Some(

@@ -177,7 +177,7 @@ class MainActivity : Activity() {
         if (forgetVpnPeer.text != forget) forgetVpnPeer.text = forget
         forgetVpnPeer.visibility = if (vpnOnly && hasKey) View.VISIBLE else View.GONE
         val codeLabel = if (vpn == null) words("Enter setup code", "Ввести код подключения")
-            else words("Enter VPN peer code", "Ввести код контакта для VPN")
+            else words("VPN server settings", "Настройки сервера VPN")
         if (enterCode.text != codeLabel) enterCode.text = codeLabel
         val result = KeystoneVpnService.currentDetails(raw)
         val metrics = result?.getJSONObject("metrics")
@@ -267,6 +267,7 @@ class MainActivity : Activity() {
     private lateinit var internetMode: CheckBox
     private var documentRequest: CancellationSignal? = null
     private var setupDevice: String? = null
+    private var bundledPeer: VpnProfile? = null
     private lateinit var reviewSetup: (VpnProfile?) -> Unit
 
     private fun peerDraft() = listOf(nearby.isChecked.toString(), internetMode.isChecked.toString(),
@@ -491,11 +492,11 @@ class MainActivity : Activity() {
                 "Verify one personal peer through your active VPN. Keystone won’t change your internet connection.",
                 "Проверка одного личного контакта через ваш VPN. Интернет продолжит работать как прежде.")
             stopped && displayedVpn != null -> words(
-                "Your VPN is active. Tap Connect to enter a trusted peer code. No new VPN or internet exit.",
-                "VPN уже работает. Нажмите «Подключиться» и введите код доверенного контакта. Второй VPN и интернет-выход не включатся.")
+                "Your VPN is active. No trusted Keystone server available. No new VPN or internet exit.",
+                "VPN уже работает. Нет доступного доверенного сервера Keystone. Второй VPN и интернет-выход не включатся.")
             stopped && nearby.isChecked -> words(
-                "People on this network can see your public ID. Connect starts your network and links nearby Keystone hosts automatically. Internet routing stays unchanged.",
-                "Устройство создаст свою сеть. Участники Keystone в этой локальной сети увидят ваш публичный ID и смогут подключаться автоматически. Интернет не изменится.")
+                "Your IP and a fresh session ID are visible on this network. Connect starts your network and links nearby Keystone hosts automatically. Internet routing stays unchanged.",
+                "В локальной сети видны IP и новый ID сеанса. Участники Keystone подключаются автоматически. Интернет не изменится.")
             stopped && !expanded && draftFields.all { it.text.isBlank() } ->
                 words("Tap Connect to enter a setup code from a trusted operator.",
                     "Нажмите «Подключиться» и введите код от доверенного оператора.")
@@ -1249,6 +1250,7 @@ class MainActivity : Activity() {
                     VpnProfile.packagedPeer(String(data, Charsets.US_ASCII), own)
                 }.getOrNull()
                 if (packaged != null) {
+                    bundledPeer = packaged
                     peer.setText(packaged.target)
                     endpoint.setText(packaged.endpoint)
                 } else message(words("Invalid peer in this APK. Check with the operator.",
@@ -1483,7 +1485,7 @@ class MainActivity : Activity() {
                 }
                 showSettings(false)
             }
-            if (network == displayedVpn && (selected == rememberedVpnPeers ||
+            if (network == displayedVpn && (selected == rememberedVpnPeers || selected.singleOrNull() == bundledPeer && selected.size == 1 ||
                     (selected == vpnPeers && vpnDraft == peerDraft()))) return start(false)
             val check = if (many) words(
                 "Check every NodeId and address over a separate channel. Keystone tries these peers in order until one is verified.",
@@ -1503,30 +1505,32 @@ class MainActivity : Activity() {
                 .setNeutralButton(words("Connect once", "На один раз")) { _, _ -> start(false) }
                 .setNegativeButton(android.R.string.cancel, null).showProtected()
         }
-        fun promptVpnPeer(network: Network) {
+        fun serverSettings(network: Network) {
             if (own == null || local.active || currentStatus() != "Stopped") return
-            val code = connectionField(multiline = true).apply {
-                hint = words("Peer code", "Код контакта")
+            val servers = connectionField(multiline = true).apply {
+                hint = words("Server addresses", "Адреса серверов")
                 minLines = 2
                 maxLines = 4
             }
-            AlertDialog.Builder(this).setTitle(words("Connect through VPN", "Связь через VPN"))
-                .setMessage(words("Enter 1–8 trusted KNPPEER1 codes, one per line. Your current VPN stays active.",
-                    "Введите от 1 до 8 кодов KNPPEER1 от доверенных участников, по одному в строке. Ваш VPN останется включённым."))
-                .setView(code)
-                .setNeutralButton(words("Copy ID", "Копировать ID")) { _, _ -> copyIdentity() }
+            AlertDialog.Builder(this).setTitle(words("VPN servers", "Серверы VPN"))
+                .setMessage(words("Administrator settings · NodeId@IP:port, one per line.",
+                    "Для администратора · NodeId@IP:порт, по одному в строке."))
+                .setView(servers)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(words("Review", "Проверить")) { _, _ ->
-                    val selected = runCatching { VpnPeerChoice.parse(code.text.toString(), own) }.getOrNull()
-                    if (selected == null) message(words("Check all 1–8 KNPPEER1 codes. Enter one per line without duplicates.",
-                        "Проверьте коды KNPPEER1. Введите от 1 до 8 кодов без повторов, по одному в строке."))
+                    val selected = runCatching {
+                        val input = servers.text.toString()
+                        require('|' !in input)
+                        VpnPeerChoice.parse(input, own)
+                    }.getOrNull()
+                    if (selected == null) message(words("Check server addresses.", "Проверьте адреса серверов."))
                     else verifyVpnPeers(network, selected)
                 }.showProtected()
         }
         enterCode.setOnClickListener {
             val vpn = cm.activeVpn()
             if (vpn != displayedVpn) vpnChanged()
-            else if (vpn != null) promptVpnPeer(vpn)
+            else if (vpn != null) serverSettings(vpn)
             else promptCode()
         }
         action = Button(this).apply {
@@ -1555,7 +1559,8 @@ class MainActivity : Activity() {
                     val approved = vpnPeers?.takeIf { vpnDraft == peerDraft() }
                     if (approved != null) verifyVpnPeers(vpn, approved)
                     else if (nearby.isChecked || mode.isChecked || (peer.text.isBlank() && endpoint.text.isBlank())) {
-                        promptVpnPeer(vpn)
+                        message(words("No trusted Keystone server available. Your VPN stays active.",
+                            "Нет доверенного сервера Keystone. Ваш VPN остаётся включённым."))
                     } else {
                         val selected = runCatching {
                             VpnProfile.parse(false, requireNotNull(VpnProfile.fieldValue(peer.text)), "",

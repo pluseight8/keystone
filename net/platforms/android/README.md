@@ -1,6 +1,6 @@
 # Keystone for Android
 
-## One-button connection · 0.1.59-alpha-test (60)
+## One-button connection · 0.1.60-alpha-test (61)
 
 Code 60 checks the VPN interface on specific routes as well as both default routes. On Android 13 and later the routes must also be unicast. If recovery cannot confirm a matching profile, check VPN routes before resuming transfers. This display does not protect DNS after a forced stop.
 
@@ -466,13 +466,13 @@ Open **Settings** for this device's public ID, setup codes, manual profiles, net
 
 ### Keep the current VPN
 
-With an existing VPN visible to this app, tap **Connect**, paste up to eight trusted `KNPPEER1` codes, one per line, and compare each public ID and address. Choose **Connect once** or **Connect and remember**. The second choice saves the full reviewed list when one contact authenticates. Addresses outside the selected VPN are skipped. The first verified contact ends selection. Losing it requires a fresh tap. On the next launch, tap **Connect** with your VPN active. **Settings → Forget VPN peer** removes the selection.
+With an existing VPN visible to this app, tap **Connect** for a remembered or bundled trusted peer. Without one, no automatic destination exists. Administrators can review pinned servers in Settings. Choose **Connect once** or **Connect and remember**. The second choice saves the full reviewed list when one contact authenticates. Addresses outside the selected VPN are skipped. The first verified contact ends selection. Losing it requires a fresh tap. On the next launch, tap **Connect** with your VPN active. **Settings → Forget VPN peer** removes the selection.
 
 This is a foreground peer connection. Android keeps the existing VPN and other apps keep their current routes. See [routing, limitations and the independent VPN fixture](../../../docs/network-protocol/existing-vpn-stage-eight.md#android).
 
 ### Nearby participants
 
-With no saved profile or packaged peer, tap **Connect** on a private Wi-Fi or Ethernet network. Other participants on that network can see your public ID. Keystone uses the device's existing identity. **Your network is active** appears when the listener is ready and you are alone. Once another host authenticates, **Networks joined** shows the direct neighbor count. You stay a host when the last neighbor leaves. Local participation leaves the internet route and DNS alone. It grants no application access, exit or transit permission and creates no VPN.
+With no saved profile or packaged peer, tap **Connect** on a private Wi-Fi or Ethernet network. Local announcements expose your IP and a fresh public key per session. Keystone uses the device's existing identity. **Your network is active** appears when the listener is ready and you are alone. Once another host authenticates, **Networks joined** shows the direct neighbor count. You stay a host when the last neighbor leaves. Local participation leaves the internet route and DNS alone. It grants no application access, exit or transit permission and creates no VPN.
 
 Keep the app visible. **Disconnect**, leaving the screen for another app, a change of default network or losing the selected address stops participation. Rejoining requires a new tap. Keystone never moves this session to mobile data. To use it while keeping a saved VPN profile, disconnect first and select **Settings → Nearby participants → Done**. Clear **Nearby participants** to return to the manual VPN fields.
 

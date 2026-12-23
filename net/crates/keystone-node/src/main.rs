@@ -39,6 +39,9 @@ enum Cmd {
     /// Participate as a host on the local network or join a supplied pinned contact.
     #[cfg(target_os = "linux")]
     Join {
+        /// Use a fresh in-memory identity for this LAN discovery session.
+        #[arg(long, conflicts_with_all = ["contact", "link_peer", "vpn_interface"])]
+        ephemeral: bool,
         #[arg(long)]
         state_dir: PathBuf,
         #[arg(long, value_parser = contact)]
@@ -184,11 +187,12 @@ async fn main() -> Result<()> {
     match cli.cmd {
         #[cfg(target_os = "linux")]
         Cmd::Join {
+            ephemeral,
             state_dir,
             contact,
             link_peer,
             vpn_interface,
-        } => cli_join::run(&state_dir, contact, link_peer, vpn_interface).await?,
+        } => cli_join::run(&state_dir, contact, link_peer, vpn_interface, ephemeral).await?,
         #[cfg(target_os = "linux")]
         Cmd::Update { command } => cli_update::run(command)?,
         Cmd::Keygen { state_dir } => {

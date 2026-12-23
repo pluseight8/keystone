@@ -128,7 +128,15 @@ data class VpnProfile(
             val code = if (text.endsWith("\r\n")) text.dropLast(2) else text.removeSuffix("\n")
             return setup(code, device, false)
         }
-        fun packagedPeer(raw: String, device: String) = setup(raw.removeSuffix("\n"), device, true)
+        fun packagedPeer(raw: String, device: String): VpnProfile {
+            val line = raw.removeSuffix("\n")
+            if ('@' !in line) return setup(line, device, true) // Previously saved contacts
+            val pin = line.substringBefore('@')
+            val endpoint = line.substringAfter('@')
+            require(device.matches(Regex("[0-9a-f]{64}")) && pin != device && pin.matches(Regex("[0-9a-f]{64}")))
+            require(endpoint.substringAfterLast(':').matches(Regex("[1-9][0-9]{0,4}")))
+            return parse(false, pin, "", endpoint, "", "", "")
+        }
         // Retain old, unsupported TLS contacts until the user explicitly
         // removes them. Never silently skip one during a connection.
         fun reviewContacts(prefs: SharedPreferences, target: String): ContactReview {
@@ -299,9 +307,7 @@ internal class VpnPeerChoice(context: Context) {
 
     fun remember(device: String, peers: List<VpnProfile>): Boolean = runCatching {
         val code = peers.joinToString("\n") { peer ->
-            val host = peer.endpoint.substringBeforeLast(':').removeSurrounding("[", "]")
-            val port = peer.endpoint.substringAfterLast(':')
-            "KNPPEER1|${peer.target}|$host|$port"
+            "${peer.target}@${peer.endpoint}"
         }
         require(parse(code, device) == peers)
         prefs.edit().putString("device", device).putString("code", code).commit()
