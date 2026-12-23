@@ -194,7 +194,7 @@ class MainActivity : Activity() {
         val displayed = when {
             raw == "Authenticated internet exit" && !verifiedExit -> words("Verifying exit…", "Проверка выхода…")
             raw == "Authenticated peer route" && !verifiedPeer -> sessionLabel("Recovering")
-            else -> sessionLabel(raw)
+            else -> sessionLabel(VpnRoutes.recoveryLabel(raw, routing))
         }
         val title = when {
             !hasKey && stopped -> words("Device key unavailable", "Ключ недоступен")
@@ -338,8 +338,8 @@ class MainActivity : Activity() {
         if (routes == null) return contact + "\n" + words("Android VPN routes unavailable",
             "Нет данных о маршрутах VPN в Android")
         fun route(matches: Boolean) = if (matches) words("address and default route match",
-            "адрес и основной маршрут совпадают") else words("check address and default route",
-            "проверьте адрес и основной маршрут")
+            "адрес и основной маршрут совпадают") else words("check address and VPN routes",
+            "проверьте адрес и маршруты VPN")
         return buildString {
             append(contact)
             append("\nAndroid VPN\nIPv4 · " + route(routes.ipv4) + "\nIPv6 · " + route(routes.ipv6))

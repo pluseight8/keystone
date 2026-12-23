@@ -561,33 +561,45 @@ pub async fn drive_linux_tun(
 
     // SAFETY: File owns the stable descriptor and stays inside AsyncFd until drop.
     let fd = unsafe { AsyncFd::register(fd) }?;
-    let mut buffer = [0; IP_LINK_MTU + 1];
-    loop {
-        tokio::select! {
-            result = fd.async_io(Interest::READABLE, |file| (&*file).read(&mut buffer)) => {
-                let size = result?;
-                ensure!(size > 0, "TUN descriptor closed");
-                // Out-of-policy packets and temporary loss of a route are local packet drops.
-                // No OS socket is ever opened to the packet's destination.
-                let _ = node.send_ip_packet(buffer[..size].to_vec()).await;
-            }
-            inbound = from_peer.recv() => {
-                let Some(packet) = inbound else { return Ok(()) };
-                loop {
-                    let mut ready = fd.writable().await?;
-                    let checked = node.write_ip_to_tun(&packet, || ready.try_io(|fd| fd.get_ref().write(&packet))).await;
-                    match checked {
-                        // Reject a packet if a session, flow or policy expired before delivery.
-                        Err(_) => break,
-                        Ok(Err(_)) => continue,
-                        Ok(Ok(written)) => {
-                            ensure!(written? == packet.len(), "short TUN packet write");
-                            break;
-                        }
+    // Keep both futures alive for the lifetime of the interface. A full TUN
+    // write queue must not stall outbound requests (including TCP ACKs), and
+    // a slow network send must not prevent delivery of already queued replies.
+    // Each direction holds at most one packet outside the bounded queues.
+    let outbound = async {
+        let mut buffer = [0; IP_LINK_MTU + 1];
+        loop {
+            let size = fd
+                .async_io(Interest::READABLE, |file| (&*file).read(&mut buffer))
+                .await?;
+            ensure!(size > 0, "TUN descriptor closed");
+            // Out-of-policy packets and temporary loss of a route are local drops.
+            let _ = node.send_ip_packet(buffer[..size].to_vec()).await;
+        }
+    };
+    let inbound = async {
+        while let Some(packet) = from_peer.recv().await {
+            loop {
+                let mut ready = fd.writable().await?;
+                // Recheck the session, flow and policy after every readiness wait.
+                match node
+                    .write_ip_to_tun(&packet, || ready.try_io(|fd| fd.get_ref().write(&packet)))
+                    .await
+                {
+                    Err(_) => break,
+                    Ok(Err(_)) => continue,
+                    Ok(Ok(written)) => {
+                        ensure!(written? == packet.len(), "short TUN packet write");
+                        break;
                     }
                 }
             }
         }
+        Ok(())
+    };
+    // Closing either side or cancelling the pump drops both futures and the fd.
+    tokio::select! {
+        result = outbound => result,
+        result = inbound => result,
     }
 }
 

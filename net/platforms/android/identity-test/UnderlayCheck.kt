@@ -13,7 +13,7 @@ import org.keystone.net.VpnProtection
 import org.keystone.net.VpnProtection.State
 import org.keystone.net.VpnRoutes
 import org.keystone.net.DefaultVpnRoutes
-import org.keystone.net.VpnRoutes.DefaultRoute
+import org.keystone.net.VpnRoutes.Route
 import org.keystone.net.SessionModes
 import org.keystone.net.SessionDisconnect
 import org.keystone.net.TileSelection
@@ -127,6 +127,13 @@ private fun checkNotices() {
         check(VpnNotice.forState(peer, false, report).verified)
         check(!VpnNotice.forState(peer, true, report).verified)
         check(!VpnNotice.forState(exit, false, report).verified)
+        for (stage in listOf("Recovering", "Tunnel unavailable")) {
+            val blocked = "$stage · internet traffic blocked"
+            val status = if (index == 7) blocked else "$stage · check VPN routes"
+            check(VpnRoutes.recoveryLabel(blocked, VpnRoutes.report(report)) == status)
+            val notice = VpnNotice.forState(blocked, true, report)
+            check(!notice.verified && notice.state == status)
+        }
         for (state in listOf("Starting", "Stopped", "Recovering", "Interface stopped", "Reconnecting to exit",
                              "Session status unavailable", VpnShutdown.STATUS, "unknown")) {
             for (internet in listOf(true, false)) {
@@ -192,11 +199,11 @@ private fun checkSessionRoutes() {
     val one = InetAddress.getByName("10.77.0.10")
     val two = InetAddress.getByName("fd42:77::10")
     val sources = listOf(SourceAddress(v4, 32, true), SourceAddress(v6, 128, true))
-    val routes = listOf(DefaultRoute(32, true), DefaultRoute(128, true))
+    val routes = listOf(Route(32, 0, true), Route(128, 0, true))
     val resolvers = listOf(one, two)
-    fun view(assigned: List<SourceAddress> = sources, defaults: List<DefaultRoute> = routes,
+    fun view(assigned: List<SourceAddress> = sources, table: List<Route> = routes,
              dns: List<InetAddress> = resolvers, privateDns: Boolean = false) =
-        VpnRoutes.compare(listOf(v4, v6), resolvers, assigned, defaults, dns, privateDns)
+        VpnRoutes.compare(listOf(v4, v6), resolvers, assigned, table, dns, privateDns)
 
     val both = view(sources.reversed(), routes.reversed(), resolvers.reversed())
     check(both.ipv4 && both.ipv6 && both.dns && !both.privateDns)
@@ -252,16 +259,27 @@ private fun checkSessionRoutes() {
         val other = 1 - i
         val address = sources[i]
         val default = routes[i]
+        for (prefix in listOf(1, default.addressBits / 2, default.addressBits)) {
+            val specific = default.copy(prefixLength = prefix)
+            check(VpnRoutes.report(view(table = routes + specific)) == VpnRoutes.Report.MATCH)
+            val excluded = specific.copy(forwards = false)
+            for (table in listOf(routes + excluded, listOf(excluded) + routes, routes + specific + excluded)) {
+                val report = view(table = table)
+                check(report.ipv4 == (i == 1) && report.ipv6 == (i == 0))
+                val notice = VpnNotice.forState("Authenticated internet exit", true, report)
+                check(!notice.verified && notice.routes == VpnRoutes.Report.MISMATCH)
+            }
+        }
         for (changed in listOf(
                 view(listOf(sources[other])),
                 view(listOf(sources[other], address.copy(ready = false))),
                 view(listOf(sources[other], address.copy(prefixLength = 24))),
                 view(listOf(sources[other], address.copy(address = resolvers[i]))),
                 view(sources + address),
-                view(defaults = listOf(routes[other])),
-                view(defaults = listOf(routes[other], default.copy(forwards = false))),
-                view(defaults = routes + default.copy(forwards = false)),
-                view(defaults = routes + default))) {
+                view(table = listOf(routes[other])),
+                view(table = listOf(routes[other], default.copy(forwards = false))),
+                view(table = routes + default.copy(forwards = false)),
+                view(table = routes + default))) {
             check(changed.ipv4 == (i == 1) && changed.ipv6 == (i == 0) && changed.dns)
         }
     }

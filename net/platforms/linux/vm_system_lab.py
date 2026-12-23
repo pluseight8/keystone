@@ -250,6 +250,7 @@ def ordinary_application(expected):
             assert can_exchange(host)
             udp_roundtrip(host)
         assert socket.getaddrinfo("v4.knp.test", 443)[0][4][0] == SERVICE4
+        assert socket.getaddrinfo("v6.knp.test", 443, socket.AF_INET6)[0][4][0] == SERVICE6
     else:
         transport_checks()
         assert not can_exchange(SERVICE4) and not can_exchange(SERVICE6)
@@ -394,7 +395,7 @@ def configure(work, gateway, service, stack, managed=False):
 
 
 def check_routing_drift(established, capture):
-    from system_client import GUARD, LOCKDOWN, PROTECTED_RULE, TABLE, UNDERLAY_RULE
+    from system_client import GUARD, LOCKDOWN, NSS, PROTECTED_RULE, RESOLVER, TABLE, UNDERLAY_RULE
 
     uid = sysout("id", "-u", "keystone-tunnel").strip()
     cases = [
@@ -412,7 +413,7 @@ def check_routing_drift(established, capture):
     def refused():
         reset_guard_if_failed()
         result = subprocess.run(["systemctl", "start", GUARD_SERVICE], capture_output=True)
-        assert result.returncode != 0, "guard accepted changed reserved routing state"
+        assert result.returncode != 0, "guard accepted changed protected state"
         run("nft", "list", "table", "inet", LOCKDOWN, stdout=subprocess.DEVNULL)
         transport_checks(established)
 
@@ -449,6 +450,18 @@ def check_routing_drift(established, capture):
         refused()
     finally:
         run("ip", "-6", "route", "del", *foreign)
+
+    # Keep the same bind mounts and resolver behavior. A comment changes
+    # the bytes on just the disposable runtime inodes.
+    for path in (RESOLVER, NSS):
+        capture.set_phase("changed_" + path.name)
+        original_size = path.stat().st_size
+        with path.open("ab") as runtime:
+            runtime.write(b"\n# VM drift check\n")
+        try:
+            refused()
+        finally:
+            os.truncate(path, original_size)
     reset_guard_if_failed()
     run("systemctl", "start", GUARD_SERVICE)
     run("systemctl", "stop", GUARD_SERVICE, LOCKDOWN_SERVICE)
@@ -766,6 +779,8 @@ def exercise(work, distribution):
             "service_stop_preserved_filter": True,
             "preexisting_firewall_preserved": True,
             "changed_guard_rules_stayed_locked": True,
+            "changed_resolver_and_nss_stayed_locked": True,
+            "ordinary_application_dns_records": ["A", "AAAA"],
             "changed_worker_rule_and_protected_action_stayed_locked": True,
             "duplicate_priority_and_extra_route_refused": True,
             "restore_preserved_conflicting_rules": True,

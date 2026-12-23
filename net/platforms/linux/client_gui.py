@@ -37,6 +37,11 @@ except (ValueError, ImportError):
 HERE = Path(__file__).resolve().parent
 RU = (locale.getlocale()[0] or "").startswith("ru")
 GNOME_WEB = "dbus-run-session -- /usr/bin/epiphany --private-instance"
+KONSOLE_PATH = "/usr/bin/konsole"
+# Keep Konsole itself as the supervised process. Give its shell a fresh
+# session bus so KDE apps do not reuse instances on the desktop bus.
+KONSOLE = (KONSOLE_PATH + " --separate --builtin-profile -e /usr/bin/dbus-run-session"
+           " -- /usr/bin/bash --noprofile --norc")
 
 
 def tr(en, ru):
@@ -56,6 +61,10 @@ def parse_connection_code(code, device_id):
 
 def has_web():
     return bool(shutil.which("/usr/bin/epiphany") and shutil.which("dbus-run-session"))
+
+
+def has_konsole():
+    return all(shutil.which(path) for path in (KONSOLE_PATH, "/usr/bin/dbus-run-session", "/usr/bin/bash"))
 
 
 def nearby_state():
@@ -693,6 +702,8 @@ class Client(Adw.Application):
     def selected_command(self):
         if self.selected_app == "gnome-web":
             return GNOME_WEB if has_web() else ""
+        if self.selected_app == KONSOLE_PATH:
+            return KONSOLE if has_konsole() else ""
         return shlex.quote(self.selected_app) if self.selected_app else ""
 
     def select_application(self, path):
@@ -719,6 +730,8 @@ class Client(Adw.Application):
             return
         if command == GNOME_WEB:
             app = "GNOME Web"
+        elif command == KONSOLE:
+            app = "Konsole"
         elif not command:
             app = tr("Choose an application", "Выберите приложение")
         elif command == self.selected_command():
@@ -1229,6 +1242,12 @@ class Client(Adw.Application):
         self.web_button.set_visible(has_web())
         self.web_button.connect("clicked", lambda *_: self.select_application("gnome-web"))
         command_row.append(self.web_button)
+        self.konsole_button = Gtk.Button(label="Konsole", tooltip_text=tr(
+            "Open a separate terminal with Bash and a private session bus",
+            "Открыть отдельный терминал с Bash и собственной шиной сеанса"))
+        self.konsole_button.set_visible(has_konsole())
+        self.konsole_button.connect("clicked", lambda *_: self.select_application(KONSOLE_PATH))
+        command_row.append(self.konsole_button)
         chooser = Gtk.Button(label=tr("Choose…", "Выбрать…"))
         chooser.connect("clicked", self.choose)
         self.choose_button = chooser
@@ -1357,7 +1376,8 @@ class Client(Adw.Application):
         command = self.command.get_text()
         try:
             cmd = shlex.split(command)
-            if not cmd or not shutil.which(cmd[0]) or (command == GNOME_WEB and not has_web()):
+            if (not cmd or not shutil.which(cmd[0]) or (command == GNOME_WEB and not has_web())
+                    or (command == KONSOLE and not has_konsole())):
                 raise ValueError()
             return cmd
         except ValueError:
@@ -1561,7 +1581,7 @@ class Client(Adw.Application):
             self.window.destroy()
 
     def set_editable(self, editable):
-        for widget in (self.profile, self.command, self.web_button, self.app_button, self.code_button,
+        for widget in (self.profile, self.command, self.web_button, self.konsole_button, self.app_button, self.code_button,
                        self.choose_button, self.new_profile, self.rate, self.connection_mode, self.local_options,
                        self.require_vpn, self.vpn_picker):
             widget.set_sensitive(editable)

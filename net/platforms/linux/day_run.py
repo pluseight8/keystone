@@ -517,6 +517,10 @@ def main():
             return code
         if args.binary is None:
             parser.error("--binary is required to run the fixture")
+        # A long run requires actual loss injection. A service can have a
+        # different PATH from the interactive shell that started it.
+        if args.seconds >= 300 and not shutil.which("tc"):
+            parser.error("loss recovery requires tc on the supervisor PATH")
         return supervise(args.binary, out, args.seconds)
     except (
         OSError,

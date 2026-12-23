@@ -120,7 +120,7 @@ def enroll(binary, work):
 
 
 @contextlib.contextmanager
-def network(binary, work, pin):
+def network(binary, work, pin, *, konsole=False):
     from full_ip_lab import ASSIGNED, UNDERLAY, certificate, links, ready, read_connection
     from internet_fixture import ECHO_PORT
     from ip_gateway import configure_gateway, worker_command
@@ -143,7 +143,8 @@ def network(binary, work, pin):
         policy.write_text(json.dumps({
             "allow_tcp": True, "allow_udp": True, "allow_dns": True,
             "allow_ipv4": True, "allow_ipv6": True, "allow_nat64": False,
-            "allowed_ports": [ECHO_PORT], "denied_ports": [], "max_concurrent_flows": 16,
+            "allowed_ports": [53, 443, ECHO_PORT] if konsole else [ECHO_PORT],
+            "denied_ports": [], "max_concurrent_flows": 16,
             "max_bandwidth_bps": 50_000_000, "region_hint": "isolated"
         }))
         with inside(gateway):
@@ -415,7 +416,7 @@ def linked_session(client, binary, work):
     print("GTK verified temporary LAN link, both endpoints, cancellation, removal and unchanged ID", flush=True)
 
 
-def drive(binary, work, device, node_id, endpoint, worker, paced):
+def drive(binary, work, device, node_id, endpoint, worker, paced, konsole):
     from gi.repository import GLib
     import app_profile
     from client_gui import Client, DirectProfile, Gtk, tr
@@ -462,6 +463,33 @@ def drive(binary, work, device, node_id, endpoint, worker, paced):
     def step():
         if not client.get_active_window():
             return True
+        if konsole:
+            from client_gui import KONSOLE, KONSOLE_PATH
+            client.settings.set_expanded(True)
+            client.connection_mode.set_selected(1)
+            client.profile.set_text(str(profile))
+            if paced:
+                client.rate.set_value(2600)
+            assert client.konsole_button.get_visible()
+            client.konsole_button.emit("clicked")
+            assert client.selected_app == KONSOLE_PATH and client.command.get_text() == KONSOLE
+            assert client.proc is None and "Konsole" in client.summary.get_text()
+            # Run the probe as a command in the preset's Bash session.
+            shell = "exec " + shlex.join([*map(str, program), "--konsole"])
+            client.command.set_text(KONSOLE + " -c " + shlex.quote(shell))
+            os.environ["KNP_TEST_PARENT_BUS"] = os.environ["DBUS_SESSION_BUS_ADDRESS"]
+            approval("connect")
+            assert not client.konsole_button.is_sensitive()
+            wait_for(lambda: marker.exists() or client.proc is None, timeout=30)
+            assert marker.exists() and client.proc is not None, client.notice.get_text()
+            assert json.loads(client.choice_path.read_bytes())["application"] == ""
+            wait_for(lambda: client.current_state == "Connected")
+            client.action.emit("clicked")
+            wait_for(lambda: client.proc is None)
+            wait_for(lambda: not Path("/proc", marker.read_text()).exists())
+            phases.append("konsole")
+            client.window.close()
+            return False
         state = (client.current_state, marker.exists(), "RTT" in client.label.get_label(),
                  tr("External reply observed", "Получен ответ внешнего узла") in client.label.get_label(),
                  client.proc.returncode if client.proc else None)
@@ -640,6 +668,10 @@ def drive(binary, work, device, node_id, endpoint, worker, paced):
     client.run([sys.argv[0]])
     if failures:
         raise failures[0]
+    if konsole:
+        assert phases == ["konsole"]
+        print("GTK verified Konsole PTY, separate session bus, dual-stack DNS, HTTPS, UDP and disconnect")
+        return
     assert phases == ["launched", "verified_dual_stack_payload_and_path", "authenticated_blocked_status", "stopped"], (phases, seen)
     assert checked_modes == [0, 1, 2, 0]
     print("GTK verified enrollment, public ID, code binding, consent, profile review, reconnect, "
@@ -784,6 +816,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--paced", action="store_true")
     parser.add_argument("--existing-vpn", action="store_true", help="test a separate simulated VPN provider")
+    parser.add_argument("--konsole", action="store_true", help="run curl from a new KDE terminal via the test exit")
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--installed", type=Path, help="test modules from an installed scope directory")
     parser.add_argument("--xvfb", type=Path, default=shutil.which("Xvfb"))
@@ -792,6 +825,8 @@ def main():
     parser.add_argument("--drive", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--probe", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.konsole and args.existing_vpn:
+        parser.error("--konsole requires the test exit")
     if args.probe:
         from full_ip_lab import protected_status, udp_roundtrip
         from internet_fixture import SERVICE4, SERVICE6
@@ -808,7 +843,16 @@ def main():
             except OSError:
                 time.sleep(0.2)
             else:
-                args.probe.touch()
+                if args.konsole:
+                    from internet_fixture import HTML, NAME4, NAME6
+                    assert os.isatty(0) and os.isatty(1)
+                    assert os.environ["DBUS_SESSION_BUS_ADDRESS"] != os.environ["KNP_TEST_PARENT_BUS"]
+                    for family, name in (("-4", NAME4), ("-6", NAME6)):
+                        page = subprocess.check_output([
+                            "curl", "-q", "--fail", "--noproxy", "*", "--max-time", "8",
+                            "--cacert", args.probe.parent / "ca.pem", family, f"https://{name}/"])
+                        assert page == HTML
+                args.probe.write_text(str(os.getpid()))
                 break
         time.sleep(75)
         return
@@ -827,8 +871,8 @@ def main():
         if args.existing_vpn:
             drive_vpn(args.binary, args.drive, device, node_id)
             return
-        with network(args.binary, args.drive, node_id) as (endpoint, worker):
-            drive(args.binary, args.drive, device, node_id, endpoint, worker, args.paced)
+        with network(args.binary, args.drive, node_id, konsole=args.konsole) as (endpoint, worker):
+            drive(args.binary, args.drive, device, node_id, endpoint, worker, args.paced, args.konsole)
         return
     if args.wayland and not shutil.which("cage"):
         parser.error("put cage on PATH for --wayland")
@@ -857,6 +901,7 @@ def main():
         command = [sys.executable, __file__, "--binary", args.binary.resolve(), "--drive", work,
                    *(["--paced"] if args.paced else []),
                    *(["--existing-vpn"] if args.existing_vpn else []),
+                   *(["--konsole"] if args.konsole else []),
                    *(["--installed", args.installed.resolve()] if args.installed else [])]
         if args.wayland:
             env.update(GDK_BACKEND="wayland", WLR_BACKENDS="headless", WLR_RENDERER="pixman",

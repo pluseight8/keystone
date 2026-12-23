@@ -42,6 +42,8 @@ internal fun Context.sessionLabel(state: String): String = when (state) {
     "Interface stopped" -> words(state, "Туннель остановлен")
     "Reconnecting to exit" -> words(state, "Повторное подключение к выходу")
     "Recovering" -> words(state, "Восстановление связи")
+    "Recovering · check VPN routes" -> words(state, "Восстановление связи · проверьте маршруты VPN")
+    "Tunnel unavailable · check VPN routes" -> words(state, "Туннель недоступен · проверьте маршруты VPN")
     "Recovering · internet traffic blocked" -> words(state, "Восстановление связи · интернет-трафик остановлен")
     "Tunnel unavailable · internet traffic blocked" -> words(state, "Туннель недоступен · интернет-трафик остановлен")
     "Session status unavailable" -> words(state, "Состояние подключения неизвестно")
@@ -110,12 +112,12 @@ class KeystoneVpnService : VpnService() {
 
         private fun compare(link: LinkProperties): VpnRoutes? {
             val name = link.interfaceName?.takeIf(String::isNotBlank) ?: return null
-            val defaults = link.routes.filter { it.destination.prefixLength == 0 }.map {
-                VpnRoutes.DefaultRoute(it.destination.address.address.size * 8, it.isDefaultRoute &&
+            val routes = link.routes.map {
+                VpnRoutes.Route(it.destination.address.address.size * 8, it.destination.prefixLength,
                     it.getInterface() == name && (Build.VERSION.SDK_INT < 33 || it.type == RouteInfo.RTN_UNICAST))
             }
             return VpnRoutes.compare(assigned, resolvers, link.linkAddresses.map { it.sourceAddress() },
-                defaults, link.dnsServers, link.isPrivateDnsActive || link.privateDnsServerName != null)
+                routes, link.dnsServers, link.isPrivateDnsActive || link.privateDnsServerName != null)
         }
     }
 

@@ -127,6 +127,19 @@ class ProcessTests(unittest.TestCase):
 
 
 class RunTests(unittest.TestCase):
+    def test_loss_trial_requires_tc_before_creating_output(self):
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work) / "trial"
+            result = subprocess.run(
+                [sys.executable, "-B", d.__file__, "--binary", sys.executable,
+                 "--seconds", "300", "--output", output],
+                env={**os.environ, "PATH": work}, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("requires tc", result.stderr)
+            self.assertFalse(output.exists())
+
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

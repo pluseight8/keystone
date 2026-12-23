@@ -14,10 +14,25 @@ import client_gui as gui
 
 
 class Modes(unittest.TestCase):
+    def test_konsole_uses_a_new_terminal_and_private_session_for_the_shell(self):
+        selection = Mock(selected_app="/usr/bin/konsole")
+        expected = ("/usr/bin/konsole --separate --builtin-profile -e /usr/bin/dbus-run-session"
+                    " -- /usr/bin/bash --noprofile --norc")
+        with patch.object(gui.shutil, "which", side_effect=lambda path: path):
+            self.assertEqual(gui.Client.selected_command(selection), expected)
+        for missing in ("/usr/bin/konsole", "/usr/bin/dbus-run-session", "/usr/bin/bash"):
+            with self.subTest(missing=missing), patch.object(
+                    gui.shutil, "which", side_effect=lambda path: None if path == missing else path):
+                self.assertEqual(gui.Client.selected_command(selection), "")
+                selection.command.get_text.return_value = expected
+                self.assertIsNone(gui.Client.application_command(selection))
+        selection.selected_app = "/opt/another/konsole"
+        self.assertEqual(gui.Client.selected_command(selection), selection.selected_app)
+
     def test_existing_vpn_never_remembers_a_manual_command(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "application-vpn.json"
-            for app in ("gnome-web", "/usr/bin/example app"):
+            for app in ("gnome-web", "/usr/bin/konsole", "/usr/bin/example app"):
                 choice = dict(application=app)
                 gui.remember_choice(path, choice, gui.read_provider)
                 self.assertEqual(gui.read_provider(path), choice)

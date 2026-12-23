@@ -84,7 +84,7 @@ internal class SessionDisconnect(alwaysOn: () -> Boolean, lockdown: () -> Boolea
 internal class VpnRoutes(
     val ipv4: Boolean, val ipv6: Boolean, val dns: Boolean, val privateDns: Boolean
 ) {
-    data class DefaultRoute(val addressBits: Int, val forwards: Boolean)
+    data class Route(val addressBits: Int, val prefixLength: Int, val forwards: Boolean)
     enum class Report { UNAVAILABLE, MISMATCH, PRIVATE_DNS, MATCH }
 
     companion object {
@@ -95,16 +95,29 @@ internal class VpnRoutes(
             else -> Report.MATCH
         }
 
+        // The worker can report its own TUN stopped, but it cannot say
+        // whether Android still sends all traffic to that interface.
+        fun recoveryLabel(state: String, report: Report): String = when {
+            report == Report.MATCH -> state
+            state == "Recovering · internet traffic blocked" -> "Recovering · check VPN routes"
+            state == "Tunnel unavailable · internet traffic blocked" -> "Tunnel unavailable · check VPN routes"
+            else -> state
+        }
+
         fun compare(assigned: List<InetAddress>, resolvers: List<InetAddress>,
-                    sources: List<SourceAddress>, defaults: List<DefaultRoute>,
+                    sources: List<SourceAddress>, routes: List<Route>,
                     listedDns: List<InetAddress>, privateDns: Boolean): VpnRoutes {
             fun matches(bits: Int): Boolean {
                 val expected = assigned.singleOrNull { it.address.size * 8 == bits } ?: return false
                 // Link-local addresses, including those added by the kernel, cannot
                 // satisfy a comparison against the assigned tunnel address.
                 val address = sources.singleOrNull { it.address == expected }
+                // A more specific route takes precedence over the default. Keystone
+                // installs no exceptions, including for its DNS servers. Additional
+                // on-link routes are fine when they still forward on the VPN.
+                val family = routes.filter { it.addressBits == bits }
                 return address?.prefixLength == bits && address.ready &&
-                    defaults.singleOrNull { it.addressBits == bits }?.forwards == true
+                    family.count { it.prefixLength == 0 } == 1 && family.all { it.forwards }
             }
             return VpnRoutes(matches(32), matches(128), resolvers.isNotEmpty() &&
                 resolvers.size == listedDns.size && listedDns.toSet() == resolvers.toSet(), privateDns)
@@ -129,7 +142,7 @@ internal data class VpnNotice private constructor(val state: String, val routes:
                 else VpnNotice("Session status unavailable", null)
             "Authenticated peer route" -> if (!internet) VpnNotice(state, null)
                 else VpnNotice("Session status unavailable", null)
-            else -> VpnNotice(state, null)
+            else -> VpnNotice(VpnRoutes.recoveryLabel(state, VpnRoutes.report(routes)), null)
         }
     }
 }
