@@ -136,6 +136,17 @@ else:
         self.assertEqual(observed, [("connecting", 0), ("connected", 1),
                                     ("connected", 2), ("reconnecting", 0)])
 
+    def test_join_refuses_lost_tunnel_before_spawn(self):
+        stop = threading.Event()
+        deliver = mock.Mock()
+        with mock.patch.object(vpn_underlay, "alive", return_value=False), \
+                mock.patch.object(participant.subprocess, "Popen") as spawn, \
+                mock.patch.object(participant, "_observe"):
+            with self.assertRaises(vpn_underlay.Unavailable):
+                participant._join(self.binary, self.state, [], stop, deliver, VPN)
+            spawn.assert_not_called()
+            deliver.assert_not_called()
+
     def test_vpn_requires_a_peer_and_a_live_interface_before_enrollment(self):
         with self.assertRaises(ValueError):
             self.connect(vpn="tun0@2")
