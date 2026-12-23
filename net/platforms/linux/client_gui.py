@@ -1626,13 +1626,13 @@ class Client(Adw.Application):
                 self.show_error(tr("Launcher exited with code ", "Код завершения процесса ") + str(proc.returncode))
             self.proc = None
             self.end_connection()
+        elif not self.stopping and self.vpn_key and not vpn_underlay.alive(self.vpn_key):
+            self.current_state = None
+            self.show_state(tr("VPN disconnected", "VPN отключён"))
+            self.label.set_label(tr("The selected VPN is unavailable. App protection cannot be verified.",
+                                    "Выбранный VPN недоступен. Защита приложения не подтверждена."))
         elif not self.stopping and not status:
             self.current_state = None
-            if self.vpn_key and not vpn_underlay.alive(self.vpn_key):
-                self.show_state(tr("VPN disconnected", "VPN отключён"))
-                self.label.set_label(tr("Traffic stopped. Save your work, disconnect and reopen the app with VPN.",
-                                        "Трафик остановлен. Сохраните работу, отключитесь и откройте приложение с VPN."))
-                return False
             self.show_state(tr("Waiting for status…", "Ожидание статуса…"), "network-transmit-receive-symbolic")
             self.label.set_label(tr("Waiting for worker status…", "Ожидание данных сетевого процесса…"))
         elif not self.stopping:

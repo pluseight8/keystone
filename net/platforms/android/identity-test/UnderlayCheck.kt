@@ -124,6 +124,8 @@ private fun checkNotices() {
         check(shown.verified == (index == 7))
         check((shown == good) == (index == 7))
         check(shown.routes == VpnRoutes.report(report))
+        val expectedTitle = if (index == 7) exit else "Exit authenticated · check VPN routes"
+        check(VpnRoutes.recoveryLabel(exit, VpnRoutes.report(report)) == expectedTitle)
         check(VpnNotice.forState(peer, false, report).verified)
         check(!VpnNotice.forState(peer, true, report).verified)
         check(!VpnNotice.forState(exit, false, report).verified)

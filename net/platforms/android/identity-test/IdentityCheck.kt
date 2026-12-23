@@ -36,12 +36,12 @@ import javax.crypto.AEADBadTagException
 
 internal fun checkDiagnosticDocument() {
     val path = JSONObject().put("count", 2).put("jitter_ms", 1.5).put("p50_ms", 1)
-        .put("p95_ms", 2).put("p99_ms", 2).put("address", "private")
+        .put("p95_ms", 2).put("p99_ms", 2).put("address", "private").put("contact_index", 42)
     val metrics = JSONObject().put("schema", 1).put("profile", "Normal").put("underlay", "Wifi")
         .put("clock_status", "ok").put("metered", false).put("internet_profile", true)
         .put("neighbor_reachable", true).put("exit_verified", true).put("external_reply", true)
         .put("own_bytes", 1L shl 33).put("transit_bytes", 0).put("overhead_bytes", 100)
-        .put("route_check_bytes", 80).put("rtt", path).put("contact", "private")
+        .put("route_check_bytes", 80).put("rtt", path).put("contact", "private").put("peer_id", 21)
     val sample = JSONObject().put("metrics", metrics).put("requested_mode", "Low Latency")
         .put("tls_contact", 1).put("session_state", "private")
     fun render() = diagnosticDocument(sample, "0.1.56-alpha-test")
@@ -50,7 +50,14 @@ internal fun checkDiagnosticDocument() {
         metrics.put("profile", if (mode == "Low Latency") "Normal" else mode)
         val text = render()
         val report = JSONObject(text)
-        check(!text.contains("private") && report.length() == 15 && report.getJSONObject("rtt").length() == 5)
+        check(!text.contains("private"))
+        check(report.keys().asSequence().toSet() == setOf(
+            "client", "schema", "profile", "underlay", "clock_status", "metered", "internet_profile",
+            "neighbor_reachable", "exit_verified", "external_reply", "own_bytes", "transit_bytes",
+            "overhead_bytes", "route_check_bytes", "rtt"
+        ))
+        check(report.getJSONObject("rtt").keys().asSequence().toSet() ==
+            setOf("count", "p50_ms", "p95_ms", "p99_ms", "jitter_ms"))
         check(report.getString("profile") == mode && report.getLong("own_bytes") == (1L shl 33))
         check(!report.has("tls_contact") && !report.has("requested_mode"))
     }

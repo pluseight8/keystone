@@ -286,13 +286,18 @@ impl NetworkPolicyConfig {
             && self.exit_policy.is_some()
             && assistance.allowed
             && !underlay.is_cost_sensitive();
+        let exit_rate_bytes_per_sec = if exit_allowed {
+            assistance.effective_rate_bps
+        } else {
+            0
+        };
 
         match active_profile {
             ResourceProfile::Economy => EffectivePolicy {
                 active_profile,
                 transit,
                 exit_allowed,
-                exit_rate_bytes_per_sec: assistance.effective_rate_bps,
+                exit_rate_bytes_per_sec,
                 keepalive_interval_secs: 90,
                 probe_interval_secs: 120,
                 max_backup_paths: 1,
@@ -304,7 +309,7 @@ impl NetworkPolicyConfig {
                 active_profile,
                 transit,
                 exit_allowed,
-                exit_rate_bytes_per_sec: assistance.effective_rate_bps,
+                exit_rate_bytes_per_sec,
                 keepalive_interval_secs: 25,
                 probe_interval_secs: if self.low_latency_mode { 10 } else { 20 },
                 max_backup_paths: 1,
@@ -316,7 +321,7 @@ impl NetworkPolicyConfig {
                 active_profile,
                 transit,
                 exit_allowed,
-                exit_rate_bytes_per_sec: assistance.effective_rate_bps,
+                exit_rate_bytes_per_sec,
                 keepalive_interval_secs: 20,
                 probe_interval_secs: if self.low_latency_mode { 10 } else { 15 },
                 max_backup_paths: 1,
@@ -645,13 +650,24 @@ mod tests {
             ..Default::default()
         };
         let mut link = UnderlayState::default();
-        assert!(cfg.evaluate(&link, 0, 0).exit_allowed);
+        let allowed = cfg.evaluate(&link, 0, 0);
+        assert!(allowed.exit_allowed);
+        assert_eq!(
+            allowed.exit_rate_bytes_per_sec,
+            cfg.max_transit_bytes_per_sec
+        );
         link.charging = false;
-        assert!(!cfg.evaluate(&link, 0, 0).exit_allowed);
+        let denied = cfg.evaluate(&link, 0, 0);
+        assert!(!denied.exit_allowed);
+        assert_eq!(denied.exit_rate_bytes_per_sec, 0);
         link.charging = true;
-        assert!(!cfg.evaluate(&link, u64::MAX, 0).exit_allowed);
+        let denied = cfg.evaluate(&link, u64::MAX, 0);
+        assert!(!denied.exit_allowed);
+        assert_eq!(denied.exit_rate_bytes_per_sec, 0);
         cfg.transit_allowed_interfaces.clear();
-        assert!(!cfg.evaluate(&link, 0, 0).exit_allowed);
+        let denied = cfg.evaluate(&link, 0, 0);
+        assert!(!denied.exit_allowed);
+        assert_eq!(denied.exit_rate_bytes_per_sec, 0);
     }
 
     #[test]
@@ -678,5 +694,6 @@ mod tests {
         let eff = cfg.evaluate(&UnderlayState::default(), 0, 0);
         assert!(eff.transit.allowed);
         assert!(!eff.exit_allowed);
+        assert_eq!(eff.exit_rate_bytes_per_sec, 0);
     }
 }
