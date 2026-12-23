@@ -32,7 +32,7 @@ Each device maintains a small set of direct connections. In a [six-host test](do
 
 **Controlled alpha.** The current evidence covers isolated networks and an Android emulator. Field reliability, battery use on phones and independent operator interoperability still need testing. Voluntary transit can impair local UDP delivery under load.
 
-[Bazzite KDE and Android 60](docs/network-protocol/recovery-dec23.md) · [Daily-use verification](docs/network-protocol/daily-readiness.md) · [Stage eight journal](docs/network-protocol/verification-stage-eight.md) · [Long tests](docs/network-protocol/endurance-stage-eight.md) · [Transport measurements](docs/network-protocol/transport-stage-eight.md) · [UDP recovery](docs/network-protocol/udp-recovery-stage-eight.md) · [Threat model](docs/network-protocol/threat-model.md) · [Review materials](docs/network-protocol/audit-stage-eight.md)
+[Bazzite KDE and Android 60](docs/network-protocol/recovery-dec23.md) · [Daily-use verification](docs/network-protocol/daily-readiness.md) · [VPN safety regression](docs/network-protocol/verification-dec23-vpn-safety.md) · [Stage eight journal](docs/network-protocol/verification-stage-eight.md) · [Long tests](docs/network-protocol/endurance-stage-eight.md) · [Transport measurements](docs/network-protocol/transport-stage-eight.md) · [UDP recovery](docs/network-protocol/udp-recovery-stage-eight.md) · [Threat model](docs/network-protocol/threat-model.md) · [Review materials](docs/network-protocol/audit-stage-eight.md)
 
 ## Implement and test KNP
 

@@ -269,6 +269,10 @@ def _observe(proc, stop, deliver, vpn=None, *, first_timeout=None):
 def _join(binary, source, args, stop, deliver, vpn=None, *, first_timeout=None):
     if stop.is_set():
         return
+    if vpn:
+        import vpn_underlay
+        if not vpn_underlay.alive(vpn):
+            raise vpn_underlay.Unavailable()
     try:
         with subprocess.Popen([binary, "join", "--state-dir", source, *args], start_new_session=True,
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

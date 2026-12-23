@@ -11,6 +11,13 @@ Independent implementations can start from the wire specification, CC0 vectors a
 
 The reference source is offered under `Apache-2.0 OR MIT`. Recipients can distribute proprietary modifications subject to the selected license. The proposal does not add a license condition or an essential-patent commitment. Maintainers can evaluate prospective reciprocal licensing separately from protocol participation and previously granted rights. [Licensing and provenance](licensing.md) · [Specification](specification.md) · [Conformance fixtures](../../net/conformance/v1.json)
 
+## Independent stewardship (proposed)
+
+- Publish decision records with the proposal and version, dated comment period, reviewer affiliations, declared conflicts, compatibility evidence, objections and the rationale. Conflicted reviewers do not count as independent approval.
+- Before claiming independently governed stable KNP, require at least two maintainers from independently controlled implementations or organizations to approve incompatible protocol changes. Repository ownership and reference-release signing are not substitutes for independent review. This gate has not yet been satisfied.
+- Preserve earlier specifications and CC0 conformance fixtures and maintain an exportable proposal and decision index. Keep repository merge authority, copyright ownership and release-key policy distinct; this process does not amend existing contribution or license terms.
+- Urgent security changes may use confidential coordinated review, followed by a redacted rationale when disclosure is safe.
+
 ## Private security reports
 
 The repository accepts confidential GitHub vulnerability reports. Include the affected commit, platform, impact and the smallest redacted description that lets maintainers assess it. Keep raw traffic, credentials, device IDs and unrelated personal data out of reports. Maintainers can coordinate affected versions, mitigations and a reviewed public advisory in that private conversation. [Report a vulnerability](https://github.com/pluseight8/keystone/security/advisories/new)
