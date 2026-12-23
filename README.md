@@ -28,7 +28,7 @@ Each device maintains a small set of direct connections. In a [six-host test](do
 | [Android](net/platforms/android/README.md) | Reach a paired participant or explicitly route IPv4, IPv6 and DNS through an approved exit. [Device and update guide in Russian](docs/network-protocol/phone-stage-eight.ru.md). |
 | [Windows](net/platforms/windows/README.md) and [Apple](net/platforms/apple/README.md) | Native code, build checks and platform test procedures. Driver and signed extension acceptance remains open. |
 
-**Android DNS warning.** On Android 10 and 15, forced stops allowed DNS requests outside the VPN in isolated tests with system blocking enabled. [Check the limits before using an internet exit](net/platforms/android/README.md).
+**Android DNS warning.** In isolated Android 10, 15 and 16 emulator tests, a separate app received direct DNS answers after a forced stop despite system blocking. This has not been verified on physical phones; the Android 17 result was inconclusive. Keep Android in closed testing. [Evidence and release gate](docs/network-protocol/daily-readiness.md#17-december-2026--daily-use-decision).
 
 **Controlled alpha.** The current evidence covers isolated networks and an Android emulator. Field reliability, battery use on phones and independent operator interoperability still need testing. Voluntary transit can impair local UDP delivery under load.
 

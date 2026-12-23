@@ -99,6 +99,7 @@ internal class VpnRoutes(
         // whether Android still sends all traffic to that interface.
         fun recoveryLabel(state: String, report: Report): String = when {
             report == Report.MATCH -> state
+            state == "Authenticated internet exit" -> "Exit authenticated · check VPN routes"
             state == "Recovering · internet traffic blocked" -> "Recovering · check VPN routes"
             state == "Tunnel unavailable · internet traffic blocked" -> "Tunnel unavailable · check VPN routes"
             else -> state

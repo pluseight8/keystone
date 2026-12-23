@@ -693,6 +693,11 @@ def drive_vpn(binary, work, device, node_id):
         def monitor_cost(self):
             pass
 
+        def update(self, proc, status):
+            if self.proc is proc and status and status["connection_state"]["state"] == "Connected":
+                self.last_connected_snapshot = status
+            return super().update(proc, status)
+
     def exercise(client, vpn):
         assert client.vpn_required and client.require_vpn.get_active()
         assert client.nearby() and not client.link_button.get_visible()
@@ -787,7 +792,11 @@ def drive_vpn(binary, work, device, node_id):
         answer_dialog(client.window, client.window.get_visible_dialog(), "connect")
         wait_for(lambda: marker.exists() and client.current_state == "Connected", timeout=25)
         assert client.vpn_key == vpn.key
+        cached = client.last_connected_snapshot
         vpn.drop()
+        client.update(client.proc, cached)
+        assert client.current_state is None
+        assert client.headline.get_text() == tr("VPN disconnected", "VPN отключён")
         wait_for(lambda: client.headline.get_text() == tr("VPN disconnected", "VPN отключён"))
         assert client.proc and client.proc.poll() is None
         client.action.emit("clicked")

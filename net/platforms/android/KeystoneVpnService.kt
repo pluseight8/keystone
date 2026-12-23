@@ -38,6 +38,7 @@ internal fun Context.sessionLabel(state: String): String = when (state) {
     VpnShutdown.STATUS -> words("Disconnecting…", "Отключение…")
     "Stopped" -> words(state, "Не подключено")
     "Authenticated internet exit" -> words(state, "Выход подтверждён")
+    "Exit authenticated · check VPN routes" -> words(state, "Выход подтверждён · проверьте маршруты VPN")
     "Authenticated peer route" -> words(state, "Связь с устройством подтверждена")
     "Interface stopped" -> words(state, "Туннель остановлен")
     "Reconnecting to exit" -> words(state, "Повторное подключение к выходу")

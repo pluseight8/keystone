@@ -264,7 +264,13 @@ mod tests {
 
     #[test]
     fn blocks_loopback_lan_metadata_ipv4_mapped_and_nat64_private() {
-        let guard = EgressGuard::new(ExitPolicySummary::default());
+        let mut guard = EgressGuard::new(ExitPolicySummary::default());
+        // Address classification must not depend on the CI worker's own
+        // interfaces. Missing and public on-link inventory are covered above.
+        guard.on_link = Some(vec![
+            "10.99.0.0/24".parse().unwrap(),
+            "fd00:99::/64".parse().unwrap(),
+        ]);
 
         let blocked = [
             "127.0.0.1:80",
