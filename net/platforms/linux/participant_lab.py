@@ -4,6 +4,8 @@
 import argparse
 import contextlib
 import os
+import subprocess
+import selectors
 import tempfile
 import threading
 import time
@@ -11,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import participant
-from netns_lab import inside, make_namespace, run
+from netns_lab import inside, make_namespace, run, tun
 
 
 @contextlib.contextmanager
@@ -100,10 +102,35 @@ def check(binary, root, hosts):
                 task.result(timeout=12)
 
 
+def check_vpn_transition(binary, host):
+    """The multicast route stays on Ethernet even after a split VPN starts."""
+    with inside(host), tempfile.TemporaryDirectory() as state, contextlib.ExitStack() as stack:
+        args = [binary, "join", "--state-dir", state, "--ephemeral"]
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(proc.stdout, selectors.EVENT_READ)
+                assert selector.select(10) and proc.stdout.readline()
+            fd = tun()
+            stack.callback(os.close, fd)
+            try:
+                assert proc.wait(timeout=6) != 0
+            except subprocess.TimeoutExpired:
+                raise AssertionError("LAN discovery continued after VPN activation") from None
+            assert b"VPN" in proc.stderr.read()
+            retry = subprocess.run(args, capture_output=True, timeout=6)
+            assert retry.returncode != 0 and not retry.stdout and b"VPN" in retry.stderr
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
     args = parser.parse_args()
     with network(3) as hosts, tempfile.TemporaryDirectory() as work:
         check(args.binary.absolute(), Path(work), hosts)
+        check_vpn_transition(args.binary.absolute(), hosts[0])
     print("Three participants verified isolation, two neighbors each, loss and reconnection.")

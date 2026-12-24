@@ -10,6 +10,14 @@ The desktop now saves Require VPN before automatic discovery starts. A failed di
 
 Fresh isolated trials use [d7a8f1d](https://github.com/pluseight8/keystone/commit/d7a8f1d150df2cb65a4bb5aab672fa1d84d9979d), worker SHA-256 `310271b5673ab42c93b077bd408d2c3768dbb768391b8bf4884056f4a6c12e28` and APK SHA-256 `7ba8d302b52247a213f760415379df4da9cbf592a0db20fecc2d39754e388243`. Check the private d7a8f1d snapshot for completed mixed, idle and document results. These runs cover the worker and APK only. The updated desktop launcher needs its own package checks.
 
+[Android automatic VPN discovery](evidence/android-dec24-vpn.json) passed on the d7a8f1d worker. The r549 installer passed eight lifecycle checks, GIO startup and the installed Wayland paced and VPN tests. All 160 active Rust tests passed. Two were ignored. Clippy completed with warnings.
+
+The subsequent Linux worker (SHA-256 `c3207da6fd1f951d2f1c358e5e734f0277a34015a4df61308fc1f4aef354364f`) checks for an active TUN, WireGuard or AmneziaWG interface on startup and at network changes. A split tunnel can leave multicast routed through Ethernet. The isolated regression reproduced continued LAN discovery on d7a8f1d. The updated worker stopped and refused direct LAN restart. The three-host and two-TUN labs passed. An event-driven stop does not provide a packet-level firewall guarantee. Treat this worker as a separate build for endurance testing.
+
+[The d7a8f1d LAN trial](evidence/android-dec24-lan.json) confirmed English and Russian layout, mutual discovery and key rotation. [The 300-second mixed test](evidence/linux-dec24-mixed-300.json) matched the recomputed receipt. These measurements precede the split-tunnel change.
+
+The r550 portable archive SHA-256 is `99f8b0661847cd307b5faa61c099b03b4d6ffa46bcbb5cf184ca09ecc96eaa0b`. The updated build passed 160 Rust tests (two ignored), eight portable checks, isolated GIO startup and both installed Wayland labs. Gitleaks reported no findings in the tracked tree. Check the separate 9a2bb9d snapshot under the user's private keystone-tests state for r550 receipts. The Android APK is unchanged by the Linux-only fix. Do not install the disposable APK over a differently signed build.
+
 ## 23 December 2026 · Bazzite KDE and Android 60
 
 [Build, installation and live trial log](recovery-dec23.md) for [3d94f8c](https://github.com/pluseight8/keystone/commit/3d94f8c2ff1dc15a1a315dc6314e715688f16601). Keep the closed-test decision below. The previous workspace’s unfinished tests have no credit here.

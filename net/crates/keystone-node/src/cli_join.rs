@@ -27,12 +27,25 @@ fn selected_address(scope: Option<&keystone_transport::VpnInterface>) -> Result<
 async fn primary_network(scope: Option<&keystone_transport::VpnInterface>) -> Result<String> {
     let source = selected_address(scope)?;
     let result = tokio::process::Command::new("ip")
-        .args(["-j", "address", "show", "up"])
+        .args(["-j", "-details", "address", "show", "up"])
         .kill_on_drop(true)
         .output()
         .await?;
     ensure!(result.status.success(), "cannot read local address");
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&result.stdout)?;
+    // A split tunnel can leave the multicast route on Ethernet. Inspect all
+    // active interfaces before choosing the first matching LAN address.
+    if scope.is_none() {
+        for row in &rows {
+            let info = &row["linkinfo"];
+            let tunnel = match info["info_kind"].as_str() {
+                Some("wireguard" | "amneziawg") => true,
+                Some("tun") => info["info_data"]["type"] != "tap",
+                _ => false,
+            };
+            ensure!(!tunnel, "VPN detected; stop direct LAN discovery");
+        }
+    }
     for item in rows {
         if scope.map_or_else(
             || item["link_type"] != "ether",

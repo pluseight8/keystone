@@ -32,6 +32,8 @@ These are integration paths, not provider test results. No regional availability
 
 ## Bazzite and Fedora
 
+If a supported tunnel comes up during ordinary Linux LAN discovery, the worker stops on the interface change. Press **Connect** again to start a new session through the VPN. The launcher remembers the VPN requirement even when no peer was found.
+
 The GTK launcher detects active Linux TUN, WireGuard and AmneziaWG links. A TUN used for another purpose can also match. If several links are active, select one in **Settings**. An ambiguous selection, an unreadable link table or a missing required VPN stops connection setup.
 
 * For a personal connection, choose **Settings → Participation**. Review the ID and numeric endpoint. Local multicast and private LAN links stay off during this connection. The saved setting is private to the user. **Settings → VPN contacts → Forget** clears the list. The enrollment keeps the previous public pin for confirmation on replacement.
