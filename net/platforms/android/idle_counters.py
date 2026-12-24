@@ -60,28 +60,36 @@ def check(path, *, apk=None, worker=None):
 def check_rows(rows):
     require(len(rows) == len(MODES), "expected three runs")
     for i, (mode, row) in enumerate(zip(MODES, rows), 1):
-        require(type(row["position"]) is int and (row["position"], row["mode"]) == (i, mode),
-                "unexpected run order")
-        require(row["screen_start"] == row["screen_end"] == "Asleep", "screen state")
-        require(row["android_underlay"] == "Wi-Fi unmetered", "unexpected underlay")
-        events = row["path_event_deltas"]
-        require(set(events) == set(PATH_EVENTS), "unexpected path events")
-        for event in PATH_EVENTS:
-            require(type(events[event]) is int and events[event] == 0, "path event during sample")
-        ui = row["ui_deltas"]
-        for name in ("own", "transit", "overhead", "path_maintenance", "rtt_samples"):
-            require(type(ui[name]) is int and ui[name] >= 0, "invalid UI counter")
-        require(ui["own"] == ui["transit"] == 0, "non-idle accounting")
-        require(ui["rtt_samples"] > 0, "missing RTT samples")
-        interval = row["ui_observation_window_s"]
-        require(type(interval) in (int, float) and math.isfinite(interval) and interval >= row["screen_off_window_s"],
-                "invalid UI interval")
-        for name in ("TCP_v4", "UDP_v4", "TCP_v6", "UDP_v6"):
-            require(row["fresh_transactions_after_wake"][name] is True, "wake echo failed")
-        require(row["tun_gone"] is True, "missing disconnect check")
-        total, packets, payload = checked_totals(row)
-        print(f"{mode} | {total} IP bytes | {packets} packets | {payload} TCP payload bytes | "
-              f"RTT count {ui['rtt_samples']} over {row['ui_observation_window_s']} UI seconds")
+        try:
+            check_mode(i, mode, row)
+        except ValueError as error:
+            # Use the expected mode from MODES, never a label from the input.
+            raise ValueError(f"{mode}: {error}") from None
+
+
+def check_mode(i, mode, row):
+    require(type(row["position"]) is int and (row["position"], row["mode"]) == (i, mode),
+            "unexpected run order")
+    require(row["screen_start"] == row["screen_end"] == "Asleep", "screen state")
+    require(row["android_underlay"] == "Wi-Fi unmetered", "unexpected underlay")
+    events = row["path_event_deltas"]
+    require(set(events) == set(PATH_EVENTS), "unexpected path events")
+    for event in PATH_EVENTS:
+        require(type(events[event]) is int and events[event] == 0, "path event during sample")
+    ui = row["ui_deltas"]
+    for name in ("own", "transit", "overhead", "path_maintenance", "rtt_samples"):
+        require(type(ui[name]) is int and ui[name] >= 0, "invalid UI counter")
+    require(ui["own"] == ui["transit"] == 0, "non-idle accounting")
+    require(ui["rtt_samples"] > 0, "missing RTT samples")
+    interval = row["ui_observation_window_s"]
+    require(type(interval) in (int, float) and math.isfinite(interval) and interval >= row["screen_off_window_s"],
+            "invalid UI interval")
+    for name in ("TCP_v4", "UDP_v4", "TCP_v6", "UDP_v6"):
+        require(row["fresh_transactions_after_wake"][name] is True, "wake echo failed")
+    require(row["tun_gone"] is True, "missing disconnect check")
+    total, packets, payload = checked_totals(row)
+    print(f"{mode} | {total} IP bytes | {packets} packets | {payload} TCP payload bytes | "
+          f"RTT count {ui['rtt_samples']} over {row['ui_observation_window_s']} UI seconds")
 
 
 def totals(table, port):

@@ -736,6 +736,12 @@ def drive_vpn(binary, work, device, node_id):
         client.action.emit("clicked")
         wait_for(lambda: client.notice.get_visible() and not client.nearby_stop)
         assert not client.window.get_visible_dialog()
+        # A fresh VPN-only attempt must not turn into a LAN broadcast on relaunch.
+        assert read_vpn(client.vpn_path) == {"required": True, "contact": None}
+        vpn.drop()
+        assert type(client)(binary).vpn_required
+        vpn.reconnect()
+        assert client.check_vpn() and client.vpn_key == vpn.key
         assert tr("Local discovery stays off", "Поиск в локальной сети выключен") in client.scope.get_text()
         for response in ("cancel", "approve"):
             client.vpn_button.emit("clicked")
@@ -755,7 +761,7 @@ def drive_vpn(binary, work, device, node_id):
                        for pin, _, _ in participant.parse_contacts(contacts))
             answer_dialog(client.window, dialog, response)
             if response == "cancel":
-                assert not client.nearby_stop and not client.vpn_path.exists()
+                assert not client.nearby_stop and read_vpn(client.vpn_path) == {"required": True, "contact": None}
         client.action.emit("clicked")
         connected = tr("Verified participant via VPN", "Участник подтверждён через VPN")
         wait_for(lambda: client.summary.get_text() == connected)

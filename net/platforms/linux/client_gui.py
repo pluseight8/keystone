@@ -1484,6 +1484,10 @@ class Client(Adw.Application):
                     return
                 selected = self.vpn_draft or self.vpn_contact
                 if selected is None and current is None:
+                    # Persist the tunnel requirement before starting discovery.
+                    # A failed attempt must not auto-start on LAN after a restart.
+                    if not self.save_vpn(True, None):
+                        return
                     self.start_nearby(None)
                     return
                 if selected and current in {pin for pin, _, _ in participant.parse_contacts(selected)}:

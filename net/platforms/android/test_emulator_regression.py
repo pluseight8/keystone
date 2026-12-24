@@ -741,6 +741,20 @@ class IdleEvidenceTests(unittest.TestCase):
             with patch.dict(self.data, {field: "f" * 64}), self.assertRaises(ValueError):
                 self.read()
 
+    def test_idle_failure_reports_only_fixed_mode_and_reason(self):
+        prefix = b"KNP:modem\nKNP:boot\nKNP:scenario\nKNP:phase:idle-wake\nValueError: "
+        row = self.data["modes"][1]
+        row["ui_deltas"]["rtt_samples"] = 0
+        row["private"] = "secret"
+        self.path.write_text(json.dumps(self.data))
+        with self.assertRaises(ValueError) as caught:
+            self.read()
+        line = prefix + str(caught.exception).encode()
+        self.assertEqual(failure_hint(line), "Normal: missing RTT samples")
+        for bad in (line + b" secret", prefix + b"secret: missing RTT samples", prefix + b"Normal: secret"):
+            self.assertNotIn("secret", failure_hint(bad))
+            self.assertNotIn("missing RTT samples", failure_hint(bad))
+
     def test_incomplete_or_incoherent_samples(self):
         row = self.data["modes"][0]
         for target, key, value in [

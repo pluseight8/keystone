@@ -2,6 +2,14 @@
 
 Keystone remains a controlled alpha. This log continues the [reinstallation checkpoint](verification-stage-eight.md#14-december-2026--reinstallation-checkpoint). All network fixtures use isolated links and disposable identities. No test authorizes a public relay, exit or system-wide installation.
 
+## 24 December 2026 · VPN selection across restarts
+
+**Release blocked.** [The corrected Android 62 APK](evidence/android-62-dns-stop.json) repeated the documented forced-stop DNS failure on API 35 after two successful exit suites. [The Linux 300-second receipt](evidence/linux-62-mixed-300.json) matched a fresh day_evidence.py extraction. A reboot interrupted the 9,000-second, idle and Android document runs. Discard these incomplete results.
+
+The desktop now saves Require VPN before automatic discovery starts. A failed discovery leaves no approved contact and still requires the VPN after restart. The Wayland test failed before the change and passed after it, including tunnel removal and recovery. The [main workflow](https://github.com/pluseight8/keystone/actions/runs/51402449848) also failed Android idle validation after 20 echoes. The original annotation omitted the failed counter. Idle checks now expose only the expected mode and a fixed validation reason. A regression rejects unexpected strings. All 288 Android host tests and 23 participant tests passed.
+
+Fresh isolated trials use [d7a8f1d](https://github.com/pluseight8/keystone/commit/d7a8f1d150df2cb65a4bb5aab672fa1d84d9979d), worker SHA-256 `310271b5673ab42c93b077bd408d2c3768dbb768391b8bf4884056f4a6c12e28` and APK SHA-256 `7ba8d302b52247a213f760415379df4da9cbf592a0db20fecc2d39754e388243`. Check the private d7a8f1d snapshot for completed mixed, idle and document results. These runs cover the worker and APK only. The updated desktop launcher needs its own package checks.
+
 ## 23 December 2026 · Bazzite KDE and Android 60
 
 [Build, installation and live trial log](recovery-dec23.md) for [3d94f8c](https://github.com/pluseight8/keystone/commit/3d94f8c2ff1dc15a1a315dc6314e715688f16601). Keep the closed-test decision below. The previous workspace’s unfinished tests have no credit here.

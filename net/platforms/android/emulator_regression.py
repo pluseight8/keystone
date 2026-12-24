@@ -496,6 +496,15 @@ def failure_hint(output):
                         output, re.M)
     if profile:
         return profile[1].decode() + location
+    idle_check = re.search(
+        rb"^ValueError: ((?:Economy|Normal|Low Latency): (?:unexpected run order|screen state|"
+        rb"unexpected underlay|unexpected path events|path event during sample|invalid UI counter|"
+        rb"non-idle accounting|missing RTT samples|invalid UI interval|wake echo failed|"
+        rb"missing disconnect check|peer connection changed|wrong sample duration|missing peer traffic|"
+        rb"IP bytes cannot carry this TCP payload|IP byte total differs|TCP byte total differs))$",
+        output, re.M)
+    if idle_check:
+        return idle_check[1].decode() + location
     idle = re.search(rb"^RuntimeError: ((?:Economy|Normal|Low Latency): unexpected path event during sampling "
                      rb"\((?:metering|other)\))$", output, re.M)
     if idle:
