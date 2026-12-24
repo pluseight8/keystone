@@ -18,6 +18,16 @@ The subsequent Linux worker (SHA-256 `c3207da6fd1f951d2f1c358e5e734f0277a34015a4
 
 The r550 portable archive SHA-256 is `99f8b0661847cd307b5faa61c099b03b4d6ffa46bcbb5cf184ca09ecc96eaa0b`. The updated build passed 160 Rust tests (two ignored), eight portable checks, isolated GIO startup and both installed Wayland labs. Gitleaks reported no findings in the tracked tree. Check the separate 9a2bb9d snapshot under the user's private keystone-tests state for r550 receipts. The Android APK is unchanged by the Linux-only fix. Do not install the disposable APK over a differently signed build.
 
+### Measurements on 24 December
+
+[The r550 worker](evidence/linux-r550-mixed-300.json) completed 30 TCP, 30 UDP/IPv4 and 30 UDP/IPv6 echoes in 300 seconds on Bazzite. The receipt matched a second extraction. Neither UDP family timed out. The 9,000-second and 24-hour checks require separate receipts.
+
+[Direct upload latency](evidence/flow-r550.json) used the [published source](https://github.com/pluseight8/keystone/commit/0cdbaee7a4744841e552ed69c40bc364663c2a37) and the r550 worker. All 80 uploads verified 1 MiB. All 80 authenticated probes finished before the service completed its reads. Loaded p95 was 5.704 ms for TLS and 2.244 ms for QUIC. Each trial used an isolated loopback namespace on a shared host. These timings do not predict internet or handset performance.
+
+[Android 62 with r550 over a private VPN](evidence/android-62-r550-vpn.json) found one mutual neighbor in one tap on API 35. The session stopped on tunnel loss with no unexpected direct connections. The fixture supports multicast. [The LAN trial](evidence/android-62-r550-lan.json) passed English and Russian layout checks and observed one Linux and two Android session key rotations.
+
+With the earlier d7a8f1d worker, [Android idle](evidence/android-dec24-idle.json) passed 20 authenticated exchanges in 674.9 seconds. Separate 135-second screen-off windows counted 23 packets for Economy, 37 for Normal and 58 for Low Latency. These counts do not measure battery life. [Setup](evidence/android-dec24-setup.json) failed after 448.7 seconds. An independent app received direct A and AAAA responses after forced stop. Two exit suites passed before the failure. Keep the release blocked.
+
 ## 23 December 2026 · Bazzite KDE and Android 60
 
 [Build, installation and live trial log](recovery-dec23.md) for [3d94f8c](https://github.com/pluseight8/keystone/commit/3d94f8c2ff1dc15a1a315dc6314e715688f16601). Keep the closed-test decision below. The previous workspace’s unfinished tests have no credit here.

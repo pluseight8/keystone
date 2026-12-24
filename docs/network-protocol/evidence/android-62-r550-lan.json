@@ -1,0 +1,52 @@
+{
+  "android_api": 35,
+  "tap_backend": "netsim",
+  "vpn_routes_observed": false,
+  "vpn_dial_observed": false,
+  "linux_before": 0,
+  "trials": [
+    {
+      "stop": "disconnect",
+      "linux_connected": 1,
+      "android_connected": 1,
+      "linux_after": 0,
+      "android_stopped": true
+    },
+    {
+      "stop": "home",
+      "linux_connected": 1,
+      "android_connected": 1,
+      "linux_after": 0,
+      "android_stopped": true
+    }
+  ],
+  "apk_sha256": "7ba8d302b52247a213f760415379df4da9cbf592a0db20fecc2d39754e388243",
+  "worker_sha256": "c3207da6fd1f951d2f1c358e5e734f0277a34015a4df61308fc1f4aef354364f",
+  "host_first": {
+    "android_connect_taps": 1,
+    "android_direct_neighbors": [
+      0,
+      1,
+      0,
+      1
+    ],
+    "linux_peer_restart": true,
+    "android_stopped": true
+  },
+  "russian_host": {
+    "locale": "ru-RU",
+    "android_connect_taps": 1,
+    "android_direct_neighbors": [
+      0,
+      1,
+      0
+    ],
+    "linux_connected": 1,
+    "linux_fresh_samples": 2,
+    "android_stopped": true
+  },
+  "session_key_rotations": {
+    "linux": 1,
+    "android": 2
+  }
+}
