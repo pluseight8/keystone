@@ -30,6 +30,7 @@ for release in 1 2; do
     "$linux/fedora/build_rpm.sh" /tmp/packages/*-"$release".rpm-source.tar /tmp/packages
 done
 python3 -B "$linux/fedora/test_portable.py" /tmp/packages/*-1.portable.tar /tmp/packages/*-2.portable.tar
+python3 -IB "$linux/fedora/test_bundle.py" /tmp/packages/*-1.portable.tar /tmp/packages/*-2.portable.tar
 "$linux/fedora/test_rpm.sh" /tmp/packages/*-1.*rpm /tmp/packages/*-2.*rpm
 if (( $# )); then
     install -m 0644 /tmp/packages/*.portable.tar /result/

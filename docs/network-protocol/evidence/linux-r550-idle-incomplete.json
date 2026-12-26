@@ -1,0 +1,178 @@
+{
+  "version": 1,
+  "sha256": {
+    "worker": "c3207da6fd1f951d2f1c358e5e734f0277a34015a4df61308fc1f4aef354364f",
+    "ip": "b590da388921d7257386c3a5e1ec3d2ea31cb4d11e6f7a5a9b11f2782c838265",
+    "participant_idle_lab.py": "119618073c6c72850571d5e813fa2433b1db5ff3fda42ae669948adb2d20fd93",
+    "participant.py": "a7ebd857faaacd0085c5804c2d6ae8d0f034607c98b695e25f8940d160a51ac7",
+    "participant_graph_lab.py": "82293389499bad0b6288a6326a45f9be3a26e72a7feee40edc19a72efb1026dc",
+    "participant_lab.py": "b94e01551dbfae640ec339b459271fff85aa7cbd1b2812824b1f206c0b0c730d",
+    "netns_lab.py": "595af1fe49e631d83c7c48405bde098966d44e04b7998e7d3c6c34c73bcedbbe"
+  },
+  "requested_active_s": 86400,
+  "tokio_threads": 2,
+  "cpu_ticks_per_s": 100,
+  "expected_edges": 3,
+  "sample_interval_ms": 1000,
+  "sample_gap_limit_ms": 2500,
+  "worker_heartbeat_ms": 2000,
+  "report_gap_limit_ms": 3500,
+  "tx_scope": "per isolated host interface including operating system traffic",
+  "passed": false,
+  "hosts": [
+    {
+      "worker": {
+        "initial": {
+          "rss_kib": 12812,
+          "fds": 17,
+          "sockets": 9,
+          "threads": 3
+        },
+        "peak": {
+          "rss_kib": 12812,
+          "fds": 17,
+          "sockets": 9,
+          "threads": 3
+        },
+        "final": {
+          "rss_kib": 6200,
+          "fds": 17,
+          "sockets": 9,
+          "threads": 3
+        },
+        "cpu_ms": 11270.0
+      },
+      "observer": {
+        "initial": {
+          "rss_kib": 3736,
+          "fds": 5,
+          "sockets": 2,
+          "threads": 1
+        },
+        "peak": {
+          "rss_kib": 3736,
+          "fds": 5,
+          "sockets": 2,
+          "threads": 1
+        },
+        "final": {
+          "rss_kib": 2836,
+          "fds": 5,
+          "sockets": 2,
+          "threads": 1
+        },
+        "cpu_ms": 0.0
+      },
+      "reports": 31068,
+      "max_report_gap_ms": 2327,
+      "tx_bytes": 799022,
+      "tx_packets": 5201,
+      "last_report_age_ms": 1090
+    },
+    {
+      "worker": {
+        "initial": {
+          "rss_kib": 12636,
+          "fds": 17,
+          "sockets": 9,
+          "threads": 3
+        },
+        "peak": {
+          "rss_kib": 12636,
+          "fds": 17,
+          "sockets": 9,
+          "threads": 3
+        },
+        "final": {
+          "rss_kib": 5824,
+          "fds": 17,
+          "sockets": 9,
+          "threads": 3
+        },
+        "cpu_ms": 10590.0
+      },
+      "observer": {
+        "initial": {
+          "rss_kib": 3796,
+          "fds": 5,
+          "sockets": 2,
+          "threads": 1
+        },
+        "peak": {
+          "rss_kib": 3796,
+          "fds": 5,
+          "sockets": 2,
+          "threads": 1
+        },
+        "final": {
+          "rss_kib": 2988,
+          "fds": 5,
+          "sockets": 2,
+          "threads": 1
+        },
+        "cpu_ms": 0.0
+      },
+      "reports": 31068,
+      "max_report_gap_ms": 2303,
+      "tx_bytes": 799022,
+      "tx_packets": 5201,
+      "last_report_age_ms": 1067
+    },
+    {
+      "worker": {
+        "initial": {
+          "rss_kib": 12672,
+          "fds": 17,
+          "sockets": 9,
+          "threads": 3
+        },
+        "peak": {
+          "rss_kib": 12672,
+          "fds": 18,
+          "sockets": 10,
+          "threads": 3
+        },
+        "final": {
+          "rss_kib": 5952,
+          "fds": 17,
+          "sockets": 9,
+          "threads": 3
+        },
+        "cpu_ms": 10330.0
+      },
+      "observer": {
+        "initial": {
+          "rss_kib": 3700,
+          "fds": 5,
+          "sockets": 2,
+          "threads": 1
+        },
+        "peak": {
+          "rss_kib": 3700,
+          "fds": 5,
+          "sockets": 2,
+          "threads": 1
+        },
+        "final": {
+          "rss_kib": 2820,
+          "fds": 5,
+          "sockets": 2,
+          "threads": 1
+        },
+        "cpu_ms": 0.0
+      },
+      "reports": 31068,
+      "max_report_gap_ms": 2272,
+      "tx_bytes": 799022,
+      "tx_packets": 5201,
+      "last_report_age_ms": 1038
+    }
+  ],
+  "started_utc": "2026-12-24T13:54:18.235520+00:00",
+  "warmup_ms": 17044,
+  "graph_checks": 62137,
+  "max_sample_gap_ms": 1940,
+  "active_ms": 62136009,
+  "elapsed_ms": 100100054,
+  "suspended_ms": 37964045
+}

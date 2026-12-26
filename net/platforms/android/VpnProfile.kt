@@ -284,6 +284,15 @@ internal class VpnPeerChoice(context: Context) {
     private val prefs = context.getSharedPreferences("vpn-peer", Context.MODE_PRIVATE)
     val selected get() = prefs.all.isNotEmpty()
 
+    // A previous client treats this nonempty record as unavailable, never as
+    // permission to join a LAN. Mixed or damaged records do not opt into discovery.
+    val discoveryOnly get() = prefs.all == mapOf("discovery" to true)
+
+    fun requireVpnForDiscovery(): Boolean = runCatching {
+        require(!selected || discoveryOnly)
+        prefs.edit().putBoolean("discovery", true).commit()
+    }.getOrDefault(false)
+
     companion object {
         const val MAX_PEERS = 8
         const val MAX_INPUT = MAX_PEERS * VpnProfile.SETUP_DOCUMENT_LIMIT
@@ -310,7 +319,7 @@ internal class VpnPeerChoice(context: Context) {
             "${peer.target}@${peer.endpoint}"
         }
         require(parse(code, device) == peers)
-        prefs.edit().putString("device", device).putString("code", code).commit()
+        prefs.edit().remove("discovery").putString("device", device).putString("code", code).commit()
     }.getOrDefault(false)
 
     fun forget() = prefs.edit().clear().commit()

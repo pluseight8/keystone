@@ -1,0 +1,46 @@
+{
+  "scenario": "idle",
+  "android_api": 35,
+  "apk_sha256": "a72982c307e1af86b61e45ebd5507b773917c1c1b77b53c236f46a02b77e5321",
+  "binary_sha256": "c3207da6fd1f951d2f1c358e5e734f0277a34015a4df61308fc1f4aef354364f",
+  "checks": [
+    "--compare-idle"
+  ],
+  "observed": [],
+  "last_phase": "idle-wake",
+  "authenticated_echoes": 20,
+  "direct_paths": [],
+  "exit_suites": 0,
+  "handovers": [],
+  "modes": [
+    {
+      "mode": "Economy",
+      "screen_off_seconds": 135.0006,
+      "ip_bytes": 3169,
+      "packets": 23,
+      "tcp_payload_bytes": 1973,
+      "rtt_samples": 1,
+      "ui_seconds": 141.8
+    },
+    {
+      "mode": "Normal",
+      "screen_off_seconds": 135.0015,
+      "ip_bytes": 5117,
+      "packets": 37,
+      "tcp_payload_bytes": 3193,
+      "rtt_samples": 7,
+      "ui_seconds": 141.81
+    },
+    {
+      "mode": "Low Latency",
+      "screen_off_seconds": 135.0017,
+      "ip_bytes": 7831,
+      "packets": 54,
+      "tcp_payload_bytes": 5023,
+      "rtt_samples": 14,
+      "ui_seconds": 141.82
+    }
+  ],
+  "passed": true,
+  "elapsed_seconds": 677.6
+}

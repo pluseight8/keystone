@@ -1,0 +1,266 @@
+{
+  "scenario": "document",
+  "android_api": 35,
+  "apk_sha256": "7ba8d302b52247a213f760415379df4da9cbf592a0db20fecc2d39754e388243",
+  "binary_sha256": "310271b5673ab42c93b077bd408d2c3768dbb768391b8bf4884056f4a6c12e28",
+  "checks": [
+    "--check-setup-document",
+    "--compare-load-modes",
+    "--check-direct-families",
+    "--resume-download",
+    "v4",
+    "--endurance-minutes",
+    "240"
+  ],
+  "observed": [
+    "initial_direct",
+    "secure_windows",
+    "setup",
+    "webview_https",
+    "gateway_loss",
+    "manual_disconnect"
+  ],
+  "last_phase": "disconnect",
+  "authenticated_echoes": 0,
+  "direct_paths": [
+    "before",
+    "active",
+    "gateway-down",
+    "recovered",
+    "after"
+  ],
+  "exit_suites": 123,
+  "handovers": [],
+  "load": [
+    {
+      "run": 1,
+      "mode": "Normal",
+      "family": "v4",
+      "verified_mib": 2,
+      "idle": {
+        "samples": 24,
+        "p50_ms": 9.463,
+        "p95_ms": 15.161,
+        "max_ms": 91.437
+      },
+      "loaded": {
+        "samples": 24,
+        "p50_ms": 91.402,
+        "p95_ms": 100.046,
+        "max_ms": 120.429
+      },
+      "transfers": [
+        {
+          "body_ms": 6516.366047,
+          "echoes": 24
+        }
+      ],
+      "outside_window_ms": []
+    },
+    {
+      "run": 1,
+      "mode": "Normal",
+      "family": "v6",
+      "verified_mib": 2,
+      "idle": {
+        "samples": 24,
+        "p50_ms": 5.624,
+        "p95_ms": 46.46,
+        "max_ms": 50.129
+      },
+      "loaded": {
+        "samples": 24,
+        "p50_ms": 60.617,
+        "p95_ms": 102.208,
+        "max_ms": 102.271
+      },
+      "transfers": [
+        {
+          "body_ms": 6846.256117,
+          "echoes": 24
+        }
+      ],
+      "outside_window_ms": []
+    },
+    {
+      "run": 2,
+      "mode": "Low Latency",
+      "family": "v4",
+      "verified_mib": 2,
+      "idle": {
+        "samples": 24,
+        "p50_ms": 7.266,
+        "p95_ms": 46.723,
+        "max_ms": 90.228
+      },
+      "loaded": {
+        "samples": 24,
+        "p50_ms": 53.093,
+        "p95_ms": 98.122,
+        "max_ms": 104.951
+      },
+      "transfers": [
+        {
+          "body_ms": 6728.938895,
+          "echoes": 24
+        }
+      ],
+      "outside_window_ms": []
+    },
+    {
+      "run": 2,
+      "mode": "Low Latency",
+      "family": "v6",
+      "verified_mib": 2,
+      "idle": {
+        "samples": 24,
+        "p50_ms": 6.253,
+        "p95_ms": 47.512,
+        "max_ms": 49.254
+      },
+      "loaded": {
+        "samples": 24,
+        "p50_ms": 96.012,
+        "p95_ms": 112.627,
+        "max_ms": 135.792
+      },
+      "transfers": [
+        {
+          "body_ms": 6703.839029,
+          "echoes": 24
+        }
+      ],
+      "outside_window_ms": []
+    },
+    {
+      "run": 3,
+      "mode": "Economy",
+      "family": "v4",
+      "verified_mib": 2,
+      "idle": {
+        "samples": 24,
+        "p50_ms": 9.32,
+        "p95_ms": 55.343,
+        "max_ms": 89.775
+      },
+      "loaded": {
+        "samples": 24,
+        "p50_ms": 54.613,
+        "p95_ms": 102.265,
+        "max_ms": 112.15
+      },
+      "transfers": [
+        {
+          "body_ms": 6667.923812,
+          "echoes": 24
+        }
+      ],
+      "outside_window_ms": []
+    },
+    {
+      "run": 3,
+      "mode": "Economy",
+      "family": "v6",
+      "verified_mib": 2,
+      "idle": {
+        "samples": 24,
+        "p50_ms": 5.724,
+        "p95_ms": 10.19,
+        "max_ms": 89.408
+      },
+      "loaded": {
+        "samples": 24,
+        "p50_ms": 52.867,
+        "p95_ms": 109.141,
+        "max_ms": 116.314
+      },
+      "transfers": [
+        {
+          "body_ms": 7044.199466,
+          "echoes": 24
+        }
+      ],
+      "outside_window_ms": []
+    },
+    {
+      "run": 4,
+      "mode": "Normal",
+      "family": "v4",
+      "verified_mib": 2,
+      "idle": {
+        "samples": 24,
+        "p50_ms": 7.662,
+        "p95_ms": 49.536,
+        "max_ms": 90.204
+      },
+      "loaded": {
+        "samples": 24,
+        "p50_ms": 69.82,
+        "p95_ms": 96.737,
+        "max_ms": 115.565
+      },
+      "transfers": [
+        {
+          "body_ms": 6775.337265,
+          "echoes": 24
+        }
+      ],
+      "outside_window_ms": []
+    },
+    {
+      "run": 4,
+      "mode": "Normal",
+      "family": "v6",
+      "verified_mib": 2,
+      "idle": {
+        "samples": 24,
+        "p50_ms": 5.985,
+        "p95_ms": 46.284,
+        "max_ms": 84.762
+      },
+      "loaded": {
+        "samples": 24,
+        "p50_ms": 52.233,
+        "p95_ms": 105.43,
+        "max_ms": 107.906
+      },
+      "transfers": [
+        {
+          "body_ms": 6977.318273,
+          "echoes": 24
+        }
+      ],
+      "outside_window_ms": []
+    }
+  ],
+  "dns_disclosure": [
+    "cancel",
+    "review"
+  ],
+  "resumed_file": {
+    "family": "v4",
+    "interruption": "timeout",
+    "saved_bytes": 524288,
+    "resumed_bytes": 1572864,
+    "verified_bytes": 2097152,
+    "fresh_process": true,
+    "same_vpn": true
+  },
+  "endurance": {
+    "duration_seconds": 14400,
+    "probe_sha256": "80c6cdd9b117ab2b60e783d0d3eef3743b4e68bdc2808d9dd28587f0efa4daef",
+    "webview": "passed",
+    "interval_seconds": 120,
+    "suites": 121,
+    "verified_https_mib": 484,
+    "elapsed_ms": 14427634,
+    "cpu_seconds": 40.89,
+    "peak_threads": 25,
+    "peak_rss_kib": 166464,
+    "window": 10,
+    "first_median_rss_kib": 165230.0,
+    "last_median_rss_kib": 165320.0
+  },
+  "passed": true,
+  "elapsed_seconds": 14899.8
+}

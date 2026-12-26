@@ -315,7 +315,7 @@ def start_vpn(guest, *, previous=None, discovery=False):
         consent = next((n for n in guest.nodes() if n.get("package") == "com.android.vpndialogs"
                         and n.get("resource-id") == "android:id/button1" and n.get("enabled") == "true"
                         and n.get("text", "").lower() == "ok"), None)
-        return consent is not None or (previous is not None and vpn_route(guest))
+        return consent is not None or (previous is not None and vpn_route(guest, discovery))
 
     wait(prompt_or_route, "expected Android consent for the fixture VPN", 12)
     if consent is not None:
@@ -576,7 +576,17 @@ def discover(args, guest):
     guest.await_fixture_wifi()
     with peer(args.binary, None, discovery=True) as (link, proc):
         link.check_direct_paths(guest)
-        route = start_vpn(guest, discovery=True)
+        # No multicast on a /32. An unsuccessful first attempt must still
+        # remember VPN-only operation before any session has been established.
+        narrow = start_vpn(guest)
+        guest.click("Connect")
+        wait(lambda: "VPN peer disconnected" in labels(guest), "expected discovery refusal", 15)
+        guest.shell("am", "force-stop", VPN)
+        wait(lambda: fixture_routes_removed(guest), "test VPN did not stop", 10)
+        guest.shell("am", "force-stop", APP)
+        guest.start_app()
+        check_locked(guest, "VPN required")
+        route = start_vpn(guest, previous=narrow, discovery=True)
         guest.click("Connect")
         wait(lambda: "Networks joined" in labels(guest), "automatic VPN discovery failed", 40)
         require(vpn_route(guest, True) == route and link.inbound and link.outbound, "missing VPN traffic")
@@ -590,9 +600,32 @@ def discover(args, guest):
                 raise RuntimeError("Linux did not authenticate Android")
         guest.shell("am", "force-stop", VPN)
         wait(lambda: "VPN peer disconnected" in labels(guest), "missing VPN loss", 15)
+        check_locked(guest, "VPN peer disconnected")
+        guest.shell("am", "force-stop", APP)
+        guest.start_app()
+        check_locked(guest, "VPN required")
+        guest.open_form()
+        guest.click("Allow local discovery", scroll=True)
+        guest.click("Cancel", package=APP)
+        wait(lambda: any(t.casefold() == "allow local discovery" for t in labels(guest)),
+             "reset did not cancel", 10)
+        guest.shell("am", "force-stop", APP)
+        guest.start_app()
+        check_locked(guest, "VPN required")
+        guest.open_form()
+        guest.click("Allow local discovery", scroll=True)
+        guest.click("Allow", package=APP)
+        wait(lambda: "Stopped" in labels(guest), "reset did not return to idle", 10)
+        guest.shell("am", "force-stop", APP)
+        guest.start_app()
+        wait(lambda: "Stopped" in labels(guest), "expected idle after explicit reset", 10)
+        require(any(node.get("package") == APP and node.get("text") == "Connect"
+                    and node.get("enabled") == "true" for node in guest.nodes()),
+                "expected enabled connection after explicit reset")
         verify_no_own_vpn(guest)
         require(link.direct == link.controls, "direct dial")
         return dict(discovery=True, taps=1, mutual_neighbors=1, stopped_on_loss=True,
+                    locked_after_refusal=True, locked_after_restart=True, explicit_reset=True,
                     unexpected_direct_connections=link.direct - link.controls)
 
 

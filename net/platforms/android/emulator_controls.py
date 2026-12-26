@@ -16,9 +16,32 @@ BACKUP_STAGES = (*STAGES[:-2], "restarted", *STAGES[-2:])
 DOZE_STAGES = ("before", "active", "gateway-down", "wake-offline", "recovered", "after")
 
 
+class IncompleteControls(RuntimeError):
+    """Report the first missing row only after a valid, ordered prefix."""
+
+    def __init__(self, rows):
+        reason = "invalid receipt"
+        if (0 < len(rows) <= len(PATHS) and rows[-1].startswith("FAIL ")
+                and all(re.fullmatch("CONTROL " + path + " (echo|timeout|unreachable|denied|refused)", row)
+                        for path, row in zip(PATHS, rows[:-1]))):
+            # Java exception text may include the target, port or device details.
+            kind = {
+                "FAIL java.net.SocketTimeoutException": "timeout",
+                "FAIL java.net.SocketException": "socket",
+                "FAIL java.net.ConnectException": "connect",
+                "FAIL java.io.EOFException": "eof",
+                "FAIL java.io.IOException": "io",
+                "FAIL java.lang.IllegalStateException": "state",
+                "FAIL java.lang.SecurityException": "security",
+            }.get(rows[-1].partition(":")[0], "other")
+            reason = f"missing {PATHS[len(rows) - 1]}, {kind}"
+        super().__init__("Incomplete Android direct path controls")
+        self.reason = reason
+
+
 def check_rows(rows, direct):
     if len(rows) != 5 or rows[-1] != "PASS controls":
-        raise RuntimeError("Incomplete Android direct path controls")
+        raise IncompleteControls(rows)
     for path, row in zip(PATHS, rows):
         expected = "echo" if direct else "(?:timeout|unreachable|denied|refused)"
         if not re.fullmatch("CONTROL " + path + " " + expected, row):
@@ -126,8 +149,16 @@ class DirectControls:
             self.verify()
 
         boundary()
-        rows = guest.probe("controls", "PASS controls", self.port)
-        check_rows(rows, direct)
+        try:
+            rows = guest.probe("controls", "PASS controls", self.port)
+            check_rows(rows, direct)
+        except (RuntimeError, TimeoutError) as error:
+            # A missing receipt must not hide a packet the host actually received.
+            if not direct:
+                self.verify()
+            if isinstance(error, IncompleteControls):
+                raise RuntimeError(f"{error} at {stage} ({error.reason})") from None
+            raise
         if direct:
             self.expected += 1
         boundary()

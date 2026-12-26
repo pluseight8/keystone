@@ -760,7 +760,8 @@ class Emulator:
             return None
 
         rows = ExitFixture.wait(read, timeout)
-        print("\n".join(rows), flush=True)
+        if expected != "PASS controls":
+            print("\n".join(rows), flush=True)
         if expected.startswith("NO CONNECTION"):
             valid = (len(rows) == 1 and re.fullmatch(r"NO CONNECTION (timeout|unreachable|denied|refused)", rows[0])
                      and (expected == "NO CONNECTION" or rows[0] == expected))
@@ -775,6 +776,9 @@ class Emulator:
             valid = (not any(row.startswith(("FAIL", "NO CONNECTION")) for row in rows)
                      and expected in rows)
         if not valid:
+            if expected == "PASS controls":
+                from emulator_controls import IncompleteControls
+                raise IncompleteControls(rows)
             raise RuntimeError(f"probe missing {expected!r}")
         return rows
 

@@ -29,6 +29,34 @@ CONNECTED = ("connected", HOSTS - 1)
 MAX_REPORT_GAP = 3.5
 MAX_SAMPLE_GAP = 2.5
 TICKS = os.sysconf("SC_CLK_TCK")
+FAILURE_REASONS = frozenset({
+    "expected the local route observer", "process ended", "process changed",
+    "worker failed to exit cleanly", "worker ended", "lost neighbor", "late heartbeat",
+    "unexpected report length", "worker executable changed", "worker stopped reporting",
+    "interface counters reset", "expected a complete graph", "no stable initial graph",
+    "unexpected TCP graph", "sampling gap", "incomplete interval", "idle comparison failed",
+})
+
+
+@contextlib.contextmanager
+def capture_failure(result, start=None, boot=None):
+    """Keep the first failure separate from the last successful observation."""
+    try:
+        yield
+    except BaseException as error:
+        if "failure" not in result:
+            # Never export arbitrary exception text, paths or child command lines.
+            reason = error.args[0] if len(error.args) == 1 else None
+            if type(reason) is not str or reason not in FAILURE_REASONS:
+                reason = "fixture error"
+            failure = {"reason": reason, "at_utc": datetime.now(UTC).isoformat()}
+            if start is not None:
+                active = time.monotonic() - start
+                elapsed = time.clock_gettime(time.CLOCK_BOOTTIME) - boot
+                failure.update(active_ms=round(1000 * active), elapsed_ms=round(1000 * elapsed),
+                               suspended_ms=round(1000 * max(0, elapsed - active)))
+            result["failure"] = failure
+        raise
 
 
 def transmitted(ns):
@@ -118,8 +146,10 @@ class Worker:
             now = time.monotonic()
             if self.data is not None:
                 gap = now - self.last
-                if self.status != CONNECTED or gap > MAX_REPORT_GAP:
-                    raise RuntimeError("lost neighbor or late heartbeat")
+                if self.status != CONNECTED:
+                    raise RuntimeError("lost neighbor")
+                if gap > MAX_REPORT_GAP:
+                    raise RuntimeError("late heartbeat")
                 self.data["reports"] += 1
                 self.data["max_report_gap_ms"] = max(self.data["max_report_gap_ms"], round(1000 * gap))
             self.last = now
@@ -187,6 +217,8 @@ def idle(binary, ip, seconds, result, root, hosts):
         result["hosts"] = [w.begin(binary, ip) for w in workers]
         start = previous = time.monotonic()
         boot = time.clock_gettime(time.CLOCK_BOOTTIME)
+        # Record the observed failure before worker shutdown can delay or mask it.
+        stack.enter_context(capture_failure(result, start, boot))
         result.update(started_utc=datetime.now(UTC).isoformat(), warmup_ms=round(1000 * (start - warmup)),
                       graph_checks=1, max_sample_gap_ms=0)
         print("Stable graph, measuring idle traffic", flush=True)
@@ -250,14 +282,15 @@ def main():
         parser.error("choose a new output file")
     with output:
         try:
-            with network(HOSTS) as hosts, tempfile.TemporaryDirectory() as work:
-                idle(binary, ip, args.seconds, result, Path(work), hosts)
-            result["passed"] = all(graph.digest(p) == hashes[k] for k, p in files.items())
+            with capture_failure(result):
+                with network(HOSTS) as hosts, tempfile.TemporaryDirectory() as work:
+                    idle(binary, ip, args.seconds, result, Path(work), hosts)
+                result["passed"] = all(graph.digest(p) == hashes[k] for k, p in files.items())
+                if not result["passed"]:
+                    raise SystemExit("idle comparison failed")
         finally:
             json.dump(result, output, separators=(",", ":"))
             output.write("\n")
-    if not result["passed"]:
-        raise SystemExit("idle comparison failed")
 
 
 if __name__ == "__main__":

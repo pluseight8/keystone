@@ -1,6 +1,8 @@
 # Keystone for Android
 
-## One-button connection · 0.1.61-alpha-test (62)
+## One-button connection · 0.1.62-alpha-test (63)
+
+Connect on an existing VPN now remembers the VPN requirement before discovery, even when multicast is unavailable. Reconnect your VPN and tap Connect. To permit LAN discovery again, confirm **Settings → Allow local discovery**. This stores only a flag in the private VPN preference file. Existing pinned peers retain their separate workflow. Code 62 treats the flag as an unavailable selection after rollback. Restore code 63 to manage it.
 
 Code 60 checks the VPN interface on specific routes as well as both default routes. On Android 13 and later the routes must also be unicast. If recovery cannot confirm a matching profile, check VPN routes before resuming transfers. This display does not protect DNS after a forced stop.
 
@@ -14,7 +16,7 @@ In code 57 **Settings → Export diagnostics** shows the effective mode under `p
 
 The exporter copies only the documented fields and the five public RTT measurements. A missing or malformed required value prevents export. An unknown field is omitted. Review the byte counts and timing before sharing. The Android load comparison now checks the secure preview for each mode outside the traffic measurement and cancels it without creating files.
 
-**DNS after a forced stop.** On [Android 10](../../../docs/network-protocol/evidence/android-v46-api29-lockdown-failure.json) and [Android 15](../../../docs/network-protocol/evidence/android-v51-job-153562907511.json), a separate app received direct A and AAAA answers from the private test network with Android blocking enabled. On Android 15 the app reported no active default network. The controller rechecked blocking, the absent VPN process and both missing tunnel routes. These tests used Android's DnsResolver. Do not rely on system blocking for DNS confidentiality after process loss. Test your own OS and device separately. In [isolated Android 16 (API 36) tests](../../../docs/network-protocol/evidence/android-v54-job-153780510449.json), a separate app also received direct A and AAAA responses. The Android 17 result was inconclusive; these results do not establish protection on physical phones.
+**DNS after a forced stop.** On [Android 10](../../../docs/network-protocol/evidence/android-v46-api29-lockdown-failure.json) and [Android 15](../../../docs/network-protocol/evidence/android-v51-job-153562907511.json), a separate app received direct A and AAAA answers from the private test network with Android blocking enabled. On Android 15 the app reported no active default network. The controller rechecked blocking, the absent VPN process and both missing tunnel routes. These tests used Android's DnsResolver. Do not rely on system blocking for DNS confidentiality after process loss. Test your own OS and device separately. In [isolated Android 16 (API 36) tests](../../../docs/network-protocol/evidence/android-v54-job-153780510449.json), a separate app also received direct A and AAAA responses. [Android 17](../../../docs/network-protocol/evidence/android-60-api37-setup.json) also returned direct answers. These results do not establish protection on physical phones.
 
 [A second Android 10 run with Preview 54](../../../docs/network-protocol/evidence/android-v54-api29-lockdown-failure.json) used fresh names for both APIs in the same independent app. After force-stop, `InetAddress.getAllByName` returned no address and the direct listener saw no query for that name. The typed `DnsResolver` calls still sent both queries outside the VPN and received direct answers. The app reported no active network. An unresolved name or a failed TCP connection cannot establish DNS privacy.
 
@@ -339,6 +341,8 @@ The workflow retains `android-endurance.json` for seven days in the `keystone-an
 The setup, backup, document, languages and Android 16 Preview guests use `--check-direct-families` in addition to the IPv4 TCP control. The [host listeners](emulator_controls.py) bind only to loopback in an isolated namespace. Before connecting and after a manual disconnect the ordinary app must receive its own fresh marker over TCP and UDP through both Android emulator aliases (`10.0.2.2` and `fec0::2`). Run the checks on an AOSP image with both aliases available. A missing positive control invalidates the run.
 
 With the VPN active, while the gateway is stopped and after recovery, the app must report a recognized socket failure for all four paths. The listeners must observe no new accept or datagram, including a TCP connection that sent no bytes. The runner verifies both VPN routes before and after each group. The setup and backup guests also try all four paths during a lockdown force-stop and after reboot. Before and after the force-stop socket checks, the VPN process and both tunnel routes must be absent and Android must still report blocking for the tested VPN package. These controls check specific destinations and times. They cannot rule out every possible leak on a physical network.
+
+An incomplete probe fails the check. For an ordered sequence ending in a probe error, the diagnostic names the stage, the first missing transport and address family, and a fixed error category. The missing row alone cannot establish whether a packet escaped. During protected checks the runner also checks the host listeners when the probe fails and reports any observed traffic first.
 
 ### Resource use during repeated application traffic
 

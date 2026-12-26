@@ -1,0 +1,32 @@
+{
+  "scenario": "radio",
+  "android_api": 35,
+  "apk_sha256": "a72982c307e1af86b61e45ebd5507b773917c1c1b77b53c236f46a02b77e5321",
+  "binary_sha256": "c3207da6fd1f951d2f1c358e5e734f0277a34015a4df61308fc1f4aef354364f",
+  "checks": [
+    "--check-nearby",
+    "--check-first-invitation",
+    "--check-metered-wifi",
+    "--cost-settle-seconds",
+    "35",
+    "--check-diagnostics",
+    "--check-sleep",
+    "--check-emulated-cellular",
+    "--check-reboot"
+  ],
+  "observed": [
+    "diagnostics",
+    "metered_economy",
+    "screen_wake",
+    "cellular",
+    "restored_wifi",
+    "reboot"
+  ],
+  "last_phase": "reboot-echo",
+  "authenticated_echoes": 28,
+  "direct_paths": [],
+  "exit_suites": 0,
+  "handovers": [],
+  "passed": true,
+  "elapsed_seconds": 514.6
+}

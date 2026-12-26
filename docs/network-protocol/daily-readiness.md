@@ -2,6 +2,16 @@
 
 Keystone remains a controlled alpha. This log continues the [reinstallation checkpoint](verification-stage-eight.md#14-december-2026--reinstallation-checkpoint). All network fixtures use isolated links and disposable identities. No test authorizes a public relay, exit or system-wide installation.
 
+## 26 December 2026 · Android 63 and Bazzite r550
+
+**Release blocked.** [Forced stop](evidence/android-63-setup.json) still permitted direct A and AAAA responses on API 35. Earlier tests reproduced this on [API 36](evidence/android-60-api36-setup.json) and [API 37](evidence/android-60-api37-setup.json). [Backup recovery](evidence/android-63-backup.json) exceeded the readiness deadline after gateway restart. Check the separate backup-repeat trial in the private android63-dec26 directory. Physical acceptance remains open.
+
+APK SHA-256 `a72982c307e1af86b61e45ebd5507b773917c1c1b77b53c236f46a02b77e5321` uses a disposable signer. The API 35 emulator passed [VPN discovery](evidence/android-63-vpn.json), [pinned peers](evidence/android-63-pinned.json), [LAN key rotation](evidence/android-63-nearby.json), [radio recovery](evidence/android-63-radio.json) and [three idle modes](evidence/android-63-idle.json). Code 62 failed the new restart check. Code 63 retained VPN-only selection after failed discovery, tunnel loss and restart. Explicit reset succeeded. [Four hours](evidence/android-63-document.json) verified 484 MiB over 121 suites with peak RSS 165848 KiB. Loaded p95 ranged from 98.173 to 664.167 ms. The [code 62 trial](evidence/android-62-four-hours.json) used a different pair.
+
+Bazzite installer SHA-256 `16a113899ac360813b49049350552482274ea9cb0cd1f5d218eaf960614611ef` wraps r550. Fresh install, repeated install, update, rollback, corruption rejection and isolated desktop launch passed. The [r550](evidence/linux-r550-mixed-9000.json) and [earlier](evidence/linux-dec24-mixed-9000.json) 9000-second receipts matched day_evidence.py and day_resume.py. Each recovered 50 of 50 induced losses. r550 recorded 74 IPv6 UDP timeouts before retries.
+
+Both day runs were interrupted ([r550](evidence/linux-r550-day-interrupted.json), [previous](evidence/linux-dec24-day-interrupted.json)). Both idle runs failed ([r550](evidence/linux-r550-idle-incomplete.json), [previous](evidence/linux-dec24-idle-incomplete.json)). New idle failures record a bounded reason. Check the new r550-dec26 directory under ~/.local/state/keystone-tests for idle.json and revalidate mixed-86400 with day_evidence.py against the r550 digest below. Keep the original binary unchanged.
+
 ## 24 December 2026 · VPN selection across restarts
 
 **Release blocked.** [The corrected Android 62 APK](evidence/android-62-dns-stop.json) repeated the documented forced-stop DNS failure on API 35 after two successful exit suites. [The Linux 300-second receipt](evidence/linux-62-mixed-300.json) matched a fresh day_evidence.py extraction. A reboot interrupted the 9,000-second, idle and Android document runs. Discard these incomplete results.
@@ -27,6 +37,10 @@ The r550 portable archive SHA-256 is `99f8b0661847cd307b5faa61c099b03b4d6ffa46bc
 [Android 62 with r550 over a private VPN](evidence/android-62-r550-vpn.json) found one mutual neighbor in one tap on API 35. The session stopped on tunnel loss with no unexpected direct connections. The fixture supports multicast. [The LAN trial](evidence/android-62-r550-lan.json) passed English and Russian layout checks and observed one Linux and two Android session key rotations.
 
 With the earlier d7a8f1d worker, [Android idle](evidence/android-dec24-idle.json) passed 20 authenticated exchanges in 674.9 seconds. Separate 135-second screen-off windows counted 23 packets for Economy, 37 for Normal and 58 for Low Latency. These counts do not measure battery life. [Setup](evidence/android-dec24-setup.json) failed after 448.7 seconds. An independent app received direct A and AAAA responses after forced stop. Two exit suites passed before the failure. Keep the release blocked.
+
+[Android 62 radio checks with r550](evidence/android-62-r550-radio.json) completed 28 authenticated exchanges in 472.6 seconds on API 35. The emulator selected Economy on metered Wi-Fi, woke from sleep, used cellular, returned to Wi-Fi and exchanged traffic after reboot. [Idle with r550](evidence/android-62-r550-idle.json) passed 20 exchanges in 675.7 seconds. Economy, Normal and Low Latency recorded 23, 37 and 54 packets respectively over separate 135-second windows. The [optional pinned VPN trial with d7a8f1d](evidence/android-dec24-pinned.json) rejected the wrong identity, retained VPN-only selection across restart and observed zero unexpected direct connections.
+
+Next, verify both 9,000-second receipts with day_evidence.py, then inspect the four-hour Android document run and each 24-hour trial separately. Preserve the worker hashes above. Retry cancelled macOS jobs when hosted runners are available. Keep forced-stop DNS and physical device checks open.
 
 ## 23 December 2026 · Bazzite KDE and Android 60
 

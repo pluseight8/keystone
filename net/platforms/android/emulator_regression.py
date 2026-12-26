@@ -571,6 +571,11 @@ def failure_hint(output):
                         + stopped_app_dns(output, kinds, host[0] if host else None) + location)
             return "Unexpected direct Android DNS traffic at " + stage + location
         return "Android DNS path check failed at " + stage + location
+    controls = re.search(rb"^RuntimeError: (Incomplete Android direct path controls at ([a-z-]+) "
+                         rb"\((?:invalid receipt|missing (?:TCP|UDP) v[46], "
+                         rb"(?:timeout|socket|connect|eof|io|state|security|other))\))$", output, re.M)
+    if controls and controls[2].decode() in (*emulator_controls.BACKUP_STAGES, *emulator_controls.DOZE_STAGES):
+        return controls[1].decode() + location
     if b"RuntimeError: probe missing 'PASS controls'" in output or b"Incomplete Android direct path controls" in output:
         return "Direct TCP and UDP controls did not finish" + location
     if b"KNP:ui-reader-killed" in output and b"RuntimeError: fresh UI dump unavailable" in output:

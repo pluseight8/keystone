@@ -1,0 +1,154 @@
+{
+  "scenario": "backup",
+  "android_api": 35,
+  "apk_sha256": "a72982c307e1af86b61e45ebd5507b773917c1c1b77b53c236f46a02b77e5321",
+  "binary_sha256": "c3207da6fd1f951d2f1c358e5e734f0277a34015a4df61308fc1f4aef354364f",
+  "checks": [
+    "--check-backup",
+    "--check-backup-contact",
+    "--check-handover",
+    "--compare-bound",
+    "first",
+    "--check-direct-families",
+    "--check-backup-dns",
+    "--check-lockdown",
+    "--check-revoke",
+    "--offline-boot"
+  ],
+  "observed": [
+    "initial_direct",
+    "webview_https",
+    "gateway_loss"
+  ],
+  "last_phase": "profile-view-backup-outage",
+  "authenticated_echoes": 0,
+  "direct_paths": [
+    "before",
+    "active",
+    "gateway-down"
+  ],
+  "exit_suites": 1,
+  "handovers": [
+    {
+      "index": 1,
+      "radio": "Cellular",
+      "locked": false,
+      "verified_seconds": 1.09,
+      "fresh_tcp_seconds": 1.23,
+      "original_tcp": "finished",
+      "guest_timing": {
+        "index": 1,
+        "selected_ms": 435,
+        "first_dial_ms": 441,
+        "authenticated_ms": 942,
+        "fresh_echo_ms": 1230,
+        "original": {
+          "outcome": "finished",
+          "operation": "done",
+          "reason": "ok",
+          "vpn_snapshot": "same",
+          "replies": 96,
+          "before_marker": 1,
+          "last_reply_ms": 31528,
+          "terminal_ms": 31779,
+          "peak_echo_ms": 1157,
+          "over_3500_ms": 0
+        },
+        "bound": {
+          "outcome": "finished",
+          "operation": "done",
+          "reason": "ok",
+          "vpn_snapshot": "same",
+          "replies": 96,
+          "before_marker": 2,
+          "last_reply_ms": 31341,
+          "terminal_ms": 31592,
+          "peak_echo_ms": 1299,
+          "over_3500_ms": 0
+        }
+      }
+    },
+    {
+      "index": 2,
+      "radio": "Wifi",
+      "locked": false,
+      "verified_seconds": 5.06,
+      "fresh_tcp_seconds": 5.48,
+      "original_tcp": "closed",
+      "guest_timing": {
+        "index": 2,
+        "selected_ms": 3984,
+        "first_dial_ms": 3985,
+        "authenticated_ms": 4985,
+        "fresh_echo_ms": 5236,
+        "original": {
+          "outcome": "closed",
+          "operation": "read",
+          "reason": "socket",
+          "vpn_snapshot": "same",
+          "replies": 14,
+          "before_marker": 2,
+          "last_reply_ms": 3688,
+          "terminal_ms": 3979,
+          "peak_echo_ms": 150,
+          "over_3500_ms": 0
+        },
+        "bound": {
+          "outcome": "finished",
+          "operation": "done",
+          "reason": "ok",
+          "vpn_snapshot": "same",
+          "replies": 96,
+          "before_marker": 2,
+          "last_reply_ms": 30911,
+          "terminal_ms": 31162,
+          "peak_echo_ms": 1005,
+          "over_3500_ms": 0
+        }
+      }
+    },
+    {
+      "index": 3,
+      "radio": "Cellular",
+      "locked": true,
+      "verified_seconds": 0.92,
+      "fresh_tcp_seconds": 1.39,
+      "original_tcp": "finished",
+      "guest_timing": {
+        "index": 3,
+        "selected_ms": 218,
+        "first_dial_ms": 218,
+        "authenticated_ms": 721,
+        "fresh_echo_ms": 1393,
+        "original": {
+          "outcome": "finished",
+          "operation": "done",
+          "reason": "ok",
+          "vpn_snapshot": "same",
+          "replies": 96,
+          "before_marker": 4,
+          "last_reply_ms": 30468,
+          "terminal_ms": 30719,
+          "peak_echo_ms": 280,
+          "over_3500_ms": 0
+        },
+        "bound": {
+          "outcome": "finished",
+          "operation": "done",
+          "reason": "ok",
+          "vpn_snapshot": "same",
+          "replies": 96,
+          "before_marker": 4,
+          "last_reply_ms": 30661,
+          "terminal_ms": 30912,
+          "peak_echo_ms": 600,
+          "over_3500_ms": 0
+        }
+      }
+    }
+  ],
+  "hint": "Scenario failed. Inspect the corresponding assertion or UI step at emulator_internet.py line 1432 \u2192 emulator_internet.py line 928 \u2192 emulator_internet.py line 241",
+  "probe_sha256": "ef87aa763d02e1bf7a6713d46e2df87c429c417a34c61760713dbf5ce3f11dc0",
+  "passed": false,
+  "elapsed_seconds": 427.7
+}

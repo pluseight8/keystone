@@ -164,6 +164,7 @@ class MainActivity : Activity() {
         }
         displayedVpn = vpn
         val vpnOnly = vpnChoice.selected
+        val discoveryOnly = vpnChoice.discoveryOnly
         val live = KeystoneVpnService.activeSession.takeUnless { stopped || local.active }
         if (displayedSession !== live) disconnectDialog?.dismiss()
         displayedSession = live
@@ -172,7 +173,8 @@ class MainActivity : Activity() {
         // by Android. Never present draft fields as the current VPN profile.
         profileControls.visibility = if (vpnOnly || !stopped) View.GONE else View.VISIBLE
         reviewProfile.visibility = if (live == null) View.GONE else View.VISIBLE
-        val forget = if (rememberedVpnPeers.orEmpty().size > 1) words("Forget VPN peers", "Забыть VPN-контакты")
+        val forget = if (discoveryOnly) words("Allow local discovery", "Разрешить поиск в локальной сети")
+            else if (rememberedVpnPeers.orEmpty().size > 1) words("Forget VPN peers", "Забыть VPN-контакты")
             else words("Forget VPN peer", "Забыть VPN-контакт")
         if (forgetVpnPeer.text != forget) forgetVpnPeer.text = forget
         forgetVpnPeer.visibility = if (vpnOnly && hasKey) View.VISIBLE else View.GONE
@@ -204,7 +206,7 @@ class MainActivity : Activity() {
             local.hosting -> words("Your network is active", "Ваша сеть активна")
             local.active -> words("Starting your network…", "Запуск вашей сети…")
             stopped && local.vpnInterrupted -> words("VPN peer disconnected", "Связь через VPN прервана")
-            stopped && vpnOnly && rememberedVpnPeers == null -> words("VPN peer unavailable", "Контакт для VPN недоступен")
+            stopped && vpnOnly && !discoveryOnly && rememberedVpnPeers == null -> words("VPN peer unavailable", "Контакт для VPN недоступен")
             stopped && vpnOnly && vpn == null -> words("VPN required", "Нужен VPN")
             stopped && vpn == null && nearby.isChecked && local.interrupted -> words("Local connection stopped", "Связь с участниками прервана")
             else -> displayed
@@ -225,7 +227,7 @@ class MainActivity : Activity() {
         val managed = blocking == Protection.ALWAYS_ON || blocking == Protection.LOCKDOWN
         val button = if (showConnect) words("Connect", "Подключиться") else words("Disconnect", "Отключиться")
         if (action.text != button) action.text = button
-        action.isEnabled = if (showConnect) hasKey && (!vpnOnly || (vpn != null && rememberedVpnPeers != null))
+        action.isEnabled = if (showConnect) hasKey && (!vpnOnly || (vpn != null && (discoveryOnly || rememberedVpnPeers != null)))
             else !disconnecting && (local.active || (live != null && !managed))
         action.alpha = if (action.isEnabled) 1f else .5f
         editable.forEach { it.isEnabled = showConnect }
@@ -472,7 +474,10 @@ class MainActivity : Activity() {
             local.hosting -> words(
                 "Direct neighbors · ${local.count}\nNearby hosts connect automatically. No traffic forwarding. Keep Keystone on screen.",
                 "Прямых соседей · ${local.count}\nУчастники рядом подключаются автоматически. Чужой трафик не пересылается. При сворачивании сеть отключится.")
-            stopped && vpnChoice.selected && saved == null -> words(
+            stopped && vpnChoice.discoveryOnly && displayedVpn == null -> words(
+                "Turn on your VPN to reconnect. To connect without it, choose Allow local discovery in Settings.",
+                "Включите VPN для подключения. Для работы без него разрешите поиск в локальной сети в настройках.")
+            stopped && vpnChoice.selected && !vpnChoice.discoveryOnly && saved == null -> words(
                 "Check your device ID or forget the saved peer in Settings.",
                 "Проверьте ID устройства или забудьте сохранённый контакт в настройках.")
             stopped && saved != null && saved.size > 1 && displayedVpn == null -> words(
@@ -1096,16 +1101,21 @@ class MainActivity : Activity() {
             visibility = View.GONE
             setOnClickListener {
                 if (local.active || currentStatus() != "Stopped") return@setOnClickListener
+                val discovery = vpnChoice.discoveryOnly
                 val saved = rememberedVpnPeers.orEmpty()
                 val contact = if (saved.isEmpty()) "" else vpnPeerList(saved) + "\n\n"
                 AlertDialog.Builder(this@MainActivity)
-                    .setTitle(if (saved.size > 1) words("Forget VPN peers?", "Забыть VPN-контакты?")
+                    .setTitle(if (discovery) words("Allow local discovery?", "Разрешить поиск в локальной сети?")
+                        else if (saved.size > 1) words("Forget VPN peers?", "Забыть VPN-контакты?")
                         else words("Forget VPN peer?", "Забыть VPN-контакт?"))
-                    .setMessage(contact + words(
+                    .setMessage(if (discovery) words(
+                        "The next time you connect without a VPN, nearby devices can see your local IP and session ID. Nothing connects now.",
+                        "При следующем подключении без VPN устройства в локальной сети увидят ваш IP и ID сеанса. Сейчас подключения не будет.")
+                        else contact + words(
                         "This restores your previous mode without connecting. Your device ID and other profiles stay the same.",
                         "Вернётся прежний режим без подключения. ID устройства и другие профили сохранятся."))
-                    .setPositiveButton(words("Forget", "Забыть")) { _, _ ->
-                        if (!local.active && currentStatus() == "Stopped") {
+                    .setPositiveButton(if (discovery) words("Allow", "Разрешить") else words("Forget", "Забыть")) { _, _ ->
+                        if (!local.active && currentStatus() == "Stopped" && discovery == vpnChoice.discoveryOnly) {
                             if (vpnChoice.forget()) {
                                 vpnPeers = null
                                 vpnDraft = null
@@ -1113,7 +1123,7 @@ class MainActivity : Activity() {
                                 local.clearVpnNotice()
                                 render()
                                 showSettings(false)
-                            } else message(words("Could not forget the VPN peer.", "Не удалось забыть VPN-контакт."))
+                            } else message(words("Could not update VPN settings.", "Не удалось изменить настройки VPN."))
                         }
                     }.setNegativeButton(android.R.string.cancel, null).showProtected()
             }
@@ -1552,14 +1562,20 @@ class MainActivity : Activity() {
                     requestDisconnect()
                 } else if (vpn != displayedVpn) {
                     vpnChanged()
-                } else if (vpnChoice.selected) {
+                } else if (vpnChoice.selected && !vpnChoice.discoveryOnly) {
                     val saved = rememberedVpnPeers
                     if (vpn != null && saved != null) verifyVpnPeers(vpn, saved) else render()
                 } else if (vpn != null) {
                     val approved = vpnPeers?.takeIf { vpnDraft == peerDraft() }
-                    if (approved != null) verifyVpnPeers(vpn, approved)
-                    else if (nearby.isChecked || mode.isChecked || (peer.text.isBlank() && endpoint.text.isBlank())) {
-                        if (local.start(vpn)) showSettings(false)
+                    if (!vpnChoice.discoveryOnly && approved != null) verifyVpnPeers(vpn, approved)
+                    else if (vpnChoice.discoveryOnly || nearby.isChecked || mode.isChecked ||
+                        (peer.text.isBlank() && endpoint.text.isBlank())) {
+                        // Persist the restriction before starting even an unsuccessful first attempt.
+                        if (!vpnChoice.requireVpnForDiscovery()) {
+                            render()
+                            message(words("Could not save VPN-only mode. Connection stopped.",
+                                "Не удалось сохранить режим «Только VPN». Подключение остановлено."))
+                        } else if (local.start(vpn)) showSettings(false)
                         else message(words("VPN discovery unavailable. No LAN fallback.",
                             "Поиск через VPN недоступен. Поиск вне VPN выключен."))
                     } else {
@@ -1573,6 +1589,8 @@ class MainActivity : Activity() {
                         }
                         verifyVpnPeers(vpn, listOf(selected))
                     }
+                } else if (vpnChoice.selected) {
+                    render()
                 } else if (nearby.isChecked) {
                     if (local.start()) showSettings(false)
                     else message(words("Connect to a private Wi-Fi or Ethernet network without a VPN. Then try again.",

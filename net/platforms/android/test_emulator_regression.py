@@ -1508,6 +1508,46 @@ class DirectControlTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 check_rows(rows, False)
 
+    @patch("emulator_protection.agrees_with_android", return_value=True)
+    def test_incomplete_restarted_controls_report_only_safe_progress(self, policy):
+        prefix = b"KNP:modem\nKNP:boot\nKNP:scenario\nRuntimeError: "
+        guest = Emulator([])
+        guest.tunnel_routes = Mock(return_value=(True, True))
+        guest.probe_start = Mock(return_value="rec")
+        controls = DirectControls()
+        controls.port = 1234
+        blocked = self.responses("denied")
+        for rows, reason in (
+                (blocked[:2] + ["FAIL java.net.SocketException: private"], "missing TCP v6, socket"),
+                (["FAIL private"], "missing TCP v4, other"),
+                (blocked[:3] + ["FAIL java.io.EOFException"], "missing UDP v6, eof"),
+                (blocked[1:3] + ["FAIL java.io.EOFException"], "invalid receipt"),
+                (blocked[:2] + ["PASS controls"], "invalid receipt")):
+            guest.probe_rows = Mock(return_value=rows)
+            with self.subTest(rows=rows), patch("builtins.print") as log, self.assertRaises(RuntimeError) as caught:
+                controls.check(guest, "restarted")
+            expected = f"Incomplete Android direct path controls at restarted ({reason})"
+            self.assertEqual(str(caught.exception), expected)
+            self.assertEqual(failure_hint(prefix + expected.encode()), expected)
+            self.assertNotIn("private", str(log.call_args_list))
+            self.assertNotIn("KNP:paths:", str(log.call_args_list))
+            for injected in (expected.replace("restarted", "private"), expected.replace(reason, "private")):
+                self.assertNotIn("private", failure_hint(prefix + injected.encode()))
+
+    def test_failed_controls_still_check_for_host_traffic(self):
+        guest = Mock()
+        guest.tunnel_routes.return_value = (True, True)
+        controls = DirectControls()
+        controls.port = 1234
+
+        def partial(*args):
+            controls.received["UDP v4"] += 1
+            raise RuntimeError("probe missing 'PASS controls'")
+
+        guest.probe.side_effect = partial
+        with self.assertRaisesRegex(RuntimeError, "traffic for UDP v4"):
+            controls.check(guest, "active")
+
     def test_dual_stack_loopback_traffic_and_clean_negative_controls(self):
         marker = b"0123456789ab"
         with DirectControls() as controls:
