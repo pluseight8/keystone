@@ -2,6 +2,19 @@
 
 Keystone remains a controlled alpha. This log continues the [reinstallation checkpoint](verification-stage-eight.md#14-december-2026--reinstallation-checkpoint). All network fixtures use isolated links and disposable identities. No test authorizes a public relay, exit or system-wide installation.
 
+## 27 December 2026 · Two NAT gateways
+
+The [private QUIC example](../../net/crates/keystone-node/examples/nat_pair.rs) ran under the [namespace controller](../../net/platforms/linux/nat_pair_lab.py) on Bazzite. Two peers behind separate Linux SNAT gateways learned each other's mapped address from two authenticated observers. Both observations had to agree. The controller supplied disposable public identities before startup. The observers saw the endpoint addresses. Neither carried the final application messages.
+
+Five consecutive trials completed a bidirectional authenticated exchange with default-drop gateway input and stateful forwarding. Earlier trials with unsolicited traffic accepted by the gateway host intermittently timed out, even with staggered dials. Keep this limitation open. No user firewall changes. The observer endpoints use documentation addresses inside the lab. Global discovery, arbitrary port remapping, VPN NAT and production clients are unverified. Do not deploy the example as a service.
+
+Debug executable SHA-256 `d4fd93ea31c6cbd4a86f0380271c9d883f3e3eafa75b1d9387e8c50e9f3a4772`. Reproduce from the root with Rust 1.99.1 and Python 3.12+.
+
+```sh
+cargo build --locked --manifest-path net/Cargo.toml --example nat_pair
+unshare -Urnpf --mount-proc python3 -B net/platforms/linux/nat_pair_lab.py net/target/debug/examples/nat_pair
+```
+
 ## 27 December 2026 · Route diversity
 
 Pinned system QUIC dials now reuse the listening endpoint for matching address families and scopes on non-loopback nodes. VPN-bound dialers remain separate. The loopback transport test confirmed the source port and peer identity. All 161 active workspace tests passed. This does not establish NAT traversal. Next verify two isolated NAT gateways and authenticated endpoint exchange. No global bootstrap peers are provisioned.

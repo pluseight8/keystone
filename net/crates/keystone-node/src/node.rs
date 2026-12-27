@@ -2933,6 +2933,19 @@ impl KeystoneNode {
         deliver()
     }
 
+    /// Locally observed QUIC endpoint for an authenticated neighbor. Never
+    /// substitute an advertised endpoint or a TCP source port.
+    pub async fn observed_quic_peer(&self, peer: NodeId) -> Option<SocketAddr> {
+        let neighbors = self.inner.neighbors.lock().await;
+        let entry = neighbors.get(&peer)?;
+        match &entry.link {
+            NeighborLink::Quic(link) if entry.socket_class == SocketClass::Own => {
+                Some(link.remote_addr())
+            }
+            _ => None,
+        }
+    }
+
     pub async fn has_neighbor(&self, peer: NodeId) -> bool {
         self.inner.neighbors.lock().await.contains_key(&peer)
     }
