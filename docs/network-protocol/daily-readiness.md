@@ -2,6 +2,12 @@
 
 Keystone remains a controlled alpha. This log continues the [reinstallation checkpoint](verification-stage-eight.md#14-december-2026--reinstallation-checkpoint). All network fixtures use isolated links and disposable identities. No test authorizes a public relay, exit or system-wide installation.
 
+## 27 December 2026 · Route diversity
+
+The [Android 63 backup repeat](evidence/android-63-backup-repeat.json) passed in 621.1 seconds with r550. Retain the previous timeout as an unresolved intermittent failure. These binaries predate the routing change.
+
+The router now prefers the best measured eligible backup with a different first neighbor. It keeps a shared branch when no independent neighbor qualifies. Sorting caches path scores. The regression failed before the change and passed afterwards. Distinct first hops can still share infrastructure. Measure real failover and loaded latency on a new build before drawing performance conclusions. Cross-network bootstrap, NAT traversal and operator-approved internet access remain separate from local discovery.
+
 ## 26 December 2026 · Android 63 and Bazzite r550
 
 **Release blocked.** [Forced stop](evidence/android-63-setup.json) still permitted direct A and AAAA responses on API 35. Earlier tests reproduced this on [API 36](evidence/android-60-api36-setup.json) and [API 37](evidence/android-60-api37-setup.json). [Backup recovery](evidence/android-63-backup.json) exceeded the readiness deadline after gateway restart. Check the separate backup-repeat trial in the private android63-dec26 directory. Physical acceptance remains open.

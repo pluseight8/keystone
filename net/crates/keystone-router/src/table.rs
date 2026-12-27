@@ -485,7 +485,9 @@ impl RoutingEngine {
                 .quality_score(self.cfg.low_latency_mode, c.extra_hops())
                 .unwrap()
         };
-        eligible.sort_by(|a, b| score_of(a).total_cmp(&score_of(b)));
+        // Scores are finite and nonnegative, so their unsigned bits preserve order.
+        // Cache scores to avoid sorting RTT samples on each comparison.
+        eligible.sort_by_cached_key(|path| score_of(path).to_bits());
         let best = eligible.first()?.clone();
         let best_score = score_of(&best);
 
@@ -572,10 +574,13 @@ impl RoutingEngine {
             FlowChangeAction::KeepFlowsAlive
         };
 
-        let backups: Vec<PathCandidate> = eligible
+        // Prefer the fastest independent first hop. Keep a shared branch
+        // available when only downstream failures can be routed around.
+        let backups = eligible
             .into_iter()
-            .filter(|c| *c != chosen_primary)
-            .take(1)
+            .filter(|path| *path != chosen_primary)
+            .min_by_key(|path| path.first_hop() == chosen_primary.first_hop())
+            .into_iter()
             .collect();
 
         Some(PathDecision {
@@ -762,6 +767,22 @@ mod tests {
             .unwrap();
         assert_eq!(d1.primary, p1);
         assert_eq!(d1.backups, vec![p2.clone()]);
+
+        // A faster alternate through the same first neighbor cannot survive its loss.
+        let shared = PathCandidate::relayed(
+            vec![relay1.node_id(), relay2.node_id()],
+            exit.node_id(),
+            TransportKind::QuicDatagram,
+        );
+        router.add_candidate(shared.clone());
+        router.record_e2e_rtt(&shared, 51.0, true, 10_001);
+        let diverse = router
+            .select_path(exit.node_id(), &req, 1100, 10_001)
+            .unwrap();
+        assert_eq!(diverse.primary, p1);
+        assert_eq!(diverse.backups, vec![p2.clone()]);
+        router.record_e2e_failure(&shared, 10_002);
+        router.record_e2e_failure(&shared, 10_003);
 
         // Small improvement on p2 (48ms vs 50ms) does NOT flap due to hysteresis!
         router.record_e2e_rtt(&p2, 48.0, true, 30_000);

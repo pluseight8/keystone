@@ -1,0 +1,186 @@
+{
+  "scenario": "backup",
+  "android_api": 35,
+  "apk_sha256": "a72982c307e1af86b61e45ebd5507b773917c1c1b77b53c236f46a02b77e5321",
+  "binary_sha256": "c3207da6fd1f951d2f1c358e5e734f0277a34015a4df61308fc1f4aef354364f",
+  "checks": [
+    "--check-backup",
+    "--check-backup-contact",
+    "--check-handover",
+    "--compare-bound",
+    "first",
+    "--check-direct-families",
+    "--check-backup-dns",
+    "--check-lockdown",
+    "--check-revoke",
+    "--offline-boot"
+  ],
+  "observed": [
+    "initial_direct",
+    "webview_https",
+    "gateway_loss",
+    "offline_boot",
+    "lockdown",
+    "manual_disconnect",
+    "permission_revocation"
+  ],
+  "last_phase": "revoke",
+  "authenticated_echoes": 0,
+  "direct_paths": [
+    "before",
+    "active",
+    "gateway-down",
+    "recovered",
+    "forced-stop",
+    "restarted",
+    "reboot",
+    "after"
+  ],
+  "exit_suites": 4,
+  "handovers": [
+    {
+      "index": 1,
+      "radio": "Cellular",
+      "locked": false,
+      "verified_seconds": 0.82,
+      "fresh_tcp_seconds": 1.17,
+      "original_tcp": "finished",
+      "guest_timing": {
+        "index": 1,
+        "selected_ms": 241,
+        "first_dial_ms": 243,
+        "authenticated_ms": 746,
+        "fresh_echo_ms": 944,
+        "original": {
+          "outcome": "finished",
+          "operation": "done",
+          "reason": "ok",
+          "vpn_snapshot": "same",
+          "replies": 96,
+          "before_marker": 2,
+          "last_reply_ms": 30415,
+          "terminal_ms": 30665,
+          "peak_echo_ms": 1128,
+          "over_3500_ms": 0
+        },
+        "bound": {
+          "outcome": "finished",
+          "operation": "done",
+          "reason": "ok",
+          "vpn_snapshot": "same",
+          "replies": 96,
+          "before_marker": 2,
+          "last_reply_ms": 30212,
+          "terminal_ms": 30463,
+          "peak_echo_ms": 1037,
+          "over_3500_ms": 0
+        }
+      }
+    },
+    {
+      "index": 2,
+      "radio": "Wifi",
+      "locked": false,
+      "verified_seconds": 5.19,
+      "fresh_tcp_seconds": 5.54,
+      "original_tcp": "closed",
+      "guest_timing": {
+        "index": 2,
+        "selected_ms": 3999,
+        "first_dial_ms": 4001,
+        "authenticated_ms": 5001,
+        "fresh_echo_ms": 5326,
+        "original": {
+          "outcome": "closed",
+          "operation": "read",
+          "reason": "socket",
+          "vpn_snapshot": "same",
+          "replies": 14,
+          "before_marker": 2,
+          "last_reply_ms": 3722,
+          "terminal_ms": 3981,
+          "peak_echo_ms": 107,
+          "over_3500_ms": 0
+        },
+        "bound": {
+          "outcome": "finished",
+          "operation": "done",
+          "reason": "ok",
+          "vpn_snapshot": "same",
+          "replies": 96,
+          "before_marker": 2,
+          "last_reply_ms": 31499,
+          "terminal_ms": 31749,
+          "peak_echo_ms": 1999,
+          "over_3500_ms": 0
+        }
+      }
+    },
+    {
+      "index": 3,
+      "radio": "Cellular",
+      "locked": true,
+      "verified_seconds": 0.81,
+      "fresh_tcp_seconds": 1.18,
+      "original_tcp": "finished",
+      "guest_timing": {
+        "index": 3,
+        "selected_ms": 271,
+        "first_dial_ms": 271,
+        "authenticated_ms": 769,
+        "fresh_echo_ms": 987,
+        "original": {
+          "outcome": "finished",
+          "operation": "done",
+          "reason": "ok",
+          "vpn_snapshot": "same",
+          "replies": 96,
+          "before_marker": 2,
+          "last_reply_ms": 30218,
+          "terminal_ms": 30469,
+          "peak_echo_ms": 1088,
+          "over_3500_ms": 0
+        },
+        "bound": {
+          "outcome": "finished",
+          "operation": "done",
+          "reason": "ok",
+          "vpn_snapshot": "same",
+          "replies": 96,
+          "before_marker": 3,
+          "last_reply_ms": 30101,
+          "terminal_ms": 30352,
+          "peak_echo_ms": 1231,
+          "over_3500_ms": 0
+        }
+      }
+    }
+  ],
+  "probe_sha256": "d83a6491c917e1d4a9a658eabe66606777cc1abf029d0885815f90fe9404c352",
+  "backup_contact": [
+    "backup-1",
+    "unconfirmed",
+    "backup-1"
+  ],
+  "backup_review": "verified",
+  "backup_dns": [
+    "before",
+    "active",
+    "gateway-down",
+    "recovered",
+    "restarted",
+    "reboot",
+    "after"
+  ],
+  "host_lookup": {
+    "before": "direct46",
+    "active": "exit46",
+    "gateway-down": "unresolved",
+    "recovered": "exit46",
+    "restarted": "exit46",
+    "reboot": "exit46",
+    "after": "direct46"
+  },
+  "passed": true,
+  "elapsed_seconds": 621.1
+}
