@@ -4,7 +4,7 @@ use keystone_node::{KeystoneNode, NodeConfig};
 use keystone_policy::SocketClass;
 use keystone_proto::{
     identity::{NodeId, NodeIdentity},
-    wire::TransportKind,
+    wire::{RoleFlags, TransportKind},
 };
 use keystone_router::PathCandidate;
 use std::{
@@ -51,12 +51,20 @@ async fn run() -> Result<()> {
         .split_whitespace()
         .map(NodeId::from_hex)
         .collect::<Result<Vec<_>, _>>()?;
-    ensure!(ids.len() == 4 && ids[index] == identity.node_id());
+    ensure!(ids.len() == if index >= 2 { 4 } else { 2 });
+    let observers = &ids[ids.len() - 2..];
+    ensure!(observers[0] != observers[1]);
     let mut cfg = NodeConfig::test_participant("nat pair");
     cfg.bind_quic = bind[index].parse()?;
+    cfg.initial_underlay.interface_id = "private-nat-lab".into();
+    if index >= 2 {
+        ensure!(ids[index] == identity.node_id());
+        cfg.policy.roles = RoleFlags::RELAY_NODE;
+        cfg.policy.transit_allowed_interfaces = vec!["private-nat-lab".into()];
+    }
     cfg.policy.allowed_own_device_peers = ids
         .iter()
-        .filter(|id| **id != ids[index])
+        .filter(|id| **id != identity.node_id())
         .map(|id| id.to_hex())
         .collect();
     let node = KeystoneNode::start(identity, cfg).await?;
@@ -80,53 +88,95 @@ async fn run() -> Result<()> {
                 .observed_quic_peer(ids[1 - i])
                 .await
                 .context("no observed UDP address")?;
-            node.send_peer_data(ids[i], 2, addr.to_string().as_bytes())
-                .await?;
+            let own = node
+                .observed_quic_peer(ids[i])
+                .await
+                .context("missing return address")?;
+            node.send_peer_data(
+                ids[i],
+                2,
+                format!("{} {addr} {own}", ids[1 - i].to_hex()).as_bytes(),
+            )
+            .await?;
         }
         for _ in 0..2 {
             let (_, ch, data) = node.recv_peer_data().await.context("ack")?;
             ensure!(ch == 3 && data == b"done");
         }
     } else {
-        for j in 2..4 {
-            connect(&node, ids[j], bind[j].parse()?).await?;
-            let path = PathCandidate::direct(ids[j], TransportKind::QuicDatagram);
-            node.establish_e2e_session(ids[j], &path).await?;
-            node.send_peer_data(ids[j], 1, b"observe-v1").await?;
+        for (j, &observer) in observers.iter().enumerate() {
+            connect(&node, observer, bind[j + 2].parse()?).await?;
+            let path = PathCandidate::direct(observer, TransportKind::QuicDatagram);
+            node.establish_e2e_session(observer, &path).await?;
+            node.send_peer_data(observer, 1, b"observe-v1").await?;
         }
         let mut reports = [None; 2];
         for _ in 0..2 {
             let (who, ch, data) = node.recv_peer_data().await.context("observation")?;
-            let slot = ids[2..]
+            let slot = observers
                 .iter()
                 .position(|v| *v == who)
                 .context("not an observer")?;
-            ensure!(ch == 2 && reports[slot].is_none() && data.len() <= 32);
-            reports[slot] = Some(std::str::from_utf8(&data)?.parse::<SocketAddr>()?);
+            ensure!(ch == 2 && reports[slot].is_none() && data.len() <= 128);
+            let (id, addr) = std::str::from_utf8(&data)?
+                .split_once(' ')
+                .context("invalid report")?;
+            let (remote, local) = addr.split_once(' ').context("incomplete report")?;
+            reports[slot] = Some((
+                NodeId::from_hex(id)?,
+                remote.parse::<SocketAddr>()?,
+                local.parse::<SocketAddr>()?,
+            ));
         }
-        let addr = reports[0].context("missing observation")?;
-        ensure!(
-            reports[1] == Some(addr)
-                && addr.port() >= 1024
-                && addr.ip().to_string() == ["192.0.2.2", "192.0.2.1"][index]
-        );
-        if index == 1 {
-            sleep(Duration::from_millis(100)).await;
+        let (peer, addr, own) = reports[0].context("missing observation")?;
+        let (other, second, other_own) = reports[1].context("missing second observation")?;
+        ensure!(peer == other && !observers.contains(&peer) && peer != node.node_id());
+        // Disposable test identities only. Never grant device permissions
+        // to an arbitrary discovered peer in a production client.
+        node.update_policy(|p| p.allowed_own_device_peers.push(peer.to_hex()))
+            .await;
+        // Both participants must reach the same decision on asymmetric networks.
+        let mut direct = addr == second && own == other_own;
+        if direct {
+            ensure!(
+                addr.port() >= 1024 && addr.ip().to_string() == ["192.0.2.2", "192.0.2.1"][index]
+            );
+            if index == 1 {
+                sleep(Duration::from_millis(100)).await;
+            }
+            // A stable mapping alone cannot prove peer traffic is allowed.
+            // Bound the attempt before using the already authenticated relays.
+            direct = matches!(
+                timeout(Duration::from_secs(2), connect(&node, peer, addr)).await,
+                Ok(Ok(()))
+            );
         }
-        let peer = ids[1 - index];
-        connect(&node, peer, addr).await?;
         sleep(Duration::from_millis(500)).await;
-        let path = PathCandidate::direct(peer, TransportKind::QuicDatagram);
         if index == 0 {
-            node.establish_e2e_session(peer, &path).await?;
+            if direct {
+                node.establish_e2e_session(
+                    peer,
+                    &PathCandidate::direct(peer, TransportKind::QuicDatagram),
+                )
+                .await?;
+            } else {
+                let path = node.prepare_peer(peer).await?;
+                ensure!(path.hops.len() == 2 && observers.contains(&path.hops[0]));
+            }
             node.send_peer_data(peer, 4, b"test").await?;
         }
-        let (sender, ch, data) = node.recv_peer_data().await.context("direct message")?;
+        let (sender, ch, data) = node.recv_peer_data().await.context("peer message")?;
         ensure!(sender == peer && ch == 4 && data == b"test");
+        if index == 1 && !direct {
+            let path = node.prepare_peer(peer).await?;
+            ensure!(path.hops.len() == 2 && observers.contains(&path.hops[0]));
+        }
         if index == 1 {
             node.send_peer_data(peer, 4, b"test").await?;
         }
-        for id in &ids[2..] {
+        ensure!(node.has_neighbor(peer).await == direct);
+        println!("{}", if direct { "direct" } else { "relay" });
+        for id in observers {
             node.send_peer_data(*id, 3, b"done").await?;
         }
     }

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Exercise two pinned QUIC introductions behind independent SNAT gateways."""
+import argparse
 import os
 from pathlib import Path
 import subprocess
-import sys
 from netns_lab import inside, make_namespace
 
 
@@ -22,7 +22,7 @@ def attach(ns, name, addr, bridge=None):
         ip("link", "set", name+"p", "up")
 
 
-def exercise(binary):
+def exercise(binary, symmetric, one_sided, filtered):
     # All links live in fresh namespaces, including the simulated WAN.
     os.environ["KNP_PARENT_NET"] = os.readlink("/proc/self/ns/net")
     os.unshare(os.CLONE_NEWNET)
@@ -39,17 +39,25 @@ def exercise(binary):
             attach(hosts[i], "lan", subnet+".2")
             ip("addr", "add", subnet+".1/24", "dev", "lan")
             Path("/proc/sys/net/ipv4/ip_forward").write_text("1")
+            # Each destination has a different external source port. A peer
+            # cannot use either observer's mapping to reach the sender.
+            translation = (f'oifname "w{i}p" ip daddr 192.0.2.11 udp sport 45718 snat to {public}:50011\n'
+                           f'oifname "w{i}p" ip daddr 192.0.2.12 udp sport 45718 snat to {public}:50012'
+                           if symmetric or (one_sided and i == 0) else "")
+            deny = 'iifname "lan" ip daddr { 192.0.2.1, 192.0.2.2 } drop' if filtered else ""
             rules = f"""table ip test {{
 chain input {{
 type filter hook input priority 0; policy drop;
 }}
 chain forward {{
 type filter hook forward priority 0; policy drop;
+{deny}
 iifname "lan" udp dport 1024-65535 accept
 ct state established,related accept
 }}
 chain source {{
 type nat hook postrouting priority srcnat;
+{translation}
 oifname "w{i}p" ip saddr {subnet}.2 snat to {public}
 }}
 }}
@@ -63,9 +71,11 @@ oifname "w{i}p" ip saddr {subnet}.2 snat to {public}
             with inside(host):
                 children.append(subprocess.Popen([binary, str(i)], stdin=subprocess.PIPE,
                                                  stdout=subprocess.PIPE, text=True))
-        pins = " ".join(child.stdout.readline().strip() for child in children)
-        for child in reversed(children):
-            child.stdin.write(pins+"\n")
+        pins = [child.stdout.readline().strip() for child in children]
+        for i, child in enumerate(children):
+            # Clients only get the observers. Only the lab observers know
+            # which two disposable devices have agreed to participate.
+            child.stdin.write(" ".join(pins if i >= 2 else pins[2:])+"\n")
             child.stdin.flush()
         for child in children:
             if child.stdout.readline().strip() != "ready":
@@ -75,7 +85,11 @@ oifname "w{i}p" ip saddr {subnet}.2 snat to {public}
             child.stdin.close()
         if any([child.wait(timeout=35) for child in children]):
             raise RuntimeError("NAT trial failed")
-        print("PASS two observers, two SNAT gateways, bidirectional direct QUIC PeerData")
+        expected = "relay" if symmetric or one_sided or filtered else "direct"
+        for child in children[:2]:
+            if child.stdout.readline().strip() != expected:
+                raise RuntimeError("unexpected path")
+        print(f"PASS two observers, two SNAT gateways, bidirectional {expected} QUIC PeerData")
     finally:
         for child in children:
             if child.poll() is None:
@@ -84,4 +98,11 @@ oifname "w{i}p" ip saddr {subnet}.2 snat to {public}
 
 
 if __name__ == "__main__":
-    exercise(Path(sys.argv[1]).resolve(strict=True))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--symmetric", action="store_true")
+    modes.add_argument("--one-sided", action="store_true")
+    modes.add_argument("--filtered", action="store_true")
+    args = parser.parse_args()
+    exercise(args.binary.resolve(strict=True), args.symmetric, args.one_sided, args.filtered)

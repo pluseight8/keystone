@@ -2,6 +2,21 @@
 
 Keystone remains a controlled alpha. This log continues the [reinstallation checkpoint](verification-stage-eight.md#14-december-2026--reinstallation-checkpoint). All network fixtures use isolated links and disposable identities. No test authorizes a public relay, exit or system-wide installation.
 
+## 27 December 2026 · Independent introductions and restricted NAT
+
+The [updated private fixture](../../net/platforms/linux/nat_pair_lab.py) gives each participant only the two observers’ public identities. The lab provisions observers with both disposable participants. Both reports must identify the same peer. Mapping differences at either end select an authorized relay. Agreement permits a direct attempt for up to two seconds. If the gateway drops direct traffic, both peers use the existing authenticated relay paths. This timeout is a connection budget, not a ping measurement.
+
+On Bazzite the debug [example](../../net/crates/keystone-node/examples/nat_pair.rs) SHA-256 `c0407a6a11ec5487a3f188b87a0bafca184cd6b3953a917f223106f47f915877` completed three rounds of the command below. Three direct and nine relayed bidirectional PeerData exchanges passed. Earlier runs exposed a missing observer permission and an unverified return path. The recipient now prepares its own return route before replying.
+
+```sh
+cargo build --locked --manifest-path net/Cargo.toml --example nat_pair
+for mode in '' --symmetric --one-sided --filtered; do
+    timeout 35 unshare -Urnpf --mount-proc python3 -B net/platforms/linux/nat_pair_lab.py net/target/debug/examples/nat_pair $mode || exit 1
+done
+```
+
+This checks destination-dependent port mappings and drops between participants. UDP to observers is still required. Observers know the pair and see its network metadata. The test grants throwaway peer permissions only inside the private namespaces. Never give an untrusted discovery candidate device permissions. Public entry points, production trust separation, VPN-specific bindings for this protocol and integration into the two GUI clients remain open.
+
 ## 27 December 2026 · Two NAT gateways
 
 The [private QUIC example](../../net/crates/keystone-node/examples/nat_pair.rs) ran under the [namespace controller](../../net/platforms/linux/nat_pair_lab.py) on Bazzite. Two peers behind separate Linux SNAT gateways learned each other's mapped address from two authenticated observers. Both observations had to agree. The controller supplied disposable public identities before startup. The observers saw the endpoint addresses. Neither carried the final application messages.
