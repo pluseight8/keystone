@@ -189,13 +189,15 @@ pub async fn dial_with_fallback(
 pub enum NeighborDialer {
     #[default]
     System,
+    /// Reuse a listening UDP socket for authenticated outbound peer connections.
+    Shared(quinn::Endpoint),
     #[cfg(target_os = "linux")]
     Vpn(VpnInterface),
 }
 
 impl NeighborDialer {
     pub fn is_bound(&self) -> bool {
-        !matches!(self, Self::System)
+        !matches!(self, Self::System | Self::Shared(_))
     }
 
     pub async fn dial(

@@ -536,6 +536,15 @@ impl KeystoneNode {
             None => TlsTcpListener::bind(&identity, cfg.bind_tls_tcp, faults.clone()).await,
         }
         .context("bind TLS neighbor transport")?;
+        // Preserve the VPN dialer and the loopback-only client isolation boundary.
+        let dialer = match (&dialer, &quic_listener) {
+            (NeighborDialer::System, Some(listener))
+                if !listener.local_addr().ip().is_loopback() =>
+            {
+                listener.peer_dialer()
+            }
+            _ => dialer,
+        };
         let quic_addr = quic_listener.as_ref().map(QuicListener::local_addr);
         let tls_tcp_addr = tls_listener.local_addr();
 

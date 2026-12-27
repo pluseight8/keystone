@@ -289,7 +289,9 @@ impl TlsTcpLink {
         faults: Arc<FaultProfile>,
     ) -> Result<Self> {
         let stream = match dialer {
-            crate::NeighborDialer::System => TcpStream::connect(addr).await?,
+            crate::NeighborDialer::System | crate::NeighborDialer::Shared(_) => {
+                TcpStream::connect(addr).await?
+            }
             #[cfg(target_os = "linux")]
             crate::NeighborDialer::Vpn(vpn) => vpn.tcp(addr)?.connect(addr).await?,
         };

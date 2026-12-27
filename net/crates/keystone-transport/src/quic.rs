@@ -269,7 +269,15 @@ impl QuicLink {
             IpAddr::V4(_) => SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
             IpAddr::V6(_) => SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0),
         };
-        let mut endpoint = match dialer {
+        let endpoint = match dialer {
+            crate::NeighborDialer::Shared(server)
+                if expected_peer.is_some()
+                    && server.local_addr()?.is_ipv4() == addr.is_ipv4()
+                    && server.local_addr()?.ip().is_loopback() == addr.ip().is_loopback() =>
+            {
+                server.clone()
+            }
+            crate::NeighborDialer::Shared(_) => Endpoint::client(bind_addr)?,
             crate::NeighborDialer::System => Endpoint::client(bind_addr)?,
             #[cfg(target_os = "linux")]
             crate::NeighborDialer::Vpn(vpn) => Endpoint::new(
@@ -279,14 +287,13 @@ impl QuicLink {
                 Arc::new(quinn::TokioRuntime),
             )?,
         };
-        endpoint.set_default_client_config(client_cfg);
 
         let sni = expected_peer
             .map(|id| format!("{}.keystone.invalid", id.short_hex()))
             .unwrap_or_else(|| "peer.keystone.invalid".into());
 
         let conn = endpoint
-            .connect(addr, &sni)
+            .connect_with(client_cfg, addr, &sni)
             .map_err(|e| TransportError::Quic(e.to_string()))?
             .await
             .map_err(|e| TransportError::Quic(e.to_string()))?;
@@ -388,6 +395,10 @@ impl QuicListener {
         })
     }
 
+    pub fn peer_dialer(&self) -> crate::NeighborDialer {
+        crate::NeighborDialer::Shared(self.endpoint.clone())
+    }
+
     pub fn local_addr(&self) -> SocketAddr {
         self.local_addr
     }
@@ -442,6 +453,33 @@ impl QuicListener {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn pinned_peer_dials_from_listening_port() {
+        let a = NodeIdentity::from_seed([1; 32]).unwrap();
+        let b = NodeIdentity::from_seed([2; 32]).unwrap();
+        let bind = "127.0.0.1:0".parse().unwrap();
+        let left = QuicListener::bind(&a, bind, FaultProfile::none()).unwrap();
+        let right = QuicListener::bind(&b, bind, FaultProfile::none()).unwrap();
+        let dialer = left.peer_dialer();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (outbound, inbound) = tokio::join!(
+                QuicLink::connect_via(
+                    &dialer,
+                    &a,
+                    Some(b.node_id()),
+                    right.local_addr(),
+                    SocketClass::Own,
+                    FaultProfile::none()
+                ),
+                right.accept(SocketClass::Own)
+            );
+            assert_eq!(outbound.unwrap().peer_id(), b.node_id());
+            assert_eq!(inbound.unwrap().remote_addr(), left.local_addr());
+        })
+        .await
+        .unwrap();
+    }
 
     #[tokio::test]
     async fn reliable_frames_stay_ordered_across_consecutive_streams() {

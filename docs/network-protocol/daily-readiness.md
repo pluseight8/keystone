@@ -4,6 +4,8 @@ Keystone remains a controlled alpha. This log continues the [reinstallation chec
 
 ## 27 December 2026 · Route diversity
 
+Pinned system QUIC dials now reuse the listening endpoint for matching address families and scopes on non-loopback nodes. VPN-bound dialers remain separate. The loopback transport test confirmed the source port and peer identity. All 161 active workspace tests passed. This does not establish NAT traversal. Next verify two isolated NAT gateways and authenticated endpoint exchange. No global bootstrap peers are provisioned.
+
 The [Android 63 backup repeat](evidence/android-63-backup-repeat.json) passed in 621.1 seconds with r550. Retain the previous timeout as an unresolved intermittent failure. These binaries predate the routing change.
 
 The router now prefers the best measured eligible backup with a different first neighbor. It keeps a shared branch when no independent neighbor qualifies. Sorting caches path scores. The regression failed before the change and passed afterwards. Distinct first hops can still share infrastructure. Measure real failover and loaded latency on a new build before drawing performance conclusions. Cross-network bootstrap, NAT traversal and operator-approved internet access remain separate from local discovery.
